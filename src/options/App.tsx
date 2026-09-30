@@ -58,17 +58,21 @@ export function App() {
     if (!s || save.phase === 'saving') return;
     setSave({ phase: 'saving' });
     try {
-      // LLM 域名可变：以 optional host permission 动态申请
+      let warn: string | null = null;
+      // LLM 域名可变：以 optional host permission 动态申请（被拒不阻断其余设置保存）
       const origin = llmOrigin(s.llmBaseUrl);
-      if (origin) {
+      if (s.llmBaseUrl.trim() && !origin) {
+        warn = `Base URL「${s.llmBaseUrl}」不是合法的 http(s) 地址，AI 功能将不可用`;
+      } else if (origin && origin !== 'http://127.0.0.1') {
         const granted = await chrome.permissions.request({ origins: [origin + '/*'] });
-        if (!granted) {
-          setSave({ phase: 'fail', message: `未授予访问 LLM 服务（${origin}）的权限，AI 功能将不可用。可重新保存再次授权。` });
-          return;
-        }
+        if (!granted) warn = `未授予访问 LLM 服务（${origin}）的权限，AI 功能将不可用，其余设置已保存`;
       }
       await setSettings(s);
-      setSave({ phase: 'ok', message: '设置已保存' });
+      setSave(
+        warn
+          ? { phase: 'fail', message: `已保存，但注意：${warn}` }
+          : { phase: 'ok', message: '设置已保存' },
+      );
     } catch (e) {
       setSave({ phase: 'fail', message: `保存失败：${errMsg(e)}` });
     }
@@ -88,6 +92,7 @@ export function App() {
           <label>Base URL <span class="hint">OpenAI 兼容接口地址</span></label>
           <input
             type="text"
+            data-testid="llm-base-url"
             value={s.llmBaseUrl}
             placeholder={DEFAULT_SETTINGS.llmBaseUrl}
             onInput={(e) => patch({ llmBaseUrl: (e.target as HTMLInputElement).value })}
@@ -97,6 +102,7 @@ export function App() {
           <label>API Key</label>
           <input
             type="password"
+            data-testid="llm-api-key"
             value={s.llmApiKey}
             placeholder="在此填入你的 API Key"
             autocomplete="off"
@@ -108,6 +114,7 @@ export function App() {
           <label>模型名</label>
           <input
             type="text"
+            data-testid="llm-model"
             value={s.llmModel}
             placeholder={DEFAULT_SETTINGS.llmModel}
             onInput={(e) => patch({ llmModel: (e.target as HTMLInputElement).value })}
@@ -123,6 +130,7 @@ export function App() {
             <label>端口</label>
             <input
               type="number"
+              data-testid="rest-port"
               value={s.restPort}
               onInput={(e) => patch({ restPort: Number((e.target as HTMLInputElement).value) || 27123 })}
             />
@@ -131,6 +139,7 @@ export function App() {
             <label>API Key</label>
             <input
               type="password"
+              data-testid="rest-api-key"
               value={s.restApiKey}
               placeholder="Local REST API 插件设置中的 API Key"
               autocomplete="off"
@@ -138,7 +147,7 @@ export function App() {
             />
           </div>
         </div>
-        <button class="btn ghost" onClick={onTestConnection} disabled={test.phase === 'testing'}>
+        <button class="btn ghost" data-testid="btn-test" onClick={onTestConnection} disabled={test.phase === 'testing'}>
           {test.phase === 'testing' ? '测试中…' : '测试连接'}
         </button>
         {test.phase === 'ok' && <div class="test-result ok">✓ {test.message}</div>}
@@ -170,6 +179,7 @@ export function App() {
           <label>笔记目标目录 <span class="hint">vault 内相对路径</span></label>
           <input
             type="text"
+            data-testid="note-dir"
             value={s.noteDir}
             placeholder={DEFAULT_SETTINGS.noteDir}
             onInput={(e) => patch({ noteDir: (e.target as HTMLInputElement).value })}
@@ -179,6 +189,7 @@ export function App() {
           <label>打标规则文件路径 <span class="hint">可空；为空则跳过打标直接存原文</span></label>
           <input
             type="text"
+            data-testid="tag-rules-path"
             value={s.tagRulesPath}
             placeholder="例如：00_Rules/打标规则.md"
             onInput={(e) => patch({ tagRulesPath: (e.target as HTMLInputElement).value })}
@@ -188,7 +199,7 @@ export function App() {
         <label class="checkline">
           <input
             type="checkbox"
-            checked={s.archiveRawSubtitle}
+            data-testid="archive-raw" checked={s.archiveRawSubtitle}
             onChange={(e) => patch({ archiveRawSubtitle: (e.target as HTMLInputElement).checked })}
           />
           转笔记时同步归档原始字幕（存为 <code>.ps-raw/</code> 下的附属文件）
@@ -196,6 +207,7 @@ export function App() {
         <div class="field" style="margin-top:8px">
           <label>转写提示词覆盖 <span class="hint">可空；为空使用内置提示词</span></label>
           <textarea
+            data-testid="transcribe-prompt"
             value={s.transcribePromptOverride}
             placeholder="留空即可。如需自定义“字幕→书面笔记”的转写风格，在此填写完整提示词。"
             onInput={(e) => patch({ transcribePromptOverride: (e.target as HTMLTextAreaElement).value })}
@@ -209,6 +221,7 @@ export function App() {
           <label>会话自动清理天数</label>
           <input
             type="number"
+            data-testid="retention-days"
             min={1}
             max={365}
             value={s.sessionRetentionDays}
@@ -218,7 +231,7 @@ export function App() {
         <label class="checkline">
           <input
             type="checkbox"
-            checked={s.autoExpand}
+            data-testid="auto-expand" checked={s.autoExpand}
             onChange={(e) => patch({ autoExpand: (e.target as HTMLInputElement).checked })}
           />
           浮窗自动展开（切换页面后自动重新呼出）
@@ -226,7 +239,7 @@ export function App() {
       </section>
 
       <div class="actions">
-        <button class="btn" onClick={onSave} disabled={save.phase === 'saving'}>
+        <button class="btn" data-testid="btn-save" onClick={onSave} disabled={save.phase === 'saving'}>
           {save.phase === 'saving' ? '保存中…' : '保存设置'}
         </button>
         <div class={`status ${save.phase === 'ok' ? 'ok' : save.phase === 'fail' ? 'err' : ''}`}>

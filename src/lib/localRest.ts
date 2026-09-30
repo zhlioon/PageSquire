@@ -9,7 +9,8 @@ export interface RestConn {
 }
 
 export function restConnFromSettings(s: Settings): RestConn {
-  const port = Number.isFinite(s.restPort) && s.restPort > 0 ? Math.floor(s.restPort) : 27123;
+  const p = Number(s.restPort);
+  const port = Number.isInteger(p) && p >= 1 && p <= 65535 ? p : 27123;
   return { baseUrl: `http://127.0.0.1:${port}`, apiKey: s.restApiKey };
 }
 
@@ -48,11 +49,11 @@ export async function probeRest(
       message: `Local REST API 返回异常状态 ${res.status}`,
     };
   } catch (e) {
-    return {
-      ok: false,
-      kind: 'unreachable',
-      message: '无法连接 127.0.0.1:' + conn.baseUrl.split(':').pop() + '，请确认 Obsidian 与 Local REST API 插件已启动',
-    };
+    const msg =
+      e instanceof Error && (e.name === 'TypeError' || e.name === 'AbortError')
+        ? `无法连接 ${conn.baseUrl}，请确认 Obsidian 与 Local REST API 插件已启动`
+        : `连接异常：${e instanceof Error ? e.message : String(e)}`;
+    return { ok: false, kind: 'unreachable', message: msg };
   } finally {
     clearTimeout(timer);
   }
@@ -81,11 +82,22 @@ export async function putNote(conn: RestConn, relPath: string, content: string):
   }
 }
 
+/** 带超时的 GET（辅助） */
+async function timedFetch(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ac.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 读取 vault 内文件文本；404 返回 null */
 export async function getVaultFile(conn: RestConn, relPath: string): Promise<string | null> {
-  const res = await fetch(vaultUrl(conn, relPath), {
+  const res = await timedFetch(vaultUrl(conn, relPath), {
     headers: { Authorization: `Bearer ${conn.apiKey}` },
-  });
+  }, 15000);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`读取 ${relPath} 失败 HTTP ${res.status}`);
   return res.text();
@@ -99,9 +111,9 @@ export interface VaultEntry {
 
 /** 列出 vault 内全部文件（递归），返回 md 文件相对路径数组 */
 export async function listVaultMarkdown(conn: RestConn): Promise<string[]> {
-  const res = await fetch(`${conn.baseUrl}/vault/`, {
+  const res = await timedFetch(`${conn.baseUrl}/vault/`, {
     headers: { Authorization: `Bearer ${conn.apiKey}` },
-  });
+  }, 30000);
   if (!res.ok) throw new Error(`列目录失败 HTTP ${res.status}`);
   const data = (await res.json()) as unknown;
   const files: string[] = [];
@@ -128,9 +140,9 @@ export async function listVaultMarkdown(conn: RestConn): Promise<string[]> {
 
 /** 删除文件/目录（仅测试清理用） */
 export async function deleteVaultPath(conn: RestConn, relPath: string): Promise<void> {
-  const res = await fetch(vaultUrl(conn, relPath), {
+  const res = await timedFetch(vaultUrl(conn, relPath), {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${conn.apiKey}` },
-  });
+  }, 15000);
   if (!res.ok && res.status !== 404) throw new Error(`删除 ${relPath} 失败 HTTP ${res.status}`);
 }

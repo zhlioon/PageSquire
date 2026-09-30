@@ -1,0 +1,126 @@
+// M1 真机验收：设置保存/回读、连接测试、REST 真实写入测试 md
+import fs from 'node:fs';
+import path from 'node:path';
+import { launchEdge, getExtId, openExtPage, shot, makeRecorder, readRestApiKey, readLlmApiKey, VAULT, QA_DIR } from './lib.mjs';
+
+const rec = makeRecorder('m1');
+const restKey = readRestApiKey();
+const llmKey = readLlmApiKey();
+
+const ctx = await launchEdge();
+try {
+  const extId = await getExtId(ctx);
+  console.log('extension id:', extId);
+  const page = await openExtPage(ctx, extId, 'options.html');
+
+  // 1. 设置页打开
+  await page.getByText('书童 PageSquire · 设置').waitFor({ timeout: 5000 });
+  await shot(page, 'm1-01-options-initial.png');
+  rec.record('options-open', true);
+
+  // 2. 填写全部配置
+  const llmBase = 'https://open.bigmodel.cn/api/paas/v4';
+  await page.locator('[data-testid=llm-base-url]').fill(llmBase);
+  await page.locator('[data-testid=llm-api-key]').fill(llmKey);
+  await page.locator('[data-testid=llm-model]').fill('glm-5.3-flash');
+  await page.locator('[data-testid=rest-port]').fill('27123');
+  await page.locator('[data-testid=rest-api-key]').fill(restKey);
+  await page.locator('[data-testid=note-dir]').fill('11_Generate/');
+  await page.locator('[data-testid=tag-rules-path]').fill('.ps-qa/rules-test.md');
+  await page.locator('[data-testid=retention-days]').fill('30');
+  await page.locator('[data-testid=auto-expand]').check();
+  await shot(page, 'm1-02-options-filled.png');
+
+  // 3. 连接测试
+  await page.locator('[data-testid=btn-test]').click();
+  await page.getByText('连接成功').waitFor({ timeout: 8000 });
+  await shot(page, 'm1-03-test-connection-ok.png');
+  rec.record('rest-connection-test', true);
+
+  // 4. 保存（会弹出 optional host permission 系统气泡；自动化下尝试回车确认）
+  await page.locator('[data-testid=btn-save]').click();
+  await page.waitForTimeout(1200);
+  await tryGrantEnter();
+  await page.waitForTimeout(1500);
+  const permGranted = await page.evaluate(() =>
+    chrome.permissions.contains({ origins: ['https://open.bigmodel.cn/*'] }),
+  );
+  const savedShown = await page.getByText('设置已保存').isVisible().catch(() => false);
+  await shot(page, 'm1-04-after-save.png');
+  rec.record('settings-saved', savedShown || permGranted, `saved=${savedShown}, llm-perm=${permGranted}`);
+
+  // 5. 回读：重开设置页验证全部字段
+  const page2 = await openExtPage(ctx, extId, 'options.html');
+  await page2.getByText('书童 PageSquire · 设置').waitFor({ timeout: 5000 });
+  const readback = await page2.evaluate(async () => {
+    const v = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
+    return v;
+  });
+  const expectFields = {
+    llmBaseUrl: llmBase,
+    llmModel: 'glm-5.3-flash',
+    restPort: 27123,
+    noteDir: '11_Generate/',
+    tagRulesPath: '.ps-qa/rules-test.md',
+    sessionRetentionDays: 30,
+    autoExpand: true,
+  };
+  let rbOk = true;
+  const rbDetail = [];
+  for (const [k, v] of Object.entries(expectFields)) {
+    const ok = readback?.[k] === v;
+    rbOk = rbOk && ok;
+    if (!ok) rbDetail.push(`${k}=${readback?.[k]}(want ${v})`);
+  }
+  const keyOk = readback?.llmApiKey === llmKey && readback?.restApiKey === restKey;
+  await shot(page2, 'm1-05-options-readback.png');
+  rec.record('settings-readback', rbOk && keyOk, rbDetail.join('; '));
+
+  // 6. 经扩展 SW 真实写入测试 md（中文路径 + 中文文件名）
+  const noteRel = `${QA_DIR}/M1-连接测试.md`;
+  const putResult = await page2.evaluate(async (args) => {
+    const res = await chrome.runtime.sendMessage({
+      type: 'rest.putNote',
+      path: args.path,
+      content: args.content,
+    });
+    return res;
+  }, { path: noteRel, content: '---\ntitle: M1 连接测试\nsource: PageSquire QA\n---\n\n# M1 连接测试\n\n这是书童 M1 里程碑的写入验证文件（中文路径编码测试）。\n' });
+  const fileOnDisk = fs.existsSync(path.join(VAULT, noteRel));
+  rec.record('rest-write-md', putResult?.ok === true && fileOnDisk, `resp.ok=${putResult?.ok}, onDisk=${fileOnDisk}, path=${noteRel}`);
+  await shot(page2, 'm1-06-after-putnote.png');
+
+  // 7. 错误路径：错误端口探测应给出引导性错误（不写盘，仅验证报错）
+  const badProbe = await page2.evaluate(async () => {
+    const v = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
+    v.restPort = 29999;
+    await chrome.storage.local.set({ 'ps.settings': v });
+    const r = await chrome.runtime.sendMessage({ type: 'rest.probe' });
+    v.restPort = 27123;
+    await chrome.storage.local.set({ 'ps.settings': v });
+    return r;
+  });
+  rec.record('rest-probe-bad-port', badProbe?.ok === false && /无法连接/.test(badProbe?.message ?? ''), String(badProbe?.message ?? '').slice(0, 80));
+
+  await ctx.close();
+} catch (e) {
+  console.error('TEST ERROR:', e);
+  try { await ctx.close(); } catch {}
+  process.exit(2);
+}
+
+process.exit(rec.finish() ? 0 : 1);
+
+/** 尝试用系统回车确认扩展权限气泡（Edge 窗口） */
+async function tryGrantEnter() {
+  const { execFile } = await import('node:child_process');
+  const ps = `Add-Type -AssemblyName System.Windows.Forms;$p = Get-Process msedge -ErrorAction Stop | Where-Object {$_.MainWindowTitle -ne ''} | Select-Object -First 1;[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')`;
+  await new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-Command', ps],
+      { timeout: 8000 },
+      () => resolve(),
+    );
+  });
+}
