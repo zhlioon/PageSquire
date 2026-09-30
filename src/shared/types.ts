@@ -1,0 +1,94 @@
+// 全扩展共享类型定义
+
+export interface Settings {
+  /** LLM API Base URL，如 https://open.bigmodel.cn/api/paas/v4 */
+  llmBaseUrl: string;
+  llmApiKey: string;
+  llmModel: string;
+  /** Obsidian Local REST API 端口（默认 27123） */
+  restPort: number;
+  restApiKey: string;
+  /** 笔记目标目录（vault 相对路径，默认 11_Generate/） */
+  noteDir: string;
+  /** 打标规则文件路径（vault 相对路径，空 = 跳过打标） */
+  tagRulesPath: string;
+  /** 会话自动清理天数 */
+  sessionRetentionDays: number;
+  /** 浮窗自动展开（切页后自动重新呼出） */
+  autoExpand: boolean;
+  /** 原始字幕归档开关 */
+  archiveRawSubtitle: boolean;
+  /** 转写提示词覆盖（空 = 使用内置默认） */
+  transcribePromptOverride: string;
+}
+
+export interface PageStamp {
+  title: string;
+  url: string;
+  /** Readability 提取的正文（纯文本，已截断至上限） */
+  text: string;
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  ts: number;
+  /** 用户消息发送时的页面邮戳 */
+  stamp?: PageStamp;
+  /** 该轮助手回复失败时的错误信息 */
+  error?: string;
+}
+
+export interface Session {
+  id: string;
+  /** 自动命名：来源页面标题 + 时间 */
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: ChatMessage[];
+}
+
+export type TaskStatus =
+  | 'queued' // 排队中
+  | 'fetching' // 抓字幕
+  | 'transcribing' // 转写中
+  | 'tagging' // 打标中
+  | 'writing' // 写入 Obsidian
+  | 'waiting-rest' // Local REST 不可达，等待恢复后自动继续
+  | 'done'
+  | 'failed';
+
+export interface SubtitleLine {
+  from: number;
+  to: number;
+  content: string;
+}
+
+export interface Task {
+  id: string;
+  bvid: string;
+  /** 分 P 号，默认 1 */
+  page: number;
+  title: string;
+  status: TaskStatus;
+  createdAt: number;
+  updatedAt: number;
+  attempts: number;
+  error?: string;
+  /** 成功后笔记落盘的 vault 相对路径 */
+  notePath?: string;
+  /** 抓取到的字幕（关页续跑期间暂存） */
+  subtitle?: SubtitleLine[];
+  subtitleLang?: string;
+}
+
+export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  queued: '排队中',
+  fetching: '抓字幕',
+  transcribing: '转写中',
+  tagging: '打标中',
+  writing: '写入中',
+  'waiting-rest': '等待 Obsidian',
+  done: '完成',
+  failed: '失败',
+};

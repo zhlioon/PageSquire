@@ -1,0 +1,23 @@
+{
+  "name": "pagesquire",
+  "displayName": "书童 PageSquire",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "网页 AI 问答 · B站字幕转笔记 · 一键存入 Obsidian",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "icons": "node tools/gen-icons.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "preact": "^10.26.9"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.2",
+    "@types/chrome": "^0.1.4",
+    "typescript": "^5.9.3",
+    "vite": "^6.3.6"
+  }
+}
