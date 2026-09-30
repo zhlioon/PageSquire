@@ -20,19 +20,21 @@ export function sanitizeFileName(name: string): string {
   );
 }
 
-/** vault 相对路径 → Local REST /vault/ URL（逐段 URL 编码，中文安全） */
+/** vault 相对路径 → Local REST /vault/ URL（逐段 URL 编码，中文安全；拒绝 .. 越权段） */
 export function encodeVaultPath(relPath: string): string {
   const segs = relPath
+    .replace(/\\/g, '/')
     .split('/')
     .map((s) => s.trim())
     .filter((s) => s.length > 0 && s !== '.')
     .map((s) => encodeURIComponent(s));
+  if (segs.includes('..')) throw new Error('非法路径：不允许包含 ..');
   return segs.join('/');
 }
 
-/** 规范化笔记目录：确保以 / 结尾、去掉开头 / */
+/** 规范化笔记目录：反斜杠归一化、确保以 / 结尾、去掉开头 / */
 export function normalizeDir(dir: string): string {
-  let d = dir.trim().replace(/^\/+/, '');
+  let d = dir.trim().replace(/\\/g, '/').replace(/^\/+/, '');
   if (d && !d.endsWith('/')) d += '/';
   return d;
 }

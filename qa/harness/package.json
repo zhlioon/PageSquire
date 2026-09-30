@@ -1,0 +1,15 @@
+{
+  "name": "pagesquire-qa-harness",
+  "private": true,
+  "type": "module",
+  "description": "真机测试 harness：以 --load-extension 加载 dist 到系统 Edge",
+  "scripts": {
+    "m1": "node m1-test.mjs",
+    "m2": "node m2-test.mjs",
+    "m3": "node m3-test.mjs",
+    "m4": "node m4-test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.54.1"
+  }
+}

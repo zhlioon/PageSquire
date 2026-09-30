@@ -1,4 +1,5 @@
-// 设置页（骨架占位，M1 填充）
+// 设置页入口（M1）
 import { render } from 'preact';
+import { App } from './App';
 
-render(<div>书童设置</div>, document.getElementById('app')!);
+render(<App />, document.getElementById('app')!);
