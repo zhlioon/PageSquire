@@ -1,0 +1,325 @@
+// 转写→打标→写入 管线（共享执行器：SW 与 offscreen 均可运行，storage 锁互斥）
+// 全部状态落盘 chrome.storage.local；串行消费 queued；waiting-rest 由独立轮询恢复
+import type { Task } from '../shared/types';
+import { DEFAULT_TRANSCRIBE_PROMPT, REST_POLL_INTERVAL } from '../shared/constants';
+import {
+  getSettings,
+  getTasks,
+  getTaskOrder,
+  setTasks,
+  updateTask,
+  KEYS,
+} from '../shared/storage';
+import { restConnFromSettings, probeRest, putNote, getVaultFile, type RestConn } from './localRest';
+import { getVideoInfo, fetchSubtitle, formatSubtitleText } from './bilibili';
+import { streamChat } from './llm';
+import { runTagging, composeNote, composeRawSubtitleArchive } from './tagging';
+import { sanitizeFileName, localDateTime, uid } from '../shared/util';
+
+/** 执行器标识：'sw' | 'offscreen'（初始化时注入） */
+let OWNER = 'sw';
+export function setPipelineOwner(owner: 'sw' | 'offscreen'): void {
+  OWNER = owner;
+}
+
+const LOCK_KEY = 'ps.queue.lock';
+const LOCK_TTL = 45_000;
+
+function notifySw(title: string, message: string): void {
+  // 通知职责在 service worker；offscreen 上下文经消息转发（会唤醒 SW）
+  void chrome.runtime.sendMessage({ type: 'ps.notify', title, message }).catch(() => undefined);
+}
+
+/** 存活心跳：执行期间定期调用扩展 API，防止 SW idle 退出（同时续锁） */
+let heartbeat: ReturnType<typeof setInterval> | null = null;
+function startHeartbeat(): void {
+  if (heartbeat) return;
+  heartbeat = setInterval(() => {
+    void chrome.runtime.getPlatformInfo(() => undefined);
+    void renewLock();
+  }, 20_000);
+}
+function stopHeartbeat(): void {
+  if (heartbeat) {
+    clearInterval(heartbeat);
+    heartbeat = null;
+  }
+}
+
+async function readLock(): Promise<{ owner: string; at: number } | undefined> {
+  const v = (await chrome.storage.local.get(LOCK_KEY))[LOCK_KEY] as
+    | { owner: string; at: number }
+    | undefined;
+  return v;
+}
+async function renewLock(): Promise<void> {
+  const cur = await readLock();
+  if (cur?.owner === OWNER) {
+    await chrome.storage.local.set({ [LOCK_KEY]: { owner: OWNER, at: Date.now() } });
+  }
+}
+
+/** 串行执行器状态 + 队列锁 */
+let processing = false;
+
+export function kickPipeline(): void {
+  if (processing) return;
+  void loop();
+}
+
+async function loop(): Promise<void> {
+  processing = true;
+  try {
+    for (;;) {
+      const lock = await readLock();
+      if (lock && lock.owner !== OWNER && Date.now() - lock.at < LOCK_TTL) {
+        break; // 另一个执行器（SW 或 offscreen）正在处理
+      }
+      const task = await pickNext();
+      if (!task) break;
+      // 抢锁（写自己的锁，覆盖过期锁）
+      await chrome.storage.local.set({ [LOCK_KEY]: { owner: OWNER, at: Date.now() } });
+      startHeartbeat();
+      try {
+        await processTask(task);
+      } finally {
+        stopHeartbeat();
+        const cur = await readLock();
+        if (cur?.owner === OWNER) await chrome.storage.local.remove(LOCK_KEY);
+      }
+    }
+  } finally {
+    processing = false;
+  }
+  // 循环退出后：可能存在 waiting-rest 任务，交给轮询器
+  void scheduleWaitingRestPoll();
+}
+
+async function pickNext(): Promise<Task | null> {
+  const [tasks, order] = await Promise.all([getTasks(), getTaskOrder()]);
+  const runnable = order
+    .map((id) => tasks[id])
+    .filter((t): t is Task => !!t && t.status === 'queued');
+  if (runnable.length === 0) return null;
+  // 先进先出
+  return runnable[0];
+}
+
+/** waiting-rest 恢复轮询（独立于串行执行器，不阻塞队列） */
+let waitingTimer: ReturnType<typeof setInterval> | null = null;
+function scheduleWaitingRestPoll(): void {
+  if (waitingTimer) return;
+  waitingTimer = setInterval(async () => {
+    const tasks = await getTasks();
+    const waiting = Object.values(tasks).filter((t) => t.status === 'waiting-rest');
+    if (waiting.length === 0) {
+      if (waitingTimer) clearInterval(waitingTimer);
+      waitingTimer = null;
+      return;
+    }
+    const settings = await getSettings();
+    const probe = await probeRest(restConnFromSettings(settings)).catch(() => null);
+    if (probe?.ok) {
+      for (const t of waiting) {
+        await updateTask(t.id, { status: 'queued', error: undefined });
+      }
+      kickPipeline();
+    }
+  }, REST_POLL_INTERVAL);
+}
+
+/** 启动时复位：崩溃/重启遗留的"进行中"任务回到 queued（幂等续跑） */
+export async function recoverStaleTasks(): Promise<void> {
+  const lock = await readLock();
+  if (lock && Date.now() - lock.at < LOCK_TTL) return; // 有执行器在跑，不动
+  const tasks = await getTasks();
+  let dirty = false;
+  for (const t of Object.values(tasks)) {
+    if (['fetching', 'transcribing', 'tagging', 'writing'].includes(t.status)) {
+      t.status = 'queued';
+      t.updatedAt = Date.now();
+      dirty = true;
+    }
+  }
+  if (dirty) await setTasks(tasks);
+}
+
+/** 带超时的 LLM 调用（管线用，防挂起卡死队列） */
+async function llmOnce(
+  settings: Parameters<typeof streamChat>[0],
+  prompt: string,
+  timeoutMs: number,
+): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  let acc = '';
+  let err: string | null = null;
+  try {
+    await streamChat(
+      settings,
+      [{ role: 'user', content: prompt }],
+      {
+        onDelta: (t) => {
+          acc += t;
+        },
+        onDone: (full) => {
+          acc = full || acc;
+        },
+        onError: (m) => {
+          err = m;
+        },
+      },
+      ac.signal,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  if (err) throw new Error(err);
+  return acc;
+}
+
+async function processTask(task: Task): Promise<void> {
+  try {
+    const settings = await getSettings();
+    const conn = restConnFromSettings(settings);
+
+    // ---- 1. 抓字幕（已有字幕则跳过，用于重试/续跑）----
+    if (!task.subtitle || task.subtitle.length === 0) {
+      await updateTask(task.id, { status: 'fetching' });
+      let bvid = task.bvid;
+      let page = task.page;
+      let title = task.title;
+      // URL 兜底：先解析 URL 再提取 BV 号
+      if (bvid.startsWith('http')) {
+        const u = new URL(bvid);
+        const m = u.pathname.match(/video\/(BV[0-9A-Za-z]+)/);
+        if (!m) throw new Error('无法从 URL 解析 BV 号');
+        bvid = m[1];
+        page = Number(u.searchParams.get('p') ?? '1') || 1;
+      }
+      const info = await getVideoInfo(bvid, page);
+      if (info.title) title = info.title;
+      const sub = await fetchSubtitle(bvid, info.cid);
+      await updateTask(task.id, { subtitle: sub.lines, subtitleLang: sub.lang, title });
+      task.subtitle = sub.lines;
+      task.subtitleLang = sub.lang;
+      task.title = title;
+    }
+
+    // ---- 2. LLM 转写（已有正文则跳过）----
+    if (!task.noteBody) {
+      await updateTask(task.id, { status: 'transcribing' });
+      const subtitleText = formatSubtitleText(task.subtitle ?? []);
+      const prompt = `${settings.transcribePromptOverride.trim() || DEFAULT_TRANSCRIBE_PROMPT}\n\n【视频标题】\n${task.title}\n\n【字幕全文】\n${subtitleText}`;
+      const body = (await llmOnce(settings, prompt, 10 * 60_000)).trim();
+      if (!body) throw new Error('转写结果为空（模型未返回内容）');
+      await updateTask(task.id, { noteBody: body });
+      task.noteBody = body;
+    }
+
+    // ---- 3+4. 打标 + 写入（不通则 waiting-rest，由轮询恢复）----
+    const probe = await probeRest(conn);
+    if (!probe.ok) {
+      await updateTask(task.id, { status: 'waiting-rest', error: probe.message });
+      notifySw(
+        '书童：等待 Obsidian 连接',
+        'Local REST API 未连接，任务已挂起。请在 Obsidian 中启用 Local REST API 插件（并保持 Obsidian 打开），恢复后会自动继续。',
+      );
+      return;
+    }
+
+    await updateTask(task.id, { status: 'tagging' });
+    let tags: string[] = [];
+    let links: string[] = [];
+    let tagWarn: string | null = null;
+    try {
+      const r = await runTagging(settings, conn, task.title, task.noteBody!, (p) =>
+        llmOnce(settings, p, 5 * 60_000),
+      );
+      tags = r.tags;
+      links = r.links;
+      if (r.skipped) tagWarn = r.skipReason ?? '打标被跳过';
+    } catch (e) {
+      // 打标失败不丢笔记：降级存原文并提示（决策日志）
+      tagWarn = e instanceof Error ? e.message : String(e);
+    }
+
+    await updateTask(task.id, { status: 'writing' });
+    const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
+    const dirNorm = dir.endsWith('/') ? dir : dir + '/';
+    const base = sanitizeFileName(task.title);
+    const notePath = await uniquePath(conn, dirNorm + base + '.md');
+    const content = composeNote({
+      title: task.title,
+      url: `https://www.bilibili.com/video/${task.bvid}`,
+      date: localDateTime(),
+      body: task.noteBody!,
+      tags,
+      links,
+    });
+    await putNote(conn, notePath, content);
+
+    // 原始字幕归档（可选）
+    if (settings.archiveRawSubtitle && task.subtitle?.length) {
+      try {
+        const rawPath = `${dirNorm}.ps-raw/${base}-${uid().slice(0, 6)}.md`;
+        await putNote(
+          conn,
+          rawPath,
+          composeRawSubtitleArchive({
+            title: task.title,
+            url: `https://www.bilibili.com/video/${task.bvid}`,
+            lang: task.subtitleLang ?? '',
+            text: formatSubtitleText(task.subtitle),
+          }),
+        );
+      } catch {
+        // 归档失败不影响主任务
+      }
+    }
+
+    await updateTask(task.id, { status: 'done', notePath, error: undefined, tagWarn: tagWarn ?? undefined });
+    notifySw(
+      '书童：笔记已写入 Obsidian',
+      `《${task.title.slice(0, 40)}》已保存到 ${notePath}${tagWarn ? `（打标失败已跳过：${tagWarn.slice(0, 60)}）` : ''}${links.length ? `，双链 ${links.length} 条` : ''}`,
+    );
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    await updateTask(task.id, { status: 'failed', error: message });
+    notifySw('书童：转笔记失败', `《${task.title.slice(0, 40)}》${message.slice(0, 120)}`);
+  }
+}
+
+/** 目标文件已存在则追加时间后缀，避免覆盖 */
+async function uniquePath(conn: RestConn, path: string): Promise<string> {
+  const existing = await getVaultFile(conn, path);
+  if (existing === null) return path;
+  const dot = path.lastIndexOf('.');
+  const stamp = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  const suffix = `-${stamp.getFullYear()}${p(stamp.getMonth() + 1)}${p(stamp.getDate())}-${p(stamp.getHours())}${p(stamp.getMinutes())}`;
+  return dot > 0 ? path.slice(0, dot) + suffix + path.slice(dot) : path + suffix;
+}
+
+/** 入队（由 SW 调用；tasks 与 taskOrder 一次原子写，满足 1 秒内响应） */
+export async function enqueueTask(input: { bvid: string; page: number; title: string }): Promise<Task> {
+  const tasks = await getTasks();
+  const order = await getTaskOrder();
+  const now = Date.now();
+  const task: Task = {
+    id: uid('t_'),
+    bvid: input.bvid,
+    page: input.page,
+    title: input.title,
+    status: 'queued',
+    createdAt: now,
+    updatedAt: now,
+    attempts: 1,
+  };
+  tasks[task.id] = task;
+  await chrome.storage.local.set({
+    [KEYS.tasks]: tasks,
+    [KEYS.taskOrder]: [...order, task.id],
+  });
+  return task;
+}

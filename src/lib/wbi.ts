@@ -6,7 +6,9 @@ const TAB = [
   20, 34, 44, 52,
 ];
 
-/** Web Crypto 无同步 md5（subtle 只有 SHA 系列），自带紧凑实现（导出供测试对拍） */
+/** Web Crypto 无同步 md5（subtle 只有 SHA 系列），自带紧凑实现（导出供测试对拍）。
+ *  仅保证 ASCII/latin1 输入与标准一致（代理对按 CESU-8 编码）；
+ *  本项目输入为 encodeURIComponent 产物与 hex key，均为 ASCII。 */
 export function md5Hex(s: string): string {
   return md5(s);
 }
@@ -31,16 +33,17 @@ async function fetchMixinKey(): Promise<string> {
   return key;
 }
 
-/** 对参数做 wbi 签名，返回 querystring */
+/** 对参数做 wbi 签名，返回 querystring。
+ *  注意：wts 与普通参数一起参与字母序排序（当前键集恰好排在最后）。 */
 export async function wbiSign(params: Record<string, string | number>): Promise<string> {
   const mixinKey = await fetchMixinKey();
-  const sorted = Object.keys(params)
-    .sort()
-    .map((k) => [k, String(params[k])] as const);
   const chr = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, '');
-  const wts = Math.floor(Date.now() / 1000);
-  const q = [...sorted, ['wts', String(wts)] as const]
-    .map(([k, v]) => `${chr(k)}=${chr(v)}`)
+  const all: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params)) all[k] = String(v);
+  all.wts = String(Math.floor(Date.now() / 1000));
+  const q = Object.keys(all)
+    .sort()
+    .map((k) => `${chr(k)}=${chr(all[k])}`)
     .join('&');
   return q + '&w_rid=' + md5Hex(q + mixinKey);
 }

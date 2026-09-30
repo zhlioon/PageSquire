@@ -6,17 +6,10 @@ import { wbiSign } from './wbi';
 
 const API = 'https://api.bilibili.com';
 
-function headers(): HeadersInit {
-  return {
-    'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-    Referer: 'https://www.bilibili.com/',
-    'Accept-Language': 'zh-CN,zh;q=0.9',
-  };
-}
-
+// 注：Fetch 规范的 forbidden headers（User-Agent/Referer 等）由浏览器自动携带，
+// 手动设置会被静默丢弃，无需也无法在此伪装。
 async function apiGet(url: string): Promise<unknown> {
-  const r = await fetch(url, { headers: headers(), credentials: 'include' });
+  const r = await fetch(url, { credentials: 'include' });
   const text = await r.text();
   if (text.startsWith('<')) {
     throw new Error('B站接口返回了网页（疑似触发风控）。请稍后重试，或在浏览器中正常访问 B 站后再试');
@@ -106,7 +99,9 @@ export async function fetchSubtitle(bvid: string, cid: number): Promise<FetchedS
     subs.find((s) => s.lan === 'zh-CN') ??
     subs[0];
   const raw = pick.subtitle_url.startsWith('//') ? 'https:' + pick.subtitle_url : pick.subtitle_url;
-  const r = await fetch(raw, { headers: headers(), credentials: 'include' });
+  // 字幕 JSON 托管在 hdslb.com（URL 自带 auth 签名），不需要也不应带 Cookie：
+  // 请求方（扩展上下文）已有 *://*.hdslb.com/* host permission，无 CORS 限制
+  const r = await fetch(raw);
   if (!r.ok) throw new Error(`字幕文件下载失败 HTTP ${r.status}`);
   const j = (await r.json()) as { body?: { from: number; to: number; content: string }[] };
   if (!j.body || j.body.length === 0) throw new Error('字幕文件内容为空');

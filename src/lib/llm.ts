@@ -45,6 +45,7 @@ export async function streamChat(
         model: settings.llmModel,
         messages,
         stream: true,
+        max_tokens: 16384,
       }),
       signal,
     });
