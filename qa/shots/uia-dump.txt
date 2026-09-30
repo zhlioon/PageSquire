@@ -1,0 +1,31 @@
+﻿TOTAL=74
+#2 type=ControlType.Pane cid= name=[书童 PageSquire · 设置 - Microsoft Edge] rect=26,15,1923,1416
+#6 type=ControlType.Button cid=view_2 name=[最小化] rect=1742,17,69,59
+#7 type=ControlType.Button cid=view_3 name=[最大化] rect=1811,17,69,59
+#8 type=ControlType.Button cid=view_7 name=[关闭] rect=1880,17,69,59
+#11 type=ControlType.ToolBar cid=view_1000 name=[应用栏] rect=26,75,1923,60
+#12 type=ControlType.Button cid=view_1001 name=[返回] rect=32,81,48,48
+#13 type=ControlType.Button cid=view_1003 name=[刷新] rect=86,81,48,48
+#15 type=ControlType.Button cid=view_1019 name=[查看站点信息] rect=146,87,36,36
+#16 type=ControlType.Edit cid=view_1021 name=[地址和搜索栏] rect=182,87,1490,36
+#19 type=ControlType.Button cid=view_1006 name=[将此页面添加到收藏夹(Ctrl+D)] rect=1677,87,36,36
+#21 type=ControlType.Button cid=view_1014 name=[扩展] rect=1725,81,48,48
+#24 type=ControlType.Button cid=view_1011 name=[收藏夹] rect=1787,81,48,48
+#25 type=ControlType.Button cid=view_1013 name=[个人 个人资料] rect=1841,81,48,48
+#26 type=ControlType.Button cid=view_1015 name=[设置及其他 (Alt+F)] rect=1895,81,48,48
+#27 type=ControlType.Text cid= name=[若要进行快速访问，请将你的网址收藏放在此收藏夹栏上。] rect=284,114,546,42
+#28 type=ControlType.Hyperlink cid= name=[立即管理收藏夹] rect=836,114,126,42
+#36 type=ControlType.Tab cid= name=[标签页栏] rect=29,15,1713,62
+#37 type=ControlType.Button cid=view_1056 name=[搜索标签页] rect=32,15,48,54
+#38 type=ControlType.Pane cid=view_25 name=[] rect=74,15,743,62
+#40 type=ControlType.TabItem cid=view_24 name=[about:blank] rect=74,15,384,62
+#41 type=ControlType.Button cid=view_27 name=[关闭标签页] rect=410,33,24,24
+#42 type=ControlType.TabItem cid=view_24 name=[书童 PageSquire · 设置] rect=432,15,384,62
+#43 type=ControlType.Button cid=view_27 name=[关闭标签页] rect=768,33,24,24
+#49 type=ControlType.Button cid=view_28 name=[新建标签页] rect=810,15,48,62
+#54 type=ControlType.Window cid= name=["书童 PageSquire" 已请求其他权限。] rect=651,131,672,287
+#60 type=ControlType.Text cid= name=["书童 PageSquire" 已请求其他权限。] rect=747,155,552,41
+#68 type=ControlType.Text cid= name=[此扩展可以:] rect=749,227,551,29
+#70 type=ControlType.Text cid= name=[• 读取和更改 open.bigmodel.cn 上你的数据] rect=749,267,551,30
+#73 type=ControlType.Button cid= name=[允许] rect=1143,345,72,48
+#74 type=ControlType.Button cid= name=[拒绝] rect=1227,345,72,48

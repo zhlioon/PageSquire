@@ -1,0 +1,32 @@
+[
+  {
+    "id": "options-open",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "rest-connection-test",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "settings-saved",
+    "pass": true,
+    "detail": "saved=true, llm-perm=true"
+  },
+  {
+    "id": "settings-readback",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "rest-write-md",
+    "pass": true,
+    "detail": "resp.ok=true, onDisk=true, path=11_Generate/.ps-qa/M1-连接测试.md"
+  },
+  {
+    "id": "rest-probe-bad-port",
+    "pass": true,
+    "detail": "无法连接 http://127.0.0.1:29999，请确认 Obsidian 与 Local REST API 插件已启动"
+  }
+]

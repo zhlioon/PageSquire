@@ -31,17 +31,21 @@ try {
   await page.locator('[data-testid=auto-expand]').check();
   await shot(page, 'm1-02-options-filled.png');
 
-  // 3. 连接测试
+  // 3. 连接测试（冷启动浏览器首个 fetch 可能需要数秒，放宽等待）
   await page.locator('[data-testid=btn-test]').click();
-  await page.getByText('连接成功').waitFor({ timeout: 8000 });
+  await page.getByText('连接成功').waitFor({ timeout: 20000 });
   await shot(page, 'm1-03-test-connection-ok.png');
   rec.record('rest-connection-test', true);
 
-  // 4. 保存（会弹出 optional host permission 系统气泡；自动化下尝试回车确认）
+  // 4. 保存（首次会弹出 optional host permission 气泡 → UIA 点击允许；已授权过则直接完成）
   await page.locator('[data-testid=btn-save]').click();
+  await page.waitForTimeout(1000);
+  let savedEarly = false;
+  try {
+    savedEarly = await page.getByText('设置已保存').isVisible({ timeout: 700 });
+  } catch { /* not yet */ }
+  if (!savedEarly) await grantPermissionBubble();
   await page.waitForTimeout(1200);
-  await tryGrantEnter();
-  await page.waitForTimeout(1500);
   const permGranted = await page.evaluate(() =>
     chrome.permissions.contains({ origins: ['https://open.bigmodel.cn/*'] }),
   );
@@ -92,12 +96,14 @@ try {
 
   // 7. 错误路径：错误端口探测应给出引导性错误（不写盘，仅验证报错）
   const badProbe = await page2.evaluate(async () => {
-    const v = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
-    v.restPort = 29999;
-    await chrome.storage.local.set({ 'ps.settings': v });
+    const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
+    if (!stored) return { skip: true };
+    const backup = stored.restPort;
+    stored.restPort = 29999;
+    await chrome.storage.local.set({ 'ps.settings': stored });
     const r = await chrome.runtime.sendMessage({ type: 'rest.probe' });
-    v.restPort = 27123;
-    await chrome.storage.local.set({ 'ps.settings': v });
+    stored.restPort = backup;
+    await chrome.storage.local.set({ 'ps.settings': stored });
     return r;
   });
   rec.record('rest-probe-bad-port', badProbe?.ok === false && /无法连接/.test(badProbe?.message ?? ''), String(badProbe?.message ?? '').slice(0, 80));
@@ -111,16 +117,19 @@ try {
 
 process.exit(rec.finish() ? 0 : 1);
 
-/** 尝试用系统回车确认扩展权限气泡（Edge 窗口） */
-async function tryGrantEnter() {
+/** UIA 点击扩展权限气泡的允许（仅限 QA 专用 Edge 实例） */
+async function grantPermissionBubble() {
   const { execFile } = await import('node:child_process');
-  const ps = `Add-Type -AssemblyName System.Windows.Forms;$p = Get-Process msedge -ErrorAction Stop | Where-Object {$_.MainWindowTitle -ne ''} | Select-Object -First 1;[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')`;
-  await new Promise((resolve) => {
+  const path = await import('node:path');
+  return new Promise((resolve) => {
     execFile(
       'powershell.exe',
-      ['-NoProfile', '-Command', ps],
-      { timeout: 8000 },
-      () => resolve(),
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(import.meta.dirname, 'grant-bubble.ps1')],
+      { timeout: 20000 },
+      (err, stdout) => {
+        console.log('GRANT:', (stdout || '').trim() || (err ? err.message : ''));
+        resolve();
+      },
     );
   });
 }
