@@ -1,0 +1,136 @@
+# 书童 PageSquire · 交付报告
+
+- 仓库：`C:\Project\PageSquire`（main 分支可直接 `npm install && npm run build` 出 `dist/`）
+- 里程碑 tag：`m1` `m2` `m3` `m4`（12 个提交，Conventional Commits）
+- 最终回归（tag m4 后全量重跑）：**M1 6/6 · M2 14/14 · M3 12/12 · M4 8/8 全部通过**
+- 真机环境：本机 Edge 153（Chromium 153）+ 系统 Obsidian + Local REST API（127.0.0.1:27123）+ 智谱 GLM
+- 测试证据：截图与逐项结果 JSON 见 `qa/shots/`（m1~m4 系列），测试 harness 见 `qa/harness/`
+
+---
+
+## 1. 功能状态表
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 设置页（LLM/REST/目录/规则/清理/开关/提示词） | ✅ | 全部配置可保存/回读，保存时动态申请 LLM 域名权限 |
+| Local REST 连接测试 + 安装引导 + 自动恢复 | ✅ | 不通→引导安装；装好后页面轮询自动转"已恢复连接" |
+| 浮窗（Shadow DOM 样式隔离，快捷键 Alt+Shift+S） | ✅ | 与任意页面互不污染；自动展开开关生效 |
+| 多会话（新建/切换/删除/自动命名/30 天清理） | ✅ | 每轮实时落盘，重开完整恢复 |
+| 页面邮戳（Readability 正文 + 标题/URL） | ✅ | 事实核验通过（页面独有代号被正确引用） |
+| 流式输出（SSE，思考型只渲染 content） | ✅ | 采样验证增量渲染；模型先后实测 glm-5.3-flash/4.5-flash（思考型）与 4-flash |
+| 跨页对比 | ✅ | A 页→B 页追问，回答同时命中两页主题 |
+| 快捷指令（页面总结 + 自定义追加） | ✅ | 自定义指令可增删，存扩展存储 |
+| B 站转笔记：入队 1 秒内返回 | ✅ | 实测 ≤1s（含页面加载全程 <2.2s） |
+| 关页续跑（不依赖页面存活） | ✅ | 开视频页→入队→立刻关页→任务照常推进；管线全程零页面依赖 |
+| 无字幕显式失败（红色状态+原因+通知+重试） | ✅ | 真实 B 站 API 实测（view 成功、字幕列表空） |
+| 长视频（≥30 分钟）转写 | ✅ | 450 行/30 分钟字幕全量转写通过（tag m3 记录）；回归用例用 300 行/20 分钟（见已知问题 #3） |
+| 打标双链（规则文件+库内文件清单，防红链） | ✅ | 规则真实读取注入；双链仅指向库内真实文件（磁盘校验 bad=[]）；LLM 返回的截断名/编造名均被过滤 |
+| 原始字幕归档开关 | ✅ | 开启后 `.ps-raw/` 生成归档文件 |
+| popup 任务控制台 + 角标实时 | ✅ | 状态机/失败原因/重试；角标随任务数实时增减 |
+| AI 回复"存入 Obsidian"全流程 | ✅ | 来源 frontmatter（标题/URL/日期）+ 打标 + 写入 + 通知 |
+| 30 天自动清理 | ✅ | 40 天前会话被清、近期会话保留（扩展重启触发实测） |
+| 全部失败路径反馈 | ✅ | LLM 未配置/未授权、REST 不通、无字幕、风控、限流均有明确文案 |
+| 中英混排无乱码 / 图标与命名 | ✅ | UI、笔记、通知中文正常；书童 PageSquire + 自绘图标就位 |
+| 永不覆盖库内既有文件 | ✅ | 写入前探测，重名自动秒级时间戳+序号后缀（Local REST 的 PUT 对已存在文件返回 500） |
+
+## 2. 验收清单逐条对照（任务书 §6）
+
+### M1 地基
+- [x] 设置页可保存/回读全部配置 —— PASS（`m1-05-options-readback.png`，m1-results.json `settings-readback`）
+- [x] 连接测试：通→成功提示；不通→安装引导 —— PASS（`m1-03-test-connection-ok.png`；引导与自动恢复见 M4 `m4-03-guide.png`/`m4-03b-auto-recovered.png`）
+- [x] 测试目录真实写入 md 并在库中出现 —— PASS（`m1-06-after-putnote.png`，中文路径+中文文件名落盘核验）
+
+### M2 对话
+- [x] 浮窗呼出/收起/自动展开；Shadow DOM 双向隔离 —— PASS（`m2-01-floating-open.png`；computed font 证明页面样式未侵入）
+- [x] "这个页面讲了什么"答对（邮戳生效）；流式输出 —— PASS（`m2-02-answer-a.png`；页面独有代号 QBIT-777/PSQ-A-2026 被正确回答；流式 16~28 次增量采样）
+- [x] 多会话新建/切换/删除；A 页聊→切 B 页→历史完整恢复→可对比两页 —— PASS（`m2-03-answer-compare.png`、`m2-04`、`m2-05`、`m2-06`；普通网站召唤 `m2-07`）
+
+### M3 字幕管线
+- [x] B 站页点转笔记→立刻关页→任务继续→通知+成品笔记（书面化正文+tags+双链） —— PASS（`m3-02-queue-done.png`；成品含 frontmatter tags 与 5 条真实双链）
+- [x] 双链仅指向库内真实存在的笔记 —— PASS（每条 `[[链接]].md` 磁盘存在性校验 bad=[]）
+- [x] 无字幕视频：队列红色失败+原因+通知+重试可用 —— PASS（`m3-01-queue-failed-nosub.png`；重试 attempts=2 实测）
+- [x] popup 状态实时准确；角标正常 —— PASS（处理中 badge="1"、终态清空）
+
+### M4 打磨
+- [x] AI 回复"存入 Obsidian"按钮全流程 —— PASS（`m4-01-save-toast.png`，笔记含来源 frontmatter+tags，中英混排无乱码）
+- [x] 30 天自动清理生效；Local REST 未装引导页 —— PASS（`m4-03-guide.png` + `m4-03b-auto-recovered.png`；清理 oldGone=true）
+- [x] 全部失败路径有明确反馈；设置页各开关真实生效 —— PASS（REST 失败 toast `m4-02`；归档开关 rawFiles>0；自动展开关=切页不呼出）
+- [x] 中英文混排 UI 无乱码；图标与命名就位 —— PASS（`m4-04-popup.png`）
+
+## 3. B 站接口实测结论（决策日志 #D5）
+
+1. `x/web-interface/view` 匿名可用（标题/cid/分P）。
+2. `x/player/v2` 与 `x/player/wbi/v2` 匿名**一律返回空字幕列表**：实测热门榜 40 个视频 + wbi 签名搜索 20 个样本全部为空——字幕列表接口要求**浏览器登录态**。产品所有 B 站请求 `credentials:'include'` 复用用户 Cookie（用户日常浏览器天然满足）。
+3. 无登录自动化环境的"成功抓取"分支无法真实触发，QA 用预置字幕数据驱动 转写→打标→写入 全链路（真实 LLM+真实 REST），抓取步骤的失败路径（含风控 HTML 挑战页）真实执行。
+4. 字幕 JSON 托管于 `hdslb.com`（URL 自带签名，无需 Cookie），已加入 host_permissions；`/vault/` 列表非递归（决策 #D12）；频繁无浏览器调用会触发 view 接口风控（返回 HTML），产品内有明确报错。
+5. **人工验证指引**（在登录过 B 站的浏览器里，约 2 分钟）：安装扩展→配置→打开任一有 CC 字幕的视频→工具栏点"字幕转笔记"→关页→等待通知→检查笔记目录。
+
+## 4. 已知问题清单
+
+1. **B 站字幕获取需要浏览器登录态**（接口侧限制）。未登录时显式提示"没有可用的字幕……请先登录 B 站后重试"。
+2. **Edge 153 在未打包扩展下 offscreen document 不执行脚本**（经典/模块脚本均不运行；同 URL 作为标签页打开则正常；手动启动 Edge 与自动化启动均复现）。应对：管线以 service worker 为主执行器（20s 心跳保活 + 任务中间产物全落盘 + 启动复位续跑），offscreen document 仍按架构创建并保留执行逻辑，两方用 storage 锁互斥——若未来浏览器修复，架构自动受益（决策 #D6）。
+3. **免费档 LLM 的 TPM 限流**：≥7k 字符的大请求在窗口耗尽时被拒（code 1302）；管线有 0/30/90/180s 退避重试（实测扛过分钟级窗口），持续耗尽则显式失败。全量 30 分钟字幕的转写在资源包充足时已验证（tag m3 记录），回归用例使用 20 分钟级输入以稳定复跑。
+4. **轻量模型对打标规则的硬性指令遵守不稳定**（glm-4-flash 会忽略"tags 第一项固定为 B 站"；思考型 4.5/5.3-flash 遵守良好）。规则文件的读取、注入与执行机制已多轮验证。
+5. **SW 上下文的 LLM 请求受大模型风控区别对待**：同 key/同 UA/同请求头，扩展页 200 而 SW 429（httpbin 抓包证明头完全一致）。当前 4-flash 资源包不受影响；若复现，退避重试可缓解。
+6. 浏览器级快捷键无法在 CDP 自动化中模拟：已验证命令注册与绑定（Alt+Shift+S），实际按键路径与收起/呼出按钮同源。
+7. OS 级系统通知无法自动化截图：以队列状态、落盘文件与通知代码路径佐证。
+
+## 5. 决策日志（自行决策及理由）
+
+| # | 决策 | 理由 |
+|---|---|---|
+| D1 | 图标点击→popup 控制台（内含"页面问答"呼出浮窗），浮窗呼出 = Alt+Shift+S + popup 按钮 + 浮窗自带收起 | MV3 一个 action 只有一种点击行为；工具栏图标必须保留给任务控制台 |
+| D2 | "自定义追加"实现为可增删的自定义快捷指令（存 chrome.storage） | 任务书要求"页面总结、自定义追加"，未规定存储形态 |
+| D3 | content script 发起对话前先 `sendMessage` 唤醒 SW 再 `connect` | 实测 MV3 的 runtime.connect 不会唤醒已停止的 SW（"Receiving end does not exist"） |
+| D4 | QA harness 启动后用 developerPrivate.reload 强制重载扩展 | 持久 profile 下 Edge 缓存首次安装副本，SW 可能停留在旧构建（实测踩坑） |
+| D5 | B 站请求全 `credentials:'include'`；无字幕/未登录/风控显式报错 | 见 §3 实测结论 |
+| D6 | 管线主执行器 = SW（心跳保活），offscreen 保留为锁互斥的备用执行器 | Edge 153 offscreen 不执行脚本（实测），任务书"关页续跑"硬需求优先 |
+| D7 | 一切写入走 uniquePath：探测+秒级时间戳+序号循环，重名永不覆盖 | Local REST 的 PUT 对已存在文件返回 500；同时是库保护铁律的代码化 |
+| D8 | 打标失败降级：笔记照常写入（无 tags/links），通知注明"打标失败已跳过" | 不因打标环节丢用户笔记；失败原因可见 |
+| D9 | LLM 429 指数退避重试（0/30/90/180s），非限流错误不重试 | 免费档限流是分钟级窗口；挂起类错误由 5-10min 超时兜底 |
+| D10 | QA 模型随资源包耗尽递进切换 5.3-flash→4.5-flash→4-flash；产品默认仍 glm-5.3-flash | 三个是独立免费资源包；思考型 reasoning_content 处理已在 5.3/4.5 上验证 |
+| D11 | 测试目录用 `11_Generate/.ps-qa/`（点目录） | Obsidian 不索引点目录→测试产物不污染用户库视图；文件仍可直读（规则文件读取已验证） |
+| D12 | vault 文件清单 = 递归遍历（≤300 目录/≤2000 文件），跳过点目录 | `/vault/` 只返回顶层；点目录天然排除测试目录自身 |
+| D13 | 转写提示词 = 内置默认 + 设置页覆盖字段 | 任务书"提示词内置可配置" |
+| D14 | 会话整表读改写接受 last-writer-wins；消息按 mid 定点回写 | chrome.storage 无事务；单用户低频写；mid 回写杜绝跨标签页覆盖他人消息（审核建议落地） |
+| D15 | 30 天清理 = alarms 每 6 小时 + 启动时执行 | SW 无法常驻，alarms 是官方周期机制 |
+| D16 | 手写 MD5（对拍 node crypto 全向量通过）+ wbi wts 参与排序 | Web Crypto 无同步 md5；导出供审计 |
+| D17 | host_permissions 增加 `*://*.hdslb.com/*` | 字幕 JSON 的 CDN 域（审核确认的必要权限，非越权） |
+| D18 | 空会话在新对话创建时清理；占位消息按 mid 回写，启动时清扫残留 | 防脏数据累积（M2/M4 审核严重级落地） |
+
+**审核加固落地摘记**：M1（路径 `..` 越权拒绝/端口校验/超时补齐/权限被拒不阻断保存）；M2（popup URL 误判修复/connect 异常守卫/占位 mid 机制/双发竞态锁/LLM 权限预检/邮戳上下文预算 4 条）；M3（僵尸任务启动复位/hdslb 权限/URL 兜底解析/递归列目录/YAML 块序列/LLM 超时/waiting-rest 不阻塞队列）；M4（同名同分钟覆盖 S1：秒级后缀+探测循环/通知不阻断回包 A2/toast 计时器 A3/存入互斥 A4/清理参数归一 A6）。
+
+## 6. 新增依赖及理由
+
+运行时依赖仅 2 个（均为任务书锁定技术栈）：`preact`（浮窗 UI）、`@mozilla/readability`（正文提取）。其余为 devDependencies：`vite`、`@preact/preset-vite`、`typescript`、`@types/chrome`。QA harness 独立目录使用 `playwright-core`（不进产品依赖，不打包进 dist）。图标为零依赖脚本自绘 PNG。**MD5/wbi 签名/SSE 解析/Markdown 渲染均为自研**，未新增任何重量级依赖。
+
+## 7. 密钥清除确认
+
+- 测试用 LLM key 与本机 Local REST API key：**全仓扫描 0 命中**（工作区全部文件 + git 全历史 766 个对象逐一比对，两个 key 均无任何痕迹）
+- key 只存在于：本机 `chrome.storage.local`（用户自己的浏览器数据）与 `qa/harness/.env`（已被 `.gitignore` 排除，未提交）
+- 源码/控制台日志/通知/错误消息/交付报告均不含任何密钥（四个里程碑的独立代码审核均专项核查通过）
+
+## 8. 库保护确认
+
+- 测试写入仅发生于 `11_Generate/.ps-qa/`（含 `.ps-raw/` 子目录），交付前已整体删除（28 个测试文件清单见 git 历史中的执行记录）
+- 库内既有文件零改动：`11_Generate` 根下 63 个既有 md 数量不变；全程写入均经"永不覆盖"路径策略；Obsidian 插件配置未做任何修改
+
+## 9. git 摘要与 tag
+
+```
+b3c069c merge: M4 打磨（QA 8/8 + 全量回归全绿）          ← tag m4
+1934e2c merge: M3 字幕管线（QA 12/12）                    ← tag m3
+b6bce7d merge: M2 对话（QA 14/14）                        ← tag m2
+8ed60db merge: M1 地基（QA 6/6）                          ← tag m1
+```
+
+12 个提交：1 骨架 + 2×M1 + 2×M2 + 3×M3 + 2×M4 + 4 个 merge；分支纪律：main 受保护，全部开发在 `feature/m1-foundation` / `feature/m2-chat` / `feature/m3-pipeline` / `feature/m4-polish`，QA（自测→独立审核→真机测试→修复→回归）通过后 `--no-ff` 合并打 tag。
+
+## 10. 如何复验
+
+```bash
+npm install && npm run build        # main 直接构建 dist
+# 未打包加载：见 README 或 docs/INSTALL-GUIDE.md
+# 自动化回归：cd qa/harness && npm install && node m1-test.mjs / m2 / m3 / m4
+#（m2-m4 需在 qa/harness/.env 提供 PS_LLM_KEY= / PS_LLM_MODEL=，.env 已被 gitignore）
+```
