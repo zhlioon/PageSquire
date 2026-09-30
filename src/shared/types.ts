@@ -82,6 +82,8 @@ export interface Task {
   /** 抓取到的字幕（关页续跑期间暂存） */
   subtitle?: SubtitleLine[];
   subtitleLang?: string;
+  /** 转写后的笔记正文（管线中间产物，用于断点续跑） */
+  noteBody?: string;
 }
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {

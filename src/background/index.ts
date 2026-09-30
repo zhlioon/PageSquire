@@ -1,12 +1,24 @@
 // 调度员：service worker
-// 职责：消息路由（浮窗↔REST/LLM 短操作）、对话流式端口、通知、角标、快捷键、offscreen 生命周期
-import { getSettings } from '../shared/storage';
+// 职责：消息路由、任务入队/重试、通知、角标、快捷键、offscreen 生命周期
+import { getSettings, getTasks, updateTask, onStorageChanged, KEYS } from '../shared/storage';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { registerChatPort } from './chat';
+import { enqueueTask } from '../lib/pipeline';
+import type { Task } from '../shared/types';
 
 chrome.runtime.onInstalled.addListener(() => {
-  console.log('[pagesquire] installed');
+  void bootstrap();
 });
+
+chrome.runtime.onStartup.addListener(() => {
+  void bootstrap();
+});
+
+/** 启动引导：重建 offscreen（若有未完任务则自动续跑）+ 刷新角标 */
+async function bootstrap(): Promise<void> {
+  await ensureOffscreen();
+  await refreshBadge();
+}
 
 /** 系统通知 */
 export async function notify(title: string, message: string): Promise<void> {
@@ -31,14 +43,81 @@ chrome.commands.onCommand.addListener(async (command) => {
   }
 });
 
-registerChatPort();
+// ---- offscreen 生命周期 ----
+let creatingOffscreen: Promise<void> | null = null;
 
-/** 统一消息路由：返回值直接作为 sendResponse 结果 */
+async function ensureOffscreen(): Promise<void> {
+  const has = await chrome.offscreen.hasDocument();
+  if (has) return;
+  if (creatingOffscreen) return creatingOffscreen;
+  creatingOffscreen = chrome.offscreen
+    .createDocument({
+      url: 'offscreen.html',
+      reasons: ['WORKERS' as chrome.offscreen.Reason],
+      justification: 'B站字幕转笔记长任务：在页面关闭后继续执行转写/打标/写入 Obsidian',
+    })
+    .catch(() => undefined) // 已存在等竞态：忽略
+    .finally(() => {
+      creatingOffscreen = null;
+    });
+  return creatingOffscreen;
+}
+
+async function kickOffscreen(): Promise<void> {
+  await ensureOffscreen();
+  try {
+    await chrome.runtime.sendMessage({ type: 'offscreen.kick' });
+  } catch {
+    // offscreen 尚未就绪；其 storage 监听会自行驱动
+  }
+}
+
+// ---- 角标 ----
+async function refreshBadge(): Promise<void> {
+  const tasks = await getTasks();
+  const active = Object.values(tasks).filter((t) => t.status !== 'done' && t.status !== 'failed');
+  await chrome.action.setBadgeText({ text: active.length > 0 ? String(active.length) : '' });
+  await chrome.action.setBadgeBackgroundColor({ color: '#4f46e5' });
+}
+
+onStorageChanged((key) => {
+  if (key === KEYS.tasks) void refreshBadge();
+});
+
+// ---- 消息路由 ----
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     switch (msg?.type) {
       case 'sw.wake': {
         sendResponse({ ok: true });
+        return;
+      }
+      case 'ps.notify': {
+        const { title, message } = msg as { title: string; message: string };
+        await notify(title, message);
+        sendResponse({ ok: true });
+        return;
+      }
+      case 'task.enqueue': {
+        const { bvid, page, title } = msg as { bvid: string; page: number; title: string };
+        try {
+          const task = await enqueueTask({ bvid, page: page || 1, title: title || bvid });
+          sendResponse({ ok: true, taskId: task.id }); // 立即响应（≤1s），后续异步推进
+          await refreshBadge();
+          await kickOffscreen();
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'task.retry': {
+        const { taskId } = msg as { taskId: string };
+        const ok = await retryTask(taskId);
+        sendResponse({ ok });
+        if (ok) {
+          await refreshBadge();
+          await kickOffscreen();
+        }
         return;
       }
       case 'rest.probe': {
@@ -71,3 +150,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   })();
   return true; // 异步 sendResponse
 });
+
+/** 重试：保留已抓字幕/已转写正文，仅重跑失败步骤 */
+async function retryTask(taskId: string): Promise<boolean> {
+  const tasks = await getTasks();
+  const t = tasks[taskId] as Task | undefined;
+  if (!t) return false;
+  await updateTask(taskId, {
+    status: 'queued',
+    attempts: (t.attempts ?? 1) + 1,
+    error: undefined,
+  });
+  return true;
+}
+
+registerChatPort();
