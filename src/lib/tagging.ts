@@ -20,18 +20,22 @@ const TAGGING_PROMPT = `你是 Obsidian 知识库的整理助手，任务是为�
 {NOTE}
 
 要求：
-1. tags：3~6 个标签，短词，符合打标规则；没有规则约束时按主题/类型/来源提取；
-2. links：仅允许上面清单中的文件名（去掉 .md 后缀），最多 5 个；没有真正相关的就给空数组，绝不编造；
+1. 【打标规则】中的"必须/第一项/固定"等字样是硬性要求，逐条执行，不得省略；其余 tags 共 3~6 个短词（无规则约束时按主题/类型/来源提取）；
+2. links：仅允许上面清单中的文件名（去掉 .md 后缀，必须逐字符与清单一致），最多 5 个；没有真正相关的就给空数组，绝不编造、绝不截断文件名；
 3. 只输出一个 JSON 对象，格式：{"tags": ["..."], "links": ["..."]}，不要输出任何其他文字。`;
 
-/** yaml 字符串安全化：去引号/控制字符，并剔除会破坏 flow 语法的字符 */
+/** yaml 字符串安全化（标签等短值）：去引号/控制字符/flow 语法字符，限长 40 */
 function yamlSafe(s: string): string {
+  return yamlEscape(s).slice(0, 40);
+}
+
+/** yaml 转义（不限长）：链接等需要保留完整文件名的场景 */
+function yamlEscape(s: string): string {
   return s
     .replace(/["'\\\n\r]/g, ' ')
-    .replace(/[[\]{}#,:&*!|>%@`]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 40);
+    .slice(0, 200);
 }
 
 /** 从 LLM 输出解析 JSON（容忍代码块围栏与前后杂文） */
@@ -85,16 +89,16 @@ export async function runTagging(
         .map((t) => yamlSafe(t))
         .slice(0, 6)
     : [];
-  // 防红链：仅保留清单内文件名
+  // 防红链：仅保留清单内文件名，去重后限量（模型可能返回重复项）
   const links = Array.isArray(parsed.links)
     ? parsed.links
         .filter((l): l is string => typeof l === 'string')
         .map((l) => l.trim().replace(/\.md$/, '').replace(/^\[\[|\]\]$/g, ''))
         .filter((l) => allowed.has(l))
-        .slice(0, 5)
     : [];
+  const uniqueLinks = [...new Set(links)].slice(0, 5);
 
-  return { tags, links, skipped: false };
+  return { tags, links: uniqueLinks, skipped: false };
 }
 
 /** 合成最终 markdown（frontmatter + 正文 + 双链区） */
@@ -105,12 +109,13 @@ export function composeNote(input: {
   body: string;
   tags: string[];
   links: string[];
+  sourceType?: 'bilibili' | 'web';
 }): string {
   const fm: string[] = [
     '---',
     `title: "${yamlSafe(input.title)}"`,
     `source: ${input.url}`,
-    'source_type: bilibili',
+    `source_type: ${input.sourceType ?? 'bilibili'}`,
     `date: "${input.date}"`,
   ];
   if (input.tags.length) {
@@ -119,7 +124,7 @@ export function composeNote(input: {
   }
   if (input.links.length) {
     fm.push('links:');
-    for (const l of input.links) fm.push(`  - "[[${yamlSafe(l)}]]"`);
+    for (const l of input.links) fm.push(`  - "[[${yamlEscape(l)}]]"`);
   }
   fm.push('---', '');
 

@@ -2,12 +2,12 @@
   {
     "id": "enqueue-then-close-tab",
     "pass": true,
-    "detail": "enqueueRespMs=1972, ok=true"
+    "detail": "enqueueRespMs=744, ok=true"
   },
   {
     "id": "enqueue-fast-response",
     "pass": true,
-    "detail": "{\"ok\":true,\"taskId\":\"t_muofjqsl3ugwnhds\"}"
+    "detail": "{\"ok\":true,\"taskId\":\"t_muojtjkfnhdtc7i6\"}"
   },
   {
     "id": "nosubtitle-explicit-fail",
@@ -32,12 +32,12 @@
   {
     "id": "pipeline-done",
     "pass": true,
-    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261001-0221.md, status=done, error="
+    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261001-042011.md, status=done, error="
   },
   {
     "id": "note-file-created",
     "pass": true,
-    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261001-0221.md"
+    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261001-042011.md"
   },
   {
     "id": "tagging-rules-applied",
@@ -47,12 +47,12 @@
   {
     "id": "links-no-red",
     "pass": true,
-    "detail": "links=[] bad=[]"
+    "detail": "links=[10_Sources/2026年主流的Agent框架技术调研,10_Sources/AI大模型逆向工程-将IT业务系统蒸馏为独立的Skills技能包,10_Sources/AI辅助需求设计与多Agent并行开发流程,10_Sources/Ai Agent接入组织，首先暴露的是组织规则模糊的问题,10_Sources/Anthropic 的 CEO 最近被问了一个灵魂问题：以后还要 不要学编程？,10_Sources/2026年主流的Agent框架技术调研,10_Sources/AI大模型逆向工程-将IT业务系统蒸馏为独立的Skills技能包,10_Sources/AI辅助需求设计与多Agent并行开发流程,10_Sources/Ai Agent接入组织，首先暴露的是组织规则模糊的问题,10_Sources/Anthropic 的 CEO 最近被问了一个灵魂问题：以后还要 不要学编程？] bad=[]"
   },
   {
     "id": "transcribe-quality",
     "pass": true,
-    "detail": "contentLen=1821"
+    "detail": "contentLen=1628"
   },
   {
     "id": "badge-cleared",

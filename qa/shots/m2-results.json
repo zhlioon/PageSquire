@@ -22,12 +22,12 @@
   {
     "id": "stamp-answer",
     "pass": true,
-    "detail": "根据页面内容，这篇文章提到的原型机代号是QBIT-777，审稿编号是PSQ-A-2026。\n文章以通俗语言介绍了量子计算的基本概念。量子计算机使用量子比特(qubit)作为基本信息单位，与经典比特只能取0或1不同，量子比特可以处于叠加态，使"
+    "detail": "原型机代号为 QBIT-777，审稿编号为 PSQ-A-2026。\n文章主要内容是介绍量子计算的基本概念。量子计算机使用量子比特（qubit），它们可以处于叠加态，这意味着一个量子比特可以同时表示0和1的状态。量子纠缠使多个量子比特之间产生"
   },
   {
     "id": "streaming",
     "pass": true,
-    "detail": "increments=24, samples=80, lastLen=142"
+    "detail": "increments=29, samples=35, lastLen=85"
   },
   {
     "id": "auto-expand-on-navigate",
@@ -37,12 +37,12 @@
   {
     "id": "history-restored",
     "pass": true,
-    "detail": "userMsgs=14"
+    "detail": "userMsgs=5"
   },
   {
     "id": "cross-page-compare",
     "pass": true,
-    "detail": "根据页面邮戳内容对比：\n\n当前页面（测试页B）：一篇介绍如何平衡面粉、水、酵母与盐四种原料，使用直接发酵法在家制作欧式面包的完整流程指南。\n上一个页面（测试页A）：一篇以通俗语言介绍量子计算机使用量子比特作为基本信息单位，以及叠加与纠缠、退相干问题和应用前景的科普文章。\n"
+    "detail": "当前页面(测试页B)的主题是手工烤面包的制作指南，它提供了在家制作欧式面包的详细步骤和技巧；上一个页面(测试页A)的主题是量子计算入门科普，它介绍了量子计算的基本概念和原理。"
   },
   {
     "id": "new-session",
@@ -52,7 +52,7 @@
   {
     "id": "switch-session",
     "pass": true,
-    "detail": "msgsAfterSwitch=15"
+    "detail": "msgsAfterSwitch=6"
   },
   {
     "id": "delete-session",
@@ -62,7 +62,7 @@
   {
     "id": "persist-after-reload",
     "pass": true,
-    "detail": "msgs=30"
+    "detail": "msgs=12"
   },
   {
     "id": "summon-on-normal-site",

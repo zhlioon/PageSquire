@@ -93,3 +93,27 @@ export async function renameSession(id: string, title: string): Promise<void> {
   s.title = title;
   await setSessions(map);
 }
+
+/** 按保留天数清理过期会话；返回被删除的 id 列表 */
+export async function pruneExpiredSessions(retentionDays: number): Promise<string[]> {
+  const days = Number(retentionDays);
+  if (!Number.isFinite(days) || days <= 0) return [];
+  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+  const map = await getSessions();
+  const removed: string[] = [];
+  for (const [id, s] of Object.entries(map)) {
+    if (s.updatedAt < cutoff) {
+      delete map[id];
+      removed.push(id);
+    }
+  }
+  if (removed.length > 0) {
+    await setSessions(map);
+    const active = await getActiveSessionId();
+    if (active && removed.includes(active)) {
+      const rest = Object.values(map).sort((a, b) => b.updatedAt - a.updatedAt);
+      await setActiveSessionId(rest[0]?.id);
+    }
+  }
+  return removed;
+}

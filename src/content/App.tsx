@@ -40,6 +40,51 @@ export function App({ onVisibleChange }: Props) {
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
   const [cmdForm, setCmdForm] = useState(false);
   const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
+  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [savedMids, setSavedMids] = useState<Record<string, string>>({});
+  const [savingMid, setSavingMid] = useState<string | null>(null);
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function showToast(kind: 'ok' | 'err', text: string): void {
+    setToast({ kind, text });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+  }
+
+  async function saveToObsidian(index: number): Promise<void> {
+    const msgs = active?.messages ?? [];
+    const m = msgs[index];
+    if (!m || m.role !== 'assistant' || !m.content || m.error) return;
+    // 来源 = 该轮用户消息的页面邮戳（跨页对话时保留当时页面）
+    let stamp: ChatMessage['stamp'] = undefined;
+    for (let i = index - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user') {
+        stamp = msgs[i].stamp;
+        break;
+      }
+    }
+    const title = stamp?.title ?? active?.title ?? '书童对话';
+    const key = m.mid ?? String(index);
+    setSavingMid(key);
+    try {
+      const r = (await chrome.runtime.sendMessage({
+        type: 'chat.saveNote',
+        title,
+        url: stamp?.url ?? '',
+        content: m.content,
+      })) as { ok: boolean; path?: string; message?: string };
+      if (r?.ok && r.path) {
+        setSavedMids((prev) => ({ ...prev, [key]: r.path! }));
+        showToast('ok', `已存入 ${r.path}`);
+      } else {
+        showToast('err', r?.message ?? '存入失败');
+      }
+    } catch (e) {
+      showToast('err', e instanceof Error ? e.message : String(e));
+    } finally {
+      setSavingMid(null);
+    }
+  }
 
   const portRef = useRef<chrome.runtime.Port | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -349,6 +394,22 @@ export function App({ onVisibleChange }: Props) {
                   <div dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
                 )}
               </div>
+              {!m.error && m.content && (
+                <div class="actions">
+                  {savedMids[m.mid ?? String(i)] ? (
+                    <span class="saved" title={savedMids[m.mid ?? String(i)]}>✓ 已存入 Obsidian</span>
+                  ) : (
+                    <button
+                      class="savebtn"
+                      disabled={!!savingMid}
+                      onClick={() => saveToObsidian(i)}
+                      data-testid="btn-save-note"
+                    >
+                      {savingMid === (m.mid ?? String(i)) ? '存入中…' : '⬇ 存入 Obsidian'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ),
         )}
@@ -431,6 +492,8 @@ export function App({ onVisibleChange }: Props) {
           </button>
         </div>
       </div>
+
+      {toast && <div class={`toast ${toast.kind}`} data-testid="ps-toast">{toast.text}</div>}
 
       {drawer && (
         <div class="drawer" data-testid="ps-drawer">
