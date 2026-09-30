@@ -1,0 +1,62 @@
+[
+  {
+    "id": "enqueue-then-close-tab",
+    "pass": true,
+    "detail": "enqueueRespMs=1972, ok=true"
+  },
+  {
+    "id": "enqueue-fast-response",
+    "pass": true,
+    "detail": "{\"ok\":true,\"taskId\":\"t_muofjqsl3ugwnhds\"}"
+  },
+  {
+    "id": "nosubtitle-explicit-fail",
+    "pass": true,
+    "detail": "error=该视频没有可用的字幕（接口未返回 CC/AI 字幕）。若视频确有字幕，请先在本浏览器登录 B 站后重试"
+  },
+  {
+    "id": "popup-fail-row",
+    "pass": true,
+    "detail": "该视频没有可用的字幕（接口未返回 CC/AI 字幕）。若视频确有字幕，请先在本浏览器登录 B 站后重试"
+  },
+  {
+    "id": "retry-path",
+    "pass": true,
+    "detail": "attempts=2"
+  },
+  {
+    "id": "badge-during",
+    "pass": true,
+    "detail": "badge=\"1\""
+  },
+  {
+    "id": "pipeline-done",
+    "pass": true,
+    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261001-0221.md, status=done, error="
+  },
+  {
+    "id": "note-file-created",
+    "pass": true,
+    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261001-0221.md"
+  },
+  {
+    "id": "tagging-rules-applied",
+    "pass": true,
+    "detail": "\ntitle: \"深度学习入门三十讲（长视频转写测试）\"\nsource: https://www.bilibili.com/video/BV1GJ411x7h7\nsource_type: bilibili\ndate: \"2026-10-01"
+  },
+  {
+    "id": "links-no-red",
+    "pass": true,
+    "detail": "links=[] bad=[]"
+  },
+  {
+    "id": "transcribe-quality",
+    "pass": true,
+    "detail": "contentLen=1821"
+  },
+  {
+    "id": "badge-cleared",
+    "pass": true,
+    "detail": "badge=\"\""
+  }
+]

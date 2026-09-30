@@ -84,6 +84,8 @@ export interface Task {
   subtitleLang?: string;
   /** 转写后的笔记正文（管线中间产物，用于断点续跑） */
   noteBody?: string;
+  /** 打标降级原因（打标失败但笔记已照常写入时记录） */
+  tagWarn?: string;
 }
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {

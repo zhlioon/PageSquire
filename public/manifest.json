@@ -27,7 +27,7 @@
     "open_in_tab": true
   },
   "permissions": ["storage", "notifications", "offscreen", "alarms"],
-  "host_permissions": ["*://*.bilibili.com/*", "http://127.0.0.1/*"],
+  "host_permissions": ["*://*.bilibili.com/*", "*://*.hdslb.com/*", "http://127.0.0.1/*"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "content_scripts": [
     {

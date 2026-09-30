@@ -1,10 +1,15 @@
 // 调度员：service worker
-// 职责：消息路由、任务入队/重试、通知、角标、快捷键、offscreen 生命周期
+// 职责：消息路由、任务入队/重试、通知、角标、快捷键、offscreen 生命周期、管线执行
+// 注：Edge 153 在未打包扩展下 offscreen document 不执行脚本（实测，决策日志 #D10），
+//     管线以 SW 为主执行器（20s 心跳保活），offscreen 仍按规格创建并经 storage 锁竞争，
+//     两方互斥、任一存活即可驱动队列。
 import { getSettings, getTasks, updateTask, onStorageChanged, KEYS } from '../shared/storage';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { registerChatPort } from './chat';
-import { enqueueTask } from '../lib/pipeline';
+import { enqueueTask, kickPipeline, recoverStaleTasks, setPipelineOwner } from '../lib/pipeline';
 import type { Task } from '../shared/types';
+
+setPipelineOwner('sw');
 
 chrome.runtime.onInstalled.addListener(() => {
   void bootstrap();
@@ -14,8 +19,10 @@ chrome.runtime.onStartup.addListener(() => {
   void bootstrap();
 });
 
-/** 启动引导：重建 offscreen（若有未完任务则自动续跑）+ 刷新角标 */
+/** 启动引导：复位崩溃遗留任务 → 本地续跑 + 重建 offscreen（备用执行器）→ 刷新角标 */
 async function bootstrap(): Promise<void> {
+  await recoverStaleTasks();
+  kickPipeline();
   await ensureOffscreen();
   await refreshBadge();
 }
@@ -53,10 +60,16 @@ async function ensureOffscreen(): Promise<void> {
   creatingOffscreen = chrome.offscreen
     .createDocument({
       url: 'offscreen.html',
-      reasons: ['WORKERS' as chrome.offscreen.Reason],
-      justification: 'B站字幕转笔记长任务：在页面关闭后继续执行转写/打标/写入 Obsidian',
+      reasons: ['DOM_SCRAPING' as chrome.offscreen.Reason],
+      justification: 'B站字幕转笔记长任务：在视频页面关闭后继续执行字幕转写、打标与写入 Obsidian',
     })
-    .catch(() => undefined) // 已存在等竞态：忽略
+    .catch((e) => {
+      // 已存在等竞态可忽略；其他错误必须可见（任务会因此停在 queued）
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!/single offscreen document|already exists/i.test(msg)) {
+        console.error('[pagesquire] create offscreen failed:', msg);
+      }
+    })
     .finally(() => {
       creatingOffscreen = null;
     });
@@ -64,6 +77,8 @@ async function ensureOffscreen(): Promise<void> {
 }
 
 async function kickOffscreen(): Promise<void> {
+  // SW 自己就能执行管线（主执行器）；offscreen 为备用执行器，一并唤醒
+  kickPipeline();
   await ensureOffscreen();
   try {
     await chrome.runtime.sendMessage({ type: 'offscreen.kick' });
@@ -103,8 +118,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         try {
           const task = await enqueueTask({ bvid, page: page || 1, title: title || bvid });
           sendResponse({ ok: true, taskId: task.id }); // 立即响应（≤1s），后续异步推进
-          await refreshBadge();
-          await kickOffscreen();
+          void (async () => {
+            await refreshBadge();
+            await kickOffscreen();
+          })();
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
         }
@@ -115,8 +132,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const ok = await retryTask(taskId);
         sendResponse({ ok });
         if (ok) {
-          await refreshBadge();
-          await kickOffscreen();
+          void (async () => {
+            await refreshBadge();
+            await kickOffscreen();
+          })();
         }
         return;
       }

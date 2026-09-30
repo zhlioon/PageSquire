@@ -1,7 +1,10 @@
-// 储藏室：offscreen document —— 无 UI 长任务执行器
-// 生命周期：由 SW 创建；浏览器重启后 SW 会重建并触发续跑
-import { kickPipeline } from '../lib/pipeline';
+// 储藏室：offscreen document —— 无 UI 长任务执行器（备用执行器，与 SW 互斥竞争 storage 锁）
+// 注：Edge 153 未打包扩展下本环境 offscreen 不执行脚本（实测）；SW 为主执行器。
+//     若在其他环境脚本能运行，此处同样驱动队列，锁保证不重复处理。
+import { kickPipeline, setPipelineOwner } from '../lib/pipeline';
 import { KEYS } from '../shared/constants';
+
+setPipelineOwner('offscreen');
 
 // 启动即续跑（崩溃/重启恢复：任务状态全部在 storage）
 kickPipeline();

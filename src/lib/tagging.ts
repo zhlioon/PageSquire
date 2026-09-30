@@ -24,9 +24,14 @@ const TAGGING_PROMPT = `你是 Obsidian 知识库的整理助手，任务是为�
 2. links：仅允许上面清单中的文件名（去掉 .md 后缀），最多 5 个；没有真正相关的就给空数组，绝不编造；
 3. 只输出一个 JSON 对象，格式：{"tags": ["..."], "links": ["..."]}，不要输出任何其他文字。`;
 
-/** yaml 字符串安全化 */
+/** yaml 字符串安全化：去引号/控制字符，并剔除会破坏 flow 语法的字符 */
 function yamlSafe(s: string): string {
-  return s.replace(/["'\\\n\r]/g, ' ').trim().slice(0, 40);
+  return s
+    .replace(/["'\\\n\r]/g, ' ')
+    .replace(/[[\]{}#,:&*!|>%@`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
 }
 
 /** 从 LLM 输出解析 JSON（容忍代码块围栏与前后杂文） */
@@ -69,7 +74,10 @@ export async function runTagging(
 
   const raw = await llm(prompt);
   const parsed = parseJsonLoose(raw);
-  if (!parsed) throw new Error('打标模型输出无法解析为 JSON');
+  if (!parsed) throw new Error(`打标模型输出无法解析为 JSON：${raw.slice(0, 80)}`);
+  if (!Array.isArray(parsed.tags) && !Array.isArray(parsed.links)) {
+    throw new Error(`打标模型输出结构异常：${raw.slice(0, 80)}`);
+  }
 
   const tags = Array.isArray(parsed.tags)
     ? parsed.tags
@@ -103,10 +111,16 @@ export function composeNote(input: {
     `title: "${yamlSafe(input.title)}"`,
     `source: ${input.url}`,
     'source_type: bilibili',
-    `date: ${input.date}`,
+    `date: "${input.date}"`,
   ];
-  if (input.tags.length) fm.push(`tags: [${input.tags.join(', ')}]`);
-  if (input.links.length) fm.push(`links: ${input.links.map((l) => `"[[${l}]]"`).join(', ')}`);
+  if (input.tags.length) {
+    fm.push('tags:');
+    for (const t of input.tags) fm.push(`  - "${yamlSafe(t)}"`);
+  }
+  if (input.links.length) {
+    fm.push('links:');
+    for (const l of input.links) fm.push(`  - "[[${yamlSafe(l)}]]"`);
+  }
   fm.push('---', '');
 
   let md = fm.join('\n') + `\n# ${input.title}\n\n${input.body.trim()}\n`;
@@ -123,8 +137,8 @@ export function composeRawSubtitleArchive(input: { title: string; url: string; l
     `title: "${yamlSafe(input.title)}-原始字幕"`,
     `source: ${input.url}`,
     'source_type: bilibili_subtitle_raw',
-    `subtitle_lang: ${input.lang}`,
-    `date: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+    `subtitle_lang: "${yamlSafe(input.lang)}"`,
+    `date: "${new Date().toISOString().slice(0, 16).replace('T', ' ')}"`,
     '---',
     '',
     `# ${input.title}（原始字幕：${input.lang}）`,

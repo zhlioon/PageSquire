@@ -103,39 +103,36 @@ export async function getVaultFile(conn: RestConn, relPath: string): Promise<str
   return res.text();
 }
 
-export interface VaultEntry {
-  path: string;
-  type: 'file' | 'folder';
-  extension?: string;
-}
-
-/** 列出 vault 内全部文件（递归），返回 md 文件相对路径数组 */
+/** 列出 vault 内全部 md 文件（递归遍历目录；点开头目录 Obsidian 不索引，天然跳过） */
 export async function listVaultMarkdown(conn: RestConn): Promise<string[]> {
-  const res = await timedFetch(`${conn.baseUrl}/vault/`, {
-    headers: { Authorization: `Bearer ${conn.apiKey}` },
-  }, 30000);
-  if (!res.ok) throw new Error(`列目录失败 HTTP ${res.status}`);
-  const data = (await res.json()) as unknown;
-  const files: string[] = [];
-  const walk = (entries: unknown) => {
-    if (!Array.isArray(entries)) return;
+  const out: string[] = [];
+  const queue: string[] = [''];
+  let dirCount = 0;
+  while (queue.length > 0 && dirCount < 300) {
+    const dir = queue.shift()!;
+    dirCount++;
+    const rel = dir ? encodeVaultPath(dir) + '/' : '';
+    const res = await timedFetch(`${conn.baseUrl}/vault/${rel}`, {
+      headers: { Authorization: `Bearer ${conn.apiKey}` },
+    }, 15000);
+    if (!res.ok) continue;
+    const data: unknown = await res.json().catch(() => null);
+    const entries: unknown[] = Array.isArray(data)
+      ? data
+      : Array.isArray((data as { files?: unknown } | null)?.files)
+        ? ((data as { files: unknown[] }).files)
+        : [];
     for (const e of entries) {
-      if (!e || typeof e !== 'object') continue;
-      const ent = e as VaultEntry & { children?: unknown; files?: unknown };
-      if (ent.type === 'file' && typeof ent.path === 'string' && ent.path.endsWith('.md')) {
-        files.push(ent.path);
+      if (typeof e !== 'string' || !e) continue;
+      if (e.endsWith('/')) {
+        const name = e.slice(0, -1);
+        if (!name.startsWith('.')) queue.push(dir ? `${dir}/${name}` : name);
+      } else if (e.endsWith('.md')) {
+        out.push(dir ? `${dir}/${e}` : e);
       }
-      // 兼容嵌套结构（children / files 字段）
-      if (Array.isArray(ent.children)) walk(ent.children);
-      if (Array.isArray(ent.files)) walk(ent.files);
     }
-  };
-  if (Array.isArray(data)) {
-    walk(data);
-  } else if (data && typeof data === 'object' && Array.isArray((data as { files?: unknown }).files)) {
-    walk((data as { files: unknown[] }).files);
   }
-  return files;
+  return out.slice(0, 2000);
 }
 
 /** 删除文件/目录（仅测试清理用） */

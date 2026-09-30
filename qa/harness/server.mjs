@@ -12,7 +12,8 @@ http
     const file = path.join(DIR, path.basename(name));
     try {
       const data = fs.readFileSync(file);
-      res.writeHead(200, { 'Content-Type': MIME['.html'] });
+      if(req.url.includes('beacon')){console.log('[BEACON]',req.url);res.writeHead(200);res.end('ok');return;}
+    res.writeHead(200, { 'Content-Type': MIME['.html'] });
       res.end(data);
     } catch {
       res.writeHead(404);
