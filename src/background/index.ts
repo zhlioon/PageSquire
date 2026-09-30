@@ -15,6 +15,7 @@ import {
 } from '../lib/pipeline';
 import { runTagging, composeNote } from '../lib/tagging';
 import { llmOnce } from '../lib/pipeline';
+import { testLlm } from '../lib/llm';
 import { pruneExpiredSessions } from '../lib/sessions';
 import { withKeepalive } from '../lib/keepalive';
 import { localDateTime, sanitizeFileName } from '../shared/util';
@@ -66,11 +67,79 @@ chrome.commands.onCommand.addListener(async (command) => {
   if (command !== 'toggle-squire') return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
+  const r = await summonFloating(tab.id, 'ui.toggle');
+  if (!r.ok) await notify('书童', r.message ?? '当前页面不支持浮窗');
+});
+
+/** 点击工具栏图标：普通页面直接呼出/收起浮窗（B 站视频页为 popup 控制台，见动态 setPopup） */
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab.id) return;
+  const r = await summonFloating(tab.id, 'ui.toggle');
+  if (!r.ok) await notify('书童', r.message ?? '当前页面不支持浮窗');
+});
+
+/**
+ * 唤起浮窗：先尝试直接发消息；失败则动态注入 content script（扩展安装前已打开的
+ * 标签页没有 content script，注入由 activeTab 授权，仅用户点击/快捷键场景可达）。
+ */
+async function summonFloating(
+  tabId: number,
+  command: 'ui.show' | 'ui.toggle',
+): Promise<{ ok: boolean; message?: string }> {
   try {
-    await chrome.tabs.sendMessage(tab.id, { type: 'ui.toggle' });
+    await chrome.tabs.sendMessage(tabId, { type: command });
+    return { ok: true };
   } catch {
-    // 当前页无 content script（浏览器内部页等）
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    } catch {
+      return {
+        ok: false,
+        message: '当前页面不支持浮窗（浏览器内部页面、扩展商店或本地文件）',
+      };
+    }
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: command });
+      return { ok: true };
+    } catch {
+      return { ok: false, message: '浮窗唤起失败，请刷新页面后重试' };
+    }
   }
+}
+
+/** B 站视频页 → 点击图标弹出任务控制台；其余页面 → 点击图标直接呼出浮窗 */
+function isBiliVideoUrl(url: string): boolean {
+  return /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//.test(url);
+}
+
+async function refreshActionPopup(tabId: number, url?: string): Promise<void> {
+  try {
+    const popup = url && isBiliVideoUrl(url) ? 'popup.html' : '';
+    await chrome.action.setPopup({ popup, tabId });
+  } catch { /* tab 可能已关闭 */ }
+}
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  void chrome.tabs
+    .get(tabId)
+    .then((t) => refreshActionPopup(tabId, t.url))
+    .catch(() => undefined);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'loading' || changeInfo.url) {
+    void refreshActionPopup(tabId, tab.url);
+  }
+});
+
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  void (async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, windowId });
+      if (tab?.id) await refreshActionPopup(tab.id, tab.url);
+    } catch { /* ignore */ }
+  })();
 });
 
 // ---- offscreen 生命周期 ----
@@ -131,6 +200,28 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     switch (msg?.type) {
       case 'sw.wake': {
         sendResponse({ ok: true });
+        return;
+      }
+      case 'ui.summon': {
+        // popup「页面问答」等入口：唤起指定（或当前活动）标签页的浮窗
+        const { tabId } = msg as { tabId?: number };
+        let target = tabId;
+        if (!target) {
+          const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          target = tab?.id;
+        }
+        if (!target) {
+          sendResponse({ ok: false, message: '未找到活动标签页' });
+          return;
+        }
+        sendResponse(await summonFloating(target, 'ui.show'));
+        return;
+      }
+      case 'llm.test': {
+        // 支持测试"当前表单值"（未保存）：settings 由设置页直接传入
+        const { settings } = msg as { settings?: Partial<import('../shared/types').Settings> };
+        const s = settings ? { ...(await getSettings()), ...settings } : await getSettings();
+        sendResponse(await testLlm(s));
         return;
       }
       case 'ps.notify': {

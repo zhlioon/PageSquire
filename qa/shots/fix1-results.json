@@ -1,0 +1,37 @@
+[
+  {
+    "id": "llm-test-detects-quota",
+    "pass": true,
+    "detail": "✗ HTTP 429：余额不足或无可用资源包,请充值。——当前模型「glm-5.3-flash」资源包不可用，可更换模型名（如 glm-4.5-flash / glm-4-flash）"
+  },
+  {
+    "id": "llm-test-ok",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "summon-with-injection-fallback",
+    "pass": true,
+    "detail": "orphanPanelBefore=true, summonOk=true, panelAfter=true"
+  },
+  {
+    "id": "floating-icon-loads",
+    "pass": true,
+    "detail": "naturalWidth>0=true"
+  },
+  {
+    "id": "floating-ball",
+    "pass": true,
+    "detail": "ball=true, panelBack=true"
+  },
+  {
+    "id": "bili-convert-button",
+    "pass": true,
+    "detail": "btn=字幕转笔记, clicked=true, toast=已加入转写队列，页面可以关了, tasks=1"
+  },
+  {
+    "id": "unsupported-page-friendly-error",
+    "pass": true,
+    "detail": "当前页面不支持浮窗（浏览器内部页面、扩展商店或本地文件）"
+  }
+]

@@ -10,8 +10,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "书童 PageSquire",
-    "default_popup": "popup.html",
+    "default_title": "书童 PageSquire（点击呼出浮窗）",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
@@ -26,7 +25,7 @@
     "page": "options.html",
     "open_in_tab": true
   },
-  "permissions": ["storage", "notifications", "offscreen", "alarms"],
+  "permissions": ["storage", "notifications", "offscreen", "alarms", "scripting", "activeTab"],
   "host_permissions": ["*://*.bilibili.com/*", "*://*.hdslb.com/*", "http://127.0.0.1/*"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "content_scripts": [
@@ -35,6 +34,12 @@
       "js": ["content.js"],
       "run_at": "document_idle",
       "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["icons/*.png"],
+      "matches": ["http://*/*", "https://*/*"]
     }
   ],
   "commands": {

@@ -69,10 +69,18 @@ export function App() {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id) throw new Error('no tab');
-      await chrome.tabs.sendMessage(tab.id, { type: 'ui.show' });
-      window.close();
+      // 统一走 SW：content script 缺失时动态注入兜底
+      const r = (await chrome.runtime.sendMessage({ type: 'ui.summon', tabId: tab.id })) as {
+        ok: boolean;
+        message?: string;
+      };
+      if (r?.ok) {
+        window.close();
+      } else {
+        setHint(r?.message ?? '当前页面不支持浮窗');
+      }
     } catch {
-      setHint('当前页面不支持浮窗（浏览器内部页面或扩展页），请到普通网页使用');
+      setHint('唤起失败，请刷新页面后重试');
     }
   }
 

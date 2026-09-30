@@ -254,6 +254,40 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 .toast.ok { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
 .toast.err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
 
+/* 悬浮球：浮窗收起后页面内常驻入口 */
+.ball {
+  all: unset;
+  box-sizing: border-box;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4f46e5 0%, #6d64f0 100%);
+  box-shadow: 0 4px 16px rgba(79, 70, 229, 0.45), 0 0 0 2px rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform .15s;
+}
+.ball:hover { transform: scale(1.1); }
+.ball:active { transform: scale(0.95); }
+.ball img { width: 30px; height: 30px; border-radius: 50%; pointer-events: none; }
+
+/* B 站视频页浮窗内的转笔记按钮 */
+.bili-convert {
+  border: none;
+  background: rgba(255, 255, 255, 0.92);
+  color: #4f46e5;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 4px 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.bili-convert:hover { background: #fff; }
+
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #d6dae4; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #bfc5d4; }

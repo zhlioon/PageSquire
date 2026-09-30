@@ -327,7 +327,37 @@ export function App({ onVisibleChange }: Props) {
     setCustoms(next);
   }
 
-  if (!visible) return null;
+  if (!visible) {
+    return (
+      <button class="ball" title="书童（点击展开）" onClick={show} data-testid="ps-ball">
+        <img src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
+      </button>
+    );
+  }
+
+  // B 站视频页：浮窗 header 提供一键转笔记（入队 1 秒内返回，页面可关）
+  const isBiliVideo = /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/BV/.test(location.href);
+  const [biliBvid, biliPage] = (() => {
+    const m = location.href.match(/\/video\/(BV[0-9A-Za-z]+)/);
+    if (!m) return [null, 1] as const;
+    const p = Number(new URL(location.href).searchParams.get('p') ?? '1') || 1;
+    return [m[1], p] as const;
+  })();
+  async function onBiliConvert() {
+    if (!biliBvid) return;
+    const title = (document.title || biliBvid)
+      .replace(/_哔哩哔哩.*$/, '')
+      .replace(/ - bilibili.*$/i, '')
+      .trim();
+    const r = (await chrome.runtime.sendMessage({
+      type: 'task.enqueue',
+      bvid: biliBvid,
+      page: biliPage,
+      title: title || biliBvid,
+    })) as { ok: boolean; message?: string };
+    if (r?.ok) showToast('ok', '已加入转写队列，页面可以关了');
+    else showToast('err', r?.message ?? '入队失败');
+  }
 
   const msgs = active?.messages ?? [];
   const streamingView = streaming ? (
@@ -348,6 +378,12 @@ export function App({ onVisibleChange }: Props) {
       <div class="header">
         <img class="logo" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
         <span class="title">书童</span>
+        {isBiliVideo && (
+          <button class="bili-convert" title="字幕转笔记：抓取本视频 CC 字幕，转写为书面笔记并写入 Obsidian" onClick={onBiliConvert} data-testid="btn-bili-convert">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" style="vertical-align:-2px"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+            字幕转笔记
+          </button>
+        )}
         <button class="iconbtn" title="历史会话" onClick={() => setDrawer(true)} data-testid="btn-history">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
         </button>

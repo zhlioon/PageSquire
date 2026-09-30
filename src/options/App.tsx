@@ -54,6 +54,21 @@ export function App() {
     else setTest({ phase: 'fail', kind: r.kind, message: r.message });
   }
 
+  // LLM 连接测试：测试当前填写项能否真实完成一次对话（会先用当前输入，不必先保存）
+  const [llmTest, setLlmTest] = useState<
+    { phase: 'idle' | 'testing' } | { phase: 'ok' | 'fail'; message: string }
+  >({ phase: 'idle' });
+
+  async function onTestLlm() {
+    if (!s || llmTest.phase === 'testing') return;
+    setLlmTest({ phase: 'testing' });
+    const r = (await chrome.runtime.sendMessage({ type: 'llm.test', settings: s })) as {
+      ok: boolean;
+      message: string;
+    };
+    setLlmTest({ phase: r?.ok ? 'ok' : 'fail', message: r?.message ?? '测试失败' });
+  }
+
   async function onSave() {
     if (!s || save.phase === 'saving') return;
     setSave({ phase: 'saving' });
@@ -121,6 +136,13 @@ export function App() {
           />
           <div class="desc">思考型模型亦可，浮窗仅展示正式回答（不展示思考过程）。</div>
         </div>
+        <button class="btn ghost" data-testid="btn-llm-test" onClick={onTestLlm} disabled={llmTest.phase === 'testing'}>
+          {llmTest.phase === 'testing' ? '测试中…' : '测试 LLM 连接'}
+        </button>
+        {llmTest.phase === 'ok' && <div class="test-result ok" data-testid="llm-test-result">✓ {llmTest.message}</div>}
+        {llmTest.phase === 'fail' && (
+          <div class="test-result err" data-testid="llm-test-result">✗ {llmTest.message}</div>
+        )}
       </section>
 
       <section class="card">

@@ -131,6 +131,23 @@ b6bce7d merge: M2 对话（QA 14/14）                        ← tag m2
 ```bash
 npm install && npm run build        # main 直接构建 dist
 # 未打包加载：见 README 或 docs/INSTALL-GUIDE.md
-# 自动化回归：cd qa/harness && npm install && node m1-test.mjs / m2 / m3 / m4
-#（m2-m4 需在 qa/harness/.env 提供 PS_LLM_KEY= / PS_LLM_MODEL=，.env 已被 gitignore）
+# 自动化回归：cd qa/harness && npm install && node m1-test.mjs / m2 / m3 / m4 / fix1
+#（m2-m4/fix1 需在 qa/harness/.env 提供 PS_LLM_KEY= / PS_LLM_MODEL=，.env 已被 gitignore）
 ```
+
+## 11. 人工测试反馈修复轮（fix1，已全部落地并回归）
+
+人工反馈 6 项 → 根因与修复 → 真机验证 `fix1-test.mjs` **7/7 通过**，M1-M4 全量回归再次全绿（6/6 + 14/14 + 12/12 + 8/8）：
+
+| # | 反馈 | 根因 | 修复 | 验证 |
+|---|---|---|---|---|
+| 1 | 呼出入口太深 | 图标默认弹 popup，「页面问答」藏在二层 | 点击工具栏图标**直接呼出/收起浮窗**（B 站视频页例外→弹任务控制台，`tabs.onActivated/onUpdated` 动态 setPopup）；浮窗收起后页面右下角**悬浮球**常驻 | fix1 `summon-with-injection-fallback`、`floating-ball` |
+| 2 | 很多页面无法弹出浮窗 | 扩展安装/重载前已打开的标签页没有 content script，sendMessage 无接收端 | 新增 `scripting`+`activeTab` 权限：点击/快捷键时先 ping，失败则 `chrome.scripting.executeScript` 动态注入后重试；content script 挂载改为"移除旧宿主重建"以接管孤儿上下文；不可注入页面（chrome:// 等）返回明确文案 | fix1 `summon-with-injection-fallback`（reload 扩展制造孤儿场景）、`unsupported-page-friendly-error` |
+| 3 | 浮窗左上角图标无法加载 | content script 向页面注入 `chrome-extension://` 图片资源需 `web_accessible_resources` 声明，缺失 | manifest 声明 `icons/*.png` 对 http/https 可访问 | fix1 `floating-icon-loads`（naturalWidth>0） |
+| 4 | 没看到字幕提取按钮 | 原设计仅在 B 站视频页的 popup 显示，且依赖 tab.url 可读性 | B 站视频页**浮窗 header 直接显示「▶ 字幕转笔记」按钮**（content script 天然知道页面 URL，无权限歧义），点击 1 秒内入队并提示"页面可以关了"；popup 保留 | fix1 `bili-convert-button`（真实 B 站页点击→入队） |
+| 5 | 需要设置页 LLM 测试连接 | — | 设置页新增**「测试 LLM 连接」**：用当前表单值（无需先保存）真实发起一次对话，区分 Key 无效/模型资源包不可用/超时，给出可操作指引 | fix1 `llm-test-detects-quota`、`llm-test-ok` |
+| 6 | 新 key 报 429「余额不足或无可用资源包」 | 该 key 的**默认模型 glm-5.3-flash 资源包不可用**（HTTP 429 code 1113，实测）；同一 key 下 glm-4.5-flash（思考型）与 glm-4-flash 均正常 | 429 资源包类错误的文案增加"请到设置页更换模型名"指引；配合 #5 的测试按钮可在保存前发现问题。**用该 key 完整实测：glm-4.5-flash 连通可用（573ms），M2 回归三轮真实对话全部用此 key 通过**；产品默认模型保持 glm-5.3-flash 不变，用户在设置页改为可用模型即可 | fix1 `llm-test-ok` + M2 回归（.env 已配置该 key） |
+
+本轮顺带修复：转写/存档类 429 资源包错误文案指引化；`mount()` 孤儿上下文接管（重注入时移除旧宿主重建，防"旧面板挂着但不响应"）。
+
+**权限变更说明**：新增 `scripting`（动态注入）与 `activeTab`（仅在用户点击图标/快捷键时对当前标签页授权，不扩大常驻权限面）；`web_accessible_resources` 仅暴露 `icons/*.png`。审核关注点（最小权限/无远程代码/密钥零泄漏）均未回退；`qa/harness/.env` 中的测试 key 已确认被 gitignore，git 全历史 0 命中。

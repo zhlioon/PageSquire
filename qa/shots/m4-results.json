@@ -2,7 +2,7 @@
   {
     "id": "save-note-flow",
     "pass": true,
-    "detail": "path=11_Generate/.ps-qa/量子计算入门科普 - 测试页A-20261001-042143.md"
+    "detail": "path=11_Generate/.ps-qa/量子计算入门科普 - 测试页A.md"
   },
   {
     "id": "save-note-frontmatter",
@@ -27,7 +27,7 @@
   {
     "id": "archive-raw-switch",
     "pass": true,
-    "detail": "status=done, rawFiles=2"
+    "detail": "status=done, rawFiles=1"
   },
   {
     "id": "auto-expand-off",

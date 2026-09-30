@@ -6,7 +6,8 @@ import { FLOAT_CSS } from './styles';
 const HOST_ID = '__pagesquire_host__';
 
 function mount() {
-  if (document.getElementById(HOST_ID)) return;
+  // 已存在旧宿主（扩展重载后的孤儿上下文）→ 移除重建，由本上下文接管
+  document.getElementById(HOST_ID)?.remove();
 
   const host = document.createElement('div');
   host.id = HOST_ID;
@@ -27,8 +28,8 @@ function mount() {
 
   render(
     <App
-      onVisibleChange={(v) => {
-        host.toggleAttribute('data-hidden', !v);
+      onVisibleChange={() => {
+        // 可见性由组件渲染决定（面板 or 悬浮球常驻其一），宿主始终显示
       }}
     />,
     container,
