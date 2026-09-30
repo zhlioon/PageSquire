@@ -1,0 +1,45 @@
+body { margin: 0; }
+.wrap {
+  width: 300px;
+  padding: 14px;
+  font: 13.5px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: #1f2430;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 14px;
+}
+.head .title { flex: 1; }
+
+button.primary,
+button.ghost {
+  border: none;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+button.primary {
+  background: #4f46e5;
+  color: #fff;
+}
+button.primary:hover { background: #4338ca; }
+button.ghost {
+  background: #f0f1f6;
+  color: #4b5563;
+}
+button.ghost:hover { background: #e6e8f0; }
+
+.dim { color: #9ca3af; text-align: center; padding: 8px; }
+.hint { color: #b45309; font-size: 12px; }

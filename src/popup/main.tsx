@@ -1,4 +1,5 @@
-// popup（骨架占位，M3 填充）
+// popup 入口
 import { render } from 'preact';
+import { App } from './App';
 
-render(<div>书童</div>, document.getElementById('app')!);
+render(<App />, document.getElementById('app')!);

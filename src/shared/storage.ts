@@ -2,6 +2,8 @@
 import { KEYS, DEFAULT_SETTINGS } from './constants';
 import type { Settings, Session, Task } from './types';
 
+export { KEYS };
+
 export interface UiState {
   /** 浮窗是否展开（用户上次手动操作的结果） */
   floatingVisible: boolean;
@@ -81,6 +83,23 @@ export async function getUiState(): Promise<UiState> {
 export async function setUiState(patch: Partial<UiState>): Promise<void> {
   const cur = await getUiState();
   await chrome.storage.local.set({ [KEYS.ui]: { ...cur, ...patch } });
+}
+
+export interface QuickCommand {
+  id: string;
+  label: string;
+  prompt: string;
+}
+
+export async function getQuickCommands(): Promise<QuickCommand[]> {
+  const v = (await chrome.storage.local.get(KEYS.quickCommands))[KEYS.quickCommands] as
+    | QuickCommand[]
+    | undefined;
+  return Array.isArray(v) ? v : [];
+}
+
+export async function setQuickCommands(cmds: QuickCommand[]): Promise<void> {
+  await chrome.storage.local.set({ [KEYS.quickCommands]: cmds });
 }
 
 /** storage 变更订阅（返回取消函数）。仅关心 ps. 前缀键。 */
