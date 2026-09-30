@@ -6,21 +6,44 @@
 import { getSettings, getTasks, updateTask, onStorageChanged, KEYS } from '../shared/storage';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { registerChatPort } from './chat';
-import { enqueueTask, kickPipeline, recoverStaleTasks, setPipelineOwner } from '../lib/pipeline';
+import {
+  enqueueTask,
+  kickPipeline,
+  recoverStaleTasks,
+  setPipelineOwner,
+  uniquePath,
+} from '../lib/pipeline';
+import { runTagging, composeNote } from '../lib/tagging';
+import { llmOnce } from '../lib/pipeline';
+import { pruneExpiredSessions } from '../lib/sessions';
+import { withKeepalive } from '../lib/keepalive';
+import { localDateTime, sanitizeFileName } from '../shared/util';
 import type { Task } from '../shared/types';
 
 setPipelineOwner('sw');
 
 chrome.runtime.onInstalled.addListener(() => {
   void bootstrap();
+  void chrome.alarms.create('ps-cleanup', { periodInMinutes: 360 });
 });
 
 chrome.runtime.onStartup.addListener(() => {
   void bootstrap();
 });
 
-/** 启动引导：复位崩溃遗留任务 → 本地续跑 + 重建 offscreen（备用执行器）→ 刷新角标 */
+// 定期清理过期会话（30 天，可在设置页调整）
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'ps-cleanup') void cleanupSessions().catch(() => undefined);
+});
+
+async function cleanupSessions(): Promise<void> {
+  const s = await getSettings();
+  await pruneExpiredSessions(s.sessionRetentionDays);
+}
+
+/** 启动引导：清理过期会话 → 复位崩溃遗留任务 → 本地续跑 + 重建 offscreen → 刷新角标 */
 async function bootstrap(): Promise<void> {
+  await cleanupSessions().catch(() => undefined);
   await recoverStaleTasks();
   kickPipeline();
   await ensureOffscreen();
@@ -96,7 +119,10 @@ async function refreshBadge(): Promise<void> {
 }
 
 onStorageChanged((key) => {
-  if (key === KEYS.tasks) void refreshBadge();
+  if (key === KEYS.tasks) {
+    void refreshBadge();
+    kickPipeline(); // SW 自踢：offscreen storage 监听在本环境不可用（决策日志 #D10）
+  }
 });
 
 // ---- 消息路由 ----
@@ -139,6 +165,61 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         return;
       }
+      case 'chat.saveNote': {
+        // 浮窗"存入 Obsidian"：该条 AI 回复 + 来源页面 frontmatter，经打标后写入
+        // 打标 = 递归列目录 + LLM，耗时可能远超 SW idle 期，必须带 keepalive
+        const { title, url, content } = msg as { title: string; url: string; content: string };
+        await withKeepalive(async () => {
+          try {
+            const settings = await getSettings();
+            const conn = restConnFromSettings(settings);
+            const probe = await probeRest(conn);
+            if (!probe.ok) {
+              await notify(
+                '书童：无法写入 Obsidian',
+                'Local REST API 未连接。请在 Obsidian 中启用 Local REST API 插件后重试（设置页有安装指引）。',
+              );
+              sendResponse({ ok: false, message: probe.message });
+              return;
+            }
+            let tags: string[] = [];
+            let links: string[] = [];
+            let tagWarn: string | null = null;
+            try {
+              const r = await runTagging(settings, conn, title, content, (p) =>
+                llmOnce(settings, p, 5 * 60_000),
+              );
+              tags = r.tags;
+              links = r.links;
+              if (r.skipped) tagWarn = r.skipReason ?? '打标被跳过';
+            } catch (e) {
+              tagWarn = e instanceof Error ? e.message : String(e); // 打标失败降级存原文
+            }
+            const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
+            const dirNorm = dir.endsWith('/') ? dir : dir + '/';
+            const notePath = await uniquePath(conn, `${dirNorm}${sanitizeFileName(title)}.md`);
+            const md = composeNote({
+              title,
+              url,
+              date: localDateTime(),
+              body: content,
+              tags,
+              links,
+              sourceType: 'web',
+            });
+            await putNote(conn, notePath, md);
+            // 先回包再通知：通知失败不得把"已写入"误报为失败
+            sendResponse({ ok: true, path: notePath, tagWarn });
+            void notify(
+              '书童：已存入 Obsidian',
+              `《${title.slice(0, 40)}》已保存到 ${notePath}${tagWarn ? '（打标失败已跳过）' : ''}`,
+            ).catch(() => undefined);
+          } catch (e) {
+            sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+          }
+        });
+        return;
+      }
       case 'rest.probe': {
         const s = await getSettings();
         const r = await probeRest(restConnFromSettings(s));
@@ -156,8 +237,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         try {
-          await putNote(restConnFromSettings(s), path, content);
-          sendResponse({ ok: true, path });
+          // 永不覆盖库内既有文件：重名自动加时间后缀（Local REST 的 PUT 对已存在文件返回 500）
+          const finalPath = await uniquePath(restConnFromSettings(s), path);
+          await putNote(restConnFromSettings(s), finalPath, content);
+          sendResponse({ ok: true, path: finalPath });
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
         }

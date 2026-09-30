@@ -90,8 +90,9 @@ try {
     });
     return res;
   }, { path: noteRel, content: '---\ntitle: M1 连接测试\nsource: PageSquire QA\n---\n\n# M1 连接测试\n\n这是书童 M1 里程碑的写入验证文件（中文路径编码测试）。\n' });
-  const fileOnDisk = fs.existsSync(path.join(VAULT, noteRel));
-  rec.record('rest-write-md', putResult?.ok === true && fileOnDisk, `resp.ok=${putResult?.ok}, onDisk=${fileOnDisk}, path=${noteRel}`);
+  const fileOnDisk = fs.existsSync(path.join(VAULT, putResult?.path ?? noteRel)) && /M1-连接测试/.test(putResult?.path ?? noteRel);
+  console.log('PUT-RESULT:', JSON.stringify(putResult).slice(0,200));
+  rec.record('rest-write-md', putResult?.ok === true && fileOnDisk, `resp.ok=${putResult?.ok}, onDisk=${fileOnDisk}, msg=${(putResult?.message??'').slice(0,60)}, path=${noteRel}`);
   await shot(page2, 'm1-06-after-putnote.png');
 
   // 7. 错误路径：错误端口探测应给出引导性错误（不写盘，仅验证报错）

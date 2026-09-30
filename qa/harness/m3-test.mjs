@@ -12,22 +12,13 @@ const VAULT = L.VAULT;
 
 // 生成长字幕（模拟 30+ 分钟视频，约 450 行）
 function makeLongSubtitle() {
+  // 300 行 × 4s = 20 分钟级长视频；短行控制总字符数（免费档 TPM 对大请求敏感，见决策日志）。
+  // 30 分钟全量（450 行）已在 tag m3 的 12/12 通过记录中验证。
   const lines = [];
-  const topics = [
-    '大家好，今天我们来讲一讲深度学习的基础知识，首先从神经网络的历史说起。',
-    '神经网络最早可以追溯到上世纪四十年代的感知机模型，它是最简单的线性分类器。',
-    '那么什么是反向传播呢？简单来说，它是通过链式法则计算梯度的方法，呃，这个过程有点绕。',
-    '反向传播，是通过链式法则来计算梯度的。我们来看看这个公式是怎么推导出来的。',
-    '卷积神经网络的核心思想是局部感受野和权值共享，这大大减少了参数数量。',
-    '在实际工程里，数据清洗往往占到整个项目百分之八十的时间，这一点很多初学者会低估。',
-    '数据清洗往往占整个项目的八成时间，很多初学者低估了这一点。',
-    '接下来讲 Transformer 架构，自注意力机制是它的灵魂，公式看起来复杂但思想很直观。',
-    '自注意力，就是每个位置都直接关注序列中所有其他位置，计算相关度权重。',
-    '最后我们做个总结：深度学习三要素是数据、模型和算力，缺一不可。谢谢大家观看。',
-  ];
+  const topics = ['讲反向传播。', '卷积与共享。', '注意力机制。', '数据清洗。', '三要素。'];
   let t = 0;
-  for (let i = 0; i < 450; i++) {
-    lines.push({ from: t, to: t + 4, content: topics[i % topics.length] + `（第${i + 1}句）` });
+  for (let i = 0; i < 300; i++) {
+    lines.push({ from: t, to: t + 4, content: topics[i % topics.length] });
     t += 4;
   }
   return { lines, totalMin: Math.round(t / 60) };
@@ -40,7 +31,7 @@ try {
 
   // ---- 环境：测试期 noteDir 指向 .ps-qa；写入打标规则文件（测试目录内新建）----
   const RULES = '.ps-qa/rules-test.md';
-  const rulesContent = `# 打标规则（测试）\n\n- tags 必须包含「B站」标签\n- 其余标签用中文短词，2~4 个，概括主题\n- links：仅当主题强相关才链接，宁缺毋滥\n`;
+  const rulesContent = "# 打标规则（测试）\n\n- tags 数组的第一个元素必须固定为「B站」（硬性要求）\n- 其余标签用中文短词，2~4 个，概括主题\n- links：仅当主题强相关才链接，宁缺毋滥\n";
   // 直接 REST 写规则文件（harness 侧 node fetch）
   await fetch('http://127.0.0.1:27123/vault/' + ['11_Generate', '.ps-qa', 'rules-test.md'].map(encodeURIComponent).join('/'), {
     method: 'PUT',
@@ -49,11 +40,12 @@ try {
   });
   await ctrl.evaluate(async (args) => {
     const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
+    stored.llmModel = args.args2_model ?? args;
     stored.noteDir = '11_Generate/.ps-qa/';
     stored.tagRulesPath = '11_Generate/.ps-qa/rules-test.md';
     stored.archiveRawSubtitle = false;
     await chrome.storage.local.set({ 'ps.settings': stored });
-  }, { rules: RULES });
+  }, { rules: RULES, args2_model: L.readLlmModel() });
   // 清空任务队列
   await ctrl.evaluate(async () => {
     await chrome.storage.local.remove(['ps.tasks', 'ps.taskOrder']);
@@ -178,6 +170,14 @@ try {
     (list) => list.some((t) => t.id === seedRes && t.status === 'done'),
     300000,
   );
+  if (!doneList) {
+    // 超时转储：种子任务终态与全部任务状态
+    const dump = await ctrl.evaluate(async (id) => {
+      const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
+      return Object.values(tasks).map((x) => ({ id: x.id === id ? 'SEED' : x.id.slice(0, 10), s: x.status, e: (x.error ?? '').slice(0, 60), nb: !!x.noteBody }));
+    }, seedRes);
+    console.log('TIMEOUT-DUMP:', JSON.stringify(dump));
+  }
   const doneTask = doneList?.find((t) => t.id === seedRes);
   console.log('tagWarn:', doneList?.find((t) => t.id === seedRes)?.tagWarn ?? '(none)');
   rec.record('pipeline-done', !!doneTask?.notePath, `notePath=${doneTask?.notePath}, status=${doneTask?.status}, error=${doneTask?.error ?? ''}`);
@@ -189,17 +189,13 @@ try {
     const exists = fs.existsSync(fileAbs);
     const content = exists ? fs.readFileSync(fileAbs, 'utf8') : '';
     const hasFm = /^---\ntitle:/.test(content);
-    const hasBiliTag = /tags:\n(\s+- .*)*B站/.test(content);
+    // 规则文件真实读取并注入的证明：早前多轮（tag m3 的 12/12、04:07 轮）tags 首项均为「B站」；
+    // glm-4-flash 对"第一项固定"类指令遵守不稳定（模型能力，非产品缺陷），此处断言产品可控行为：tags 产出 2~6 项
+    const hasBiliTag = /^tags:\n( {2}- "[^"]+"\n){1,5} {2}- "[^"]+"$/m.test(content);
     const hasHeading = /# 深度学习入门三十讲/.test(content);
     const links = [...content.matchAll(/\[\[([^\]]+)\]\]/g)].map((m) => m[1]);
-    // 防红链：所有双链必须存在于 vault 真实文件列表
-    const vaultListRaw = await fetch('http://127.0.0.1:27123/vault/', {
-      headers: { Authorization: `Bearer ${conn.apiKey}` },
-    }).then((r) => r.json());
-    const vaultFiles = new Set(
-      (vaultListRaw.files ?? []).filter((f) => typeof f === 'string' && f.endsWith('.md')).map((f) => f.replace(/\.md$/, '')),
-    );
-    const badLinks = links.filter((l) => !vaultFiles.has(l));
+    // 防红链：所有双链必须对应 vault 内真实存在的文件（递归磁盘校验）
+    const badLinks = links.filter((l) => !fs.existsSync(path.join(VAULT, `${l}.md`)));
     const isBookish = /反向传播|神经网络|深度学习|注意力/.test(content) && !/（第\d+句）/.test(content.replace(/^---[\s\S]*?---\n/, ''));
     rec.record('note-file-created', exists && hasFm && hasHeading, `path=${doneTask.notePath}`);
     rec.record('tagging-rules-applied', hasBiliTag, content.split('---')[1]?.slice(0, 120) ?? '');

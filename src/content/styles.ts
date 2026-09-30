@@ -12,6 +12,7 @@ export const FLOAT_CSS = `
 :host([data-hidden]) { display: none; }
 
 .panel {
+  position: relative;
   width: 400px;
   height: min(620px, calc(100vh - 40px));
   background: #ffffff;
@@ -228,6 +229,30 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
   background: #4f46e5; color: #fff;
 }
 .minibtn.ghost { background: #eef0f6; color: #4b5563; }
+
+.msg .actions {
+  display: flex; align-items: center; gap: 8px;
+  opacity: 0; transition: opacity .15s;
+}
+.msg:hover .actions { opacity: 1; }
+.savebtn {
+  border: 1px solid #e0e2ec; background: #fff; color: #6b7280;
+  border-radius: 999px; padding: 2px 10px; font-size: 11.5px; cursor: pointer;
+}
+.savebtn:hover { border-color: #4f46e5; color: #4f46e5; }
+.savebtn:disabled { opacity: .5; cursor: default; }
+.saved { font-size: 11.5px; color: #059669; }
+
+.toast {
+  position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%);
+  max-width: 88%;
+  border-radius: 10px; padding: 8px 14px; font-size: 12.5px;
+  box-shadow: 0 4px 18px rgba(15,23,42,.18);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  z-index: 9;
+}
+.toast.ok { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+.toast.err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #d6dae4; border-radius: 4px; }

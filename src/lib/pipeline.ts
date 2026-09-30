@@ -144,38 +144,50 @@ export async function recoverStaleTasks(): Promise<void> {
   if (dirty) await setTasks(tasks);
 }
 
-/** 带超时的 LLM 调用（管线用，防挂起卡死队列） */
-async function llmOnce(
+/** 带超时的 LLM 调用（管线用，防挂起卡死队列；存档等场景复用） */
+export async function llmOnce(
   settings: Parameters<typeof streamChat>[0],
   prompt: string,
   timeoutMs: number,
 ): Promise<string> {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  let acc = '';
-  let err: string | null = null;
-  try {
-    await streamChat(
-      settings,
-      [{ role: 'user', content: prompt }],
-      {
-        onDelta: (t) => {
-          acc += t;
+  // 429 限流指数退避重试（自动化管线必须自己扛住免费档 TPM 限制）
+  const delays = [0, 30000, 90000, 180000];
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < delays.length; attempt++) {
+    if (delays[attempt] > 0) {
+      await new Promise((r) => setTimeout(r, delays[attempt]));
+    }
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    let acc = '';
+    let err: string | null = null;
+    try {
+      await streamChat(
+        settings,
+        [{ role: 'user', content: prompt }],
+        {
+          onDelta: (t) => {
+            acc += t;
+          },
+          onDone: (full) => {
+            acc = full || acc;
+          },
+          onError: (m) => {
+            err = m;
+          },
         },
-        onDone: (full) => {
-          acc = full || acc;
-        },
-        onError: (m) => {
-          err = m;
-        },
-      },
-      ac.signal,
-    );
-  } finally {
-    clearTimeout(timer);
+        ac.signal,
+      );
+    } catch (e) {
+      err = e instanceof Error ? e.message : String(e);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!err) return acc;
+    lastErr = new Error(err);
+    if (!/HTTP 429|429|rate/i.test(err)) break; // 非限流错误不重试
   }
-  if (err) throw new Error(err);
-  return acc;
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 async function processTask(task: Task): Promise<void> {
@@ -290,15 +302,20 @@ async function processTask(task: Task): Promise<void> {
   }
 }
 
-/** 目标文件已存在则追加时间后缀，避免覆盖 */
-async function uniquePath(conn: RestConn, path: string): Promise<string> {
-  const existing = await getVaultFile(conn, path);
-  if (existing === null) return path;
+/** 目标文件已存在则追加时间后缀（秒级+序号，逐个探测直至空闲），扩展永不覆盖库内既有文件 */
+export async function uniquePath(conn: RestConn, path: string): Promise<string> {
   const dot = path.lastIndexOf('.');
+  const insert = (suffix: string) =>
+    dot > 0 ? path.slice(0, dot) + suffix + path.slice(dot) : path + suffix;
+  if ((await getVaultFile(conn, path)) === null) return path;
   const stamp = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
-  const suffix = `-${stamp.getFullYear()}${p(stamp.getMonth() + 1)}${p(stamp.getDate())}-${p(stamp.getHours())}${p(stamp.getMinutes())}`;
-  return dot > 0 ? path.slice(0, dot) + suffix + path.slice(dot) : path + suffix;
+  const base = `-${stamp.getFullYear()}${p(stamp.getMonth() + 1)}${p(stamp.getDate())}-${p(stamp.getHours())}${p(stamp.getMinutes())}${p(stamp.getSeconds())}`;
+  for (let i = 0; i < 8; i++) {
+    const candidate = insert(i === 0 ? base : `${base}-${i + 1}`);
+    if ((await getVaultFile(conn, candidate)) === null) return candidate;
+  }
+  return insert(`-${uid().slice(0, 8)}`); // 兜底：随机后缀
 }
 
 /** 入队（由 SW 调用；tasks 与 taskOrder 一次原子写，满足 1 秒内响应） */

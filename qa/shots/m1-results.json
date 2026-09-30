@@ -22,7 +22,7 @@
   {
     "id": "rest-write-md",
     "pass": true,
-    "detail": "resp.ok=true, onDisk=true, path=11_Generate/.ps-qa/M1-连接测试.md"
+    "detail": "resp.ok=true, onDisk=true, msg=, path=11_Generate/.ps-qa/M1-连接测试.md"
   },
   {
     "id": "rest-probe-bad-port",

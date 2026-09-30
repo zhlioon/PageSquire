@@ -1,0 +1,42 @@
+[
+  {
+    "id": "save-note-flow",
+    "pass": true,
+    "detail": "path=11_Generate/.ps-qa/量子计算入门科普 - 测试页A-20261001-042143.md"
+  },
+  {
+    "id": "save-note-frontmatter",
+    "pass": true,
+    "detail": "fm=true mixed=true"
+  },
+  {
+    "id": "save-rest-fail-feedback",
+    "pass": true,
+    "detail": "无法连接 http://127.0.0.1:29999，请确认 Obsidian 与 Local REST API 插件已启动"
+  },
+  {
+    "id": "options-guide-and-auto-recover",
+    "pass": true,
+    "detail": "guide=true auto=true"
+  },
+  {
+    "id": "auto-cleanup-30d",
+    "pass": true,
+    "detail": "oldGone=true, remaining=1"
+  },
+  {
+    "id": "archive-raw-switch",
+    "pass": true,
+    "detail": "status=done, rawFiles=2"
+  },
+  {
+    "id": "auto-expand-off",
+    "pass": true,
+    "detail": "panelHidden=true"
+  },
+  {
+    "id": "ui-naming-icon-no-mojibake",
+    "pass": true,
+    "detail": "ui=true icon=true"
+  }
+]

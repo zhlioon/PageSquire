@@ -31,7 +31,7 @@ function vaultUrl(conn: RestConn, relPath: string): string {
  *  - 网络错误 → 服务未启动 */
 export async function probeRest(
   conn: RestConn,
-  timeoutMs = 5000,
+  timeoutMs = 12000,
 ): Promise<{ ok: true } | { ok: false; kind: 'unreachable' | 'unauthorized' | 'error'; message: string }> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
