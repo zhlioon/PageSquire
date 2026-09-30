@@ -33,6 +33,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   ts: number;
+  /** 消息唯一 id（流式占位回写定位用） */
+  mid?: string;
   /** 用户消息发送时的页面邮戳 */
   stamp?: PageStamp;
   /** 该轮助手回复失败时的错误信息 */

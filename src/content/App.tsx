@@ -1,0 +1,474 @@
+// 浮窗主组件：多会话 + 页面邮戳 + 流式对话
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ChatMessage, Session } from '../shared/types';
+import { QUICK_COMMANDS } from '../shared/constants';
+import {
+  getSettings,
+  getUiState,
+  setUiState,
+  getActiveSessionId,
+  setActiveSessionId,
+  getQuickCommands,
+  setQuickCommands,
+  onStorageChanged,
+  KEYS,
+  type QuickCommand,
+} from '../shared/storage';
+import {
+  listSessions,
+  createSession,
+  appendMessage,
+  replaceMessageByMid,
+  deleteSession,
+} from '../lib/sessions';
+import { captureStamp } from './stamp';
+import { renderMarkdown } from './md';
+import { uid, localDateTime } from '../shared/util';
+
+interface Props {
+  onVisibleChange: (v: boolean) => void;
+}
+
+export function App({ onVisibleChange }: Props) {
+  const [visible, setVisible] = useState(true);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [active, setActive] = useState<Session | null>(null);
+  const [streaming, setStreaming] = useState(false);
+  const [streamText, setStreamText] = useState('');
+  const [drawer, setDrawer] = useState(false);
+  const [input, setInput] = useState('');
+  const [customs, setCustoms] = useState<QuickCommand[]>([]);
+  const [cmdForm, setCmdForm] = useState(false);
+  const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
+
+  const portRef = useRef<chrome.runtime.Port | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const activeRef = useRef<Session | null>(null);
+  activeRef.current = active;
+  const streamingRef = useRef(false);
+  streamingRef.current = streaming;
+  /** 发送锁：在任何 await 之前同步置位，杜绝双发竞态 */
+  const sendingRef = useRef(false);
+  /** 当前流式占位 mid 与完成标志 */
+  const pendingMidRef = useRef<string | null>(null);
+  const finishedRef = useRef(true);
+
+  // 初始化：恢复可见性 + 会话
+  useEffect(() => {
+    (async () => {
+      const settings = await getSettings();
+      const ui = await getUiState();
+      const show = settings.autoExpand ? true : ui.floatingVisible;
+      setVisible(show);
+      onVisibleChange(show);
+      await refreshSessions(true);
+      const cmds = await getQuickCommands();
+      setCustoms(cmds);
+    })();
+  }, []);
+
+  // 跨标签页/其他上下文的同步
+  useEffect(() => {
+    return onStorageChanged((key) => {
+      if (key === KEYS.sessions && !streamingRef.current) refreshSessions(false);
+      if (key === KEYS.activeSessionId && !streamingRef.current) refreshSessions(true);
+      if (key === KEYS.quickCommands) getQuickCommands().then(setCustoms);
+    });
+  }, []);
+
+  // 快捷键 / popup 消息
+  useEffect(() => {
+    const listener = (msg: unknown) => {
+      const m = msg as { type?: string };
+      if (m?.type === 'ui.toggle') toggle();
+      if (m?.type === 'ui.show') show();
+    };
+    chrome.runtime.onMessage.addListener(listener);
+    return () => chrome.runtime.onMessage.removeListener(listener);
+  }, []);
+
+  // 自动滚动
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [active?.messages.length, streamText, drawer]);
+
+  async function refreshSessions(followActive: boolean) {
+    const list = await listSessions();
+    setSessions(list);
+    if (followActive) {
+      const aid = await getActiveSessionId();
+      const found = list.find((s) => s.id === aid) ?? list[0] ?? null;
+      setActive(found);
+    } else {
+      const cur = activeRef.current;
+      if (cur) setActive(list.find((s) => s.id === cur.id) ?? null);
+    }
+  }
+
+  function toggle() {
+    setVisible((v) => {
+      const nv = !v;
+      setUiState({ floatingVisible: nv });
+      onVisibleChange(nv);
+      if (nv) setTimeout(() => inputRef.current?.focus(), 50);
+      return nv;
+    });
+  }
+  function show() {
+    setVisible(true);
+    setUiState({ floatingVisible: true });
+    onVisibleChange(true);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }
+
+  function abortStream() {
+    try {
+      portRef.current?.disconnect();
+    } catch { /* ignore */ }
+    portRef.current = null;
+  }
+
+  async function ensureSession(): Promise<Session> {
+    if (activeRef.current) return activeRef.current;
+    return createSession(captureStamp());
+  }
+
+  async function send(text: string) {
+    const q = text.trim();
+    if (!q || streaming || sendingRef.current) return;
+    sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
+    setInput('');
+    try {
+      const session = await ensureSession();
+      const stamp = captureStamp();
+      const userMsg: ChatMessage = { role: 'user', content: q, ts: Date.now(), stamp };
+      const mid = uid('m_');
+      // 立即落盘：用户消息 + 带 mid 的助手占位（完成/出错按 mid 回写，绝不覆盖他人消息）
+      let updated = await appendMessage(session.id, userMsg);
+      if (!updated) {
+        // 会话已被其他标签页删除等：中止，恢复输入
+        setInput(q);
+        await refreshSessions(true);
+        return;
+      }
+      updated = await appendMessage(session.id, {
+        role: 'assistant',
+        content: '',
+        ts: Date.now(),
+        mid,
+      });
+      if (!updated) {
+        setInput(q);
+        await refreshSessions(true);
+        return;
+      }
+      setActive({ ...updated });
+      pendingMidRef.current = mid;
+      finishedRef.current = false;
+
+      setStreaming(true);
+      setStreamText('');
+      // MV3：connect 不会唤醒已停止的 SW，先以一次性消息唤醒
+      try {
+        await chrome.runtime.sendMessage({ type: 'sw.wake' });
+      } catch { /* ignore */ }
+      let port: chrome.runtime.Port;
+      try {
+        port = chrome.runtime.connect({ name: 'ps-chat' });
+      } catch {
+        finishAssistant(mid, session.id, '', '扩展已更新或重载，请刷新页面后重试');
+        return;
+      }
+      portRef.current = port;
+      let acc = '';
+      port.onMessage.addListener((m: { type: string; text?: string; full?: string; message?: string }) => {
+        if (m.type === 'delta' && m.text) {
+          acc += m.text;
+          setStreamText(acc);
+        } else if (m.type === 'done') {
+          finishAssistant(mid, session.id, m.full ?? acc, undefined);
+        } else if (m.type === 'error') {
+          finishAssistant(mid, session.id, acc, m.message ?? '未知错误');
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        if (!finishedRef.current) {
+          finishAssistant(mid, session.id, acc, '连接已断开（service worker 重启或扩展更新）');
+        }
+      });
+      // 发起：把含本轮用户消息的会话发给 SW
+      const msgs = [...(updated.messages ?? [])];
+      port.postMessage({ type: 'chat.start', session: { messages: msgs } });
+    } finally {
+      sendingRef.current = false;
+    }
+  }
+
+  async function finishAssistant(mid: string, sessionId: string, content: string, error?: string) {
+    if (finishedRef.current) return; // done 与 onDisconnect 双触发防护
+    finishedRef.current = true;
+    abortStream();
+    setStreaming(false);
+    const aiMsg: ChatMessage = {
+      role: 'assistant',
+      content: content || '',
+      ts: Date.now(),
+      mid,
+      ...(error ? { error } : {}),
+    };
+    const updated = await replaceMessageByMid(sessionId, mid, aiMsg).catch(() => null);
+    if (updated) setActive({ ...updated });
+    else await refreshSessions(false);
+    setStreamText('');
+    pendingMidRef.current = null;
+  }
+
+  /** 切换/新建前若仍在流式，先把占位回写为中断错误，避免永久残留 */
+  function settlePendingStream() {
+    const mid = pendingMidRef.current;
+    const s = activeRef.current;
+    if (mid && s && !finishedRef.current) {
+      abortStream();
+      void finishAssistant(mid, s.id, '', '会话已切换，本轮回答中断');
+    } else {
+      abortStream();
+    }
+  }
+
+  async function onNewChat() {
+    settlePendingStream();
+    setStreaming(false);
+    const s = await createSession(captureStamp());
+    await refreshSessions(false);
+    setActive(s);
+    setDrawer(false);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }
+
+  async function onSwitch(id: string) {
+    if (id === active?.id) {
+      setDrawer(false);
+      return;
+    }
+    settlePendingStream();
+    setStreaming(false);
+    await setActiveSessionId(id);
+    const s = sessions.find((x) => x.id === id) ?? null;
+    setActive(s);
+    setDrawer(false);
+  }
+
+  async function onDeleteSession(id: string) {
+    await deleteSession(id);
+    await refreshSessions(true);
+  }
+
+  async function saveCustomCmd() {
+    const label = cmdDraft.label.trim();
+    const prompt = cmdDraft.prompt.trim();
+    if (!label || !prompt) return;
+    const next = [...customs, { id: uid('q_'), label, prompt }];
+    await setQuickCommands(next);
+    setCustoms(next);
+    setCmdDraft({ label: '', prompt: '' });
+    setCmdForm(false);
+  }
+
+  async function removeCustomCmd(id: string) {
+    const next = customs.filter((c) => c.id !== id);
+    await setQuickCommands(next);
+    setCustoms(next);
+  }
+
+  if (!visible) return null;
+
+  const msgs = active?.messages ?? [];
+  const streamingView = streaming ? (
+    <div class="msg ai">
+      <div class="bubble md">
+        {streamText ? (
+          <div dangerouslySetInnerHTML={{ __html: renderMarkdown(streamText) }} />
+        ) : (
+          <span style="color:#9ca3af">思考中…</span>
+        )}
+        <span class="cursor" />
+      </div>
+    </div>
+  ) : null;
+
+  return (
+    <div class="panel" data-testid="ps-panel">
+      <div class="header">
+        <img class="logo" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
+        <span class="title">书童</span>
+        <button class="iconbtn" title="历史会话" onClick={() => setDrawer(true)} data-testid="btn-history">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+        </button>
+        <button class="iconbtn accent" title="新对话" onClick={onNewChat} data-testid="btn-new-chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="iconbtn" title="收起（Alt+Shift+S 呼出）" onClick={toggle} data-testid="btn-collapse">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg>
+        </button>
+      </div>
+
+      <div class="session-bar">
+        <span class="name" title={active?.title ?? ''} onClick={() => setDrawer(true)}>
+          {active?.title ?? '新对话'}
+        </span>
+        <span>{msgs.length ? `${msgs.length} 条` : ''}</span>
+      </div>
+
+      <div class="messages" ref={scrollRef}>
+        {msgs.length === 0 && !streaming && (
+          <div class="empty">
+            <div class="big">📚</div>
+            <div>我是书童，已读懂你眼前的页面</div>
+            <div style="font-size:12px;color:#b0b6c3">试试「页面总结」，或直接提问</div>
+          </div>
+        )}
+        {msgs.map((m, i) =>
+          m.role === 'user' ? (
+            <div class="msg user" key={i}>
+              {m.stamp && (
+                <span class="stamp-chip" title={m.stamp.url}>
+                  📄 {m.stamp.title}
+                </span>
+              )}
+              <div class="bubble">{m.content}</div>
+              <span class="meta">{localDateTime(m.ts).slice(11)}</span>
+            </div>
+          ) : !m.content && !m.error ? null : (
+            <div class="msg ai" key={i}>
+              <div class={`bubble md${m.error ? ' error-bubble' : ''}`}>
+                {m.error ? (
+                  <span>⚠ {m.error}</span>
+                ) : (
+                  <div dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+                )}
+              </div>
+            </div>
+          ),
+        )}
+        {streamingView}
+      </div>
+
+      <div class="foot">
+        {cmdForm && (
+          <div class="cmd-form">
+            <input
+              placeholder="指令名称（如：提取要点）"
+              value={cmdDraft.label}
+              onInput={(e) => setCmdDraft({ ...cmdDraft, label: (e.target as HTMLInputElement).value })}
+            />
+            <textarea
+              placeholder="发送给 AI 的提示词"
+              value={cmdDraft.prompt}
+              onInput={(e) => setCmdDraft({ ...cmdDraft, prompt: (e.target as HTMLTextAreaElement).value })}
+            />
+            <div class="row">
+              <button class="minibtn ghost" onClick={() => setCmdForm(false)}>取消</button>
+              <button class="minibtn" onClick={saveCustomCmd}>保存</button>
+            </div>
+          </div>
+        )}
+        <div class="chips">
+          {QUICK_COMMANDS.map((c) => (
+            <button class="chip" key={c.id} disabled={streaming} onClick={() => send(c.prompt)}>{c.label}</button>
+          ))}
+          {customs.map((c) => (
+            <button
+              class="chip custom"
+              key={c.id}
+              disabled={streaming}
+              onClick={() => send(c.prompt)}
+              title={c.prompt}
+            >
+              {c.label}
+              <span
+                class="x"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  removeCustomCmd(c.id);
+                }}
+              >
+                ✕
+              </span>
+            </button>
+          ))}
+          <button class="chip add" disabled={streaming} title="自定义追加快捷指令" onClick={() => setCmdForm((v) => !v)}>＋ 自定义</button>
+        </div>
+        <div class="inputrow">
+          <textarea
+            ref={inputRef}
+            class="ps-input"
+            rows={1}
+            placeholder="问问这个页面…（Enter 发送 / Shift+Enter 换行）"
+            value={input}
+            onInput={(e) => {
+              const el = e.target as HTMLTextAreaElement;
+              setInput(el.value);
+              el.style.height = 'auto';
+              el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                send(input);
+              }
+            }}
+          />
+          <button
+            class="sendbtn"
+            title="发送"
+            disabled={streaming || !input.trim()}
+            onClick={() => send(input)}
+            data-testid="btn-send"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a.99.99 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg>
+          </button>
+        </div>
+      </div>
+
+      {drawer && (
+        <div class="drawer" data-testid="ps-drawer">
+          <div class="drawer-head">
+            <button class="iconbtn" style="background:#f0f1f6;color:#4b5563" title="返回" onClick={() => setDrawer(false)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <span>历史会话</span>
+            <span class="sp" />
+            <button class="minibtn" onClick={onNewChat}>＋ 新对话</button>
+          </div>
+          <div class="session-list">
+            {sessions.length === 0 && <div style="text-align:center;color:#9ca3af;padding:30px">暂无会话</div>}
+            {sessions.map((s) => (
+              <div
+                class={`session-item${s.id === active?.id ? ' active' : ''}`}
+                key={s.id}
+                onClick={() => onSwitch(s.id)}
+              >
+                <div class="info">
+                  <div class="t">{s.title}</div>
+                  <div class="d">{localDateTime(s.updatedAt)} · {s.messages.length} 条</div>
+                </div>
+                <button
+                  class="del"
+                  title="删除会话"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (confirm(`删除会话「${s.title}」？`)) onDeleteSession(s.id);
+                  }}
+                >
+                  🗑
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

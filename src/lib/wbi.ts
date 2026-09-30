@@ -1,0 +1,135 @@
+// B站 wbi 签名（mixinKey 来自 nav 接口，缓存 30 分钟）
+const TAB = [
+  46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
+  33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61,
+  26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36,
+  20, 34, 44, 52,
+];
+
+/** Web Crypto 无同步 md5（subtle 只有 SHA 系列），自带紧凑实现（导出供测试对拍） */
+export function md5Hex(s: string): string {
+  return md5(s);
+}
+
+let cached: { key: string; at: number } | null = null;
+
+async function fetchMixinKey(): Promise<string> {
+  if (cached && Date.now() - cached.at < 30 * 60 * 1000) return cached.key;
+  const r = await fetch('https://api.bilibili.com/x/web-interface/nav', {
+    credentials: 'include',
+  });
+  const j = (await r.json()) as {
+    code: number;
+    data?: { wbi_img?: { img_url?: string; sub_url?: string } };
+  };
+  const img = (j.data?.wbi_img?.img_url ?? '').split('/').pop()?.split('.')[0] ?? '';
+  const sub = (j.data?.wbi_img?.sub_url ?? '').split('/').pop()?.split('.')[0] ?? '';
+  const raw = img + sub;
+  if (raw.length < 32) throw new Error('wbi keys unavailable');
+  const key = TAB.map((i) => raw[i]).join('').slice(0, 32);
+  cached = { key, at: Date.now() };
+  return key;
+}
+
+/** 对参数做 wbi 签名，返回 querystring */
+export async function wbiSign(params: Record<string, string | number>): Promise<string> {
+  const mixinKey = await fetchMixinKey();
+  const sorted = Object.keys(params)
+    .sort()
+    .map((k) => [k, String(params[k])] as const);
+  const chr = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, '');
+  const wts = Math.floor(Date.now() / 1000);
+  const q = [...sorted, ['wts', String(wts)] as const]
+    .map(([k, v]) => `${chr(k)}=${chr(v)}`)
+    .join('&');
+  return q + '&w_rid=' + md5Hex(q + mixinKey);
+}
+
+/* ---------------- 紧凑 MD5 实现（无依赖，导出 md5Hex 供对拍测试） ---------------- */
+function md5(input: string): string {
+  const rl = (x: number, c: number): number => (x << c) | (x >>> (32 - c));
+  const add = (x: number, y: number): number => (x + y) | 0;
+
+  const bytes: number[] = [];
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    if (c < 0x80) bytes.push(c);
+    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+    else if (c < 0x10000)
+      bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    else
+      bytes.push(
+        0xf0 | (c >> 18),
+        0x80 | ((c >> 12) & 0x3f),
+        0x80 | ((c >> 6) & 0x3f),
+        0x80 | (c & 0x3f),
+      );
+  }
+  const bitLenLo = bytes.length << 3;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  // 64 位长度（小端）；JS 安全整数内高位恒为 0（消息 < 512MB）
+  bytes.push(bitLenLo & 0xff, (bitLenLo >>> 8) & 0xff, (bitLenLo >>> 16) & 0xff, (bitLenLo >>> 24) & 0xff, 0, 0, 0, 0);
+
+  const S = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+  ];
+  const K = new Array(64).fill(0).map((_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296));
+
+  // 轮函数：按 spec a/b/c/d 依序吸收
+  const step = (
+    regs: number[],
+    slot: number,
+    f: (a: number, b: number, c: number, d: number) => number,
+    m: number,
+    s: number,
+    k: number,
+  ) => {
+    const a = regs[slot];
+    const b = regs[(slot + 1) % 4];
+    const c = regs[(slot + 2) % 4];
+    const d = regs[(slot + 3) % 4];
+    const sum = add(add(a, f(a, b, c, d)) | 0, add(m, k));
+    regs[slot] = add(rl(sum, s), b);
+  };
+
+  const FF = (_a: number, b: number, c: number, d: number) => (b & c) | (~b & d);
+  const GG = (_a: number, b: number, c: number, d: number) => (b & d) | (c & ~d);
+  const HH = (_a: number, b: number, c: number, d: number) => b ^ c ^ d;
+  const II = (_a: number, b: number, c: number, d: number) => c ^ (b | ~d);
+
+  let a = 0x67452301, b = 0xefcdab89, c = 0x98badcfe, d = 0x10325476;
+  const SLOT = [0, 3, 2, 1]; // a → d → c → b 循环
+
+  for (let chunkStart = 0; chunkStart < bytes.length; chunkStart += 64) {
+    const M = new Array(16).fill(0);
+    for (let j = 0; j < 16; j++) {
+      M[j] =
+        bytes[chunkStart + j * 4] |
+        (bytes[chunkStart + j * 4 + 1] << 8) |
+        (bytes[chunkStart + j * 4 + 2] << 16) |
+        (bytes[chunkStart + j * 4 + 3] << 24);
+    }
+    const regs = [a, b, c, d];
+    for (let i = 0; i < 64; i++) {
+      const slot = SLOT[i % 4];
+      const g = i < 16 ? i : i < 32 ? (5 * i + 1) % 16 : i < 48 ? (3 * i + 5) % 16 : (7 * i) % 16;
+      const f = i < 16 ? FF : i < 32 ? GG : i < 48 ? HH : II;
+      step(regs, slot, f, M[g], S[i], K[i]);
+    }
+    a = add(a, regs[0]);
+    b = add(b, regs[1]);
+    c = add(c, regs[2]);
+    d = add(d, regs[3]);
+  }
+
+  const hex = (n: number) => {
+    let s = '';
+    for (let i = 0; i < 4; i++) s += ((n >>> (i * 8)) & 0xff).toString(16).padStart(2, '0');
+    return s;
+  };
+  return hex(a) + hex(b) + hex(c) + hex(d);
+}

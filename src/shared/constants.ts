@@ -8,6 +8,7 @@ export const KEYS = {
   tasks: 'ps.tasks',
   taskOrder: 'ps.taskOrder',
   ui: 'ps.ui',
+  quickCommands: 'ps.quickCommands',
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {

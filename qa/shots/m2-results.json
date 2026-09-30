@@ -1,0 +1,72 @@
+[
+  {
+    "id": "float-open",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "shadow-dom-isolation",
+    "pass": true,
+    "detail": "{\"shadow\":true,\"font\":\"\\\"Segoe UI\\\", \\\"Microsoft YaHei\\\", system-ui, -apple-system, sans-serif\"}"
+  },
+  {
+    "id": "collapse-expand",
+    "pass": true,
+    "detail": "hidden=true"
+  },
+  {
+    "id": "keyboard-shortcut-registered",
+    "pass": true,
+    "detail": "{\"name\":\"toggle-squire\",\"shortcut\":\"Alt+Shift+S\",\"desc\":\"呼出/收起书童浮窗\"}"
+  },
+  {
+    "id": "stamp-answer",
+    "pass": true,
+    "detail": "原型机代号和审稿编号\n\n原型机代号： QBIT-777\n审稿编号： PSQ-A-2026\n\n文章主要内容概括\n本文以通俗易懂的语言介绍了量子计算的基本概念。量子计算机使用量子比特(qubit)作为基本信息单位，与经典比特只能取0或1不同，量"
+  },
+  {
+    "id": "streaming",
+    "pass": true,
+    "detail": "increments=28, samples=92, lastLen=350"
+  },
+  {
+    "id": "auto-expand-on-navigate",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "history-restored",
+    "pass": true,
+    "detail": "userMsgs=12"
+  },
+  {
+    "id": "cross-page-compare",
+    "pass": true,
+    "detail": "根据页面邮戳内容对比：\n\n当前页面(测试页B)：一篇关于手工烤面包的指南，讲解如何通过平衡面粉、水、酵母与盐四种原料，使用直接发酵法在家制作欧式面包的完整流程。\n上一个页面(测试页A)：一篇量子计算入门科普，介绍量子比特的基本概念、叠加与纠缠原理、退相干问题以及量子计算的应用前景。\n"
+  },
+  {
+    "id": "new-session",
+    "pass": true,
+    "detail": "emptyHint=1, drawerItems=2"
+  },
+  {
+    "id": "switch-session",
+    "pass": true,
+    "detail": "msgsAfterSwitch=13"
+  },
+  {
+    "id": "delete-session",
+    "pass": true,
+    "detail": "before=2, after=1"
+  },
+  {
+    "id": "persist-after-reload",
+    "pass": true,
+    "detail": "msgs=26"
+  },
+  {
+    "id": "summon-on-normal-site",
+    "pass": true,
+    "detail": "host=true, panel=1"
+  }
+]

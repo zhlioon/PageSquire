@@ -1,7 +1,8 @@
 // 调度员：service worker
-// 职责：消息路由（浮窗↔REST/LLM 短操作）、通知、角标、offscreen 生命周期
+// 职责：消息路由（浮窗↔REST/LLM 短操作）、对话流式端口、通知、角标、快捷键、offscreen 生命周期
 import { getSettings } from '../shared/storage';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
+import { registerChatPort } from './chat';
 
 chrome.runtime.onInstalled.addListener(() => {
   console.log('[pagesquire] installed');
@@ -18,10 +19,28 @@ export async function notify(title: string, message: string): Promise<void> {
   });
 }
 
+/** 快捷键呼出/收起浮窗 */
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== 'toggle-squire') return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) return;
+  try {
+    await chrome.tabs.sendMessage(tab.id, { type: 'ui.toggle' });
+  } catch {
+    // 当前页无 content script（浏览器内部页等）
+  }
+});
+
+registerChatPort();
+
 /** 统一消息路由：返回值直接作为 sendResponse 结果 */
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     switch (msg?.type) {
+      case 'sw.wake': {
+        sendResponse({ ok: true });
+        return;
+      }
       case 'rest.probe': {
         const s = await getSettings();
         const r = await probeRest(restConnFromSettings(s));
