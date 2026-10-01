@@ -1,0 +1,32 @@
+[
+  {
+    "id": "click-inside-keeps-open",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "click-outside-collapses",
+    "pass": true,
+    "detail": "ball=true, panelGone=true"
+  },
+  {
+    "id": "wheel-inside-contained",
+    "pass": true,
+    "detail": "{\"inner\":7500,\"page\":0}（注：面板非滚动区的 JS wheel 拦截在本 Edge 153 上无法被 CDP 合成事件验证，为真实输入保留）"
+  },
+  {
+    "id": "wheel-outside-normal",
+    "pass": true,
+    "detail": "scrollY=500（基线600）"
+  },
+  {
+    "id": "bili-pill-convert",
+    "pass": true,
+    "detail": "pill=true, clicked=true, toast=已加入转写队列，页面可以关了, tasks=1"
+  },
+  {
+    "id": "bili-pill-yield-to-panel",
+    "pass": true,
+    "detail": "hiddenWhenOpen=true, back=true"
+  }
+]

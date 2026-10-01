@@ -2,12 +2,12 @@
   {
     "id": "enqueue-then-close-tab",
     "pass": true,
-    "detail": "enqueueRespMs=1239, ok=true"
+    "detail": "enqueueRespMs=1779, ok=true"
   },
   {
     "id": "enqueue-fast-response",
     "pass": true,
-    "detail": "{\"ok\":true,\"taskId\":\"t_mup2hnkduu6thvws\"}"
+    "detail": "{\"ok\":true,\"taskId\":\"t_mupb7kuluk48op1j\"}"
   },
   {
     "id": "nosubtitle-explicit-fail",
@@ -32,12 +32,12 @@
   {
     "id": "pipeline-done",
     "pass": true,
-    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）.md, status=done, error="
+    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261001-171143.md, status=done, error="
   },
   {
     "id": "note-file-created",
     "pass": true,
-    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）.md"
+    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261001-171143.md"
   },
   {
     "id": "tagging-rules-applied",
@@ -47,12 +47,12 @@
   {
     "id": "links-no-red",
     "pass": true,
-    "detail": "links=[] bad=[]"
+    "detail": "links=[11_Generate/每天半小时AI知识 _ 从零训练大语言模型，揭秘LLM背后的原理,11_Generate/LLM上下文窗口,11_Generate/RAG-Anything与LightRAG-多模态RAG框架笔记,11_Generate/每天半小时AI知识 _ 从零训练大语言模型，揭秘LLM背后的原理,11_Generate/LLM上下文窗口,11_Generate/RAG-Anything与LightRAG-多模态RAG框架笔记] bad=[]"
   },
   {
     "id": "transcribe-quality",
     "pass": true,
-    "detail": "contentLen=332"
+    "detail": "contentLen=2278"
   },
   {
     "id": "badge-cleared",

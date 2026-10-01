@@ -27,7 +27,7 @@
   {
     "id": "bili-convert-button",
     "pass": true,
-    "detail": "btn=字幕转笔记, clicked=true, toast=已加入转写队列，页面可以关了, tasks=1"
+    "detail": "btn=字幕转笔记, clicked=true, toast=已加入转写队列，页面可以关了, tasks=2"
   },
   {
     "id": "unsupported-page-friendly-error",

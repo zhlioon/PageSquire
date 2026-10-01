@@ -40,6 +40,30 @@ function mount() {
   };
   const drainPending = () => pendingCommands.splice(0);
 
+  // 滚动隔离：滚轮在浮窗内时，滚动不穿透到页面。
+  // 可滚动区未到边界 → 放行内部滚动；到边界或处于非滚动区 → 拦截。
+  root.addEventListener(
+    'wheel',
+    (evt: Event) => {
+      const e = evt as WheelEvent;
+      const path = e.composedPath();
+      for (const node of path) {
+        if (node === host) break;
+        if (node instanceof Element) {
+          const st = getComputedStyle(node);
+          if (/(auto|scroll)/.test(st.overflowY) && node.scrollHeight > node.clientHeight) {
+            const atTop = node.scrollTop <= 0;
+            const atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+            if ((e.deltaY < 0 && atTop) || (e.deltaY > 0 && atBottom)) e.preventDefault();
+            return;
+          }
+        }
+      }
+      e.preventDefault();
+    },
+    { passive: false },
+  );
+
   render(<App setHostPos={setHostPos} drainPending={drainPending} />, container);
 }
 

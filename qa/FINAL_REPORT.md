@@ -164,3 +164,15 @@ npm install && npm run build        # main 直接构建 dist
 | 4 | 悬浮球要可拖拽 + 记忆位置 | — | 指针拖拽（>5px 判定拖拽，否则视为点击展开；PointerCapture 保证移出球体仍跟踪）；位置写入 `ps.ui.ballPos`，重开页面/重启浏览器后 clamp 进当前视口恢复；**面板展开时以球为锚点朝屏幕中心方向定位**并夹紧视口 | fix2 `ball-drag-and-remember`（拖动 +120/-160px 落库一致）、`ball-position-restored`（重开页面位置恢复）、`panel-anchor-in-viewport` |
 
 本轮 UI 结构变化：宿主定位由内联 `right/bottom` 改为 App 驱动的 `left/top`（悬浮球位置与面板锚定统一管理）；Shadow DOM 样式同步移除 :host 的固定偏移。
+
+## 13. 人工测试反馈修复轮（fix3，已全部落地并回归）
+
+反馈 3 项 → 修复 → 真机验证 `fix3-test.mjs` **6/6 通过**，全量回归（M1-M4 + fix1 + fix2）全部通过：
+
+| # | 反馈 | 修复 | 验证 |
+|---|---|---|---|
+| 1 | 展开浮窗后点网页空白区域应收起 | document 捕获阶段 click 监听：pointerdown 起点在面板内则不视为"外部点击"；收起为悬浮球（对话不中断，流式后台继续落盘） | fix3 `click-outside-collapses`、`click-inside-keeps-open`（面板内点击不误收） |
+| 2 | 浮窗内滚动条效果穿透到网页 | 两层：(a) 消息区/会话列表/输入框 `overscroll-behavior: contain`（合成器级，滚到边界不链动页面）；(b) shadow root wheel 拦截器——面板非滚动区与滚动边界 preventDefault（真实输入路径） | fix3 `wheel-inside-contained`（消息区滚 7500px 到底页面 0 穿透）、`wheel-outside-normal`（面板外正常滚） |
+| 3 | 找不到获取字幕的入口 | **B 站视频页新增页面常驻「▶ 字幕转笔记」胶囊按钮**（右下角、悬浮球上方，不依赖打开浮窗；面板展开时自动让位避免重复入口；SPA 站内跳转自动出现）；原两入口保留（浮窗顶部按钮 / 工具栏图标任务台） | fix3 `bili-pill-convert`（真实 B 站页可见+点击入队+toast）、`bili-pill-yield-to-panel`（让位与回归） |
+
+**已知限制（记录）**：本机 Edge 153 对 CDP 合成滚轮事件的 preventDefault 完全不生效（主世界无条件拦截亦然，实测）——面板**非滚动区**（头部/底栏）上真实鼠标滚轮是否穿透无法自动化验证，JS 拦截器已按真实输入路径保留；滚动区边界的穿透由 overscroll-behavior 在合成器层解决，已验证。此条列入人工复验建议。

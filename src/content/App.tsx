@@ -429,20 +429,7 @@ export function App({ setHostPos, drainPending }: Props) {
     void chrome.runtime.sendMessage({ type: 'open.page', url: 'popup.html' }).catch(() => undefined);
   }
 
-  if (!visible) {
-    return (
-      <button
-        class="ball"
-        title="书童（点击展开，按住可拖动）"
-        data-testid="ps-ball"
-        onPointerDown={onBallPointerDown}
-      >
-        <img src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
-      </button>
-    );
-  }
-
-  // B 站视频页：浮窗 header 提供一键转笔记（入队 1 秒内返回，页面可关）
+  // B 站视频页：页面常驻胶囊按钮 + 浮窗 header 按钮，两个入口共用同一入队逻辑
   const isBiliVideo = /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/BV/.test(pageUrl);
   const [biliBvid, biliPage] = (() => {
     const m = pageUrl.match(/\/video\/(BV[0-9A-Za-z]+)/);
@@ -464,6 +451,59 @@ export function App({ setHostPos, drainPending }: Props) {
     })) as { ok: boolean; message?: string };
     if (r?.ok) showToast('ok', '已加入转写队列，页面可以关了');
     else showToast('err', r?.message ?? '入队失败');
+  }
+
+  // 点击浮窗外网页区域 → 收起面板（回到悬浮球；对话不中断，流式继续后台落盘）
+  const downInsideRef = useRef(false);
+  useEffect(() => {
+    if (!visible) return;
+    const host = document.getElementById('__pagesquire_host__');
+    if (!host) return;
+    const onDown = (e: PointerEvent) => {
+      downInsideRef.current = host.contains(e.target as Node);
+    };
+    const onClick = (e: MouseEvent) => {
+      if (downInsideRef.current) return;
+      if (host.contains(e.target as Node)) return;
+      setVisible(false);
+      void setUiState({ floatingVisible: false });
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [visible]);
+
+  // 视频页常驻胶囊（面板收起时显示；面板打开时用 header 按钮，避免重复入口）
+  const biliPill = isBiliVideo && !visible ? (
+    <button
+      class="bili-pill"
+      data-testid="ps-bili-pill"
+      title="抓取本视频 CC 字幕 → 转写为书面笔记 → 写入 Obsidian（页面可以关）"
+      onClick={onBiliConvert}
+    >
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+      字幕转笔记
+    </button>
+  ) : null;
+
+  if (!visible) {
+    return (
+      <>
+        {biliPill}
+        <button
+          class="ball"
+          title="书童（点击展开，按住可拖动）"
+          data-testid="ps-ball"
+          onPointerDown={onBallPointerDown}
+        >
+          <img src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
+        </button>
+        {toast && <div class={`toast ${toast.kind}`} data-testid="ps-toast">{toast.text}</div>}
+      </>
+    );
   }
 
   const msgs = active?.messages ?? [];

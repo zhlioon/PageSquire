@@ -69,6 +69,7 @@ export const FLOAT_CSS = `
 .messages {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 14px 8px;
   display: flex;
   flex-direction: column;
@@ -150,7 +151,7 @@ export const FLOAT_CSS = `
   border-bottom: 1px solid #eef0f4; font-weight: 700;
 }
 .drawer .drawer-head .sp { flex: 1; }
-.session-list { flex: 1; overflow-y: auto; padding: 8px; }
+.session-list { flex: 1; overflow-y: auto; padding: 8px; overscroll-behavior: contain; }
 .session-item {
   display: flex; align-items: center; gap: 8px;
   padding: 9px 10px; border-radius: 10px; cursor: pointer;
@@ -191,6 +192,7 @@ export const FLOAT_CSS = `
 textarea.ps-input {
   flex: 1;
   resize: none;
+  overscroll-behavior: contain;
   border: 1px solid #e0e2ec;
   border-radius: 12px;
   padding: 9px 12px;
@@ -242,7 +244,7 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 .saved { font-size: 11.5px; color: #059669; }
 
 .toast {
-  position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%);
   max-width: 88%;
   border-radius: 10px; padding: 8px 14px; font-size: 12.5px;
   box-shadow: 0 4px 18px rgba(15,23,42,.18);
@@ -272,6 +274,28 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 .ball:hover { transform: scale(1.1); }
 .ball:active { transform: scale(0.95); }
 .ball img { width: 30px; height: 30px; border-radius: 50%; pointer-events: none; }
+
+.bili-pill {
+  all: unset;
+  box-sizing: border-box;
+  position: fixed;
+  right: 20px;
+  bottom: 84px;
+  z-index: 2147483647;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: linear-gradient(135deg, #4f46e5 0%, #6d64f0 100%);
+  color: #fff;
+  font: 600 13px/1 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  border-radius: 999px;
+  padding: 9px 16px;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(79, 70, 229, 0.4), 0 0 0 2px rgba(255, 255, 255, 0.5);
+  transition: transform .15s, box-shadow .15s;
+}
+.bili-pill:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(79, 70, 229, 0.5), 0 0 0 2px rgba(255,255,255,0.6); }
+.bili-pill:active { transform: translateY(0) scale(0.97); }
 
 /* B 站视频页浮窗内的转笔记按钮 */
 .bili-convert {

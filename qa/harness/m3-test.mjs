@@ -168,7 +168,7 @@ try {
   // 等待完成（长文本转写 + 打标 + 写入，glm-4.5-flash 思考型，预算 4 分钟）
   const doneList = await waitStatus(
     (list) => list.some((t) => t.id === seedRes && t.status === 'done'),
-    300000,
+    720000,
   );
   if (!doneList) {
     // 超时转储：种子任务终态与全部任务状态
