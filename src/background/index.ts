@@ -12,6 +12,8 @@ import {
   recoverStaleTasks,
   setPipelineOwner,
   uniquePath,
+  writeReviewedNote,
+  cancelReviewedTask,
 } from '../lib/pipeline';
 import { runTagging, composeNote } from '../lib/tagging';
 import { llmOnce } from '../lib/pipeline';
@@ -73,15 +75,24 @@ async function recoverOrphanTabs(): Promise<void> {
 }
 
 /** 系统通知 */
-export async function notify(title: string, message: string): Promise<void> {
-  await chrome.notifications.create({
+export async function notify(title: string, message: string, id?: string): Promise<void> {
+  const options = {
     type: 'basic',
     iconUrl: 'icons/icon128.png',
     title,
     message,
     priority: 2,
-  });
+  } as const;
+  if (id) await chrome.notifications.create(id, options);
+  else await chrome.notifications.create(options);
 }
+
+/** 点通知直达任务台（预览确认/失败详情等） */
+chrome.notifications.onClicked.addListener((notifId) => {
+  if (notifId.startsWith('ps-task-')) {
+    void chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') });
+  }
+});
 
 /** 快捷键呼出/收起浮窗 */
 chrome.commands.onCommand.addListener(async (command) => {
@@ -218,11 +229,34 @@ async function kickOffscreen(): Promise<void> {
 }
 
 // ---- 角标 ----
+/** 图标角标状态化：失败(红!) > 进行中(蓝数字) > 待确认(绿数字) > 新完成(绿✓，以最近查看任务台时间为界) */
 async function refreshBadge(): Promise<void> {
   const tasks = await getTasks();
-  const active = Object.values(tasks).filter((t) => t.status !== 'done' && t.status !== 'failed');
-  await chrome.action.setBadgeText({ text: active.length > 0 ? String(active.length) : '' });
-  await chrome.action.setBadgeBackgroundColor({ color: '#4f46e5' });
+  const all = Object.values(tasks);
+  const running = all.filter((t) =>
+    ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(t.status),
+  );
+  const failed = all.filter((t) => t.status === 'failed');
+  const review = all.filter((t) => t.status === 'review');
+  const ackAt = ((await chrome.storage.local.get(KEYS.taskAckAt))[KEYS.taskAckAt] as number) ?? 0;
+  const newDone = all.filter((t) => t.status === 'done' && t.updatedAt > ackAt);
+  let text = '';
+  let color = '#4f46e5';
+  if (failed.length > 0) {
+    text = '!';
+    color = '#ef4444';
+  } else if (running.length > 0) {
+    text = String(running.length);
+    color = '#4f46e5';
+  } else if (review.length > 0) {
+    text = String(review.length);
+    color = '#10b981';
+  } else if (newDone.length > 0) {
+    text = '✓';
+    color = '#10b981';
+  }
+  await chrome.action.setBadgeText({ text });
+  await chrome.action.setBadgeBackgroundColor({ color });
 }
 
 onStorageChanged((key) => {
@@ -276,8 +310,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case 'ps.notify': {
-        const { title, message } = msg as { title: string; message: string };
-        await notify(title, message);
+        const { title, message, notifId } = msg as { title: string; message: string; notifId?: string };
+        await notify(title, message, notifId);
         sendResponse({ ok: true });
         return;
       }
@@ -321,6 +355,35 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             await kickOffscreen();
           })();
         }
+        return;
+      }
+      case 'task.confirm': {
+        // 预览确认：携带（可选）编辑后的正文/标签/双链，从 review 继续写入
+        const { taskId, body, tags, links } = msg as {
+          taskId: string;
+          body?: string;
+          tags?: string[];
+          links?: string[];
+        };
+        try {
+          await withKeepalive(() => writeReviewedNote(taskId, { body, tags, links }));
+          sendResponse({ ok: true });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'task.cancel': {
+        const { taskId } = msg as { taskId: string };
+        const ok = await cancelReviewedTask(taskId);
+        sendResponse({ ok });
+        return;
+      }
+      case 'task.ackDone': {
+        // 用户已打开任务台：记录时间，"新完成 ✓"角标以此为界清除
+        await chrome.storage.local.set({ [KEYS.taskAckAt]: Date.now() });
+        await refreshBadge();
+        sendResponse({ ok: true });
         return;
       }
       case 'chat.saveNote': {

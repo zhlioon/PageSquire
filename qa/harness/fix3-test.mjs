@@ -111,45 +111,41 @@ try {
   } catch { /* 尽力而为 */ }
   if (biliOk) {
     await bili.waitForTimeout(2200).catch(() => {});
-    const pillVisible = await bili
-      .evaluate(() => !!document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-bili-pill]'))
+    // fix6 起：页面胶囊已按用户反馈移除；入口 = 浮窗 header 按钮（B 站观看页）+ 工具栏任务台
+    const pillGone = await bili
+      .evaluate(() => !document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-bili-pill]'))
       .catch(() => false);
-    await L.shot(bili, 'fix3-03-bili-pill.png');
+    // 展开浮窗 → header 转笔记按钮入队
+    await bili.locator('[data-testid=ps-ball]').click({ timeout: 6000 }).catch(() => {});
+    await bili.waitForTimeout(700).catch(() => {});
+    const headerBtn = (await bili.getByTestId('btn-bili-convert').count()) === 1;
     let enqueued = false;
     let toastText = null;
-    try {
-      await bili.locator('[data-testid=ps-bili-pill]').click({ timeout: 6000 });
-      enqueued = true;
-    } catch { /* pill 未出现 */ }
+    if (headerBtn) {
+      try {
+        await bili.locator('[data-testid=btn-bili-convert]').click({ timeout: 6000 });
+        enqueued = true;
+      } catch { /* ignore */ }
+    }
     await bili.waitForTimeout(1600).catch(() => {});
     toastText = await bili
       .evaluate(() => document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-toast]')?.textContent ?? null)
       .catch(() => null);
     const taskCount = await ctrl.evaluate(async () => Object.keys((await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {}).length);
     rec.record(
-      'bili-pill-convert',
-      pillVisible && enqueued && /已加入转写队列/.test(toastText ?? '') && taskCount > 0,
-      `pill=${pillVisible}, clicked=${enqueued}, toast=${toastText}, tasks=${taskCount}`,
+      'bili-header-convert',
+      pillGone && headerBtn && enqueued && /已加入转写队列/.test(toastText ?? '') && taskCount > 0,
+      `pillGone=${pillGone}, headerBtn=${headerBtn}, clicked=${enqueued}, toast=${toastText}, tasks=${taskCount}`,
     );
-    // SPA：胶囊常驻（fix4 起，面板打开时不再隐藏而是 pinned 贴面板下方）、收起后仍在
-    await bili.locator('[data-testid=ps-ball]').click({ timeout: 6000 }).catch(() => {});
-    await bili.waitForTimeout(700).catch(() => {});
-    const pillWhenOpen = await bili
-      .evaluate(() => {
-        const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-bili-pill]');
-        return el ? { exists: true, pinned: el.className.includes('pinned') } : { exists: false, pinned: false };
-      })
-      .catch(() => ({ exists: false, pinned: false }));
+    await L.shot(bili, 'fix3-03-bili-header.png');
+    // 收起后 header 按钮随面板隐藏、胶囊不再出现（回归 fix6 行为）
     await bili.locator('[data-testid=btn-collapse]').click({ timeout: 6000 }).catch(() => {});
     await bili.waitForTimeout(700).catch(() => {});
-    const pillBackWhenClosed = await bili
-      .evaluate(() => !!document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-bili-pill]'))
-      .catch(() => false);
-    rec.record(
-      'bili-pill-yield-to-panel',
-      pillWhenOpen.exists && pillWhenOpen.pinned && pillBackWhenClosed,
-      `pinnedWhenOpen=${pillWhenOpen.pinned}, back=${pillBackWhenClosed}`,
-    );
+    const pillStillGone = await bili
+      .evaluate(() => !document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-bili-pill]'))
+      .catch(() => true);
+    const ballBack = (await bili.getByTestId('ps-ball').count()) === 1;
+    rec.record('bili-pill-removed', pillStillGone && ballBack, `pillGone=${pillStillGone}, ball=${ballBack}`);
     // 清理并恢复
     await ctrl.evaluate(async () => {
       const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
@@ -158,8 +154,8 @@ try {
       await chrome.storage.local.remove(['ps.tasks', 'ps.taskOrder']);
     });
   } else {
-    rec.record('bili-pill-convert', false, 'bilibili unreachable');
-    rec.record('bili-pill-yield-to-panel', false, 'skipped');
+    rec.record('bili-header-convert', false, 'bilibili unreachable');
+    rec.record('bili-pill-removed', false, 'skipped');
   }
 
   await ctx.close();

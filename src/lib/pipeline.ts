@@ -25,9 +25,11 @@ export function setPipelineOwner(owner: 'sw' | 'offscreen'): void {
 const LOCK_KEY = 'ps.queue.lock';
 const LOCK_TTL = 45_000;
 
-function notifySw(title: string, message: string): void {
+function notifySw(title: string, message: string, id?: string): void {
   // 通知职责在 service worker；offscreen 上下文经消息转发（会唤醒 SW）
-  void chrome.runtime.sendMessage({ type: 'ps.notify', title, message }).catch(() => undefined);
+  void chrome.runtime
+    .sendMessage({ type: 'ps.notify', title, message, ...(id ? { notifId: id } : {}) })
+    .catch(() => undefined);
 }
 
 /** 存活心跳：执行期间定期调用扩展 API，防止 SW idle 退出（同时续锁） */
@@ -264,8 +266,46 @@ async function processTask(task: Task): Promise<void> {
       // 打标失败不丢笔记：降级存原文并提示（决策日志）
       tagWarn = e instanceof Error ? e.message : String(e);
     }
+    await updateTask(task.id, { draftTags: tags, draftLinks: links, tagWarn: tagWarn ?? undefined });
 
-    await updateTask(task.id, { status: 'writing' });
+    // ---- 预览确认流（默认开）：停在待确认，用户在任务台编辑/确认后继续写入 ----
+    if (settings.previewBeforeWrite) {
+      await updateTask(task.id, { status: 'review', error: undefined });
+      notifySw(
+        '书童：转写完成，待确认',
+        `《${task.title.slice(0, 40)}》笔记草稿已就绪。点工具栏书童图标打开任务台预览、修改并确认写入 Obsidian。`,
+        `ps-task-review-${task.id}`,
+      );
+      return;
+    }
+    await writeReviewedNote(task.id);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    await updateTask(task.id, { status: 'failed', error: message });
+    notifySw('书童：转笔记失败', `《${task.title.slice(0, 40)}》${message.slice(0, 120)}`, `ps-task-fail-${task.id}`);
+  }
+}
+
+/** review → 用户确认（可选携带编辑后的正文/标签/双链）→ 写入 Obsidian → done。
+ *  previewBeforeWrite 关闭时由 processTask 直呼（编辑为 undefined 即用管线产物）。 */
+export async function writeReviewedNote(
+  taskId: string,
+  edits?: { body?: string; tags?: string[]; links?: string[] },
+): Promise<void> {
+  const tasks = await getTasks();
+  const task = tasks[taskId];
+  if (!task || (task.status !== 'review' && task.status !== 'tagging')) {
+    throw new Error('任务不存在或不处于可写入状态');
+  }
+  try {
+    const settings = await getSettings();
+    const conn = restConnFromSettings(settings);
+    const body = edits?.body?.trim() || task.noteBody || '';
+    if (!body) throw new Error('笔记正文为空');
+    const tags = edits?.tags ?? task.draftTags ?? [];
+    const links = edits?.links ?? task.draftLinks ?? [];
+
+    await updateTask(task.id, { status: 'writing', noteBody: body, draftTags: tags, draftLinks: links });
     const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
     const dirNorm = dir.endsWith('/') ? dir : dir + '/';
     const base = sanitizeFileName(task.title);
@@ -275,7 +315,7 @@ async function processTask(task: Task): Promise<void> {
       title: task.title,
       url: sourceUrl,
       date: localDateTime(),
-      body: task.noteBody!,
+      body,
       tags,
       links,
     });
@@ -300,16 +340,25 @@ async function processTask(task: Task): Promise<void> {
       }
     }
 
-    await updateTask(task.id, { status: 'done', notePath, error: undefined, tagWarn: tagWarn ?? undefined });
+    await updateTask(task.id, { status: 'done', notePath, error: undefined });
     notifySw(
       '书童：笔记已写入 Obsidian',
-      `《${task.title.slice(0, 40)}》已保存到 ${notePath}${tagWarn ? `（打标失败已跳过：${tagWarn.slice(0, 60)}）` : ''}${links.length ? `，双链 ${links.length} 条` : ''}`,
+      `《${task.title.slice(0, 40)}》已保存到 ${notePath}${task.tagWarn ? `（打标失败已跳过：${task.tagWarn.slice(0, 60)}）` : ''}${links.length ? `，双链 ${links.length} 条` : ''}`,
     );
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await updateTask(task.id, { status: 'failed', error: message });
-    notifySw('书童：转笔记失败', `《${task.title.slice(0, 40)}》${message.slice(0, 120)}`);
+    notifySw('书童：写入失败', `《${task.title.slice(0, 40)}》${message.slice(0, 120)}`, `ps-task-fail-${task.id}`);
   }
+}
+
+/** 用户在预览中放弃：标记 cancelled，不写入库 */
+export async function cancelReviewedTask(taskId: string): Promise<boolean> {
+  const tasks = await getTasks();
+  const task = tasks[taskId];
+  if (!task || task.status !== 'review') return false;
+  await updateTask(taskId, { status: 'cancelled', error: undefined });
+  return true;
 }
 
 /** 目标文件已存在则追加时间后缀（秒级+序号，逐个探测直至空闲），扩展永不覆盖库内既有文件 */

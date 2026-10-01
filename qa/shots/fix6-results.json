@@ -1,0 +1,47 @@
+[
+  {
+    "id": "pill-removed",
+    "pass": true,
+    "detail": "collapsed=true, open=true, ball=true, headerBtn=true"
+  },
+  {
+    "id": "toast-centered",
+    "pass": true,
+    "detail": "{\"cx\":632.3333358764648,\"cy\":378,\"vw\":1280,\"vh\":900}"
+  },
+  {
+    "id": "badge-failed-exclam",
+    "pass": true,
+    "detail": "badge=\"!\""
+  },
+  {
+    "id": "badge-review-green-count",
+    "pass": true,
+    "detail": "badge=\"1\""
+  },
+  {
+    "id": "console-tab-centered",
+    "pass": true,
+    "detail": "{\"left\":308,\"vw\":1280,\"w\":664}"
+  },
+  {
+    "id": "badge-review-after-ack",
+    "pass": true,
+    "detail": "badge=\"1\""
+  },
+  {
+    "id": "review-edit-confirm-writes",
+    "pass": true,
+    "detail": "editor=true, status=done, path=11_Generate/.ps-qa/预览确认流测试-20261001-234554.md, edited=true, tag=true"
+  },
+  {
+    "id": "badge-done-cleared-after-ack",
+    "pass": true,
+    "detail": "badge=\"\""
+  },
+  {
+    "id": "review-discard",
+    "pass": true,
+    "detail": "status=cancelled, fileAbsent=true"
+  }
+]

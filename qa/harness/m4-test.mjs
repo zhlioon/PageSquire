@@ -153,9 +153,11 @@ try {
   rec.record('auto-cleanup-30d', oldGone, `oldGone=${oldGone}, remaining=${sessionsAfter.length}`);
 
   // ---- 5. archiveRawSubtitle 开关生效 ----
+  // 本段测归档链路，关闭预览确认流直写（预览流由 m3 端到端覆盖）
   await ctrl2.evaluate(async () => {
     const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
     stored.archiveRawSubtitle = true;
+    stored.previewBeforeWrite = false;
     await chrome.storage.local.set({ 'ps.settings': stored });
     // 种一个短字幕任务
     const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
@@ -201,6 +203,7 @@ try {
     const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
     stored.autoExpand = true;
     stored.archiveRawSubtitle = false;
+    stored.previewBeforeWrite = true;
     await chrome.storage.local.set({ 'ps.settings': stored });
   });
 

@@ -20,6 +20,8 @@ export interface Settings {
   archiveRawSubtitle: boolean;
   /** 转写提示词覆盖（空 = 使用内置默认） */
   transcribePromptOverride: string;
+  /** 转笔记写入前预览确认（默认开；关闭则转写完直接写入 Obsidian） */
+  previewBeforeWrite: boolean;
 }
 
 export interface PageStamp {
@@ -55,10 +57,12 @@ export type TaskStatus =
   | 'fetching' // 抓字幕
   | 'transcribing' // 转写中
   | 'tagging' // 打标中
+  | 'review' // 转写完成，待用户在任务台预览确认
   | 'writing' // 写入 Obsidian
   | 'waiting-rest' // Local REST 不可达，等待恢复后自动继续
   | 'done'
-  | 'failed';
+  | 'failed'
+  | 'cancelled'; // 用户在预览中放弃
 
 export interface SubtitleLine {
   from: number;
@@ -101,8 +105,11 @@ export interface Task {
   /** 抓取到的字幕（关页续跑期间暂存） */
   subtitle?: SubtitleLine[];
   subtitleLang?: string;
-  /** 转写后的笔记正文（管线中间产物，用于断点续跑） */
+  /** 转写后的笔记正文（管线中间产物，用于断点续跑；review 态即预览编辑对象） */
   noteBody?: string;
+  /** 预览态暂存的打标结果（用户确认后随正文一起写入） */
+  draftTags?: string[];
+  draftLinks?: string[];
   /** 打标降级原因（打标失败但笔记已照常写入时记录） */
   tagWarn?: string;
 }
@@ -112,8 +119,10 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   fetching: '抓字幕',
   transcribing: '转写中',
   tagging: '打标中',
+  review: '待确认',
   writing: '写入中',
   'waiting-rest': '等待 Obsidian',
   done: '完成',
   failed: '失败',
+  cancelled: '已放弃',
 };

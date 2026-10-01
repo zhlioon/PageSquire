@@ -9,6 +9,8 @@ export const KEYS = {
   taskOrder: 'ps.taskOrder',
   ui: 'ps.ui',
   quickCommands: 'ps.quickCommands',
+  /** 用户最近一次查看任务台的时间（角标"新完成 ✓"以此为界） */
+  taskAckAt: 'ps.taskAckAt',
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -23,6 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoExpand: false,
   archiveRawSubtitle: false,
   transcribePromptOverride: '',
+  previewBeforeWrite: true,
 };
 
 /** 页面邮戳正文截断上限（字符） */

@@ -93,35 +93,31 @@ try {
   rec.record('orphan-panel-alive', aliveCheck);
   await L.shot(page, 'fix4-02-orphan-revived.png');
 
-  // ============ 2b+3. B 站真实页：胶囊常驻 + URL 形态 ============
+  // ============ 2b+3. B 站真实页：header 转笔记入口 + URL 形态 ============
+  // fix6 起页面胶囊已移除（用户反馈累赘），B 站入口 = 浮窗 header 按钮 + 工具栏任务台
   const bili = await ctx.newPage();
   await bili.goto('https://www.bilibili.com/video/BV1fZap6CEw6/', { timeout: 45000 });
   await bili.waitForTimeout(2500);
   await ensureCollapsed(bili);
-  // 面板收起态：胶囊存在（回归）
-  rec.record('pill-visible-collapsed', (await bili.getByTestId('ps-bili-pill').count()) === 1);
-  // 面板展开态：胶囊仍存在（pinned）
+  // 收起态：胶囊不出现（fix6 行为）
+  rec.record('pill-gone-collapsed', (await bili.getByTestId('ps-bili-pill').count()) === 0);
+  // 展开面板：header 按钮存在
   await bili.getByTestId('ps-ball').click();
   await bili.getByTestId('ps-panel').waitFor({ timeout: 5000 });
   await bili.waitForTimeout(400);
-  const pillOpen = (await bili.getByTestId('ps-bili-pill').count()) === 1;
-  const pillClass = await bili.evaluate(() => {
-    const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('.bili-pill');
-    return el ? el.className : '';
-  });
-  rec.record('pill-visible-while-panel-open', pillOpen && pillClass.includes('pinned'), `class="${pillClass}"`);
-  // 点胶囊：面板不收起 + 入队成功提示
-  await bili.getByTestId('ps-bili-pill').click();
+  const headerBtn = (await bili.getByTestId('btn-bili-convert').count()) === 1;
+  rec.record('header-btn-while-open', headerBtn);
+  // 点 header 按钮：入队成功提示
+  await bili.getByTestId('btn-bili-convert').click();
   await bili.waitForTimeout(1200);
-  const panelStill = (await bili.getByTestId('ps-panel').count()) === 1;
   const toastText = await bili.evaluate(() => {
     const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid="ps-toast"]');
     return el ? el.textContent : '';
   });
-  rec.record('pill-click-queues', panelStill && /已加入转写队列|入队失败|没有可用/.test(toastText), `toast="${toastText}" panelStill=${panelStill}`);
-  await L.shot(bili, 'fix4-03-bili-panel-open-pill-pinned.png');
+  rec.record('header-btn-queues', /已加入转写队列|入队失败|没有可用/.test(toastText), `toast="${toastText}"`);
+  await L.shot(bili, 'fix4-03-bili-panel-open-header-btn.png');
 
-  // URL 形态：SPA pushState 到 av / bangumi / festival（页面不真实加载视频，仅验证胶囊显隐逻辑）
+  // URL 形态：SPA pushState 到 av / bangumi / festival（面板保持展开，验证 header 按钮显隐）
   const shapes = [
     ['av', '/video/av1709'],
     ['bangumi-ep', '/bangumi/play/ep100'],
@@ -132,24 +128,24 @@ try {
     let seen = false;
     for (let i = 0; i < 8; i++) {
       await bili.waitForTimeout(300);
-      if ((await bili.getByTestId('ps-bili-pill').count()) === 1) { seen = true; break; }
+      if ((await bili.getByTestId('btn-bili-convert').count()) === 1) { seen = true; break; }
     }
-    rec.record(`pill-on-${name}-url`, seen);
+    rec.record(`header-btn-on-${name}-url`, seen);
   }
-  // 非观看页（B站首页路径）→ 胶囊消失
+  // 非观看页（B站首页路径）→ header 按钮消失
   await bili.evaluate(() => { history.pushState(null, '', '/'); });
   let gone = false;
   for (let i = 0; i < 8; i++) {
     await bili.waitForTimeout(300);
-    if ((await bili.getByTestId('ps-bili-pill').count()) === 0) { gone = true; break; }
+    if ((await bili.getByTestId('btn-bili-convert').count()) === 0) { gone = true; break; }
   }
-  rec.record('pill-hidden-on-home', gone);
+  rec.record('header-btn-hidden-on-home', gone);
 
   // ============ 5. av 号端到端：入队 → 归一化回填 bvid ============
   await bili.evaluate(() => { history.pushState(null, '', '/video/av1709?p=1'); });
   await bili.waitForTimeout(1200);
-  // 面板此刻展开着；直接点胶囊入队
-  await bili.getByTestId('ps-bili-pill').click();
+  // 面板此刻展开着；直接点 header 按钮入队
+  await bili.getByTestId('btn-bili-convert').click();
   await bili.waitForTimeout(1500);
   const c2 = await L.openExtPage(ctx, extId, 'options.html');
   const taskState = await c2.evaluate(async () => {

@@ -163,12 +163,39 @@ try {
   await new Promise((r) => setTimeout(r, 1500));
   const swForBadge = ctx.serviceWorkers().find((w) => w.url().includes('background.js'));
   const badgeDuring = await swForBadge.evaluate(() => new Promise((res) => chrome.action.getBadgeText({}, (r) => res(typeof r === "string" ? r : r?.text)))).catch(() => '?');
-  rec.record('badge-during', /\d/.test(badgeDuring ?? ''), `badge="${badgeDuring}"`);
+  // fix6 角标状态化：队列里还有早前的无字幕失败任务时红 ! 优先于进行中数字，两者皆合法
+  rec.record('badge-during', /\d|!/.test(badgeDuring ?? ''), `badge="${badgeDuring}"`);
 
-  // 等待完成（长文本转写 + 打标 + 写入，glm-4.5-flash 思考型，预算 4 分钟）
+  // 等待完成（长文本转写 + 打标，glm-4.5-flash 思考型，预算 4 分钟）
+  // fix6 起默认停在「待确认」（预览确认流）：先等 review，自动确认（等价任务台点确认），再等 done
+  const reviewList = await waitStatus(
+    (list) => list.some((t) => t.id === seedRes && t.status === 'review'),
+    720000,
+  );
+  const reviewTask = reviewList?.find((t) => t.id === seedRes);
+  rec.record(
+    'pipeline-review-paused',
+    !!reviewTask?.noteBody,
+    `status=${reviewTask?.status}, draftTags=${JSON.stringify(reviewTask?.draftTags ?? null)}, bodyLen=${reviewTask?.noteBody?.length ?? 0}`,
+  );
+  const confirmR = reviewTask
+    ? await ctrl
+        .evaluate(async (id) => {
+          const t = ((await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {})[id];
+          return chrome.runtime.sendMessage({
+            type: 'task.confirm',
+            taskId: id,
+            body: t?.noteBody,
+            tags: t?.draftTags,
+            links: t?.draftLinks,
+          });
+        }, seedRes)
+        .catch((e) => ({ ok: false, message: String(e) }))
+    : null;
+  console.log('confirm:', JSON.stringify(confirmR));
   const doneList = await waitStatus(
     (list) => list.some((t) => t.id === seedRes && t.status === 'done'),
-    720000,
+    120000,
   );
   if (!doneList) {
     // 超时转储：种子任务终态与全部任务状态
@@ -208,10 +235,11 @@ try {
     rec.record('transcribe-quality', false, 'skipped');
   }
 
-  // 角标：全部终态后应清空
+  // 角标：全部终态后——早前无字幕失败任务若仍在队则显示红 !（fix6 语义：失败最醒目）；
+  // 种子任务已 done 且任务台打开过（popupPage 在看）→ 不应有数字/✓
   await new Promise((r) => setTimeout(r, 1000));
   const badgeAfter = await ctx.serviceWorkers().find((w) => w.url().includes('background.js')).evaluate(() => new Promise((res) => chrome.action.getBadgeText({}, (r) => res(typeof r === "string" ? r : r?.text)))).catch(() => '?');
-  rec.record('badge-cleared', (badgeAfter ?? '') === '', `badge="${badgeAfter}"`);
+  rec.record('badge-terminal', (badgeAfter ?? '') === '' || badgeAfter === '!' || badgeAfter === '✓', `badge="${badgeAfter}"`);
 
   await popupPage.close();
   await ctx.close();

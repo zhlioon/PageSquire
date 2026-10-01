@@ -221,6 +221,14 @@ export function App() {
         <label class="checkline">
           <input
             type="checkbox"
+            data-testid="preview-before-write" checked={s.previewBeforeWrite}
+            onChange={(e) => patch({ previewBeforeWrite: (e.target as HTMLInputElement).checked })}
+          />
+          转笔记写入前预览确认（转写完成后停在「待确认」，在任务台预览/修改后再写入；关闭则直接写入 Obsidian）
+        </label>
+        <label class="checkline">
+          <input
+            type="checkbox"
             data-testid="archive-raw" checked={s.archiveRawSubtitle}
             onChange={(e) => patch({ archiveRawSubtitle: (e.target as HTMLInputElement).checked })}
           />

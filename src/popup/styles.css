@@ -87,3 +87,66 @@ button.primary:hover { background: #4338ca; }
   padding: 3px 12px; font-size: 12px; cursor: pointer; color: #4f46e5; margin-top: 5px;
 }
 .retry:hover { border-color: #4f46e5; }
+
+/* ---- review 态（待确认预览）---- */
+.task.review { border-color: #a7f3d0; background: #f2fdf8; box-shadow: 0 1px 4px rgba(16,185,129,.08); }
+.task.cancel { border-color: #e5e7eb; background: #f9fafb; opacity: .68; }
+.st.review { background: #d1fae5; color: #047857; font-weight: 600; }
+.st.cancel { background: #f3f4f6; color: #6b7280; }
+.review-count { color: #047857; font-weight: 600; }
+.review-hint { color: #047857; font-size: 11.5px; margin-top: 3px; }
+.review-btn {
+  border: 1px solid #10b981; background: #10b981; color: #fff; border-radius: 8px;
+  padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; margin-top: 5px;
+}
+.review-btn:hover { background: #059669; }
+.review-editor { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.rev-label { font-size: 11.5px; color: #6b7280; font-weight: 600; margin-top: 4px; }
+.rev-body {
+  width: 100%; box-sizing: border-box;
+  font: 12px/1.6 ui-monospace, Consolas, "Courier New", monospace;
+  border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px;
+  resize: vertical; min-height: 180px; background: #fff;
+}
+.rev-body:focus { outline: 2px solid #a7f3d0; border-color: #10b981; }
+.rev-tags, .rev-links {
+  width: 100%; box-sizing: border-box;
+  font: 12px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  border: 1px solid #d1d5db; border-radius: 8px; padding: 6px 10px;
+}
+.rev-warn { color: #b45309; font-size: 11.5px; }
+.rev-actions { display: flex; gap: 8px; margin-top: 8px; }
+.rev-ok {
+  flex: 1; border: none; background: #10b981; color: #fff; border-radius: 8px;
+  padding: 8px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.rev-ok:disabled { background: #a7f3d0; cursor: default; }
+.rev-no {
+  border: 1px solid #e0e2ec; background: #fff; color: #6b7280; border-radius: 8px;
+  padding: 8px 12px; font-size: 12.5px; cursor: pointer;
+}
+.rev-no:hover { border-color: #ef4444; color: #ef4444; }
+
+/* ---- 作为标签页打开时（浮窗内“任务队列”入口 / 通知点击）：居中卡片布局 ----
+   真正的工具栏 popup 视口宽约 350px，@media 阈值 520px 可稳定区分两者 */
+@media (min-width: 520px) {
+  body {
+    background: linear-gradient(180deg, #f4f5fb 0%, #eef0f8 100%);
+    min-height: 100vh;
+    margin: 0;
+    padding: 28px 16px 40px;
+    box-sizing: border-box;
+  }
+  .wrap {
+    width: auto;
+    max-width: 620px;
+    margin: 0 auto;
+    max-height: none;
+    background: #fff;
+    border-radius: 16px;
+    padding: 20px 22px 18px;
+    box-shadow: 0 10px 40px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.04);
+  }
+  .queue { max-height: none; overflow: visible; }
+  .rev-body { min-height: 320px; }
+}

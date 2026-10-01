@@ -18,11 +18,15 @@ export function App() {
   const [hint, setHint] = useState('');
   const [tasks, setTasks] = useState<Task[]>([]);
 
-  // 队列刷新
+  // 队列刷新（每次刷新顺带 ack：任务台开着时用户正看着队列，不算"未读完成"）
   useEffect(() => {
     void refresh();
+    void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
     return onStorageChanged((key) => {
-      if (key === KEYS.tasks || key === KEYS.taskOrder) void refresh();
+      if (key === KEYS.tasks || key === KEYS.taskOrder) {
+        void refresh();
+        void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
+      }
     });
   }, []);
 
@@ -113,7 +117,12 @@ export function App() {
 
       <div class="queue-head">
         <span>任务队列</span>
-        <span class="dim">{tasks.filter((t) => t.status !== 'done' && t.status !== 'failed').length} 进行中</span>
+        <span class="dim">
+          {tasks.filter((t) => ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(t.status)).length} 进行中
+          {tasks.filter((t) => t.status === 'review').length > 0 && (
+            <span class="review-count"> · {tasks.filter((t) => t.status === 'review').length} 待确认</span>
+          )}
+        </span>
       </div>
       <div class="queue" data-testid="popup-queue">
         {tasks.length === 0 && <div class="empty-queue">暂无任务</div>}
@@ -127,6 +136,11 @@ export function App() {
 
 function TaskRow({ task }: { task: Task }) {
   const [busy, setBusy] = useState(false);
+  // 预览编辑态（仅 review 任务）：正文 Markdown + 标签 + 双链
+  const [editing, setEditing] = useState(false);
+  const [draftBody, setDraftBody] = useState('');
+  const [draftTags, setDraftTags] = useState('');
+  const [draftLinks, setDraftLinks] = useState('');
 
   async function retry() {
     setBusy(true);
@@ -134,8 +148,53 @@ function TaskRow({ task }: { task: Task }) {
     setBusy(false);
   }
 
+  function startEdit() {
+    setDraftBody(task.noteBody ?? '');
+    setDraftTags((task.draftTags ?? []).join(', '));
+    setDraftLinks((task.draftLinks ?? []).join(', '));
+    setEditing(true);
+  }
+
+  const splitList = (s: string) =>
+    s
+      .split(/[,，\n]/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+
+  async function confirmWrite() {
+    setBusy(true);
+    const r = (await chrome.runtime.sendMessage({
+      type: 'task.confirm',
+      taskId: task.id,
+      body: draftBody.trim() || task.noteBody,
+      tags: splitList(draftTags),
+      links: splitList(draftLinks),
+    })) as { ok: boolean; message?: string };
+    setBusy(false);
+    setEditing(false);
+    if (!r?.ok) alert('写入失败：' + (r?.message ?? '未知错误'));
+  }
+
+  async function discard() {
+    if (!confirm(`放弃《${task.title}》的笔记？放弃后不会写入 Obsidian。`)) return;
+    setBusy(true);
+    await chrome.runtime.sendMessage({ type: 'task.cancel', taskId: task.id });
+    setBusy(false);
+    setEditing(false);
+  }
+
   const statusCls =
-    task.status === 'done' ? 'ok' : task.status === 'failed' ? 'err' : task.status === 'waiting-rest' ? 'warn' : 'run';
+    task.status === 'done'
+      ? 'ok'
+      : task.status === 'failed'
+        ? 'err'
+        : task.status === 'waiting-rest'
+          ? 'warn'
+          : task.status === 'review'
+            ? 'review'
+            : task.status === 'cancelled'
+              ? 'cancel'
+              : 'run';
   return (
     <div class={`task ${statusCls}`} data-testid="task-row" data-status={task.status}>
       <div class="t1">
@@ -148,13 +207,56 @@ function TaskRow({ task }: { task: Task }) {
         </div>
       )}
       {task.status === 'done' && task.notePath && <div class="tpath">📄 {task.notePath}</div>}
+      {task.status === 'review' && !editing && (
+        <div class="review-hint">草稿就绪，请预览确认后写入</div>
+      )}
       <div class="t2">
         {task.status === 'failed' || task.status === 'waiting-rest' ? (
           <button class="retry" disabled={busy} onClick={retry} data-testid="btn-retry">
             {busy ? '重试中…' : '↻ 重试'}
           </button>
         ) : null}
+        {task.status === 'review' && !editing && (
+          <button class="review-btn" disabled={busy} onClick={startEdit} data-testid="btn-review">
+            👁 预览并确认
+          </button>
+        )}
       </div>
+      {task.status === 'review' && editing && (
+        <div class="review-editor" data-testid="review-editor">
+          <div class="rev-label">笔记正文（Markdown，可编辑）</div>
+          <textarea
+            class="rev-body"
+            rows={14}
+            value={draftBody}
+            onInput={(e) => setDraftBody((e.target as HTMLTextAreaElement).value)}
+            data-testid="review-body"
+          />
+          <div class="rev-label">标签（逗号分隔）</div>
+          <input
+            class="rev-tags"
+            value={draftTags}
+            onInput={(e) => setDraftTags((e.target as HTMLInputElement).value)}
+            data-testid="review-tags"
+          />
+          <div class="rev-label">双链（逗号分隔，[[页面名]]）</div>
+          <input
+            class="rev-links"
+            value={draftLinks}
+            onInput={(e) => setDraftLinks((e.target as HTMLInputElement).value)}
+            data-testid="review-links"
+          />
+          {task.tagWarn && <div class="rev-warn">打标提示：{task.tagWarn}</div>}
+          <div class="rev-actions">
+            <button class="rev-ok" disabled={busy || !draftBody.trim()} onClick={confirmWrite} data-testid="btn-confirm-write">
+              {busy ? '写入中…' : '✓ 确认写入 Obsidian'}
+            </button>
+            <button class="rev-no" disabled={busy} onClick={discard} data-testid="btn-discard">
+              ✕ 放弃
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

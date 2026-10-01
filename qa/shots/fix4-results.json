@@ -7,7 +7,7 @@
   {
     "id": "pointerdown-collapse-instant",
     "pass": true,
-    "detail": "25ms"
+    "detail": "23ms"
   },
   {
     "id": "right-click-keeps-open",
@@ -30,37 +30,37 @@
     "detail": ""
   },
   {
-    "id": "pill-visible-collapsed",
+    "id": "pill-gone-collapsed",
     "pass": true,
     "detail": ""
   },
   {
-    "id": "pill-visible-while-panel-open",
-    "pass": true,
-    "detail": "class=\"bili-pill pinned\""
-  },
-  {
-    "id": "pill-click-queues",
-    "pass": true,
-    "detail": "toast=\"已加入转写队列，页面可以关了\" panelStill=true"
-  },
-  {
-    "id": "pill-on-av-url",
+    "id": "header-btn-while-open",
     "pass": true,
     "detail": ""
   },
   {
-    "id": "pill-on-bangumi-ep-url",
+    "id": "header-btn-queues",
+    "pass": true,
+    "detail": "toast=\"已加入转写队列，页面可以关了\""
+  },
+  {
+    "id": "header-btn-on-av-url",
     "pass": true,
     "detail": ""
   },
   {
-    "id": "pill-on-festival-url",
+    "id": "header-btn-on-bangumi-ep-url",
     "pass": true,
     "detail": ""
   },
   {
-    "id": "pill-hidden-on-home",
+    "id": "header-btn-on-festival-url",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "header-btn-hidden-on-home",
     "pass": true,
     "detail": ""
   },

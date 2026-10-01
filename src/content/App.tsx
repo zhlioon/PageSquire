@@ -430,7 +430,8 @@ export function App({ setHostPos, drainPending }: Props) {
     void chrome.runtime.sendMessage({ type: 'open.page', url: 'popup.html' }).catch(() => undefined);
   }
 
-  // B 站观看页（普通视频/av 链接/番剧/活动页）：页面常驻胶囊 + 浮窗 header 按钮，两个入口共用同一入队逻辑
+  // B 站观看页（普通视频/av 链接/番剧/活动页/列表播放页）：浮窗 header 提供一键转笔记（入队 1 秒内返回，页面可关）
+  // 页面级入口在工具栏图标（B 站观看页弹出任务台，内含同款按钮）——fix6 移除页面胶囊（用户反馈累赘）
   const isBiliVideo = isBiliWatchUrl(pageUrl) && !!parseBiliUrl(pageUrl);
   const biliRef = parseBiliUrl(pageUrl);
   async function onBiliConvert() {
@@ -470,25 +471,9 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => document.removeEventListener('pointerdown', onDown, true);
   }, [visible]);
 
-  // 视频页常驻胶囊：无论面板开合都可见（收起态固定右下角；展开态贴面板正下方右对齐）
-  // ——用户反馈"看不到字幕入口"的根因：此前胶囊仅在收起态渲染，面板常开时唯一入口是
-  //   header 里的小文字按钮，不显眼。现改为常驻 + header 双入口。
-  const biliPill = isBiliVideo ? (
-    <button
-      class={`bili-pill${visible ? ' pinned' : ''}`}
-      data-testid="ps-bili-pill"
-      title="抓取本视频 CC 字幕 → 转写为书面笔记 → 写入 Obsidian（页面可以关）"
-      onClick={onBiliConvert}
-    >
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
-      字幕转笔记
-    </button>
-  ) : null;
-
   if (!visible) {
     return (
       <>
-        {biliPill}
         <button
           class="ball"
           title="书童（点击展开，按住可拖动）"
@@ -517,7 +502,6 @@ export function App({ setHostPos, drainPending }: Props) {
   ) : null;
 
   return (
-    <>
     <div class="panel" data-testid="ps-panel">
       <div class="header">
         <img class="logo" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
@@ -719,7 +703,5 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       )}
     </div>
-    {biliPill}
-    </>
   );
 }

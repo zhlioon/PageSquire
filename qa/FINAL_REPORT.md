@@ -213,3 +213,17 @@ npm install && npm run build        # main 直接构建 dist
 | **SW 判定单源化** | 图标 setPopup 的"是否 B 站观看页"判定改为直接复用 `bili-url.ts` 共享模块（与浮窗入口同一实现，杜绝再漂移） | fix5 `popup-shared-verdict`（构建级同源） |
 
 真机验证 `fix5-test.mjs` **6/6 通过**；全量回归 9 套件全绿（m1 6/6 + m2 14/14 + m3 12/12 + m4 8/8 + fix1 7/7 + fix2 9/9 + fix3 6/6 + fix4 14/14 + fix5 6/6；其中 m4 首跑因 LLM 分钟级 TPM 限流停于 tagging，等窗口后重跑 8/8 通过——与既往记录一致，非代码回归）。
+
+## 16. 人工测试反馈修复轮（fix6，已全部落地并回归）
+
+反馈 5 项 → 修复 → 真机验证 `fix6-test.mjs` **9/9 通过**：
+
+| # | 反馈 | 修复 | 验证 |
+|---|---|---|---|
+| 1 | 页面"字幕转笔记"胶囊按钮累赘 | **移除页面胶囊**（fix3-5 的演化结论：胶囊是"看不到入口"时期的最重解法，用户知晓入口后回归克制）。入口收敛为：浮窗 header 按钮（B 站观看页）+ 工具栏图标任务台（B 站观看页弹 popup，内含同款按钮） | fix6 `pill-removed`（收起/展开态均无胶囊、球与 header 按钮在）；fix3/4/5 断言同步改为 header 按钮版 |
+| 2 | "已加入转写队列"提示看不到 | toast 从右下角改为**屏幕居中**（42% 高度，加大字号/内边距，pointer-events:none 不挡操作） | fix6 `toast-centered`（几何中心偏差 <60px/80px） |
+| 3 | 报错入口太深（要进任务列表页） | **图标角标状态化**：失败=红 `!` > 进行中=蓝数字 > 待确认=绿数字 > 新完成=绿 `✓`（以最近查看任务台时间为界）；失败/待确认通知**点击直达任务台**（通知 id 前缀路由） | fix6 `badge-failed-exclam`、`badge-review-green-count`、`badge-review-after-ack`、`badge-done-cleared-after-ack` |
+| 4 | 任务台以标签页打开时缩在左上角 | popup 样式加 `@media (min-width:520px)`（真 popup 视口 ≈350px 可稳定区分）：渐变背景 + 内容卡片居中（max-width 620px + 阴影圆角），预览编辑器加高 | fix6 `console-tab-centered`（1280px 视口下容器居中） |
+| 5 | 不应直接存 Obsidian，应可预览修改 | **预览确认流**（默认开，设置页可关）：管线在打标完成后停于 `review` 态（不入库），系统通知+绿角标触达；任务台卡片展开**笔记编辑器**（Markdown 正文 + 标签 + 双链均可改）→「✓ 确认写入 Obsidian」/「✕ 放弃」（放弃=cancelled 不落盘）；确认后经编辑内容写入，编辑结果回写任务 | fix6 `review-edit-confirm-writes`（编辑正文/标签 → 落盘文件含编辑后内容与用户自定标签）、`review-discard`（cancelled 且无文件）；m3 更新为 review→confirm 端到端 |
+
+涉及 `TaskStatus` 新增 `review/cancelled`、Task 新增 `draftTags/draftLinks`、Settings 新增 `previewBeforeWrite`（默认 true）、`task.confirm/task.cancel/task.ackDone` 消息、popup 持续 ack（任务台开着时新完成不记"未读"）。m4 归档段改走 `previewBeforeWrite=false` 直写路径（预览流由 m3 全程覆盖），避免重复消耗 LLM 配额。

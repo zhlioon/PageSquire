@@ -10,29 +10,28 @@ const ctx = await L.launchEdge();
 try {
   const extId = await L.getExtId(ctx);
 
-  // ============ 1. 用户确切场景：稍后再看列表页 ============
+  // ============ 1. 用户确切场景：稍后再看列表页（fix6 起入口为浮窗 header 按钮）============
   const page = await ctx.newPage();
   await page.goto(WATCHLATER, { timeout: 45000 });
   await page.waitForTimeout(2500);
-  // 面板可能 autoExpand 展开（胶囊 pinned 态）；也可能收起（固定右下角）。两种都算出现
-  let pill = 0;
-  let pinned = false;
-  for (let i = 0; i < 10 && pill === 0; i++) {
+  // 展开浮窗 → header 转笔记按钮应出现
+  const ensureBall = async () => {
+    if ((await page.getByTestId('ps-panel').count()) === 1) return;
+    await page.getByTestId('ps-ball').click({ timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(600);
+  };
+  await ensureBall();
+  let btn = 0;
+  for (let i = 0; i < 10 && btn === 0; i++) {
     await page.waitForTimeout(400);
-    pill = await page.getByTestId('ps-bili-pill').count();
+    btn = await page.getByTestId('btn-bili-convert').count();
   }
-  if (pill === 1) {
-    pinned = await page.evaluate(() => {
-      const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('.bili-pill');
-      return !!el && el.className.includes('pinned');
-    });
-  }
-  rec.record('watchlater-pill-appears', pill === 1, `pill=${pill} pinned=${pinned}`);
-  await L.shot(page, 'fix5-01-watchlater-pill.png');
+  rec.record('watchlater-header-btn-appears', btn === 1, `btn=${btn}`);
+  await L.shot(page, 'fix5-01-watchlater-header.png');
 
-  // ============ 2. 点胶囊入队：bvid 取自查询参数 ============
-  if (pill === 1) {
-    await page.getByTestId('ps-bili-pill').click();
+  // ============ 2. 点 header 按钮入队：bvid 取自查询参数 ============
+  if (btn === 1) {
+    await page.getByTestId('btn-bili-convert').click();
     await page.waitForTimeout(1200);
     const toastText = await page.evaluate(() => {
       const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid="ps-toast"]');
@@ -55,36 +54,37 @@ try {
     });
     await c.close().catch(() => {});
   } else {
-    rec.record('watchlater-enqueue-bvid', false, 'pill missing, skipped');
+    rec.record('watchlater-enqueue-bvid', false, 'header btn missing, skipped');
   }
 
-  // ============ 3. 通用 bvid 查询兜底 + 反例 ============
-  // SPA 到任意带 bvid 的路径 → 胶囊出现
+  // ============ 3. 通用 bvid 查询兜底 + 反例（面板展开态查 header 按钮）============
+  // SPA 到任意带 bvid 的路径 → 按钮出现
   await page.evaluate((bv) => { history.pushState(null, '', `/list/ml12345?bvid=${bv}`); }, BVID);
   let generic = false;
   for (let i = 0; i < 8; i++) {
     await page.waitForTimeout(300);
-    if ((await page.getByTestId('ps-bili-pill').count()) === 1) { generic = true; break; }
+    if ((await page.getByTestId('btn-bili-convert').count()) === 1) { generic = true; break; }
   }
-  rec.record('generic-bvid-query-pill', generic);
-  // 列表本身（无 bvid）→ 胶囊消失
+  rec.record('generic-bvid-query-btn', generic);
+  // 列表本身（无 bvid）→ 按钮消失
   await page.evaluate(() => { history.pushState(null, '', '/list/watchlater'); });
-  let noPill = false;
+  let noBtn = false;
   for (let i = 0; i < 8; i++) {
     await page.waitForTimeout(300);
-    if ((await page.getByTestId('ps-bili-pill').count()) === 0) { noPill = true; break; }
+    if ((await page.getByTestId('btn-bili-convert').count()) === 0) { noBtn = true; break; }
   }
-  rec.record('list-without-bvid-no-pill', noPill);
+  rec.record('list-without-bvid-no-btn', noBtn);
 
-  // ============ 4. 回归：常规 /video/BV 页胶囊仍在 ============
+  // ============ 4. 回归：常规 /video/BV 页 header 按钮仍在 ============
   await page.goto(`https://www.bilibili.com/video/${BVID}/`, { timeout: 45000 });
   await page.waitForTimeout(2200);
+  await ensureBall();
   let vp = 0;
   for (let i = 0; i < 10 && vp === 0; i++) {
     await page.waitForTimeout(400);
-    vp = await page.getByTestId('ps-bili-pill').count();
+    vp = await page.getByTestId('btn-bili-convert').count();
   }
-  rec.record('video-bv-pill-regression', vp === 1);
+  rec.record('video-bv-btn-regression', vp === 1);
 
   // ============ 5. popup 判定：稍后再看页 setPopup（任务台）============
   await page.goto(WATCHLATER, { timeout: 45000 });

@@ -244,15 +244,17 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 .saved { font-size: 11.5px; color: #059669; }
 
 .toast {
-  position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%);
-  max-width: 88%;
-  border-radius: 10px; padding: 8px 14px; font-size: 12.5px;
-  box-shadow: 0 4px 18px rgba(15,23,42,.18);
+  /* 屏幕居中显示（fix6：右下角提示易被忽略） */
+  position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%);
+  max-width: 76%;
+  border-radius: 12px; padding: 14px 22px; font-size: 14px; font-weight: 600;
+  box-shadow: 0 10px 36px rgba(15,23,42,.26);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   z-index: 9;
+  pointer-events: none;
 }
-.toast.ok { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-.toast.err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.toast.ok { background: #ecfdf5; color: #047857; border: 1.5px solid #6ee7b7; }
+.toast.err { background: #fef2f2; color: #b91c1c; border: 1.5px solid #fca5a5; }
 
 /* 悬浮球：浮窗收起后页面内常驻入口 */
 .ball {
@@ -274,37 +276,6 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 .ball:hover { transform: scale(1.1); }
 .ball:active { transform: scale(0.95); }
 .ball img { width: 30px; height: 30px; border-radius: 50%; pointer-events: none; }
-
-.bili-pill {
-  all: unset;
-  box-sizing: border-box;
-  position: fixed;
-  right: 20px;
-  bottom: 84px;
-  z-index: 2147483647;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: linear-gradient(135deg, #4f46e5 0%, #6d64f0 100%);
-  color: #fff;
-  font: 600 13px/1 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  border-radius: 999px;
-  padding: 9px 16px;
-  cursor: pointer;
-  box-shadow: 0 4px 16px rgba(79, 70, 229, 0.4), 0 0 0 2px rgba(255, 255, 255, 0.5);
-  transition: transform .15s, box-shadow .15s;
-}
-.bili-pill:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(79, 70, 229, 0.5), 0 0 0 2px rgba(255,255,255,0.6); }
-.bili-pill:active { transform: translateY(0) scale(0.97); }
-/* 面板展开时：胶囊贴面板正下方右对齐（宿主是面板左上角定位点，宽 0 高 0，
-   面板向右下 400×min(620px,100vh-40px) 展开；胶囊绝对定位于宿主坐标系） */
-.bili-pill.pinned {
-  position: absolute;
-  top: min(calc(min(620px, 100vh - 40px) + 12px), calc(100vh - 56px));
-  left: calc(400px - 145px);
-  right: auto;
-  bottom: auto;
-}
 
 /* B 站视频页浮窗内的转笔记按钮 */
 .bili-convert {

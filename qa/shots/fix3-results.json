@@ -20,13 +20,13 @@
     "detail": "scrollY=500（基线600）"
   },
   {
-    "id": "bili-pill-convert",
+    "id": "bili-header-convert",
     "pass": true,
-    "detail": "pill=true, clicked=true, toast=已加入转写队列，页面可以关了, tasks=1"
+    "detail": "pillGone=true, headerBtn=true, clicked=true, toast=已加入转写队列，页面可以关了, tasks=1"
   },
   {
-    "id": "bili-pill-yield-to-panel",
+    "id": "bili-pill-removed",
     "pass": true,
-    "detail": "pinnedWhenOpen=true, back=true"
+    "detail": "pillGone=true, ball=true"
   }
 ]

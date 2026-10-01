@@ -1,8 +1,8 @@
 [
   {
-    "id": "watchlater-pill-appears",
+    "id": "watchlater-header-btn-appears",
     "pass": true,
-    "detail": "pill=1 pinned=true"
+    "detail": "btn=1"
   },
   {
     "id": "watchlater-enqueue-bvid",
@@ -10,17 +10,17 @@
     "detail": "task={\"bvid\":\"BV1fZap6CEw6\",\"status\":\"failed\"} toast=已加入转写队列，页面可以关了"
   },
   {
-    "id": "generic-bvid-query-pill",
+    "id": "generic-bvid-query-btn",
     "pass": true,
     "detail": ""
   },
   {
-    "id": "list-without-bvid-no-pill",
+    "id": "list-without-bvid-no-btn",
     "pass": true,
     "detail": ""
   },
   {
-    "id": "video-bv-pill-regression",
+    "id": "video-bv-btn-regression",
     "pass": true,
     "detail": ""
   },
