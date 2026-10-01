@@ -26,10 +26,27 @@ import { renderMarkdown } from './md';
 import { uid, localDateTime } from '../shared/util';
 
 interface Props {
-  onVisibleChange: (v: boolean) => void;
+  setHostPos: (x: number, y: number) => void;
+  drainPending: () => Array<'ui.show' | 'ui.toggle'>;
 }
 
-export function App({ onVisibleChange }: Props) {
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+
+/** 悬浮球位置夹紧到当前视口 */
+function clampBall(p: { x: number; y: number }): { x: number; y: number } {
+  return { x: clamp(p.x, 8, window.innerWidth - 54), y: clamp(p.y, 8, window.innerHeight - 54) };
+}
+
+/** 面板展开位置：以球为锚点朝屏幕中心方向展开，并夹进视口 */
+function anchorForPanel(b: { x: number; y: number }): { x: number; y: number } {
+  const pw = 400;
+  const ph = Math.min(620, window.innerHeight - 40);
+  const x = b.x > window.innerWidth / 2 ? b.x - pw + 46 : b.x;
+  const y = b.y > window.innerHeight / 2 ? b.y - ph + 46 : b.y;
+  return { x: clamp(x, 8, window.innerWidth - pw - 8), y: clamp(y, 8, window.innerHeight - ph - 8) };
+}
+
+export function App({ setHostPos, drainPending }: Props) {
   const [visible, setVisible] = useState(true);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState<Session | null>(null);
@@ -43,6 +60,16 @@ export function App({ onVisibleChange }: Props) {
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [savedMids, setSavedMids] = useState<Record<string, string>>({});
   const [savingMid, setSavingMid] = useState<string | null>(null);
+  /** 悬浮球位置（视口坐标，拖拽后记忆） */
+  const [ballPos, setBallPosState] = useState<{ x: number; y: number }>(() => ({
+    x: window.innerWidth - 66,
+    y: window.innerHeight - 66,
+  }));
+  const ballPosRef = useRef(ballPos);
+  ballPosRef.current = ballPos;
+  /** 当前页面 URL（轮询捕捉 SPA 站内跳转，B 站按钮据此显隐） */
+  const [pageUrl, setPageUrl] = useState(location.href);
+  const pageUrlRef = useRef(pageUrl);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   function showToast(kind: 'ok' | 'err', text: string): void {
@@ -99,19 +126,50 @@ export function App({ onVisibleChange }: Props) {
   const pendingMidRef = useRef<string | null>(null);
   const finishedRef = useRef(true);
 
-  // 初始化：恢复可见性 + 会话
+  // 初始化：恢复可见性 + 会话 + 悬浮球记忆位置；完成后消化注入早期排队的命令
   useEffect(() => {
     (async () => {
       const settings = await getSettings();
       const ui = await getUiState();
-      const show = settings.autoExpand ? true : ui.floatingVisible;
-      setVisible(show);
-      onVisibleChange(show);
+      if (ui.ballPos) {
+        const p = clampBall(ui.ballPos);
+        ballPosRef.current = p;
+        setBallPosState(p);
+      }
+      const showInitial = settings.autoExpand ? true : ui.floatingVisible;
+      setVisible(showInitial);
       await refreshSessions(true);
       const cmds = await getQuickCommands();
       setCustoms(cmds);
+      // 消化模块级监听器在挂载前收到的命令（动态注入竞态窗口）
+      for (const c of drainPending()) {
+        if (c === 'ui.show') show();
+        else toggle();
+      }
     })();
   }, []);
+
+  // SPA 站内跳转：轮询 URL 变化触发重渲染（B 站视频页按钮据此显隐）
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (location.href !== pageUrlRef.current) {
+        pageUrlRef.current = location.href;
+        setPageUrl(location.href);
+      }
+    }, 800);
+    return () => clearInterval(timer);
+  }, []);
+
+  // 宿主定位：面板可见 → 面板锚定；收起 → 悬浮球位置
+  useEffect(() => {
+    if (visible) {
+      const { x, y } = anchorForPanel(ballPosRef.current);
+      setHostPos(x, y);
+    } else {
+      const { x, y } = ballPosRef.current;
+      setHostPos(x, y);
+    }
+  }, [visible, ballPos]);
 
   // 跨标签页/其他上下文的同步
   useEffect(() => {
@@ -156,7 +214,6 @@ export function App({ onVisibleChange }: Props) {
     setVisible((v) => {
       const nv = !v;
       setUiState({ floatingVisible: nv });
-      onVisibleChange(nv);
       if (nv) setTimeout(() => inputRef.current?.focus(), 50);
       return nv;
     });
@@ -164,7 +221,6 @@ export function App({ onVisibleChange }: Props) {
   function show() {
     setVisible(true);
     setUiState({ floatingVisible: true });
-    onVisibleChange(true);
     setTimeout(() => inputRef.current?.focus(), 50);
   }
 
@@ -327,20 +383,71 @@ export function App({ onVisibleChange }: Props) {
     setCustoms(next);
   }
 
+  /** 悬浮球：按住拖动（>5px 视为拖拽并记忆位置）；轻点展开 */
+  function onBallPointerDown(e: preact.JSX.TargetedEvent<HTMLElement, PointerEvent>) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const el = e.currentTarget;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...ballPosRef.current };
+    let moved = false;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch { /* ignore */ }
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 5) return;
+      moved = true;
+      const p = clampBall({ x: orig.x + dx, y: orig.y + dy });
+      ballPosRef.current = p;
+      setBallPosState(p);
+      setHostPos(p.x, p.y);
+    };
+    const onUp = () => {
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+      try {
+        el.releasePointerCapture(e.pointerId);
+      } catch { /* ignore */ }
+      if (moved) {
+        void setUiState({ ballPos: ballPosRef.current }); // 位置记忆（跨页面/重启恢复）
+      } else {
+        show();
+      }
+    };
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+  }
+
+  function openSettings(): void {
+    void chrome.runtime.sendMessage({ type: 'open.options' }).catch(() => undefined);
+  }
+  function openTaskConsole(): void {
+    void chrome.runtime.sendMessage({ type: 'open.page', url: 'popup.html' }).catch(() => undefined);
+  }
+
   if (!visible) {
     return (
-      <button class="ball" title="书童（点击展开）" onClick={show} data-testid="ps-ball">
+      <button
+        class="ball"
+        title="书童（点击展开，按住可拖动）"
+        data-testid="ps-ball"
+        onPointerDown={onBallPointerDown}
+      >
         <img src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
       </button>
     );
   }
 
   // B 站视频页：浮窗 header 提供一键转笔记（入队 1 秒内返回，页面可关）
-  const isBiliVideo = /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/BV/.test(location.href);
+  const isBiliVideo = /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/BV/.test(pageUrl);
   const [biliBvid, biliPage] = (() => {
-    const m = location.href.match(/\/video\/(BV[0-9A-Za-z]+)/);
+    const m = pageUrl.match(/\/video\/(BV[0-9A-Za-z]+)/);
     if (!m) return [null, 1] as const;
-    const p = Number(new URL(location.href).searchParams.get('p') ?? '1') || 1;
+    const p = Number(new URL(pageUrl).searchParams.get('p') ?? '1') || 1;
     return [m[1], p] as const;
   })();
   async function onBiliConvert() {
@@ -386,6 +493,12 @@ export function App({ onVisibleChange }: Props) {
         )}
         <button class="iconbtn" title="历史会话" onClick={() => setDrawer(true)} data-testid="btn-history">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+        </button>
+        <button class="iconbtn" title="任务队列（转笔记进度）" onClick={openTaskConsole} data-testid="btn-tasks">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        </button>
+        <button class="iconbtn" title="设置" onClick={openSettings} data-testid="btn-settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
         <button class="iconbtn accent" title="新对话" onClick={onNewChat} data-testid="btn-new-chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>

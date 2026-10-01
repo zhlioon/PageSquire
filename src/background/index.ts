@@ -42,13 +42,14 @@ async function cleanupSessions(): Promise<void> {
   await pruneExpiredSessions(s.sessionRetentionDays);
 }
 
-/** 启动引导：清理过期会话 → 复位崩溃遗留任务 → 本地续跑 + 重建 offscreen → 刷新角标 */
+/** 启动引导：清理过期会话 → 复位崩溃遗留任务 → 本地续跑 + 重建 offscreen → 刷新角标 + 补配 popup */
 async function bootstrap(): Promise<void> {
   await cleanupSessions().catch(() => undefined);
   await recoverStaleTasks();
   kickPipeline();
   await ensureOffscreen();
   await refreshBadge();
+  await sweepActionPopups();
 }
 
 /** 系统通知 */
@@ -81,6 +82,7 @@ chrome.action.onClicked.addListener(async (tab) => {
 /**
  * 唤起浮窗：先尝试直接发消息；失败则动态注入 content script（扩展安装前已打开的
  * 标签页没有 content script，注入由 activeTab 授权，仅用户点击/快捷键场景可达）。
+ * 注入后重试消息（content script 模块级监听器已保证立即可达，重试为兜底）。
  */
 async function summonFloating(
   tabId: number,
@@ -98,12 +100,15 @@ async function summonFloating(
         message: '当前页面不支持浮窗（浏览器内部页面、扩展商店或本地文件）',
       };
     }
-    try {
-      await chrome.tabs.sendMessage(tabId, { type: command });
-      return { ok: true };
-    } catch {
-      return { ok: false, message: '浮窗唤起失败，请刷新页面后重试' };
+    for (let i = 0; i < 3; i++) {
+      try {
+        await chrome.tabs.sendMessage(tabId, { type: command });
+        return { ok: true };
+      } catch {
+        await new Promise((r) => setTimeout(r, 350));
+      }
     }
+    return { ok: false, message: '浮窗唤起失败，请刷新页面后重试' };
   }
 }
 
@@ -126,6 +131,10 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
     .catch(() => undefined);
 });
 
+chrome.tabs.onCreated.addListener((tab) => {
+  if (tab.id) void refreshActionPopup(tab.id, tab.url);
+});
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'loading' || changeInfo.url) {
     void refreshActionPopup(tabId, tab.url);
@@ -141,6 +150,14 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
     } catch { /* ignore */ }
   })();
 });
+
+/** 启动全量补配：扩展安装/重载时已存在的标签页收不到 onActivated/onCreated */
+async function sweepActionPopups(): Promise<void> {
+  const tabs = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
+  for (const t of tabs) {
+    if (t.id) await refreshActionPopup(t.id, t.url);
+  }
+}
 
 // ---- offscreen 生命周期 ----
 let creatingOffscreen: Promise<void> | null = null;
@@ -215,6 +232,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         sendResponse(await summonFloating(target, 'ui.show'));
+        return;
+      }
+      case 'open.options': {
+        await chrome.runtime.openOptionsPage().catch(() => undefined);
+        sendResponse({ ok: true });
+        return;
+      }
+      case 'open.page': {
+        // 白名单：仅允许打开扩展自身页面（浮窗里的 任务队列/设置 等入口）
+        const { url } = msg as { url?: string };
+        const safe = url === 'popup.html' || url === 'options.html' ? url : 'popup.html';
+        await chrome.tabs.create({ url: chrome.runtime.getURL(safe) }).catch(() => undefined);
+        sendResponse({ ok: true });
         return;
       }
       case 'llm.test': {

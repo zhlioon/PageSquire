@@ -7,6 +7,8 @@ export { KEYS };
 export interface UiState {
   /** 浮窗是否展开（用户上次手动操作的结果） */
   floatingVisible: boolean;
+  /** 悬浮球位置（视口左上原点 px；拖拽后记忆，跨页面/重启恢复） */
+  ballPos?: { x: number; y: number };
 }
 
 export async function getSettings(): Promise<Settings> {

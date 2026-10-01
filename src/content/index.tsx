@@ -5,16 +5,24 @@ import { FLOAT_CSS } from './styles';
 
 const HOST_ID = '__pagesquire_host__';
 
+// 模块级消息监听：脚本一执行即可收消息。
+// 若放在组件 useEffect 里，动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态。
+const pendingCommands: Array<'ui.show' | 'ui.toggle'> = [];
+chrome.runtime.onMessage.addListener((msg) => {
+  const t = (msg as { type?: string })?.type;
+  if (t === 'ui.show' || t === 'ui.toggle') pendingCommands.push(t);
+});
+
 function mount() {
   // 已存在旧宿主（扩展重载后的孤儿上下文）→ 移除重建，由本上下文接管
   document.getElementById(HOST_ID)?.remove();
 
   const host = document.createElement('div');
   host.id = HOST_ID;
-  // 避免被某些站点的 reset 样式影响定位上下文
+  // 定位由 App 驱动（悬浮球位置可拖拽记忆）；初始占位右下角
   host.style.setProperty('position', 'fixed', 'important');
-  host.style.setProperty('right', '20px', 'important');
-  host.style.setProperty('bottom', '20px', 'important');
+  host.style.setProperty('left', `${Math.max(8, window.innerWidth - 66)}px`, 'important');
+  host.style.setProperty('top', `${Math.max(8, window.innerHeight - 66)}px`, 'important');
   host.style.setProperty('z-index', '2147483647', 'important');
   (document.documentElement || document.body).appendChild(host);
 
@@ -26,14 +34,13 @@ function mount() {
   const container = document.createElement('div');
   root.appendChild(container);
 
-  render(
-    <App
-      onVisibleChange={() => {
-        // 可见性由组件渲染决定（面板 or 悬浮球常驻其一），宿主始终显示
-      }}
-    />,
-    container,
-  );
+  const setHostPos = (x: number, y: number) => {
+    host.style.setProperty('left', `${Math.round(x)}px`, 'important');
+    host.style.setProperty('top', `${Math.round(y)}px`, 'important');
+  };
+  const drainPending = () => pendingCommands.splice(0);
+
+  render(<App setHostPos={setHostPos} drainPending={drainPending} />, container);
 }
 
 if (document.readyState === 'loading') {

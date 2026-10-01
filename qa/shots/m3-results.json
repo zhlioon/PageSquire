@@ -2,12 +2,12 @@
   {
     "id": "enqueue-then-close-tab",
     "pass": true,
-    "detail": "enqueueRespMs=1432, ok=true"
+    "detail": "enqueueRespMs=1239, ok=true"
   },
   {
     "id": "enqueue-fast-response",
     "pass": true,
-    "detail": "{\"ok\":true,\"taskId\":\"t_muore13owimqr26s\"}"
+    "detail": "{\"ok\":true,\"taskId\":\"t_mup2hnkduu6thvws\"}"
   },
   {
     "id": "nosubtitle-explicit-fail",
@@ -52,7 +52,7 @@
   {
     "id": "transcribe-quality",
     "pass": true,
-    "detail": "contentLen=401"
+    "detail": "contentLen=332"
   },
   {
     "id": "badge-cleared",

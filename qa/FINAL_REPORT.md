@@ -151,3 +151,16 @@ npm install && npm run build        # main 直接构建 dist
 本轮顺带修复：转写/存档类 429 资源包错误文案指引化；`mount()` 孤儿上下文接管（重注入时移除旧宿主重建，防"旧面板挂着但不响应"）。
 
 **权限变更说明**：新增 `scripting`（动态注入）与 `activeTab`（仅在用户点击图标/快捷键时对当前标签页授权，不扩大常驻权限面）；`web_accessible_resources` 仅暴露 `icons/*.png`。审核关注点（最小权限/无远程代码/密钥零泄漏）均未回退；`qa/harness/.env` 中的测试 key 已确认被 gitignore，git 全历史 0 命中。
+
+## 12. 人工测试反馈修复轮（fix2，已全部落地并回归）
+
+反馈 4 项 → 根因与修复 → 真机验证 `fix2-test.mjs` **9/9 通过**，M1-M4 全量回归再次全绿（6/6 + 14/14 + 12/12 + 8/8）：
+
+| # | 反馈 | 根因 | 修复 | 验证 |
+|---|---|---|---|---|
+| 1 | 点图标弹"唤起失败，请刷新页面后重试"通知 | 动态注入成功后 SW **立刻** sendMessage，而浮窗的消息监听器在组件 mount 后才注册——亚秒级竞态窗口内消息无人接收 | content script 的 `ui.show/ui.toggle` 监听器**提前到模块级**（脚本一执行即可达），挂载前的命令排队、初始化完成后消化；SW 注入后另加 3×350ms 重试兜底 | fix2 `inject-immediate-message-race`（注入后零间隔 sendMessage → 立即送达且面板显示） |
+| 2 | 找不到设置按钮 | 上轮移除常驻 popup 后设置入口消失 | 浮窗头部新增 **⚙ 设置**（openOptionsPage，已有标签页时聚焦）与 **📋 任务队列**（popup.html 以标签页打开）入口 | fix2 `header-settings-entry`、`header-tasks-entry` |
+| 3 | 看不到字幕提取按钮 | 对照任务书 §3.3 复查：popup 应在 B 站视频页显示"字幕转笔记"✓ 代码在，但 (a) 动态 setPopup 依赖 tab 事件，扩展安装/重载时**已存在的标签页收不到事件**→popup 没挂上；(b) **B 站是 SPA**，站内跳转不重载页面，浮窗内按钮的 URL 判断不重算 | (a) 启动引导全量补配 `sweepActionPopups` + `tabs.onCreated`；(b) 浮窗**轮询 URL 变化（800ms）**触发重渲染，pushState 模拟站内跳转实测按钮自动出现 | fix2 `popup-assigned-on-bili`、`popup-empty-on-normal`、`bili-spa-button-appears` |
+| 4 | 悬浮球要可拖拽 + 记忆位置 | — | 指针拖拽（>5px 判定拖拽，否则视为点击展开；PointerCapture 保证移出球体仍跟踪）；位置写入 `ps.ui.ballPos`，重开页面/重启浏览器后 clamp 进当前视口恢复；**面板展开时以球为锚点朝屏幕中心方向定位**并夹紧视口 | fix2 `ball-drag-and-remember`（拖动 +120/-160px 落库一致）、`ball-position-restored`（重开页面位置恢复）、`panel-anchor-in-viewport` |
+
+本轮 UI 结构变化：宿主定位由内联 `right/bottom` 改为 App 驱动的 `left/top`（悬浮球位置与面板锚定统一管理）；Shadow DOM 样式同步移除 :host 的固定偏移。

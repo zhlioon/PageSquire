@@ -3,8 +3,6 @@ export const FLOAT_CSS = `
 :host {
   all: initial;
   position: fixed;
-  right: 20px;
-  bottom: 20px;
   z-index: 2147483647;
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
 }
@@ -36,7 +34,7 @@ export const FLOAT_CSS = `
   flex: 0 0 auto;
 }
 .header .logo { width: 22px; height: 22px; border-radius: 6px; }
-.header .title { font-weight: 700; font-size: 15px; flex: 1; letter-spacing: 0.5px; }
+.header .title { font-weight: 700; font-size: 15px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0.5px; }
 .iconbtn {
   border: none;
   background: rgba(255,255,255,0.14);
@@ -257,6 +255,8 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 /* 悬浮球：浮窗收起后页面内常驻入口 */
 .ball {
   all: unset;
+  cursor: grab;
+  touch-action: none;
   box-sizing: border-box;
   width: 46px;
   height: 46px;
