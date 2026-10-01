@@ -19,6 +19,7 @@ import { testLlm } from '../lib/llm';
 import { pruneExpiredSessions } from '../lib/sessions';
 import { withKeepalive } from '../lib/keepalive';
 import { localDateTime, sanitizeFileName } from '../shared/util';
+import { isBiliWatchUrl } from '../lib/bili-url';
 import type { Task } from '../shared/types';
 
 setPipelineOwner('sw');
@@ -131,9 +132,10 @@ async function summonFloating(
   }
 }
 
-/** B 站观看页 → 点击图标弹出任务控制台；其余页面 → 点击图标直接呼出浮窗 */
+/** B 站观看页 → 点击图标弹出任务控制台；其余页面 → 点击图标直接呼出浮窗
+ *  （判定与浮窗入口共享 src/lib/bili-url.ts，覆盖 /video、番剧、festival、稍后再看等列表播放页） */
 function isBiliVideoUrl(url: string): boolean {
-  return /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/(?:video\/|bangumi\/play\/|festival\/)/i.test(url);
+  return isBiliWatchUrl(url);
 }
 
 async function refreshActionPopup(tabId: number, url?: string): Promise<void> {

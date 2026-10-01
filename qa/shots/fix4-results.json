@@ -7,7 +7,7 @@
   {
     "id": "pointerdown-collapse-instant",
     "pass": true,
-    "detail": "28ms"
+    "detail": "25ms"
   },
   {
     "id": "right-click-keeps-open",

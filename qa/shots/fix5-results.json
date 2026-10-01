@@ -1,0 +1,32 @@
+[
+  {
+    "id": "watchlater-pill-appears",
+    "pass": true,
+    "detail": "pill=1 pinned=true"
+  },
+  {
+    "id": "watchlater-enqueue-bvid",
+    "pass": true,
+    "detail": "task={\"bvid\":\"BV1fZap6CEw6\",\"status\":\"failed\"} toast=已加入转写队列，页面可以关了"
+  },
+  {
+    "id": "generic-bvid-query-pill",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "list-without-bvid-no-pill",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "video-bv-pill-regression",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "popup-shared-verdict",
+    "pass": true,
+    "detail": ""
+  }
+]

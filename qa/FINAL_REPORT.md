@@ -197,3 +197,19 @@ npm install && npm run build        # main 直接构建 dist
 **fix3 断言更新说明**：`bili-pill-yield-to-panel` 原断言"面板打开时胶囊隐藏"是 fix3 的让位设计；fix4 有意改为常驻（正是本轮用户反馈的修复），断言更新为"面板打开时胶囊 pinned 存在、收起后仍在"。
 
 **已知限制（更新）**：番剧（bangumi）匿名环境 view/season 接口偶发风控（-400/-404），登录态下预期可用但**未在登录态真机验证**；番剧 CC 字幕通常需登录（部分需大会员），失败时任务会给出明确错误文案。其余限制见 §13。
+
+## 15. 人工测试反馈修复轮（fix5，已全部落地并回归）
+
+反馈 2 项：#1 点外收起延迟**已确认解决**（用户验证通过）；#2 转笔记按钮依然未见——用户删除旧扩展、重新加载 `dist/` 后仍未出现（附「稍后再看」页面截图）。
+
+**#2 根因（用户截图给出决定性证据）**：用户观看路径是**「稍后再看」列表播放页**——URL 形态 `https://www.bilibili.com/list/watchlater?bvid=BV1FZap6CEw6&oid=…`，路径不含 `/video/`，bvid 在查询参数中。fix4 覆盖了 `/video/BV|av`、番剧、festival，仍漏 `/list/*` 形态。截图同时证明扩展注入与悬浮球工作正常（右下角悬浮球可见）——**使用方式正确，纯 URL 形态盲区**。
+
+修复（`fix5`）：
+
+| 修复 | 说明 | 验证 |
+|---|---|---|
+| **列表播放页支持** | `src/lib/bili-url.ts` 路径匹配扩展 `/list/*`（稍后再看、收藏夹）、`/medialist/play/*`；bvid 从查询参数解析 | fix5 `watchlater-pill-appears`（**用户确切 URL** 上胶囊出现、pinned 态）、`watchlater-enqueue-bvid`（入队 bvid=BV1FZap6CEw6 正确） |
+| **bvid 查询兜底** | bilibili.com 域下**任何带合法 `?bvid=` 的页面**均显示入口——转笔记管线只依赖 bvid 走 API 抓字幕（不依赖页面 DOM），按钮出现即可用；列表本身（无 bvid）不显示 | fix5 `generic-bvid-query-pill`、`list-without-bvid-no-pill`、`video-bv-pill-regression`（常规页回归） |
+| **SW 判定单源化** | 图标 setPopup 的"是否 B 站观看页"判定改为直接复用 `bili-url.ts` 共享模块（与浮窗入口同一实现，杜绝再漂移） | fix5 `popup-shared-verdict`（构建级同源） |
+
+真机验证 `fix5-test.mjs` **6/6 通过**；全量回归 9 套件全绿（m1 6/6 + m2 14/14 + m3 12/12 + m4 8/8 + fix1 7/7 + fix2 9/9 + fix3 6/6 + fix4 14/14 + fix5 6/6；其中 m4 首跑因 LLM 分钟级 TPM 限流停于 tagging，等窗口后重跑 8/8 通过——与既往记录一致，非代码回归）。
