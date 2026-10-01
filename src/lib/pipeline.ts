@@ -209,9 +209,18 @@ async function processTask(task: Task): Promise<void> {
         bvid = m[1];
         page = Number(u.searchParams.get('p') ?? '1') || 1;
       }
-      const info = await getVideoInfo(bvid, page);
+      // av 号 / 番剧入口归一化：view API 解析出规范 bvid + cid 后走既有链路
+      const ref = bvid
+        ? { bvid }
+        : { aid: task.aid, epId: task.epId, seasonId: task.seasonId };
+      const info = await getVideoInfo(ref, page);
+      if (info.bvid && info.bvid !== bvid) {
+        bvid = info.bvid;
+        await updateTask(task.id, { bvid });
+        task.bvid = bvid;
+      }
       if (info.title) title = info.title;
-      const sub = await fetchSubtitle(bvid, info.cid);
+      const sub = await fetchSubtitle(bvid, info.cid, task.epId);
       await updateTask(task.id, { subtitle: sub.lines, subtitleLang: sub.lang, title });
       task.subtitle = sub.lines;
       task.subtitleLang = sub.lang;
@@ -261,9 +270,10 @@ async function processTask(task: Task): Promise<void> {
     const dirNorm = dir.endsWith('/') ? dir : dir + '/';
     const base = sanitizeFileName(task.title);
     const notePath = await uniquePath(conn, dirNorm + base + '.md');
+    const sourceUrl = task.pageUrl || `https://www.bilibili.com/video/${task.bvid}`;
     const content = composeNote({
       title: task.title,
-      url: `https://www.bilibili.com/video/${task.bvid}`,
+      url: sourceUrl,
       date: localDateTime(),
       body: task.noteBody!,
       tags,
@@ -280,7 +290,7 @@ async function processTask(task: Task): Promise<void> {
           rawPath,
           composeRawSubtitleArchive({
             title: task.title,
-            url: `https://www.bilibili.com/video/${task.bvid}`,
+            url: sourceUrl,
             lang: task.subtitleLang ?? '',
             text: formatSubtitleText(task.subtitle),
           }),
@@ -319,20 +329,35 @@ export async function uniquePath(conn: RestConn, path: string): Promise<string> 
 }
 
 /** 入队（由 SW 调用；tasks 与 taskOrder 一次原子写，满足 1 秒内响应） */
-export async function enqueueTask(input: { bvid: string; page: number; title: string }): Promise<Task> {
+export async function enqueueTask(input: {
+  bvid?: string;
+  aid?: number;
+  epId?: number;
+  seasonId?: number;
+  page: number;
+  title: string;
+  pageUrl?: string;
+}): Promise<Task> {
   const tasks = await getTasks();
   const order = await getTaskOrder();
   const now = Date.now();
   const task: Task = {
     id: uid('t_'),
-    bvid: input.bvid,
+    bvid: input.bvid ?? '',
     page: input.page,
     title: input.title,
     status: 'queued',
     createdAt: now,
     updatedAt: now,
     attempts: 1,
+    ...(input.aid ? { aid: input.aid } : {}),
+    ...(input.epId ? { epId: input.epId } : {}),
+    ...(input.seasonId ? { seasonId: input.seasonId } : {}),
+    ...(input.pageUrl ? { pageUrl: input.pageUrl } : {}),
   };
+  if (!task.bvid && !task.aid && !task.epId && !task.seasonId) {
+    throw new Error('缺少视频定位（bvid/aid/epId/seasonId）');
+  }
   tasks[task.id] = task;
   await chrome.storage.local.set({
     [KEYS.tasks]: tasks,

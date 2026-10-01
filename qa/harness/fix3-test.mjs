@@ -131,18 +131,25 @@ try {
       pillVisible && enqueued && /已加入转写队列/.test(toastText ?? '') && taskCount > 0,
       `pill=${pillVisible}, clicked=${enqueued}, toast=${toastText}, tasks=${taskCount}`,
     );
-    // SPA：胶囊在面板打开时让位、收起后回来
+    // SPA：胶囊常驻（fix4 起，面板打开时不再隐藏而是 pinned 贴面板下方）、收起后仍在
     await bili.locator('[data-testid=ps-ball]').click({ timeout: 6000 }).catch(() => {});
     await bili.waitForTimeout(700).catch(() => {});
-    const pillHiddenWhenOpen = await bili
-      .evaluate(() => !document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-bili-pill]'))
-      .catch(() => true);
+    const pillWhenOpen = await bili
+      .evaluate(() => {
+        const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-bili-pill]');
+        return el ? { exists: true, pinned: el.className.includes('pinned') } : { exists: false, pinned: false };
+      })
+      .catch(() => ({ exists: false, pinned: false }));
     await bili.locator('[data-testid=btn-collapse]').click({ timeout: 6000 }).catch(() => {});
     await bili.waitForTimeout(700).catch(() => {});
     const pillBackWhenClosed = await bili
       .evaluate(() => !!document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-bili-pill]'))
       .catch(() => false);
-    rec.record('bili-pill-yield-to-panel', pillHiddenWhenOpen && pillBackWhenClosed, `hiddenWhenOpen=${pillHiddenWhenOpen}, back=${pillBackWhenClosed}`);
+    rec.record(
+      'bili-pill-yield-to-panel',
+      pillWhenOpen.exists && pillWhenOpen.pinned && pillBackWhenClosed,
+      `pinnedWhenOpen=${pillWhenOpen.pinned}, back=${pillBackWhenClosed}`,
+    );
     // 清理并恢复
     await ctrl.evaluate(async () => {
       const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];

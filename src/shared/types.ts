@@ -66,9 +66,28 @@ export interface SubtitleLine {
   content: string;
 }
 
+/**
+ * B 站视频定位：普通视频用 bvid/aid，番剧用 epId/seasonId。
+ * 覆盖 /video/BV、/video/av、/bangumi/play/ep|ss、/festival/…?bvid= 等入口形态，
+ * 管线 fetching 阶段统一归一化为 bvid+cid 后走既有链路。
+ */
+export interface BiliRef {
+  bvid?: string;
+  aid?: number;
+  epId?: number;
+  seasonId?: number;
+}
+
 export interface Task {
   id: string;
   bvid: string;
+  /** av 号入口（归一化后回填 bvid，保留作诊断） */
+  aid?: number;
+  /** 番剧入口（归一化后回填 bvid） */
+  epId?: number;
+  seasonId?: number;
+  /** 触发时的页面地址（番剧/活动页笔记保留原始来源链接，不拼接 /video/BV） */
+  pageUrl?: string;
   /** 分 P 号，默认 1 */
   page: number;
   title: string;

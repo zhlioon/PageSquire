@@ -25,6 +25,7 @@ setPipelineOwner('sw');
 
 chrome.runtime.onInstalled.addListener(() => {
   void bootstrap();
+  void recoverOrphanTabs(); // 扩展更新/重载后，旧标签页的 content script isolate 已终止（DOM 僵尸、点击无反应）
   void chrome.alarms.create('ps-cleanup', { periodInMinutes: 360 });
 });
 
@@ -50,6 +51,24 @@ async function bootstrap(): Promise<void> {
   await ensureOffscreen();
   await refreshBadge();
   await sweepActionPopups();
+}
+
+/** 扩展更新/重载后旧标签页恢复：content script 的 JS isolate 被浏览器终止，
+ *  但其注入的浮窗 DOM 仍是僵尸（点击无反应）。对有 host 权限的域（B 站/本地测试页）
+ *  重新注入 content.js——mount() 会移除僵尸宿主重建活浮窗（状态从 storage 恢复）。
+ *  无权限的域（靠 activeTab 动态注入的页面）由用户点图标时经 summonFloating 重新注入。 */
+async function recoverOrphanTabs(): Promise<void> {
+  try {
+    const tabs = await chrome.tabs.query({ url: ['*://*.bilibili.com/*', 'http://127.0.0.1/*'] });
+    await Promise.all(
+      tabs.map(async (t) => {
+        if (!t.id) return;
+        try {
+          await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content.js'] });
+        } catch { /* 页面不支持注入或已导航离开 */ }
+      }),
+    );
+  } catch { /* ignore */ }
 }
 
 /** 系统通知 */
@@ -112,9 +131,9 @@ async function summonFloating(
   }
 }
 
-/** B 站视频页 → 点击图标弹出任务控制台；其余页面 → 点击图标直接呼出浮窗 */
+/** B 站观看页 → 点击图标弹出任务控制台；其余页面 → 点击图标直接呼出浮窗 */
 function isBiliVideoUrl(url: string): boolean {
-  return /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//.test(url);
+  return /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/(?:video\/|bangumi\/play\/|festival\/)/i.test(url);
 }
 
 async function refreshActionPopup(tabId: number, url?: string): Promise<void> {
@@ -261,9 +280,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case 'task.enqueue': {
-        const { bvid, page, title } = msg as { bvid: string; page: number; title: string };
+        const { bvid, aid, epId, seasonId, page, title, pageUrl } = msg as {
+          bvid?: string;
+          aid?: number;
+          epId?: number;
+          seasonId?: number;
+          page: number;
+          title: string;
+          pageUrl?: string;
+        };
         try {
-          const task = await enqueueTask({ bvid, page: page || 1, title: title || bvid });
+          const task = await enqueueTask({
+            bvid,
+            aid,
+            epId,
+            seasonId,
+            page: page || 1,
+            title: title || bvid || '',
+            pageUrl,
+          });
           sendResponse({ ok: true, taskId: task.id }); // 立即响应（≤1s），后续异步推进
           void (async () => {
             await refreshBadge();

@@ -296,6 +296,15 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 }
 .bili-pill:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(79, 70, 229, 0.5), 0 0 0 2px rgba(255,255,255,0.6); }
 .bili-pill:active { transform: translateY(0) scale(0.97); }
+/* 面板展开时：胶囊贴面板正下方右对齐（宿主是面板左上角定位点，宽 0 高 0，
+   面板向右下 400×min(620px,100vh-40px) 展开；胶囊绝对定位于宿主坐标系） */
+.bili-pill.pinned {
+  position: absolute;
+  top: min(calc(min(620px, 100vh - 40px) + 12px), calc(100vh - 56px));
+  left: calc(400px - 145px);
+  right: auto;
+  bottom: auto;
+}
 
 /* B 站视频页浮窗内的转笔记按钮 */
 .bili-convert {

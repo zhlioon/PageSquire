@@ -1,0 +1,72 @@
+[
+  {
+    "id": "pill-absent-on-normal-page",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "pointerdown-collapse-instant",
+    "pass": true,
+    "detail": "28ms"
+  },
+  {
+    "id": "right-click-keeps-open",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "click-inside-keeps-open",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "orphan-panel-revived",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "orphan-panel-alive",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "pill-visible-collapsed",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "pill-visible-while-panel-open",
+    "pass": true,
+    "detail": "class=\"bili-pill pinned\""
+  },
+  {
+    "id": "pill-click-queues",
+    "pass": true,
+    "detail": "toast=\"已加入转写队列，页面可以关了\" panelStill=true"
+  },
+  {
+    "id": "pill-on-av-url",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "pill-on-bangumi-ep-url",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "pill-on-festival-url",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "pill-hidden-on-home",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "av-task-normalized",
+    "pass": true,
+    "detail": "{\"aid\":1709,\"bvid\":\"BV1xx411c7qE\",\"status\":\"failed\",\"error\":\"该视频没有可用的字幕（接口未返回 CC/AI 字幕）。若视频确有字幕，请先在本浏览器登录 B 站后重\"}"
+  }
+]

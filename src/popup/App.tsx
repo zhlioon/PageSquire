@@ -1,14 +1,15 @@
 // popup：任务控制台（M3：B站转笔记 + 队列/重试 + 页面问答入口）
 import { useEffect, useState } from 'preact/hooks';
-import type { Task } from '../shared/types';
+import type { BiliRef, Task } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
 import { getTasks, getTaskOrder, onStorageChanged, KEYS } from '../shared/storage';
+import { parseBiliUrl } from '../lib/bili-url';
 import './styles.css';
 
-interface BiliTarget {
-  bvid: string;
+interface BiliTarget extends BiliRef {
   page: number;
   title: string;
+  pageUrl: string;
 }
 
 export function App() {
@@ -25,17 +26,16 @@ export function App() {
     });
   }, []);
 
-  // 当前 tab 是否 B站视频页（bilibili 域在 host_permissions 内，tab.url 可见）
+  // 当前 tab 是否 B站观看页（bilibili 域在 host_permissions 内，tab.url 可见）
   useEffect(() => {
     (async () => {
       try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         const url = tab?.url ?? '';
-        const m = url.match(/https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/(BV[0-9A-Za-z]+)/);
-        if (m) {
-          const page = Number(new URL(url).searchParams.get('p') ?? '1') || 1;
+        const ref = parseBiliUrl(url);
+        if (ref) {
           const title = (tab.title ?? '').replace(/_哔哩哔哩.*$/, '').replace(/ - Safari.*$/, '').trim();
-          setBili({ bvid: m[1], page, title: title || m[1] });
+          setBili({ ...ref, title: title || ref.bvid || '', pageUrl: url });
         }
       } catch { /* ignore */ }
       setChecked(true);
@@ -54,8 +54,12 @@ export function App() {
     const r = (await chrome.runtime.sendMessage({
       type: 'task.enqueue',
       bvid: bili.bvid,
+      aid: bili.aid,
+      epId: bili.epId,
+      seasonId: bili.seasonId,
       page: bili.page,
       title: bili.title,
+      pageUrl: bili.pageUrl,
     })) as { ok: boolean; message?: string };
     if (r?.ok) {
       setHint('已加入队列，页面可以关了');

@@ -27,6 +27,6 @@
   {
     "id": "bili-pill-yield-to-panel",
     "pass": true,
-    "detail": "hiddenWhenOpen=true, back=true"
+    "detail": "pinnedWhenOpen=true, back=true"
   }
 ]

@@ -23,6 +23,7 @@ import {
 } from '../lib/sessions';
 import { captureStamp } from './stamp';
 import { renderMarkdown } from './md';
+import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { uid, localDateTime } from '../shared/util';
 
 interface Props {
@@ -429,57 +430,52 @@ export function App({ setHostPos, drainPending }: Props) {
     void chrome.runtime.sendMessage({ type: 'open.page', url: 'popup.html' }).catch(() => undefined);
   }
 
-  // B 站视频页：页面常驻胶囊按钮 + 浮窗 header 按钮，两个入口共用同一入队逻辑
-  const isBiliVideo = /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/BV/.test(pageUrl);
-  const [biliBvid, biliPage] = (() => {
-    const m = pageUrl.match(/\/video\/(BV[0-9A-Za-z]+)/);
-    if (!m) return [null, 1] as const;
-    const p = Number(new URL(pageUrl).searchParams.get('p') ?? '1') || 1;
-    return [m[1], p] as const;
-  })();
+  // B 站观看页（普通视频/av 链接/番剧/活动页）：页面常驻胶囊 + 浮窗 header 按钮，两个入口共用同一入队逻辑
+  const isBiliVideo = isBiliWatchUrl(pageUrl) && !!parseBiliUrl(pageUrl);
+  const biliRef = parseBiliUrl(pageUrl);
   async function onBiliConvert() {
-    if (!biliBvid) return;
-    const title = (document.title || biliBvid)
+    if (!biliRef) return;
+    const title = (document.title || biliRef.bvid || '')
       .replace(/_哔哩哔哩.*$/, '')
       .replace(/ - bilibili.*$/i, '')
       .trim();
-    const r = (await chrome.runtime.sendMessage({
-      type: 'task.enqueue',
-      bvid: biliBvid,
-      page: biliPage,
-      title: title || biliBvid,
-    })) as { ok: boolean; message?: string };
-    if (r?.ok) showToast('ok', '已加入转写队列，页面可以关了');
-    else showToast('err', r?.message ?? '入队失败');
+    try {
+      const r = (await chrome.runtime.sendMessage({
+        type: 'task.enqueue',
+        ...biliRef,
+        title: title || biliRef.bvid || '',
+        pageUrl,
+      })) as { ok: boolean; message?: string };
+      if (r?.ok) showToast('ok', '已加入转写队列，页面可以关了');
+      else showToast('err', r?.message ?? '入队失败');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      showToast('err', msg.includes('invalidated') ? '扩展已更新或重载，请刷新本页面后重试' : msg);
+    }
   }
 
-  // 点击浮窗外网页区域 → 收起面板（回到悬浮球；对话不中断，流式继续后台落盘）
-  const downInsideRef = useRef(false);
+  // 按下浮窗外网页区域（主键）→ 立即收起面板（pointerdown 阶段响应，不等 click 合成，
+  // 重页面主线程阻塞时 click 派发明显滞后；对话不中断，流式继续后台落盘）
   useEffect(() => {
     if (!visible) return;
     const host = document.getElementById('__pagesquire_host__');
     if (!host) return;
     const onDown = (e: PointerEvent) => {
-      downInsideRef.current = host.contains(e.target as Node);
-    };
-    const onClick = (e: MouseEvent) => {
-      if (downInsideRef.current) return;
-      if (host.contains(e.target as Node)) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return; // 右键/中键不收起
+      if (host.contains(e.target as Node)) return; // 浮窗内（含胶囊）按下不收起
       setVisible(false);
       void setUiState({ floatingVisible: false });
     };
     document.addEventListener('pointerdown', onDown, true);
-    document.addEventListener('click', onClick, true);
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true);
-      document.removeEventListener('click', onClick, true);
-    };
+    return () => document.removeEventListener('pointerdown', onDown, true);
   }, [visible]);
 
-  // 视频页常驻胶囊（面板收起时显示；面板打开时用 header 按钮，避免重复入口）
-  const biliPill = isBiliVideo && !visible ? (
+  // 视频页常驻胶囊：无论面板开合都可见（收起态固定右下角；展开态贴面板正下方右对齐）
+  // ——用户反馈"看不到字幕入口"的根因：此前胶囊仅在收起态渲染，面板常开时唯一入口是
+  //   header 里的小文字按钮，不显眼。现改为常驻 + header 双入口。
+  const biliPill = isBiliVideo ? (
     <button
-      class="bili-pill"
+      class={`bili-pill${visible ? ' pinned' : ''}`}
       data-testid="ps-bili-pill"
       title="抓取本视频 CC 字幕 → 转写为书面笔记 → 写入 Obsidian（页面可以关）"
       onClick={onBiliConvert}
@@ -521,6 +517,7 @@ export function App({ setHostPos, drainPending }: Props) {
   ) : null;
 
   return (
+    <>
     <div class="panel" data-testid="ps-panel">
       <div class="header">
         <img class="logo" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
@@ -722,5 +719,7 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       )}
     </div>
+    {biliPill}
+    </>
   );
 }

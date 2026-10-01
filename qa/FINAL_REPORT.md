@@ -176,3 +176,24 @@ npm install && npm run build        # main 直接构建 dist
 | 3 | 找不到获取字幕的入口 | **B 站视频页新增页面常驻「▶ 字幕转笔记」胶囊按钮**（右下角、悬浮球上方，不依赖打开浮窗；面板展开时自动让位避免重复入口；SPA 站内跳转自动出现）；原两入口保留（浮窗顶部按钮 / 工具栏图标任务台） | fix3 `bili-pill-convert`（真实 B 站页可见+点击入队+toast）、`bili-pill-yield-to-panel`（让位与回归） |
 
 **已知限制（记录）**：本机 Edge 153 对 CDP 合成滚轮事件的 preventDefault 完全不生效（主世界无条件拦截亦然，实测）——面板**非滚动区**（头部/底栏）上真实鼠标滚轮是否穿透无法自动化验证，JS 拦截器已按真实输入路径保留；滚动区边界的穿透由 overscroll-behavior 在合成器层解决，已验证。此条列入人工复验建议。
+
+## 14. 人工测试反馈修复轮（fix4，已全部落地并回归）
+
+反馈 2 项 → 修复 → 真机验证 `fix4-test.mjs` **14/14 通过**，全量回归（M1-M4 + fix1-3，其中 fix3 一条断言按新行为更新）全部通过（6/6 + 14/14 + 12/12 + 8/8 + 7/7 + 9/9 + 6/6 + 14/14）：
+
+| # | 反馈 | 根因诊断 | 修复 | 验证 |
+|---|---|---|---|---|
+| 1 | 点网页空白收起面板**延迟明显** | 收起监听挂在 `click` 上——须等 mouseup + 浏览器合成 click 事件才触发，重页面主线程阻塞时派发滞后 | 改为 **pointerdown 捕获阶段直接收起**（按下即收，无需等待抬起与 click 合成；仅主键触发，右键/中键不收起；起点在浮窗内不收起） | fix4 `pointerdown-collapse-instant`（**28ms**，mouse.down 后无需 mouse.up）、`right-click-keeps-open`、`click-inside-keeps-open`（回归） |
+| 2 | **依然看不到字幕入口**（用户截图里浮窗开着、无入口） | 二次图像分析确认：用户截图的浮窗头部**其实有**"字幕转笔记"按钮（首轮分析漏报），但作为小文字按钮夹在一排图标中不显眼；而最显眼的页面胶囊**仅在面板收起时渲染**——用户面板常开（floatingVisible 持久化），永远看不到胶囊。即：功能在、**可见性设计不足** | **胶囊改为常驻**：面板收起时固定右下角（原样）；面板展开时 `pinned` 态贴面板正下方右对齐（宿主坐标系绝对定位，出视口自动贴底）。头部按钮保留为第二入口 | fix4 `pill-visible-collapsed`、`pill-visible-while-panel-open`（pinned 类名+截图视觉确认无遮挡）、`pill-click-queues`（点胶囊面板不收起+入队 toast）、`pill-absent-on-normal-page`（普通页不出现） |
+
+本轮顺带加固（同一用户场景的相邻风险面）：
+
+| 加固 | 说明 | 验证 |
+|---|---|---|
+| **入口 URL 形态扩展** | 可转笔记页从仅 `/video/BV` 扩展到 **av 号**（`/video/av\d+`）、**番剧**（`/bangumi/play/ep|ss\d+`）、**活动页**（`/festival/…?bvid=`）；共享解析模块 `src/lib/bili-url.ts`（浮窗/popup/SW 三处统一） | fix4 `pill-on-av-url`、`pill-on-bangumi-ep-url`、`pill-on-festival-url`、`pill-hidden-on-home` |
+| **av/番剧管线归一化** | Task 增加 `aid/epId/seasonId/pageUrl`；fetching 阶段 view API（`?aid=`/`?ep_id=`，已实测支持）归一化回填 bvid 后走既有链路；番剧字幕请求带 `ep_id`；笔记来源链接保留原始页面 URL（番剧不误拼 `/video/BV`） | fix4 `av-task-normalized`（aid=1709 入队 → bvid 回填 `BV1xx411c7qE`；匿名环境按预期失败于"无字幕"，证明归一化链路通） |
+| **扩展重载后旧标签页自动恢复** | 平台实测新发现：扩展重载后旧标签页 content script 的 **JS isolate 被整体终止**（浮窗 DOM 僵尸保留、点击无反应，轮询/React/interval 全死——脚本内自检横幅方案因此不可行，已实证后放弃）。改为 **SW `onInstalled` 时对有 host 权限的域（B 站/本地页）重新 executeScript**，`mount()` 移除僵尸宿主重建活浮窗（状态从 storage 恢复）；无权限域由用户点图标走 activeTab 注入（既有兜底） | fix4 `orphan-panel-revived`、`orphan-panel-alive`（重载后面板复活且点击有反应） |
+
+**fix3 断言更新说明**：`bili-pill-yield-to-panel` 原断言"面板打开时胶囊隐藏"是 fix3 的让位设计；fix4 有意改为常驻（正是本轮用户反馈的修复），断言更新为"面板打开时胶囊 pinned 存在、收起后仍在"。
+
+**已知限制（更新）**：番剧（bangumi）匿名环境 view/season 接口偶发风控（-400/-404），登录态下预期可用但**未在登录态真机验证**；番剧 CC 字幕通常需登录（部分需大会员），失败时任务会给出明确错误文案。其余限制见 §13。

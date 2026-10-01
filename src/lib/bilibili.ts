@@ -1,7 +1,7 @@
-// B站字幕抓取（仅凭 bvid，不依赖页面存活）
+// B站字幕抓取（仅凭视频定位，不依赖页面存活）
 // 实测结论（决策日志）：字幕列表接口匿名一律返回空，需要用户浏览器登录态；
 // 因此全部请求 credentials:'include' 复用用户 Cookie。
-import type { SubtitleLine } from '../shared/types';
+import type { BiliRef, SubtitleLine } from '../shared/types';
 import { wbiSign } from './wbi';
 
 const API = 'https://api.bilibili.com';
@@ -14,38 +14,76 @@ async function apiGet(url: string): Promise<unknown> {
   if (text.startsWith('<')) {
     throw new Error('B站接口返回了网页（疑似触发风控）。请稍后重试，或在浏览器中正常访问 B 站后再试');
   }
-  let j: { code: number; message?: string; data?: unknown };
+  let j: { code: number; message?: string; data?: unknown; result?: unknown };
   try {
-    j = JSON.parse(text) as { code: number; message?: string; data?: unknown };
+    j = JSON.parse(text) as { code: number; message?: string; data?: unknown; result?: unknown };
   } catch {
     throw new Error(`B站接口响应无法解析（HTTP ${r.status}）`);
   }
   if (j.code !== 0) {
     throw new Error(`B站接口错误 code=${j.code}：${j.message ?? '未知'}`);
   }
-  return j.data;
+  return j.data ?? j.result;
 }
 
 export interface VideoInfo {
   title: string;
   cid: number;
   durationSec: number;
+  /** 归一化出的规范 bvid（av/番剧入口回填到 task.bvid） */
+  bvid?: string;
 }
 
-/** bvid + 分P → 基本信息 */
-export async function getVideoInfo(bvid: string, page: number): Promise<VideoInfo> {
-  const d = (await apiGet(`${API}/x/web-interface/view?bvid=${bvid}`)) as {
-    title?: string;
-    cid?: number;
-    duration?: number;
-    pages?: { page: number; cid: number }[];
-  };
-  const hit = d.pages?.find((p) => p.page === page);
-  return {
-    title: d.title ?? bvid,
-    cid: hit?.cid ?? d.cid ?? 0,
-    durationSec: d.duration ?? 0,
-  };
+/** 视频定位 → 规范 bvid + 基本信息（view API 支持 bvid/aid/ep_id 三种参数） */
+export async function getVideoInfo(ref: BiliRef, page: number): Promise<VideoInfo> {
+  // av 号 / BV 号：普通视频 view 接口（已验证匿名可用）
+  if (ref.bvid || ref.aid) {
+    const q = ref.bvid ? `bvid=${ref.bvid}` : `aid=${ref.aid}`;
+    const d = (await apiGet(`${API}/x/web-interface/view?${q}`)) as {
+      bvid?: string;
+      title?: string;
+      cid?: number;
+      duration?: number;
+      pages?: { page: number; cid: number }[];
+    };
+    const hit = d.pages?.find((p) => p.page === page);
+    return {
+      title: d.title ?? ref.bvid ?? String(ref.aid ?? ''),
+      cid: hit?.cid ?? d.cid ?? 0,
+      durationSec: d.duration ?? 0,
+      bvid: d.bvid ?? ref.bvid,
+    };
+  }
+  // 番剧单集：view API 带 ep_id 直接归一化
+  if (ref.epId) {
+    const d = (await apiGet(`${API}/x/web-interface/view?ep_id=${ref.epId}`)) as {
+      bvid?: string;
+      title?: string;
+      cid?: number;
+      duration?: number;
+    };
+    return {
+      title: d.title ?? `ep${ref.epId}`,
+      cid: d.cid ?? 0,
+      durationSec: d.duration ?? 0,
+      bvid: d.bvid,
+    };
+  }
+  // 番剧整季：pgc season 接口取第一集（匿名可能被风控，失败时给用户明确指引）
+  if (ref.seasonId) {
+    const d = (await apiGet(`${API}/pgc/view/web/season?season_id=${ref.seasonId}`)) as {
+      episodes?: { bvid?: string; cid?: number; title?: string; long_title?: string; duration?: number }[];
+    };
+    const ep = d.episodes?.[0];
+    if (!ep?.bvid) throw new Error('未找到该番剧的剧集信息（可能需要登录 B 站或存在地区限制）');
+    return {
+      title: ep.long_title || ep.title || `ss${ref.seasonId}`,
+      cid: ep.cid ?? 0,
+      durationSec: Math.round((ep.duration ?? 0) / 1000),
+      bvid: ep.bvid,
+    };
+  }
+  throw new Error('缺少视频定位（bvid/aid/epId/seasonId 至少其一）');
 }
 
 interface SubtitleEntry {
@@ -55,11 +93,12 @@ interface SubtitleEntry {
   ai_type?: number;
 }
 
-/** 拉取字幕列表（优先中文非AI → 中文AI → 任意第一条） */
-async function fetchSubtitleList(bvid: string, cid: number): Promise<SubtitleEntry[]> {
+/** 拉取字幕列表（优先中文非AI → 中文AI → 任意第一条）。番剧需带 ep_id。 */
+async function fetchSubtitleList(bvid: string, cid: number, epId?: number): Promise<SubtitleEntry[]> {
+  const extra = epId ? `&ep_id=${epId}` : '';
   const tryUrls = [
-    `${API}/x/player/wbi/v2?` + (await wbiSign({ bvid, cid })),
-    `${API}/x/player/v2?bvid=${bvid}&cid=${cid}&try_look=1`,
+    `${API}/x/player/wbi/v2?` + (await wbiSign({ bvid, cid, ...(epId ? { ep_id: epId } : {}) })),
+    `${API}/x/player/v2?bvid=${bvid}&cid=${cid}${extra}&try_look=1`,
   ];
   let lastErr: Error | null = null;
   for (const url of tryUrls) {
@@ -81,10 +120,10 @@ export interface FetchedSubtitle {
 }
 
 /** 抓取 CC 字幕。无字幕时抛出显式错误（区分未登录场景）。 */
-export async function fetchSubtitle(bvid: string, cid: number): Promise<FetchedSubtitle> {
+export async function fetchSubtitle(bvid: string, cid: number, epId?: number): Promise<FetchedSubtitle> {
   let subs: SubtitleEntry[];
   try {
-    subs = await fetchSubtitleList(bvid, cid);
+    subs = await fetchSubtitleList(bvid, cid, epId);
   } catch (e) {
     throw e instanceof Error ? e : new Error(String(e));
   }
