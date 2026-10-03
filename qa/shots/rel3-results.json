@@ -27,7 +27,7 @@
   {
     "id": "wizard-full-flow",
     "pass": true,
-    "detail": "{\"wizardGone\":true,\"wizardDone6\":true,\"key\":\"mock-key\",\"restPort\":9733}"
+    "detail": "{\"wizardGone\":true,\"wizardDone6\":true,\"key\":\"mock-key\",\"restPort\":1146}"
   },
   {
     "id": "wizard-skip-rest",

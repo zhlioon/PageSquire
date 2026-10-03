@@ -58,6 +58,13 @@ export const SOURCE_CONTEXT_BUDGET = 36000;
 /** C4 选区优先：非平凡选区的最小字符数 */
 export const SELECTION_MIN_CHARS = 20;
 
+/** C4 选区快照 TTL：仅在此时间窗内，"最近一次页面选区"可作为邮戳正文；过期回落整页正文（mode='page'）。
+ *  理由：用户点进浮窗输入框后实时选区即丢失，只能依赖快照；但陈旧选区不应永远覆盖整页正文
+ *  （否则几小时前的一次选区会污染其后所有提问的上下文）。5 分钟覆盖"选中→稍作输入→提问"的
+ *  正常路径，又能及时失效。可被 document.documentElement 的 data-ps-sel-ttl 属性覆盖（毫秒，≥0）——
+ *  该属性是自动化测试跨 isolated world 注入时间控制的桥梁（DOM 在两个 world 间共享）。 */
+export const SELECTION_TTL_MS = 5 * 60_000;
+
 /** Local REST 不可达时的轮询间隔（ms） */
 export const REST_POLL_INTERVAL = 5000;
 

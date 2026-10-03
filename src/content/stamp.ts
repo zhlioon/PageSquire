@@ -3,7 +3,7 @@
 // C4：发送时若页面存在非平凡选区（≥SELECTION_MIN_CHARS），正文以选区为主。
 import { Readability } from '@mozilla/readability';
 import type { PageStamp } from '../shared/types';
-import { STAMP_TEXT_LIMIT, SELECTION_MIN_CHARS } from '../shared/constants';
+import { STAMP_TEXT_LIMIT, SELECTION_MIN_CHARS, SELECTION_TTL_MS } from '../shared/constants';
 import { clampText } from '../shared/util';
 
 /** 浮窗宿主 id（选区跟踪时用于排除面板内文本选择） */
@@ -35,14 +35,29 @@ export function initSelectionTracker(): void {
   });
 }
 
-/** 当前有效选区：优先实时选区（面板外），其次最近跟踪到的页面选区 */
+/** 当前生效的选区 TTL：默认 SELECTION_TTL_MS；可被 documentElement 的 data-ps-sel-ttl
+ *  属性覆盖（毫秒）——content script 在 isolated world，测试无法注入 JS 变量，
+ *  DOM 属性是两个 world 共享的桥梁，仅供自动化注入时间控制。 */
+function selectionTtlMs(): number {
+  const raw = document.documentElement.getAttribute('data-ps-sel-ttl');
+  if (raw === null) return SELECTION_TTL_MS; // 注意 Number(null)===0，必须先判空
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 ? v : SELECTION_TTL_MS;
+}
+
+/** 当前有效选区：实时选区（面板外，不设 TTL——它就是"此刻"的）优先；
+ *  其次最近跟踪到的页面选区，但仅在 TTL 内生效（陈旧选区不得永远覆盖整页正文）。 */
 function effectiveSelection(): string | null {
   const sel = window.getSelection();
   if (sel && !selectionInsidePanel(sel.anchorNode)) {
     const live = String(sel).trim();
     if (live.length >= SELECTION_MIN_CHARS) return live;
   }
-  if (lastSelection && lastSelection.text.length >= SELECTION_MIN_CHARS) {
+  if (
+    lastSelection &&
+    lastSelection.text.length >= SELECTION_MIN_CHARS &&
+    Date.now() - lastSelection.at <= selectionTtlMs()
+  ) {
     return lastSelection.text;
   }
   return null;

@@ -25,6 +25,11 @@
     "detail": "{\"mode\":\"selection\",\"chars\":85,\"drawerHasSel\":true}"
   },
   {
+    "id": "selection-ttl-falls-back-to-page",
+    "pass": true,
+    "detail": "{\"mode\":\"page\",\"chars\":399,\"textHead\":\"量子计算机使用量子比特（qubi\"}"
+  },
+  {
     "id": "pin-persisted-after-reload",
     "pass": true,
     "detail": "{\"pinStateAfterReload\":\"true\",\"firstIsA\":true}"
@@ -52,7 +57,7 @@
   {
     "id": "chat-archive-e2e",
     "pass": true,
-    "detail": "{\"pendingShown\":true,\"chatId\":\"t_mus7uvfop93txgna\",\"kindChip\":\"网页\",\"done\":true,\"putHasEdit\":true,\"putIsWeb\":true,\"putHasSource\":true,\"archDoneShown\":true,\"archDoneAfterReload\":true,\"notePath\":\"11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
+    "detail": "{\"pendingShown\":true,\"chatId\":\"t_musaaxbm1ttstglh\",\"kindChip\":\"网页\",\"done\":true,\"putHasEdit\":true,\"putIsWeb\":true,\"putHasSource\":true,\"archDoneShown\":true,\"archDoneAfterReload\":true,\"notePath\":\"11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
   },
   {
     "id": "chat-archive-back-to-source",
