@@ -1,0 +1,27 @@
+[
+  {
+    "id": "R1-model-request-ok",
+    "pass": true,
+    "detail": "{\"found\":true,\"incomplete\":null,\"bubbleLen\":32}"
+  },
+  {
+    "id": "R2-pipeline-reached-review",
+    "pass": true,
+    "detail": "bodyLen=32"
+  },
+  {
+    "id": "R2-note-written-mock",
+    "pass": true,
+    "detail": "path=11_Generate/.ps-opt/可靠性笔记写入验证.md, putPath=11_Generate/.ps-opt/可靠性笔记写入验证.md, fm=true, bodyEcho=true"
+  },
+  {
+    "id": "R3-multi-tab-no-loss",
+    "pass": true,
+    "detail": "{\"dAok\":true,\"dBok\":true,\"withA\":1,\"withB\":1,\"idxIsArray\":true}"
+  },
+  {
+    "id": "R4-concurrent-record-writes",
+    "pass": true,
+    "detail": "{\"sessions\":40,\"tasks\":40,\"idxS\":40,\"idxT\":40}"
+  }
+]

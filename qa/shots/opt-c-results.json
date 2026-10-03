@@ -1,0 +1,47 @@
+[
+  {
+    "id": "C1-crosspage-4rounds-keep",
+    "pass": true,
+    "detail": "{\"live\":false,\"answerSnippet\":\"思考中…\",\"sysAlpha\":1,\"sysBeta\":1}"
+  },
+  {
+    "id": "C2-pin-compare-two-pages",
+    "pass": true,
+    "detail": "{\"pinA\":\"true\",\"pinB\":\"true\",\"pinnedKeys\":[\"http://127.0.0.1:1266/a.html\",\"http://127.0.0.1:1266/b.html\"],\"live\":false,\"both\":true,\"answerSnippet\":\"{\\\"sysCounts\\\":{\\\"PAGE-BETA-555\\\":1,\\\"BODYSEG-BETA\\\":1,\\\"TAILSEG-BE\"}"
+  },
+  {
+    "id": "C3-samepage-dedupe",
+    "pass": true,
+    "detail": "{\"sysSeg\":1,\"userHasSeg\":false,\"userMsgs\":16,\"sysLen\":872}"
+  },
+  {
+    "id": "C4-sources-panel-truthful",
+    "pass": true,
+    "detail": "{\"count\":3,\"rows\":[{\"t\":\"【引用1】甲页·阿尔法专题\",\"url\":\"http://127.0.0.1:1266/a.html\",\"meta\":\"http://127.0.0.1:1266/a.html 145 字符 · 进入上下文\",\"pinned\":\"true\"},{\"t\":\"【引用2】乙页·贝塔专题\",\"url\":\"http://127.0.0.1:1266/b.html\",\"meta\":\"http://127.0.0.1:1266/b.html 140 字符 · 进入上下文\",\"pinned\":\"true\"},{\"t\":\"【引用3】丙页·伽马专题\",\"url\":\"http://127.0.0.1:1266/c.html\",\"meta\":\"http://127.0.0.1:1266/c.html 143 字符 · 进入上下文\",\"pinned\":\"false\"}]}"
+  },
+  {
+    "id": "C5-selection-first",
+    "pass": true,
+    "detail": "{\"mode\":\"selection\",\"chars\":62,\"drawerHasSel\":true}"
+  },
+  {
+    "id": "C6-no-content-honest",
+    "pass": true,
+    "detail": "{\"mode\":\"failed\",\"chars\":0,\"drawerHasFail\":true}"
+  },
+  {
+    "id": "C7-truncated-marked",
+    "pass": true,
+    "detail": "{\"truncated\":true,\"chars\":20325,\"textLen\":12022,\"drawerHasMark\":true}"
+  },
+  {
+    "id": "C8-pinned-not-evicted",
+    "pass": true,
+    "detail": "{\"pinned\":\"true\",\"persistedPin\":true,\"baseStampMode\":\"page\",\"live\":false,\"kept\":true,\"sysAlpha\":1,\"answerSnippet\":\"{\\\"sysCounts\\\":{\\\"PAGE-BETA-555\\\":1,\\\"BODYSEG-BETA\\\":1,\\\"\"}"
+  },
+  {
+    "id": "C9-url-normalized",
+    "pass": true,
+    "detail": "{\"sysSeg\":2,\"aEntries\":2,\"note\":\"hash 变体并入原页（1 份正文）；query 保留=独立来源（+1 份正文与条目）——实现语义，B 站 bvid 在 query 所需\"}"
+  }
+]

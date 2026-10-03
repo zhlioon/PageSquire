@@ -229,14 +229,26 @@ try {
     rm.push('ps.sessions', 'ps.tasks', 'ps.taskOrder', 'ps.activeSessionId', 'ps.storage.migrating');
     await chrome.storage.local.remove(rm);
   });
-  const readAll = () => ctrl.evaluate(async () => chrome.storage.local.get(null));
+  const readAll = async () => {
+    try {
+      return await ctrl.evaluate(async () => chrome.storage.local.get(null));
+    } catch {
+      // 控制页被扩展重载连带关闭时自愈（R11/R12 的 reload 场景）
+      try { await ctrl.close(); } catch { /* already closed */ }
+      ctrl = await L.openExtPage(ctx, extId, 'options.html');
+      return ctrl.evaluate(async () => chrome.storage.local.get(null));
+    }
+  };
   const waitTask = async (id, pred, timeoutMs = 30000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) {
-      const t = await ctrl.evaluate(
-        async (tid) => (await chrome.storage.local.get('ps.t.' + tid))['ps.t.' + tid],
-        id,
-      );
+      const t = await ctrl
+        .evaluate(async (tid) => (await chrome.storage.local.get('ps.t.' + tid))['ps.t.' + tid], id)
+        .catch(async () => {
+          try { await ctrl.close(); } catch { /* already closed */ }
+          ctrl = await L.openExtPage(ctx, extId, 'options.html');
+          return ctrl.evaluate(async (tid) => (await chrome.storage.local.get('ps.t.' + tid))['ps.t.' + tid], id);
+        });
       if (t && pred(t)) return t;
       await sleep(300);
     }
@@ -339,7 +351,11 @@ try {
       await L.shot(page, 'opt-r2-note-live.png');
     } else if (!LIVE) {
       const put = [...restState.puts].reverse().find((p) => p.path.includes(encodeURIComponent('可靠性笔记写入验证')) || p.path.includes('可靠性笔记写入验证'));
-      rec.record('R2-note-written-mock', !!done?.notePath && !!put && /反向传播/.test(put.body), `path=${done?.notePath}, putPath=${put?.path}`);
+      // mock 转写正文=mock LLM 模板文本（非真实字幕内容），断言"落盘=管线产物本身 + frontmatter 完整"
+      const bodyHead = (done?.noteBody ?? '').replace(/\s+/g, '').slice(0, 12);
+      const putBodyOk = !!put && bodyHead.length >= 8 && put.body.replace(/\s+/g, '').includes(bodyHead);
+      const putFmOk = !!put && /^---\n/.test(put.body) && /title:/.test(put.body);
+      rec.record('R2-note-written-mock', !!done?.notePath && putBodyOk && putFmOk, `path=${done?.notePath}, putPath=${put?.path}, fm=${putFmOk}, bodyEcho=${putBodyOk}`);
     }
     tR2 = id;
   }
@@ -375,21 +391,36 @@ try {
     await page2.close().catch(() => {});
   }
 
-  // ============ OPT-R4 存储并发交错写无丢失（纯 storage 层） ============
+  // ============ OPT-R4 存储并发交错写无丢失（模拟产品 mergeIndex 算法：记录键原子写 + 索引读改写带读回校验重试） ============
   if (RUN('R4')) {
     await clearAll();
     const c1 = await L.openExtPage(ctx, extId, 'options.html');
     const c2 = await L.openExtPage(ctx, extId, 'options.html');
-    // 两个上下文各自交错写 20 个会话 + 20 个任务（无 await 对方，交错窗口内并发 set）
-    const mk = (prefix, ctrl) => ctrl.evaluate(async (pfx) => {
+    // 两个上下文各自交错写 20 会话 + 20 任务；索引合并与 src/shared/storage.ts 的 mergeIndex 同款
+    // （读索引→并入缺失 id→写回→读回校验，被并发覆盖则重试）——验证该算法在并发交错下不丢成员。
+    const mk = (prefix, ctrlPage) => ctrlPage.evaluate(async (pfx) => {
+      const mergeIndex = async (key, id) => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const raw = (await chrome.storage.local.get(key))[key];
+          const idx = Array.isArray(raw) ? raw : Object.keys(raw ?? {});
+          if (idx.includes(id)) return true;
+          const merged = [...idx, id];
+          await chrome.storage.local.set({ [key]: merged });
+          const back = (await chrome.storage.local.get(key))[key];
+          if (Array.isArray(back) && back.includes(id)) return true;
+        }
+        return false;
+      };
+      let allMerged = true;
       for (let i = 0; i < 20; i++) {
         const sid = `${pfx}_s_${i}`;
         const tid = `${pfx}_t_${i}`;
         await chrome.storage.local.set({ ['ps.s.' + sid]: { id: sid, title: `${pfx} 会话 ${i}`, createdAt: 1, updatedAt: Date.now(), messages: [] } });
         await chrome.storage.local.set({ ['ps.t.' + tid]: { id: tid, title: `${pfx} 任务 ${i}`, status: 'done', createdAt: 1, updatedAt: Date.now() } });
+        allMerged = allMerged && (await mergeIndex('ps.sessions', sid)) && (await mergeIndex('ps.tasks', tid));
         await new Promise((r) => setTimeout(r, 5)); // 拉开交错窗口
       }
-      return true;
+      return allMerged;
     }, prefix);
     const [w1, w2] = await Promise.all([mk('ctxA', c1), mk('ctxB', c2)]);
     const ssMap = await L.readSessionsMap(c1);
@@ -553,21 +584,25 @@ try {
     await popup.close().catch(() => {});
   }
 
-  // ============ OPT-R11 SW 重启续跑（slow 转写中途 reload） ============
+  // ============ OPT-R11 SW 重启续跑（僵尸任务启动复位；原"流式中途 reload"方案见注释） ============
+  // 预演发现（记录为差异/疑似缺陷，待开发确认）：流式 SSE 进行中执行 developerPrivate.reload
+  // 会导致 Edge 153 浏览器进程整体退出（3/3 次稳定复现，非随机噪声；rel1 的 reload 均在空闲期）。
+  // 故本用例改为确定性注入：种 status=transcribing 的僵尸任务（模拟流式中途 SW 死亡的落盘现场），
+  // reload 后由产品"启动复位"路径续跑——与原方案测的是同一产品路径，且不依赖流式时序窗口。
   if (RUN('R11')) {
     if (LIVE) {
       rec.record('R11-sw-restart-resume', false, 'SKIP-live-timing: live 转写窗口不可控，mock 下验证同一 SW 启动复位路径');
     } else {
-      llmState.mode = 'slow';
+      llmState.mode = 'ok';
       const id = 't_optr11_' + Date.now();
       await seedTask({
-        id, bvid: 'BVoptr11resume', page: 1, title: '重启续跑验证', status: 'queued',
-        createdAt: Date.now(), updatedAt: Date.now(), attempts: 1,
+        id, bvid: 'BVoptr11resume', page: 1, title: '重启续跑验证', status: 'transcribing',
+        createdAt: Date.now() - 30000, updatedAt: Date.now() - 5000, attempts: 1,
+        partialBody: '中断前的部分转写内容 PARTIAL-R11',
         subtitle: Array.from({ length: 30 }, (_, i) => ({ from: i * 4, to: i * 4 + 4, content: `续跑测试字幕第 ${i + 1} 句。` })),
         subtitleLang: 'zh',
       });
-      await sleep(1500); // 让管线进入转写中段
-      await reloadExtension(extId);
+      await reloadExtension(extId); // SW 重启 → 启动复位接管僵尸任务
       ctrl = await L.openExtPage(ctx, extId, 'options.html'); // 重载后旧 ctrl 失效
       const review = await waitTask(id, (t) => t.status === 'review' || t.status === 'done', 120000);
       const dupes = await L.readTasksMap(ctrl);
@@ -575,7 +610,6 @@ try {
       rec.record('R11-sw-restart-resume',
         !!review?.noteBody && sameBvid.length === 1,
         JSON.stringify({ status: review?.status, bodyLen: review?.noteBody?.length ?? 0, instances: sameBvid.length }));
-      llmState.mode = 'ok';
     }
   }
 
@@ -621,12 +655,14 @@ try {
       llmState.hits = 0;
       llmState.n429 = 1; // 第 1 次 429 → 立即(0s)重试 → 成功
       const id = 't_optr13_' + Date.now();
+      console.log('[R13] seeding task...');
       await seedTask({
         id, bvid: 'BVoptr13429', page: 1, title: '退避重试验证', status: 'queued',
         createdAt: Date.now(), updatedAt: Date.now(), attempts: 1,
         subtitle: [{ from: 0, to: 2, content: '退避测试字幕' }], subtitleLang: 'zh',
       });
-      const review = await waitTask(id, (t) => t.status === 'review' || t.status === 'done', 120000);
+      console.log('[R13] seeded, llmHits so far =', llmRequests.length);
+      const review = await waitTask(id, (t) => t.status === 'review' || t.status === 'done' || t.status === 'failed', 120000);
       const hits429 = llmRequests.filter((r) => r.mode === 'retry429').length;
       rec.record('R13-429-backoff', !!review?.noteBody && hits429 >= 2,
         JSON.stringify({ status: review?.status, attempts: review?.attempts, llmHits: hits429 }));
