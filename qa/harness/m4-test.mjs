@@ -160,17 +160,44 @@ try {
   };
   // 预览流下 REST 坏端口的两段式反馈：任务可能在打标阶段（列 vault 清单失败）直接 failed，
   // 或到 review 后确认写入 failed+write-error——两者均为「REST 不通的明确失败反馈」，语义等价。
-  const ready2 = await waitM4Task2((t) => t.status === 'review' || t.status === 'failed', 420000);
+  // 候选 2（缺陷#2 修复）语义：REST 坏端口下任务应进入 waiting-rest（用户可见反馈），恢复端口后由
+  // alarm 重臂轮询自动续跑（恢复时延 ≤~65s）→ review → 确认写入 → done。完整恢复链作为断言。
+  const ready2 = await waitM4Task2((t) => t.status === 'review' || t.status === 'failed' || t.status === 'waiting-rest', 420000);
   if (!ready2) {
-    // 缺陷#2 候选（上报）：REST 坏端口下 chat 任务停滞在中间态（420s 无 review/failed、无 toast/角标外的用户反馈）；
-    // 对比 T5 确认阶段（review 后坏端口）会 failed+write-error——两阶段行为不一致。如实记录 FAIL 并继续跑段 3-7。
-    rec.record('save-rest-fail-feedback', false, `缺陷#2 候选：REST 坏端口下任务 420s 无终态（停滞在中间态，无失败反馈），chatId2=${chatId2}`);
+    rec.record('save-rest-fail-feedback', false, `缺陷#2 复发：REST 坏端口下任务 420s 无任何可见状态（waiting-rest/failed 均未到达），chatId2=${chatId2}`);
     await L.shot(page, 'm4-02-rest-fail-toast.png');
     await ctrl.evaluate(async (port) => {
       const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
       stored.restPort = port;
       await chrome.storage.local.set({ 'ps.settings': stored });
     }, REST_PORT);
+  } else if (ready2.status === 'waiting-rest') {
+    // 期望路径：waiting-rest 反馈 → 恢复端口 → alarm 重臂自动续跑到 review → 确认写入 done
+    const tWr = Date.now();
+    await ctrl.evaluate(async (port) => {
+      const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
+      stored.restPort = port;
+      await chrome.storage.local.set({ 'ps.settings': stored });
+    }, REST_PORT);
+    const recovered = await waitM4Task2((t) => t.status === 'review' || t.status === 'done' || t.status === 'failed', 180000);
+    const recoverSec = Math.round((Date.now() - tWr) / 1000);
+    let finalOk = false;
+    if (recovered?.status === 'review') {
+      const popup2 = await L.openExtPage(ctx, extId, 'popup.html');
+      await popup2.getByTestId('task-row').first().waitFor({ timeout: 8000 });
+      const chatRow2 = popup2.locator('[data-testid="task-row"][data-kind="chat"]').first();
+      await chatRow2.getByTestId('btn-review').click();
+      await popup2.getByTestId('review-editor').waitFor({ timeout: 5000 });
+      await popup2.getByTestId('btn-confirm-write').click();
+      const done2 = await waitM4Task2((t) => t.status === 'done' || t.status === 'failed', 120000);
+      finalOk = done2?.status === 'done';
+      await L.shot(popup2, 'm4-02b-rest-recovered-confirm.png');
+      await popup2.close().catch(() => {});
+    } else if (recovered?.status === 'done') {
+      finalOk = true; // 轮询器自动完成了整链
+    }
+    rec.record('save-rest-fail-feedback', finalOk,
+      `waiting-rest 反馈 ✓ → 端口恢复后 ${recoverSec}s 自动续跑至 ${recovered?.status} → 终态 done=${finalOk}（alarm 重臂恢复链）`);
   } else if (ready2.status === 'failed') {
     // 打标阶段失败路径：错误文案必须明确指向 REST/Obsidian 连接
     const failMsg = (ready2.error ?? '').slice(0, 90);

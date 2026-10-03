@@ -2,12 +2,12 @@
   {
     "id": "enqueue-then-close-tab",
     "pass": true,
-    "detail": "enqueueRespMs=1838, ok=true"
+    "detail": "enqueueRespMs=1962, ok=true"
   },
   {
     "id": "enqueue-fast-response",
     "pass": true,
-    "detail": "{\"ok\":true,\"taskId\":\"t_musc4yoq19wipc15\"}"
+    "detail": "{\"ok\":true,\"taskId\":\"t_musg0i9t35hbyvgk\"}"
   },
   {
     "id": "nosubtitle-explicit-fail",
@@ -32,17 +32,17 @@
   {
     "id": "pipeline-review-paused",
     "pass": true,
-    "detail": "status=review, draftTags=[\"B站\",\"深度学习\",\"算法\",\"神经网络\",\"教程\"], bodyLen=638"
+    "detail": "status=review, draftTags=[\"B站\",\"深度学习\",\"教程\",\"基础\",\"算法\"], bodyLen=364"
   },
   {
     "id": "pipeline-done",
     "pass": true,
-    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）.md, status=done, error="
+    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261003-214523.md, status=done, error="
   },
   {
     "id": "note-file-created",
     "pass": true,
-    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）.md"
+    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261003-214523.md"
   },
   {
     "id": "tagging-rules-applied",
@@ -57,7 +57,7 @@
   {
     "id": "transcribe-quality",
     "pass": true,
-    "detail": "contentLen=852"
+    "detail": "contentLen=576"
   },
   {
     "id": "badge-terminal",

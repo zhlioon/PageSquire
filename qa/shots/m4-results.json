@@ -2,7 +2,7 @@
   {
     "id": "save-note-flow",
     "pass": true,
-    "detail": "pending=true, path=11_Generate/.ps-qa/量子计算入门科普 - 测试页A-20261003-203909.md"
+    "detail": "pending=true, path=11_Generate/.ps-qa/量子计算入门科普 - 测试页A-20261003-213743.md"
   },
   {
     "id": "save-note-frontmatter",
@@ -11,8 +11,8 @@
   },
   {
     "id": "save-rest-fail-feedback",
-    "pass": false,
-    "detail": "缺陷#2 候选：REST 坏端口下任务 420s 无终态（停滞在中间态，无失败反馈），chatId2=t_musdpdoxs71dt7f3"
+    "pass": true,
+    "detail": "waiting-rest 反馈 ✓ → 端口恢复后 45s 自动续跑至 review → 终态 done=true（alarm 重臂恢复链）"
   },
   {
     "id": "options-guide-and-auto-recover",
@@ -27,7 +27,7 @@
   {
     "id": "archive-raw-switch",
     "pass": true,
-    "detail": "status=done, rawFiles=1"
+    "detail": "status=done, rawFiles=2"
   },
   {
     "id": "auto-expand-off",

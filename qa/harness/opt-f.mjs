@@ -200,16 +200,14 @@ try {
         body: 'probe',
       }).catch((e) => ({ status: 'ERR:' + e.message }));
       console.log('[F3-diag] test-vault PUT probe status =', probe.status);
-      // 唤醒 SW（任何 runtime 消息都会唤醒）——若任务随之完成，说明 writing 缺 SW 复位兜底
-      await ctrl.evaluate(async () => {
-        await chrome.runtime.sendMessage({ type: 'task.enqueue' }).catch(() => undefined);
-      }).catch(() => undefined);
-      for (let i = 0; i < 120; i++) {
-        done = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id], chatId).catch(() => null);
-        if (done?.status === 'done' || done?.status === 'failed') break;
+      // 候选 2（缺陷#1 修复）复测：静默观察 150s——不发任何 runtime 消息（evaluate 只读 storage 不唤醒 SW），
+      // 验证 ps-selfheal 每分钟 alarm + SW 冷启动复位能否自主完成任务（候选 1 此处必须靠外部唤醒）。
+      console.log('[F3-recheck] silent observing 150s (no wake-up)...');
+      for (let i = 0; i < 300 && done && done.status !== 'done' && done.status !== 'failed'; i++) {
         await sleep(500);
+        done = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id], chatId).catch(() => null);
       }
-      console.log('[F3-diag] after SW wake, status =', done?.status, done?.notePath ?? '');
+      console.log('[F3-recheck] after silent wait: status =', done?.status, 'notePath =', done?.notePath ?? '(none)', done?.status === 'done' ? '— 自主恢复成功（无需外部唤醒）' : '— 未自主恢复');
     }
     const content = done?.notePath && fs.existsSync(path.join(L.VAULT, done.notePath)) ? fs.readFileSync(path.join(L.VAULT, done.notePath), 'utf8') : '';
     rec.record('F3-archive-after-obsidian',

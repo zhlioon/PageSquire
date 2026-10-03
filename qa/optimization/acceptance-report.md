@@ -161,3 +161,51 @@
 2. **非阻塞**：U5 竞态、选区无 TTL 补录 CANDIDATE 已知限制；其余按 §4 交付。
 3. T1 待 B1 解锁（QA profile 登录 B 站）后补测。
 4. 密钥零落盘复核：本报告与全部日志/截图无 API Key/Cookie/用户库内容。
+
+---
+
+# 候选 2 复测章节（缺陷 #1/#2 修复后复验）
+
+## C2-0. 候选 2 自证
+
+- 候选提交：`1b24b6c0c758bb13f00c5116e93fb5cd92e46c38`（相对候选 1 唯一变更=缺陷 #1/#2 修复；CANDIDATE.md 第 2 版）
+- dist 哈希比对：6/6 全匹配（manifest/content 与候选 1 相同；background.js/popup.html/offscreen.html 为新构建，与"修复均在 SW/后台层"一致）
+- 行为确认：F1 向导三步真实验证通过（新构建特征在位）；rel2 新增用例（45s keepalive / waiting-rest 恢复链）可执行
+- 执行时间：2026-10-03 21:20 – 22:10（UTC+8）；环境同 §0（Edge 153.0.4234.48 / glm-4.5-flash / 测试库 27224，每轮执行前探测 200）
+
+## C2-1. 必修缺陷复测结果（全部通过）
+
+| 用例 | 缺陷映射 | 复测步骤（含强化点） | 结果 | 关键证据 |
+|---|---|---|---|---|
+| F3（opt-f） | #1 | 按原步骤 + **改为静默观察 150s**：确认写入后**不发任何 runtime 消息**（evaluate 只读 storage 不唤醒 SW），观察任务能否自主完成 | **PASS** | `[F3-recheck] silent observing 150s (no wake-up)... status = done ... 自主恢复成功（无需外部唤醒）`——候选 1 同场景必须外部唤醒（对照 §3 缺陷#1 现场 1）；落盘 `11_Generate/.ps-opt/量子计算入门科普 - 测试页A-20261003-212552.md` frontmatter/source 校验通过（candidate2-f123-recheck.log） |
+| T4（opt-t --live） | #1 | 原步骤：坏端口确认→failed+编辑保留→恢复→重试落盘 | **PASS** | `wokeForDone=false`（唤醒兜底**未触发**，自然完成）；测试库磁盘含 EDITED 内容（candidate2-t45-recheck.log） |
+| T5（opt-t --live） | #1/#2 | chat 归档 e2e 全链路（含失败恢复腿） | **PASS** | arch-pending→确认（失败腿）→恢复→done 落盘 source_type: web→arch-done 刷新持久→返回来源→打开笔记提示，全过 |
+| m4 段 1-2 | #1/#2 | 段 1 预览流确认落盘；段 2 按修复语义重构断言：坏端口存入→**waiting-rest 可见反馈**→恢复端口→**alarm 重臂自动续跑**→review→确认→done | **PASS（m4 8/8）** | `waiting-rest 反馈 ✓ → 端口恢复后 45s 自动续跑至 review → 终态 done=true`——45s 在开发承诺 ≤~65s 内；候选 1 为 420s 停滞无反馈（对照 §3 缺陷#2），candidate2-m4-recheck.log |
+| R2（opt-r --live） | #1 关联 | 种子字幕全管线→review→确认→测试库磁盘校验 | **PASS** | `可靠性笔记写入验证-20261003-214227.md` frontmatter ✓ 双链 bad=0 |
+| R9/R10（opt-r --live） | #1/#4 | 坏端口 ok:false→恢复→重试保留编辑落盘 | **PASS** | 磁盘含 EDITED-BODY-OPTR9（`写入失败重试验证-20261003-214228.md`） |
+| rel2（QA 独立复跑） | #1/#2 回归用例 | node rel2-test.mjs 全量 | **17/17 PASS** | 新增用例实证：`chat-archive-tagging-keeps-sw-alive`（**tagDur=45039ms 长打标无中止**=keepalive 生效）；`chat-archive-rest-down-waiting-rest`（waiting-rest→恢复→review）；另有 `selection-ttl-falls-back-to-page`（候选 1 非阻塞差异"选区无 TTL"**亦已修复**：选区过期后回落 page 邮戳，chars=399 全文） |
+
+## C2-2. 核心端到端回归
+
+| 套件 | 结果 | 日志 |
+|---|---|---|
+| m2（真 LLM 对话全量） | **14/14** | candidate2-m2-recheck.log |
+| m3（真 LLM 转写打标全管线） | **13/13** | candidate2-m3-recheck.log |
+
+## C2-3. 复测汇总与遗留
+
+- 复测范围（主 Agent 指定）全部通过：F1/F2/F3、T4、T5、m4（8/8）、R2/R9/R10（live 4/4）、m2（14/14）、m3（13/13）、rel2（17/17）
+- 未复测用例沿用候选 1 证据（对应代码未变：CANDIDATE.md 明示唯一变更在 SW/后台层；opt-u/opt-c 的 UI 与 content 层不受影响）
+- T1 仍 BLOCKED(B1)（B 站未登录），**不算 FAIL**；解锁后补测
+- 候选 1 两项必修缺陷：**#1 已修复并实证（静默自愈 + 45s keepalive）**、**#2 已修复并实证（waiting-rest 反馈 + 45s 自动续跑）**
+- 额外收获：候选 1 非阻塞差异"选区记忆无 TTL"在候选 2 已修复（rel2 selection-ttl 用例实证）
+- 已知限制清单以 CANDIDATE.md 第 2 版 §已知限制（8 项）为准，均已在本报告 §4 对应
+
+## C2-4. 最终结论
+
+**验收通过，可进入最终裁决。** 依据：
+1. 候选 1 验收的全部必修缺陷在候选 2（1b24b6c）修复并经 QA 原步骤+强化步骤（静默观察/恢复链）复测通过，证据充分；
+2. 复测范围外的用例经代码变更范围核对（唯一变更=SW/后台修复层）沿用候选 1 证据成立；
+3. 核心端到端（m2/m3）与开发回归（rel1/rel2/rel3）+ QA 独立复跑（rel2 17/17）一致全绿；
+4. 遗留仅 T1（BLOCKED B1，环境前置，非产品缺陷）与 CANDIDATE.md 已知限制 8 项（均为非阻塞，已记录）。
+统计口径：候选 2 交付态 = opt 矩阵 43 PASS + 1 BLOCKED + 4 注入 SKIP；老套件 92/92（m4 段 2 转 PASS）。

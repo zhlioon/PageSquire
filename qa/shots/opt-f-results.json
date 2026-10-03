@@ -1,7 +1,17 @@
 [
   {
+    "id": "F1-wizard-3steps-live",
+    "pass": true,
+    "detail": "{\"nextDisabledBefore\":true,\"nextDisabledAfter\":false,\"scopeInWizard\":1,\"regularPage\":true,\"wizardDone\":true,\"model\":\"glm-4.5-flash\",\"restPort\":27224}"
+  },
+  {
+    "id": "F2-llm-only-chat-and-archive-guide",
+    "pass": true,
+    "detail": "{\"chatOk\":true,\"toast\":\"已加入归档任务，到任务台预览确认后写入\",\"note\":\"未配置 REST 时入队成功（预览流语义），写入失败反馈在确认阶段\"}"
+  },
+  {
     "id": "F3-archive-after-obsidian",
     "pass": true,
-    "detail": "{\"status\":\"done\",\"notePath\":\"11_Generate/.ps-opt/量子计算入门科普 - 测试页A-20261003-192624.md\",\"fmOk\":true,\"srcOk\":true}"
+    "detail": "{\"status\":\"done\",\"notePath\":\"11_Generate/.ps-opt/量子计算入门科普 - 测试页A-20261003-212552.md\",\"fmOk\":true,\"srcOk\":true}"
   }
 ]
