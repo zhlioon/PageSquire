@@ -7,7 +7,8 @@ import path from 'node:path';
 import * as L from './lib.mjs';
 
 const rec = L.makeRecorder('m3');
-const conn = { baseUrl: 'http://127.0.0.1:27123', apiKey: L.readRestApiKey() };
+const REST_PORT = L.readRestPort(); // 测试库 REST（默认 27224，env PS_REST_PORT 可覆盖）
+const conn = { baseUrl: `http://127.0.0.1:${REST_PORT}`, apiKey: L.readRestApiKey() };
 const VAULT = L.VAULT;
 
 // 生成长字幕（模拟 30+ 分钟视频，约 450 行）
@@ -33,7 +34,7 @@ try {
   const RULES = '.ps-qa/rules-test.md';
   const rulesContent = "# 打标规则（测试）\n\n- tags 数组的第一个元素必须固定为「B站」（硬性要求）\n- 其余标签用中文短词，2~4 个，概括主题\n- links：仅当主题强相关才链接，宁缺毋滥\n";
   // 直接 REST 写规则文件（harness 侧 node fetch）
-  await fetch('http://127.0.0.1:27123/vault/' + ['11_Generate', '.ps-qa', 'rules-test.md'].map(encodeURIComponent).join('/'), {
+  await fetch(`${conn.baseUrl}/vault/` + ['11_Generate', '.ps-qa', 'rules-test.md'].map(encodeURIComponent).join('/'), {
     method: 'PUT',
     headers: { Authorization: `Bearer ${conn.apiKey}`, 'Content-Type': 'text/plain;charset=utf-8' },
     body: rulesContent,
@@ -44,12 +45,12 @@ try {
     stored.noteDir = '11_Generate/.ps-qa/';
     stored.tagRulesPath = '11_Generate/.ps-qa/rules-test.md';
     stored.archiveRawSubtitle = false;
+    stored.restPort = args.restPort; // 测试库端口（随 lib.mjs readRestPort 派生）
+    stored.restApiKey = args.restApiKey; // 测试库 key（内存传递，不落输出）
     await chrome.storage.local.set({ 'ps.settings': stored });
-  }, { rules: RULES, args2_model: L.readLlmModel() });
-  // 清空任务队列
-  await ctrl.evaluate(async () => {
-    await chrome.storage.local.remove(['ps.tasks', 'ps.taskOrder']);
-  });
+  }, { rules: RULES, args2_model: L.readLlmModel(), restPort: REST_PORT, restApiKey: conn.apiKey });
+  // 清空任务队列（记录级键：全部 ps.t.* + 索引）
+  await L.clearTaskStorage(ctrl);
 
   // ============ A. 无字幕视频：真实 API → 显式失败 ============
   const bvidNoSub = 'BV1GJ411x7h7'; // Rick Astley MV（无 CC）
@@ -92,7 +93,7 @@ try {
     const deadline = Date.now() + timeoutMs;
     let last = null;
     while (Date.now() < deadline) {
-      last = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.tasks'))['ps.tasks']);
+      last = await L.readTasksMap(ctrl); // 记录级键：索引 → ps.t.<id> 汇总
       const list = Object.values(last ?? {});
       if (pred(list)) return list;
       await new Promise((r) => setTimeout(r, 800));
@@ -132,13 +133,11 @@ try {
   // ============ B. 预置长字幕 → 转写→打标→写入 全链路（零页面依赖）============
   const sub = makeLongSubtitle();
   console.log(`preset subtitle: ${sub.lines.length} lines, ~${sub.totalMin} min`);
-  // 直接经 storage 种入任务（status queued + subtitle 预置），然后 kick offscreen
+  // 直接经 storage 种入任务（status queued + subtitle 预置，记录级键），然后 kick offscreen
   const seedRes = await ctrl.evaluate(async (args) => {
-    const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
-    const order = (await chrome.storage.local.get('ps.taskOrder'))['ps.taskOrder'] ?? [];
     const now = Date.now();
     const id = 't_seed_' + now;
-    tasks[id] = {
+    const task = {
       id,
       bvid: args.bvid,
       page: 1,
@@ -150,7 +149,10 @@ try {
       subtitle: args.subtitle,
       subtitleLang: '中文（自动）',
     };
-    await chrome.storage.local.set({ 'ps.tasks': tasks, 'ps.taskOrder': [...order, id] });
+    await chrome.storage.local.set({ ['ps.t.' + id]: task });
+    const cur = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
+    const ids = Array.isArray(cur) ? cur : Object.keys(cur ?? {});
+    await chrome.storage.local.set({ 'ps.tasks': [...ids, id] });
     await chrome.runtime.sendMessage({ type: 'offscreen.kick' }).catch(() => {});
     return id;
   }, {
@@ -181,7 +183,7 @@ try {
   const confirmR = reviewTask
     ? await ctrl
         .evaluate(async (id) => {
-          const t = ((await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {})[id];
+          const t = (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id];
           return chrome.runtime.sendMessage({
             type: 'task.confirm',
             taskId: id,
@@ -198,10 +200,12 @@ try {
     120000,
   );
   if (!doneList) {
-    // 超时转储：种子任务终态与全部任务状态
+    // 超时转储：种子任务终态与全部任务状态（记录级键汇总）
     const dump = await ctrl.evaluate(async (id) => {
-      const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
-      return Object.values(tasks).map((x) => ({ id: x.id === id ? 'SEED' : x.id.slice(0, 10), s: x.status, e: (x.error ?? '').slice(0, 60), nb: !!x.noteBody }));
+      const idx = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
+      const ids = Array.isArray(idx) ? idx : Object.keys(idx ?? {});
+      const recs = ids.length ? await chrome.storage.local.get(ids.map((i) => 'ps.t.' + i)) : {};
+      return Object.values(recs).map((x) => ({ id: x.id === id ? 'SEED' : x.id.slice(0, 10), s: x.status, e: (x.error ?? '').slice(0, 60), nb: !!x.noteBody }));
     }, seedRes);
     console.log('TIMEOUT-DUMP:', JSON.stringify(dump));
   }

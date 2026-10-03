@@ -39,9 +39,12 @@ try {
     });
     const c = await L.openExtPage(ctx, extId, 'options.html');
     const task = await c.evaluate(async () => {
-      const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
-      const list = Object.values(tasks);
-      return list.length ? { bvid: list[list.length - 1].bvid, status: list[list.length - 1].status } : null;
+      const idx = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
+      const ids = Array.isArray(idx) ? idx : Object.keys(idx ?? {});
+      if (!ids.length) return null;
+      const recs = await chrome.storage.local.get(ids.map((i) => 'ps.t.' + i));
+      const last = recs['ps.t.' + ids[ids.length - 1]];
+      return last ? { bvid: last.bvid, status: last.status } : null;
     });
     console.log('task:', JSON.stringify(task), 'toast:', toastText);
     rec.record(
@@ -49,9 +52,8 @@ try {
       !!task && task.bvid === BVID && /已加入转写队列/.test(toastText ?? ''),
       `task=${JSON.stringify(task)} toast=${toastText}`,
     );
-    await c.evaluate(async () => {
-      await chrome.storage.local.set({ 'ps.tasks': {}, 'ps.taskOrder': [] });
-    });
+    // 清理测试任务（记录级键）
+    await L.clearTaskStorage(c);
     await c.close().catch(() => {});
   } else {
     rec.record('watchlater-enqueue-bvid', false, 'header btn missing, skipped');

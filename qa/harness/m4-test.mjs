@@ -5,6 +5,8 @@ import { spawn } from 'node:child_process';
 import * as L from './lib.mjs';
 
 const rec = L.makeRecorder('m4');
+const REST_PORT = L.readRestPort(); // 测试库 REST（默认 27224）
+const REST_KEY = L.readRestApiKey(); // 测试库 key（内存传递，不落输出）
 const server = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 1200));
 
@@ -14,21 +16,24 @@ try {
   const ctrl = await L.openExtPage(ctx, extId, 'options.html');
 
   // 环境准备
-  await ctrl.evaluate(async (model) => {
+  await ctrl.evaluate(async (args) => {
     const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
     stored.noteDir = '11_Generate/.ps-qa/';
     stored.tagRulesPath = '11_Generate/.ps-qa/rules-test.md';
     stored.archiveRawSubtitle = false;
     stored.autoExpand = true;
-    stored.restPort = 27123;
-    stored.llmModel = model;
+    stored.restPort = args.restPort; // 测试库端口
+    stored.restApiKey = args.restApiKey; // 测试库 key
+    stored.llmModel = args.model;
     await chrome.storage.local.set({ 'ps.settings': stored });
-    await chrome.storage.local.remove(['ps.sessions', 'ps.activeSessionId', 'ps.tasks', 'ps.taskOrder']);
-  }, L.readLlmModel());
+  }, { restPort: REST_PORT, restApiKey: REST_KEY, model: L.readLlmModel() });
+  // 清空会话/任务存储（记录级键）
+  await L.clearSessionStorage(ctrl);
+  await L.clearTaskStorage(ctrl);
   // 规则文件确保存在
-  await fetch('http://127.0.0.1:27123/vault/' + ['11_Generate', '.ps-qa', 'rules-test.md'].map(encodeURIComponent).join('/'), {
+  await fetch(`http://127.0.0.1:${REST_PORT}/vault/` + ['11_Generate', '.ps-qa', 'rules-test.md'].map(encodeURIComponent).join('/'), {
     method: 'PUT',
-    headers: { Authorization: `Bearer ${L.readRestApiKey()}`, 'Content-Type': 'text/plain;charset=utf-8' },
+    headers: { Authorization: `Bearer ${REST_KEY}`, 'Content-Type': 'text/plain;charset=utf-8' },
     body: '# 打标规则（测试）\n\n- tags 必须包含「B站」标签\n- 其余标签用中文短词，2~4 个，概括主题\n- links：仅当主题强相关才链接，宁缺毋滥\n',
   });
 
@@ -102,11 +107,11 @@ try {
   const errToast = (await page.locator('[data-testid=ps-toast]').textContent()) ?? '';
   rec.record('save-rest-fail-feedback', /无法连接|未连接/.test(errToast), errToast.slice(0, 80));
   await L.shot(page, 'm4-02-rest-fail-toast.png');
-  await ctrl.evaluate(async () => {
+  await ctrl.evaluate(async (port) => {
     const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
-    stored.restPort = 27123;
+    stored.restPort = port;
     await chrome.storage.local.set({ 'ps.settings': stored });
-  });
+  }, REST_PORT);
 
   // ---- 3. 设置页：连接失败 → 安装引导 → 装好后自动继续 ----
   const opt = await L.openExtPage(ctx, extId, 'options.html');
@@ -116,7 +121,7 @@ try {
   const guideVisible = (await opt.locator('.guide').count()) === 1;
   await L.shot(opt, 'm4-03-guide.png');
   // "装好后自动继续"：改回正确端口（模拟用户装好插件），轮询应自动转为成功
-  await opt.locator('[data-testid=rest-port]').fill('27123');
+  await opt.locator('[data-testid=rest-port]').fill(String(REST_PORT));
   await opt
     .getByText(/已恢复连接|连接成功/)
     .waitFor({ timeout: 30000 })
@@ -128,53 +133,53 @@ try {
 
   // ---- 4. 30 天自动清理 ----
   const oldSessionId = await ctrl.evaluate(async () => {
-    const map = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? {};
     const now = Date.now();
-    map['s_old_' + now] = {
-      id: 's_old_' + now,
+    const id = 's_old_' + now;
+    const session = {
+      id,
       title: '40天前的旧会话',
       createdAt: now - 40 * 864e5,
       updatedAt: now - 40 * 864e5,
       messages: [{ role: 'user', content: 'hi', ts: now - 40 * 864e5 }],
     };
-    await chrome.storage.local.set({ 'ps.sessions': map });
-    return 's_old_' + now;
+    await chrome.storage.local.set({ ['ps.s.' + id]: session }); // 记录级键
+    const cur = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'];
+    const ids = Array.isArray(cur) ? cur : Object.keys(cur ?? {});
+    await chrome.storage.local.set({ 'ps.sessions': [...ids, id] });
+    return id;
   });
   await page.waitForTimeout(500);
   await ctrl.evaluate(() => chrome.runtime.reload()); // 重启扩展触发 bootstrap 清理
   await page.waitForTimeout(4000);
   const ctrl2 = await L.openExtPage(ctx, extId, 'options.html');
-  const sessionsAfter = await ctrl2.evaluate(async () => {
-    const map = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? {};
-    return Object.values(map).map((s) => ({ id: s.id, title: s.title }));
-  });
-  const oldGone = !sessionsAfter.some((s) => s.id === oldSessionId);
-  const recentKept = sessionsAfter.some((s) => /量子|设置页/.test(s.title) || s.messages?.length > 0);
-  rec.record('auto-cleanup-30d', oldGone, `oldGone=${oldGone}, remaining=${sessionsAfter.length}`);
+  const sessionsAfter = await L.readSessionsMap(ctrl2); // 记录级键汇总
+  const sessionsList = Object.values(sessionsAfter).map((s) => ({ id: s.id, title: s.title, messages: s.messages }));
+  const oldGone = !sessionsList.some((s) => s.id === oldSessionId);
+  const recentKept = sessionsList.some((s) => /量子|设置页/.test(s.title) || s.messages?.length > 0);
+  rec.record('auto-cleanup-30d', oldGone, `oldGone=${oldGone}, remaining=${sessionsList.length}`);
 
   // ---- 5. archiveRawSubtitle 开关生效 ----
   // 本段测归档链路，关闭预览确认流直写（预览流由 m3 端到端覆盖）
-  await ctrl2.evaluate(async () => {
+  const arcSeed = await ctrl2.evaluate(async () => {
     const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
     stored.archiveRawSubtitle = true;
     stored.previewBeforeWrite = false;
     await chrome.storage.local.set({ 'ps.settings': stored });
-    // 种一个短字幕任务
-    const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
-    const order = (await chrome.storage.local.get('ps.taskOrder'))['ps.taskOrder'] ?? [];
+    // 种一个短字幕任务（记录级键）
     const now = Date.now();
     const lines = Array.from({ length: 30 }, (_, i) => ({ from: i * 4, to: i * 4 + 4, content: `这是归档开关测试的第 ${i + 1} 句话，讲述 Agent 与 LLM 的协作。` }));
-    tasks['t_arc_' + now] = { id: 't_arc_' + now, bvid: 'BV1GJ411x7h7', page: 1, title: '归档开关验证', status: 'queued', createdAt: now, updatedAt: now, attempts: 1, subtitle: lines, subtitleLang: '中文（自动）' };
-    await chrome.storage.local.set({ 'ps.tasks': tasks, 'ps.taskOrder': [...order, 't_arc_' + now] });
+    const id = 't_arc_' + now;
+    await chrome.storage.local.set({ ['ps.t.' + id]: { id, bvid: 'BV1GJ411x7h7', page: 1, title: '归档开关验证', status: 'queued', createdAt: now, updatedAt: now, attempts: 1, subtitle: lines, subtitleLang: '中文（自动）' } });
+    const cur = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
+    const ids = Array.isArray(cur) ? cur : Object.keys(cur ?? {});
+    await chrome.storage.local.set({ 'ps.tasks': [...ids, id] });
     await chrome.runtime.sendMessage({ type: 'offscreen.kick' }).catch(() => {});
+    return id;
   });
   const arcDeadline = Date.now() + 240000;
   let arcDone = null;
   while (Date.now() < arcDeadline) {
-    arcDone = await ctrl2.evaluate(async () => {
-      const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
-      return Object.values(tasks).find((t) => t.title === '归档开关验证') ?? null;
-    });
+    arcDone = await ctrl2.evaluate(async (tid) => (await chrome.storage.local.get('ps.t.' + tid))['ps.t.' + tid], arcSeed);
     if (arcDone?.status === 'done' || arcDone?.status === 'failed') break;
     await page.waitForTimeout(2000);
   }

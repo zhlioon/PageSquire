@@ -23,7 +23,7 @@ try {
   await page.locator('[data-testid=llm-base-url]').fill(llmBase);
   await page.locator('[data-testid=llm-api-key]').fill(llmKey);
   await page.locator('[data-testid=llm-model]').fill('glm-5.3-flash');
-  await page.locator('[data-testid=rest-port]').fill('27123');
+  await page.locator('[data-testid=rest-port]').fill(String(L.readRestPort()));
   await page.locator('[data-testid=rest-api-key]').fill(restKey);
   await page.locator('[data-testid=note-dir]').fill('11_Generate/');
   await page.locator('[data-testid=tag-rules-path]').fill('.ps-qa/rules-test.md');
@@ -63,7 +63,7 @@ try {
   const expectFields = {
     llmBaseUrl: llmBase,
     llmModel: 'glm-5.3-flash',
-    restPort: 27123,
+    restPort: L.readRestPort(),
     noteDir: '11_Generate/',
     tagRulesPath: '.ps-qa/rules-test.md',
     sessionRetentionDays: 30,

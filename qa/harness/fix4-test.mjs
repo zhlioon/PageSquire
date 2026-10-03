@@ -149,8 +149,10 @@ try {
   await bili.waitForTimeout(1500);
   const c2 = await L.openExtPage(ctx, extId, 'options.html');
   const taskState = await c2.evaluate(async () => {
-    const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
-    const list = Object.values(tasks);
+    const idx = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
+    const ids = Array.isArray(idx) ? idx : Object.keys(idx ?? {});
+    const recs = ids.length ? await chrome.storage.local.get(ids.map((i) => 'ps.t.' + i)) : {};
+    const list = Object.values(recs);
     const avTask = list.find((t) => t.aid === 1709) ?? list[list.length - 1];
     return avTask ? { aid: avTask.aid, bvid: avTask.bvid, status: avTask.status, error: (avTask.error ?? '').slice(0, 50) } : null;
   });
@@ -161,10 +163,8 @@ try {
     !!taskState && taskState.aid === 1709 && /^BV[0-9A-Za-z]+$/.test(taskState.bvid ?? ''),
     JSON.stringify(taskState),
   );
-  // 清理测试任务（避免污染后续回归）
-  await c2.evaluate(async () => {
-    await chrome.storage.local.set({ 'ps.tasks': {}, 'ps.taskOrder': [] });
-  });
+  // 清理测试任务（避免污染后续回归；记录级键）
+  await L.clearTaskStorage(c2);
   await c2.close().catch(() => {});
 
   rec.finish();

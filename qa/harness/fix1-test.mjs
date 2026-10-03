@@ -139,18 +139,13 @@ try {
     const toast = await bili
       .evaluate(() => document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-toast]')?.textContent ?? null)
       .catch(() => null);
-    const taskCount = await ctrl.evaluate(async () => {
-      const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
-      return Object.keys(tasks).length;
-    });
+    const taskCount = Object.keys(await L.readTasksMap(ctrl)).length;
     rec.record('bili-convert-button', clicked && /已加入转写队列/.test(toast ?? '') && taskCount > 0, `btn=${biliBtn}, clicked=${clicked}, toast=${toast}, tasks=${taskCount}`);
   } else {
     rec.record('bili-convert-button', false, 'bilibili page unreachable');
   }
-  // 清理测试任务
-  await ctrl.evaluate(async () => {
-    await chrome.storage.local.remove(['ps.tasks', 'ps.taskOrder']);
-  });
+  // 清理测试任务（记录级键）
+  await L.clearTaskStorage(ctrl);
 
   // ---- 1b. 不支持页面：友好错误（chrome:// 页） ----
   const inner = await ctx.newPage();

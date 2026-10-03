@@ -34,6 +34,103 @@ export function readRestApiKey() {
 
 fs.mkdirSync(SHOTS, { recursive: true });
 
+// ===== 记录级存储 helper（R5 后 ps.s.<id>/ps.t.<id> + ps.sessions/ps.tasks 数组索引）=====
+// 与 src/shared/storage.ts 的键格式一致；供老套件适配与新套件使用。
+// 均接受一个扩展页（options.html）的 Playwright page 作为执行上下文。
+
+/** 读全部任务：索引 ps.tasks（string[]）→ 批量取 ps.t.<id> 汇成 map（兼容读到旧 map 时直接取键） */
+export async function readTasksMap(ctrl) {
+  return ctrl.evaluate(async () => {
+    const raw = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
+    const ids = Array.isArray(raw) ? raw : Object.keys(raw ?? {});
+    if (!ids.length) return {};
+    const recs = await chrome.storage.local.get(ids.map((i) => 'ps.t.' + i));
+    const out = {};
+    for (const id of ids) {
+      const t = recs['ps.t.' + id];
+      if (t) out[id] = t;
+    }
+    return out;
+  });
+}
+
+/** 读全部会话：索引 ps.sessions（string[]）→ 批量取 ps.s.<id> 汇成 map */
+export async function readSessionsMap(ctrl) {
+  return ctrl.evaluate(async () => {
+    const raw = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'];
+    const ids = Array.isArray(raw) ? raw : Object.keys(raw ?? {});
+    if (!ids.length) return {};
+    const recs = await chrome.storage.local.get(ids.map((i) => 'ps.s.' + i));
+    const out = {};
+    for (const id of ids) {
+      const s = recs['ps.s.' + id];
+      if (s) out[id] = s;
+    }
+    return out;
+  });
+}
+
+/** 写单个任务记录键 ps.t.<id> 并并入索引（新 id 追加到尾部 = 入队序） */
+export async function writeTaskRecord(ctrl, task) {
+  return ctrl.evaluate(async (t) => {
+    await chrome.storage.local.set({ ['ps.t.' + t.id]: t });
+    const cur = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
+    const ids = Array.isArray(cur) ? cur : Object.keys(cur ?? {});
+    if (!ids.includes(t.id)) await chrome.storage.local.set({ 'ps.tasks': [...ids, t.id] });
+  }, task);
+}
+
+/** 写单个会话记录键 ps.s.<id> 并并入索引 */
+export async function writeSessionRecord(ctrl, session) {
+  return ctrl.evaluate(async (s) => {
+    await chrome.storage.local.set({ ['ps.s.' + s.id]: s });
+    const cur = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'];
+    const ids = Array.isArray(cur) ? cur : Object.keys(cur ?? {});
+    if (!ids.includes(s.id)) await chrome.storage.local.set({ 'ps.sessions': [...ids, s.id] });
+  }, session);
+}
+
+/** 种旧格式整表数据（ps.sessions/ps.tasks 为 Record + ps.taskOrder），供迁移用例：
+ *  先清全部记录级键/索引/迁移锁，再写旧格式。 */
+export async function seedLegacyStorage(ctrl, sessionsMap, tasksMap, order = []) {
+  return ctrl.evaluate(
+    async ({ s, t, o }) => {
+      const all = await chrome.storage.local.get(null);
+      const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.') || k.startsWith('ps.t.'));
+      rm.push('ps.sessions', 'ps.tasks', 'ps.taskOrder', 'ps.storage.migrating');
+      await chrome.storage.local.remove(rm);
+      const write = {};
+      if (s) write['ps.sessions'] = s;
+      if (t) {
+        write['ps.tasks'] = t;
+        write['ps.taskOrder'] = o;
+      }
+      if (Object.keys(write).length) await chrome.storage.local.set(write);
+    },
+    { s: sessionsMap, t: tasksMap, o: order },
+  );
+}
+
+/** 清空任务存储（全部 ps.t.* 记录键 + 索引 + 退役 order 键） */
+export async function clearTaskStorage(ctrl) {
+  return ctrl.evaluate(async () => {
+    const all = await chrome.storage.local.get(null);
+    const rm = Object.keys(all).filter((k) => k.startsWith('ps.t.'));
+    rm.push('ps.tasks', 'ps.taskOrder');
+    await chrome.storage.local.remove(rm);
+  });
+}
+
+/** 清空会话存储（全部 ps.s.* 记录键 + 索引 + 活跃会话指针） */
+export async function clearSessionStorage(ctrl) {
+  return ctrl.evaluate(async () => {
+    const all = await chrome.storage.local.get(null);
+    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
+    rm.push('ps.sessions', 'ps.activeSessionId');
+    await chrome.storage.local.remove(rm);
+  });
+}
+
 /** LLM 测试 key 从环境变量或 qa/harness/.env（gitignored）读取 */
 export function readLlmApiKey() {
   if (process.env.PS_LLM_KEY) return process.env.PS_LLM_KEY.trim();

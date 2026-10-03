@@ -20,17 +20,18 @@ try {
   const badge = () =>
     ctrl.evaluate(() => new Promise((res) => chrome.action.getBadgeText({}, (r) => res(typeof r === 'string' ? r : r?.text ?? ''))));
 
-  // 干净起点
-  await ctrl.evaluate(async () => {
+  // 干净起点（记录级键清理 + 显式指向测试库 REST——确认写入必须落到 vault-psqa 而非用户库）
+  await ctrl.evaluate(async (rest) => {
     const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
     s.autoExpand = false;
+    s.restPort = rest.port;
+    s.restApiKey = rest.key;
     await chrome.storage.local.set({
       'ps.settings': s,
       'ps.ui': { floatingVisible: false },
-      'ps.tasks': {},
-      'ps.taskOrder': [],
     });
-  });
+  }, { port: L.readRestPort(), key: L.readRestApiKey() });
+  await L.clearTaskStorage(ctrl);
 
   // ============ 1+2. B 站页：无胶囊 + header 按钮 + toast 居中 ============
   const bili = await ctx.newPage();
@@ -71,22 +72,17 @@ try {
   await new Promise((r) => setTimeout(r, 1500));
   const badgeFailed = await badge();
   rec.record('badge-failed-exclam', badgeFailed === '!', `badge="${badgeFailed}"`);
-  // 清掉失败任务，种 review 任务 → 绿数字
+  // 清掉失败任务，种 review 任务 → 绿数字（记录级键）
   const t1 = 't_rev1_' + Date.now();
-  await ctrl.evaluate(async (id) => {
-    await chrome.storage.local.set({
-      'ps.tasks': {
-        [id]: {
-          id, bvid: 'BV1fZap6CEw6', page: 1, title: '预览确认流测试', status: 'review',
-          createdAt: Date.now(), updatedAt: Date.now(), attempts: 1,
-          noteBody: '# 预览确认流测试\n\n这是可编辑的草稿正文。FIX6EDIT。',
-          draftTags: ['B站', 'AI'], draftLinks: [],
-        },
-      },
-      'ps.taskOrder': [id],
-      'ps.taskAckAt': Date.now(),
-    });
-  }, t1);
+  await L.writeTaskRecord(ctrl, {
+    id: t1, bvid: 'BV1fZap6CEw6', page: 1, title: '预览确认流测试', status: 'review',
+    createdAt: Date.now(), updatedAt: Date.now(), attempts: 1,
+    noteBody: '# 预览确认流测试\n\n这是可编辑的草稿正文。FIX6EDIT。',
+    draftTags: ['B站', 'AI'], draftLinks: [],
+  });
+  await ctrl.evaluate(async () => {
+    await chrome.storage.local.set({ 'ps.taskAckAt': Date.now() });
+  });
   await new Promise((r) => setTimeout(r, 1200));
   const badgeReview = await badge();
   rec.record('badge-review-green-count', badgeReview === '1', `badge="${badgeReview}"`);
@@ -117,7 +113,7 @@ try {
   await console1.getByTestId('btn-confirm-write').click();
   await console1.waitForTimeout(4000); // REST 写入
   const wrote = await ctrl.evaluate(async (id) => {
-    const t = ((await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {})[id];
+    const t = (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id];
     return { status: t?.status, notePath: t?.notePath ?? '' };
   }, t1);
   const fileOk = wrote.notePath ? fs.readFileSync(path.join(L.VAULT, wrote.notePath), 'utf8') : '';
@@ -130,17 +126,13 @@ try {
   const badgeDoneAcked = await badge();
   rec.record('badge-done-cleared-after-ack', badgeDoneAcked === '', `badge="${badgeDoneAcked}"`);
 
-  // 5d. 放弃流：再种一个 review 任务 → 放弃 → cancelled 且不落盘
+  // 5d. 放弃流：再种一个 review 任务 → 放弃 → cancelled 且不落盘（记录级键）
   const t2 = 't_rev2_' + Date.now();
-  await ctrl.evaluate(async (id) => {
-    const tasks = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {};
-    tasks[id] = {
-      id, bvid: 'BV1fZap6CEw6', page: 1, title: '放弃流测试', status: 'review',
-      createdAt: Date.now(), updatedAt: Date.now(), attempts: 1,
-      noteBody: '# 放弃流测试\n\n不应被写入。', draftTags: [], draftLinks: [],
-    };
-    await chrome.storage.local.set({ 'ps.tasks': tasks, 'ps.taskOrder': [...((await chrome.storage.local.get('ps.taskOrder'))['ps.taskOrder'] ?? []), id] });
-  }, t2);
+  await L.writeTaskRecord(ctrl, {
+    id: t2, bvid: 'BV1fZap6CEw6', page: 1, title: '放弃流测试', status: 'review',
+    createdAt: Date.now(), updatedAt: Date.now(), attempts: 1,
+    noteBody: '# 放弃流测试\n\n不应被写入。', draftTags: [], draftLinks: [],
+  });
   await console1.waitForTimeout(1000);
   const rows = console1.getByTestId('task-row');
   const cancelRow = console1.locator(`[data-testid="task-row"][data-status="review"]`).first();
@@ -150,17 +142,15 @@ try {
   await console1.getByTestId('btn-discard').click();
   await console1.waitForTimeout(1500);
   const cancelled = await ctrl.evaluate(async (id) => {
-    const t = ((await chrome.storage.local.get('ps.tasks'))['ps.tasks'] ?? {})[id];
+    const t = (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id];
     return t?.status;
   }, t2);
   const noFile = !fs.existsSync(path.join(L.VAULT, '11_Generate', '放弃流测试.md'));
   rec.record('review-discard', cancelled === 'cancelled' && noFile, `status=${cancelled}, fileAbsent=${noFile}`);
   await L.shot(console1, 'fix6-03-review-discard.png');
 
-  // 清场
-  await ctrl.evaluate(async () => {
-    await chrome.storage.local.set({ 'ps.tasks': {}, 'ps.taskOrder': [] });
-  });
+  // 清场（记录级键）
+  await L.clearTaskStorage(ctrl);
   await ctrl.close().catch(() => {});
   rec.finish();
 } catch (e) {
