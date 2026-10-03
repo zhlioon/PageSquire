@@ -1,5 +1,7 @@
 // chrome.storage.local 的薄封装：类型化读写 + 变更订阅
-import { KEYS, DEFAULT_SETTINGS } from './constants';
+// 会话/任务为记录级键（R5）：索引键存 id 有序数组，单条记录各占一个键。
+// chrome.storage.local 对不同键的 set 天然原子——多标签页并发写不同会话/任务互不覆盖。
+import { KEYS, sessionKey, taskKey, DEFAULT_SETTINGS } from './constants';
 import type { Settings, Session, Task } from './types';
 
 export { KEYS };
@@ -23,17 +25,6 @@ export async function setSettings(patch: Partial<Settings>): Promise<void> {
   await chrome.storage.local.set({ [KEYS.settings]: { ...cur, ...patch } });
 }
 
-export async function getSessions(): Promise<Record<string, Session>> {
-  const v = (await chrome.storage.local.get(KEYS.sessions))[KEYS.sessions] as
-    | Record<string, Session>
-    | undefined;
-  return v ?? {};
-}
-
-export async function setSessions(sessions: Record<string, Session>): Promise<void> {
-  await chrome.storage.local.set({ [KEYS.sessions]: sessions });
-}
-
 export async function getActiveSessionId(): Promise<string | undefined> {
   const v = (await chrome.storage.local.get(KEYS.activeSessionId))[KEYS.activeSessionId];
   return v as string | undefined;
@@ -44,38 +35,218 @@ export async function setActiveSessionId(id: string | undefined): Promise<void> 
   else await chrome.storage.local.set({ [KEYS.activeSessionId]: id });
 }
 
-export async function getTasks(): Promise<Record<string, Task>> {
-  const v = (await chrome.storage.local.get(KEYS.tasks))[KEYS.tasks] as
-    | Record<string, Task>
+// ===================== 旧格式迁移（整表 map → 记录级键） =====================
+
+/** 旧格式特征：ps.sessions / ps.tasks 是 Record<id, T>（新格式为 string[] 索引） */
+function isLegacyMap(v: unknown): boolean {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+const MIG_KEY = 'ps.storage.migrating';
+const MIG_TTL = 10_000;
+
+/** 一次性迁移：检测到旧整表格式即拆分写入记录键并更新索引（幂等）。
+ *  多上下文并发：固定迁移锁键（owner+时间戳，TTL 内他人等待，超时可抢占）；
+ *  极端交错下漏并入索引的记录由 sweepOrphans() 的孤儿调和兜底。 */
+export async function ensureMigrated(): Promise<void> {
+  for (let round = 0; round < 3; round++) {
+    const raw = await chrome.storage.local.get([KEYS.sessions, KEYS.tasks]);
+    if (!isLegacyMap(raw[KEYS.sessions]) && !isLegacyMap(raw[KEYS.tasks])) return;
+
+    // 抢锁（无锁或锁过期时写入自己的锁）
+    const lockRaw = (await chrome.storage.local.get(MIG_KEY))[MIG_KEY] as
+      | { owner: string; at: number }
+      | undefined;
+    const me = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    if (!lockRaw || Date.now() - lockRaw.at > MIG_TTL) {
+      await chrome.storage.local.set({ [MIG_KEY]: { owner: me, at: Date.now() } });
+    }
+    const cur = (await chrome.storage.local.get(MIG_KEY))[MIG_KEY] as
+      | { owner: string; at: number }
+      | undefined;
+    if (cur?.owner !== me) {
+      // 他人持锁：等其完成（旧格式消失即返回），锁过期再重试抢锁
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        const r2 = await chrome.storage.local.get([KEYS.sessions, KEYS.tasks, MIG_KEY]);
+        if (!isLegacyMap(r2[KEYS.sessions]) && !isLegacyMap(r2[KEYS.tasks])) return;
+        const lk = r2[MIG_KEY] as { owner: string; at: number } | undefined;
+        if (!lk || Date.now() - lk.at > MIG_TTL) break;
+      }
+      continue; // 重试抢锁
+    }
+
+    // 持锁迁移：重读最新数据，拆分写入记录键 + 索引，清旧键
+    try {
+      const fresh = await chrome.storage.local.get([
+        KEYS.sessions,
+        KEYS.tasks,
+        'ps.taskOrder',
+      ]);
+      const write: Record<string, unknown> = {};
+      const sMap = fresh[KEYS.sessions];
+      if (isLegacyMap(sMap)) {
+        const map = sMap as Record<string, Session>;
+        for (const s of Object.values(map)) {
+          if (s && s.id) write[sessionKey(s.id)] = s;
+        }
+        write[KEYS.sessions] = Object.keys(map);
+      }
+      const tMap = fresh[KEYS.tasks];
+      if (isLegacyMap(tMap)) {
+        const map = tMap as Record<string, Task>;
+        const orderRaw = fresh['ps.taskOrder'];
+        const order = Array.isArray(orderRaw)
+          ? (orderRaw as string[]).filter((id) => !!map[id])
+          : [];
+        const extra = Object.keys(map).filter((id) => !order.includes(id)); // 不在旧 order 的孤儿也保留
+        for (const id of [...order, ...extra]) write[taskKey(id)] = map[id];
+        write[KEYS.tasks] = [...order, ...extra];
+        write['ps.taskOrder'] = []; // 同一次原子写内置空（防中断残留旧值），随后再删键
+      }
+      if (Object.keys(write).length > 0) await chrome.storage.local.set(write);
+      if (isLegacyMap(tMap)) await chrome.storage.local.remove('ps.taskOrder').catch(() => undefined); // 旧 order 键退役
+    } finally {
+      await chrome.storage.local.remove(MIG_KEY).catch(() => undefined);
+    }
+  }
+}
+
+/** 索引合并（读-改-写 + 读回校验重试）：把 ids 中不在索引的并入，返回最终索引。
+ *  校验重试消除两上下文并发合并时 last-writer-wins 丢成员的窗口。 */
+async function mergeIndex(indexKey: string, ids: string[]): Promise<string[]> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const raw = (await chrome.storage.local.get(indexKey))[indexKey];
+    if (isLegacyMap(raw)) {
+      await ensureMigrated(); // 撞上迁移中态：等迁移完再试
+      continue;
+    }
+    const idx = Array.isArray(raw) ? (raw as string[]) : [];
+    const missing = ids.filter((id) => !idx.includes(id));
+    if (missing.length === 0) return idx;
+    const merged = [...idx, ...missing];
+    await chrome.storage.local.set({ [indexKey]: merged });
+    const back = (await chrome.storage.local.get(indexKey))[indexKey];
+    if (Array.isArray(back) && ids.every((id) => (back as string[]).includes(id))) {
+      return back as string[];
+    }
+    // 被并发写覆盖：重试合并
+  }
+  return (await chrome.storage.local.get(indexKey))[indexKey] as string[];
+}
+
+/** 从索引移除成员（读-改-写；并发下多余成员无害） */
+async function removeFromIndex(indexKey: string, id: string): Promise<void> {
+  const raw = (await chrome.storage.local.get(indexKey))[indexKey];
+  if (!Array.isArray(raw)) return;
+  const next = (raw as string[]).filter((x) => x !== id);
+  if (next.length !== (raw as string[]).length) {
+    await chrome.storage.local.set({ [indexKey]: next });
+  }
+}
+
+/** 读索引；旧格式先迁移再读 */
+async function readIndex(indexKey: string): Promise<string[]> {
+  const raw = (await chrome.storage.local.get(indexKey))[indexKey];
+  if (isLegacyMap(raw)) {
+    await ensureMigrated();
+    const reread = (await chrome.storage.local.get(indexKey))[indexKey];
+    return Array.isArray(reread) ? (reread as string[]) : [];
+  }
+  return Array.isArray(raw) ? (raw as string[]) : [];
+}
+
+/** 孤儿调和：记录存在但不在索引 → 并入索引。全量扫（get(null)），供各上下文启动时调用。 */
+export async function sweepOrphans(): Promise<void> {
+  await ensureMigrated();
+  const all = (await chrome.storage.local.get(null)) as Record<string, unknown>;
+  const sIds: string[] = [];
+  const tIds: string[] = [];
+  for (const k of Object.keys(all)) {
+    if (k.startsWith('ps.s.')) sIds.push(k.slice('ps.s.'.length));
+    else if (k.startsWith('ps.t.')) tIds.push(k.slice('ps.t.'.length));
+  }
+  if (sIds.length > 0) await mergeIndex(KEYS.sessions, sIds);
+  if (tIds.length > 0) await mergeIndex(KEYS.tasks, tIds);
+}
+
+// ===================== 会话（记录级键） =====================
+
+/** 读取全部会话（索引 → 批量取记录） */
+export async function getSessions(): Promise<Record<string, Session>> {
+  const idx = await readIndex(KEYS.sessions);
+  if (idx.length === 0) return {};
+  const keys = idx.map(sessionKey);
+  const recs = (await chrome.storage.local.get(keys)) as Record<string, Session>;
+  const out: Record<string, Session> = {};
+  for (const id of idx) {
+    const s = recs[sessionKey(id)];
+    if (s) out[id] = s;
+  }
+  return out;
+}
+
+export async function getSessionRecord(id: string): Promise<Session | null> {
+  const v = (await chrome.storage.local.get(sessionKey(id)))[sessionKey(id)] as
+    | Session
     | undefined;
-  return v ?? {};
+  return v ?? null;
 }
 
-export async function setTasks(tasks: Record<string, Task>): Promise<void> {
-  await chrome.storage.local.set({ [KEYS.tasks]: tasks });
+/** 写单个会话记录（新 id 自动并入索引）。只写本会话键 + 必要时的索引合并，不碰其他会话。 */
+export async function putSessionRecord(s: Session): Promise<void> {
+  await chrome.storage.local.set({ [sessionKey(s.id)]: s });
+  await mergeIndex(KEYS.sessions, [s.id]);
 }
 
-/** 单任务更新（读-改-写） */
+/** 删除单个会话（记录 + 出索引） */
+export async function deleteSessionRecord(id: string): Promise<void> {
+  await chrome.storage.local.remove(sessionKey(id));
+  await removeFromIndex(KEYS.sessions, id);
+}
+
+// ===================== 任务（记录级键） =====================
+
+/** 读取全部任务（索引 → 批量取记录） */
+export async function getTasks(): Promise<Record<string, Task>> {
+  const idx = await readIndex(KEYS.tasks);
+  if (idx.length === 0) return {};
+  const keys = idx.map(taskKey);
+  const recs = (await chrome.storage.local.get(keys)) as Record<string, Task>;
+  const out: Record<string, Task> = {};
+  for (const id of idx) {
+    const t = recs[taskKey(id)];
+    if (t) out[id] = t;
+  }
+  return out;
+}
+
+/** 任务索引（入队序 = FIFO 消费序） */
+export async function getTaskIndex(): Promise<string[]> {
+  return readIndex(KEYS.tasks);
+}
+
+export async function getTaskRecord(id: string): Promise<Task | null> {
+  const v = (await chrome.storage.local.get(taskKey(id)))[taskKey(id)] as Task | undefined;
+  return v ?? null;
+}
+
+/** 写单个任务记录（新 id 自动并入索引） */
+export async function putTaskRecord(t: Task): Promise<void> {
+  await chrome.storage.local.set({ [taskKey(t.id)]: t });
+  await mergeIndex(KEYS.tasks, [t.id]);
+}
+
+/** 单任务更新：只读-改-写该任务自己的记录键，与其他任务的并发更新互不影响 */
 export async function updateTask(id: string, patch: Partial<Task>): Promise<Task | null> {
-  const tasks = await getTasks();
-  const t = tasks[id];
+  const t = await getTaskRecord(id);
   if (!t) return null;
   const next = { ...t, ...patch, updatedAt: Date.now() };
-  tasks[id] = next;
-  await setTasks(tasks);
+  await chrome.storage.local.set({ [taskKey(id)]: next });
   return next;
 }
 
-export async function getTaskOrder(): Promise<string[]> {
-  const v = (await chrome.storage.local.get(KEYS.taskOrder))[KEYS.taskOrder] as
-    | string[]
-    | undefined;
-  return v ?? [];
-}
-
-export async function setTaskOrder(order: string[]): Promise<void> {
-  await chrome.storage.local.set({ [KEYS.taskOrder]: order });
-}
+// ===================== UI / 快捷指令 =====================
 
 export async function getUiState(): Promise<UiState> {
   const v = (await chrome.storage.local.get(KEYS.ui))[KEYS.ui] as Partial<UiState> | undefined;
@@ -104,7 +275,7 @@ export async function setQuickCommands(cmds: QuickCommand[]): Promise<void> {
   await chrome.storage.local.set({ [KEYS.quickCommands]: cmds });
 }
 
-/** storage 变更订阅（返回取消函数）。仅关心 ps. 前缀键。 */
+/** storage 变更订阅（返回取消函数）。仅关心 ps. 前缀键（索引 ps.sessions / ps.tasks 与记录键 ps.s.x、ps.t.x 均覆盖）。 */
 export function onStorageChanged(cb: (key: string, newValue: unknown, oldValue: unknown) => void): () => void {
   const listener = (
     changes: Record<string, chrome.storage.StorageChange>,

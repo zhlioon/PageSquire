@@ -22,6 +22,9 @@ export interface Settings {
   transcribePromptOverride: string;
   /** 转笔记写入前预览确认（默认开；关闭则转写完直接写入 Obsidian） */
   previewBeforeWrite: boolean;
+  /** 单次 LLM 请求超时覆盖（ms，>0 生效）。缺省按用途取默认（转写 10 分钟 / 打标 5 分钟）。
+   *  仅供自动化测试注入故障，不在设置页暴露。 */
+  llmTimeoutOverrideMs?: number;
 }
 
 export interface PageStamp {
@@ -41,6 +44,8 @@ export interface ChatMessage {
   stamp?: PageStamp;
   /** 该轮助手回复失败时的错误信息 */
   error?: string;
+  /** 回复不完整标志：stopped=用户主动停止（保留已生成部分）；truncated=模型输出被 max_tokens 截断 */
+  incomplete?: 'stopped' | 'truncated';
 }
 
 export interface Session {
@@ -112,6 +117,10 @@ export interface Task {
   draftLinks?: string[];
   /** 打标降级原因（打标失败但笔记已照常写入时记录） */
   tagWarn?: string;
+  /** 生成超时等情况下保留的部分结果（非成功产物，不写入笔记；重试时供参考） */
+  partialBody?: string;
+  /** 任务产物不完整标志：timeout=生成超时（见 partialBody）；truncated=模型输出被截断（正文已产出）；stopped=被中止 */
+  incomplete?: 'timeout' | 'truncated' | 'stopped';
 }
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {

@@ -3,7 +3,15 @@
 // 注：Edge 153 在未打包扩展下 offscreen document 不执行脚本（实测，决策日志 #D10），
 //     管线以 SW 为主执行器（20s 心跳保活），offscreen 仍按规格创建并经 storage 锁竞争，
 //     两方互斥、任一存活即可驱动队列。
-import { getSettings, getTasks, updateTask, onStorageChanged, KEYS } from '../shared/storage';
+import {
+  getSettings,
+  getTasks,
+  getTaskRecord,
+  updateTask,
+  onStorageChanged,
+  sweepOrphans,
+  KEYS,
+} from '../shared/storage';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { registerChatPort } from './chat';
 import {
@@ -22,7 +30,6 @@ import { pruneExpiredSessions } from '../lib/sessions';
 import { withKeepalive } from '../lib/keepalive';
 import { localDateTime, sanitizeFileName } from '../shared/util';
 import { isBiliWatchUrl } from '../lib/bili-url';
-import type { Task } from '../shared/types';
 
 setPipelineOwner('sw');
 
@@ -46,8 +53,9 @@ async function cleanupSessions(): Promise<void> {
   await pruneExpiredSessions(s.sessionRetentionDays);
 }
 
-/** 启动引导：清理过期会话 → 复位崩溃遗留任务 → 本地续跑 + 重建 offscreen → 刷新角标 + 补配 popup */
+/** 启动引导：旧格式迁移 + 孤儿调和 → 清理过期会话 → 复位崩溃遗留任务 → 本地续跑 + 重建 offscreen → 刷新角标 + 补配 popup */
 async function bootstrap(): Promise<void> {
+  await sweepOrphans().catch(() => undefined);
   await cleanupSessions().catch(() => undefined);
   await recoverStaleTasks();
   kickPipeline();
@@ -260,7 +268,8 @@ async function refreshBadge(): Promise<void> {
 }
 
 onStorageChanged((key) => {
-  if (key === KEYS.tasks) {
+  // 任务索引（入队/删除）或任意任务记录键（状态推进，R5 记录级写）都刷新角标并续跑管线
+  if (key === KEYS.tasks || key.startsWith('ps.t.')) {
     void refreshBadge();
     kickPipeline(); // SW 自踢：offscreen storage 监听在本环境不可用（决策日志 #D10）
   }
@@ -476,8 +485,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 /** 重试：保留已抓字幕/已转写正文，仅重跑失败步骤 */
 async function retryTask(taskId: string): Promise<boolean> {
-  const tasks = await getTasks();
-  const t = tasks[taskId] as Task | undefined;
+  const t = await getTaskRecord(taskId);
   if (!t) return false;
   await updateTask(taskId, {
     status: 'queued',

@@ -1,8 +1,12 @@
 // 会话 CRUD（供浮窗使用；全部立即落盘 chrome.storage.local）
+// R5 起会话为记录级键（ps.s.<id> + ps.sessions 索引）：写操作只碰目标会话自己的键，
+// 不同标签页并发操作不同会话互不覆盖；消息追加/回写不再整表读改写。
 import type { PageStamp, Session } from '../shared/types';
 import {
   getSessions,
-  setSessions,
+  getSessionRecord,
+  putSessionRecord,
+  deleteSessionRecord,
   getActiveSessionId,
   setActiveSessionId,
 } from '../shared/storage';
@@ -11,23 +15,23 @@ import { uid, localDateTime } from '../shared/util';
 /** 按更新时间倒序列出；顺带清扫残留的空占位消息（页面中途关闭等场景遗留） */
 export async function listSessions(): Promise<Session[]> {
   const map = await getSessions();
-  let dirty = false;
-  for (const s of Object.values(map)) {
-    const cleaned = s.messages.filter((m) => !(m.role === 'assistant' && !m.content && !m.error));
+  const list = Object.values(map);
+  for (const s of list) {
+    const cleaned = s.messages.filter(
+      (m) => !(m.role === 'assistant' && !m.content && !m.error && !m.incomplete),
+    );
     if (cleaned.length !== s.messages.length) {
-      s.messages = cleaned;
-      dirty = true;
+      await putSessionRecord({ ...s, messages: cleaned }); // 只写该会话记录
     }
   }
-  if (dirty) await setSessions(map);
-  return Object.values(map).sort((a, b) => b.updatedAt - a.updatedAt);
+  return list.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /** 新建会话（自动命名 = 来源页面标题 + 时间）；顺带清理无消息的空会话 */
 export async function createSession(stamp: PageStamp): Promise<Session> {
   const map = await getSessions();
-  for (const [id, s] of Object.entries(map)) {
-    if (s.messages.length === 0) delete map[id];
+  for (const s of Object.values(map)) {
+    if (s.messages.length === 0) await deleteSessionRecord(s.id);
   }
   const now = Date.now();
   const s: Session = {
@@ -37,61 +41,53 @@ export async function createSession(stamp: PageStamp): Promise<Session> {
     updatedAt: now,
     messages: [],
   };
-  map[s.id] = s;
-  await setSessions(map);
+  await putSessionRecord(s);
   await setActiveSessionId(s.id);
   return s;
 }
 
 export async function getSession(id: string): Promise<Session | null> {
-  const map = await getSessions();
-  return map[id] ?? null;
+  return getSessionRecord(id);
 }
 
-/** 追加消息并落盘 */
+/** 追加消息并落盘（只写该会话记录键） */
 export async function appendMessage(sessionId: string, msg: Session['messages'][number]): Promise<Session | null> {
-  const map = await getSessions();
-  const s = map[sessionId];
+  const s = await getSessionRecord(sessionId);
   if (!s) return null;
-  s.messages.push(msg);
-  s.updatedAt = Date.now();
-  await setSessions(map);
-  return s;
+  const next = { ...s, messages: [...s.messages, msg], updatedAt: Date.now() };
+  await putSessionRecord(next);
+  return next;
 }
 
-/** 按 mid 替换指定占位消息（找不到时追加），避免跨标签页覆盖他人消息 */
+/** 按 mid 替换指定占位消息（找不到时追加），只写该会话记录键 */
 export async function replaceMessageByMid(
   sessionId: string,
   mid: string,
   msg: Session['messages'][number],
 ): Promise<Session | null> {
-  const map = await getSessions();
-  const s = map[sessionId];
+  const s = await getSessionRecord(sessionId);
   if (!s) return null;
   const idx = s.messages.findIndex((m) => m.mid === mid);
-  if (idx >= 0) s.messages[idx] = msg;
-  else s.messages.push(msg);
-  s.updatedAt = Date.now();
-  await setSessions(map);
-  return s;
+  const messages = [...s.messages];
+  if (idx >= 0) messages[idx] = msg;
+  else messages.push(msg);
+  const next = { ...s, messages, updatedAt: Date.now() };
+  await putSessionRecord(next);
+  return next;
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  const map = await getSessions();
-  delete map[id];
-  await setSessions(map);
+  await deleteSessionRecord(id);
   if ((await getActiveSessionId()) === id) {
-    const rest = Object.values(map).sort((a, b) => b.updatedAt - a.updatedAt);
+    const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
     await setActiveSessionId(rest[0]?.id);
   }
 }
 
 export async function renameSession(id: string, title: string): Promise<void> {
-  const map = await getSessions();
-  const s = map[id];
+  const s = await getSessionRecord(id);
   if (!s) return;
-  s.title = title;
-  await setSessions(map);
+  await putSessionRecord({ ...s, title });
 }
 
 /** 按保留天数清理过期会话；返回被删除的 id 列表 */
@@ -99,19 +95,18 @@ export async function pruneExpiredSessions(retentionDays: number): Promise<strin
   const days = Number(retentionDays);
   if (!Number.isFinite(days) || days <= 0) return [];
   const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-  const map = await getSessions();
+  const all = Object.values(await getSessions());
   const removed: string[] = [];
-  for (const [id, s] of Object.entries(map)) {
+  for (const s of all) {
     if (s.updatedAt < cutoff) {
-      delete map[id];
-      removed.push(id);
+      await deleteSessionRecord(s.id);
+      removed.push(s.id);
     }
   }
   if (removed.length > 0) {
-    await setSessions(map);
     const active = await getActiveSessionId();
     if (active && removed.includes(active)) {
-      const rest = Object.values(map).sort((a, b) => b.updatedAt - a.updatedAt);
+      const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
       await setActiveSessionId(rest[0]?.id);
     }
   }

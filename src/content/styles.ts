@@ -214,6 +214,42 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 .sendbtn:disabled { background: #c7cdf9; cursor: default; }
 .sendbtn svg { width: 17px; height: 17px; }
 
+/* 流式期间的「停止」按钮（R3）：贴合紫色品牌 */
+.stopbtn {
+  border: 1.5px solid #4f46e5;
+  background: #fff;
+  color: #4f46e5;
+  border-radius: 12px;
+  height: 38px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.stopbtn svg { width: 13px; height: 13px; }
+.stopbtn:hover { background: #eef2ff; }
+
+/* 回复不完整徽标（已停止/已截断）：非错误样式 */
+.incomplete-badge {
+  font-size: 11px;
+  border-radius: 999px;
+  padding: 2px 10px;
+  width: fit-content;
+  background: #fff7ed;
+  color: #b45309;
+  border: 1px solid #fed7aa;
+}
+.incomplete-badge.truncated {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border-color: #ddd6fe;
+}
+
 .cmd-form {
   display: flex; flex-direction: column; gap: 6px;
   padding: 10px; background: #f8f9fc; border-radius: 10px; margin-bottom: 8px;

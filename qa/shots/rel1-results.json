@@ -1,0 +1,57 @@
+[
+  {
+    "id": "mock-ok-stream",
+    "pass": true,
+    "detail": "{\"found\":true,\"bubbleHasMarker\":true}"
+  },
+  {
+    "id": "mock-stream-cut-is-error",
+    "pass": true,
+    "detail": "{\"error\":\"流式传输中断：network error\"}"
+  },
+  {
+    "id": "mock-length-truncated-badge",
+    "pass": true,
+    "detail": "{\"incomplete\":\"truncated\",\"badge\":1}"
+  },
+  {
+    "id": "user-stop-keeps-partial",
+    "pass": true,
+    "detail": "{\"sawStreaming\":true,\"stopBtn\":1,\"incomplete\":\"stopped\",\"len\":12,\"badge\":1}"
+  },
+  {
+    "id": "multi-tab-concurrent-no-loss",
+    "pass": true,
+    "detail": "{\"dAok\":true,\"dBok\":true,\"withA\":1,\"withB\":1,\"aiAerr\":null,\"aiBerr\":null,\"idxIsArray\":true}"
+  },
+  {
+    "id": "transcribe-timeout-fails",
+    "pass": true,
+    "detail": "{\"status\":\"failed\",\"error\":\"生成超时（3 秒），已保留部分结果\",\"incomplete\":\"timeout\",\"partialLen\":27}"
+  },
+  {
+    "id": "timeout-task-retryable",
+    "pass": true,
+    "detail": "{\"status\":\"review\",\"bodyLen\":30}"
+  },
+  {
+    "id": "write-fail-returns-false-keeps-edit",
+    "pass": true,
+    "detail": "{\"status\":\"failed\",\"editorKept\":true,\"errShown\":true,\"bodyKept\":\"EDITED-BODY-rel1 人工编辑后的正文，失败重试\"}"
+  },
+  {
+    "id": "write-retry-succeeds-with-edit",
+    "pass": true,
+    "detail": "{\"status\":\"done\",\"notePath\":\"11_Generate/.ps-rel1/写入失败测试.md\",\"putPath\":\"11_Generate/.ps-rel1/写入失败测试.md\",\"bodyHasEdit\":true,\"tagHasEdit\":true}"
+  },
+  {
+    "id": "legacy-migration",
+    "pass": true,
+    "detail": "{\"idxS\":[\"s_old1\",\"s_old2\"],\"idxT\":[\"t_old1\"],\"orderGone\":true}"
+  },
+  {
+    "id": "legacy-migration-idempotent",
+    "pass": true,
+    "detail": "{\"idxS\":[\"s_old1\",\"s_old2\"]}"
+  }
+]

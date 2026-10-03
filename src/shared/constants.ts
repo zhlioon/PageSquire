@@ -1,17 +1,31 @@
 import type { Settings } from './types';
 
-/** chrome.storage.local 键名（统一 ps. 前缀） */
+/** chrome.storage.local 键名（统一 ps. 前缀）
+ *  会话/任务为记录级键：KEYS.sessions / KEYS.tasks 是 id 有序数组（索引），
+ *  单条记录存放在 sessionKey(id) / taskKey(id)。chrome.storage 对不同键的 set 天然原子，
+ *  不同标签页并发写各自记录互不覆盖（索引只在做成员变更时读改写 + 校验重试）。 */
 export const KEYS = {
   settings: 'ps.settings',
+  /** 会话索引（string[]，创建序）；单会话记录在 ps.s.<id>（旧版为整表 map，启动时自动迁移） */
   sessions: 'ps.sessions',
   activeSessionId: 'ps.activeSessionId',
+  /** 任务索引（string[]，入队序 = 消费序）；单任务记录在 ps.t.<id>（旧版 ps.tasks 为整表 map + ps.taskOrder） */
   tasks: 'ps.tasks',
-  taskOrder: 'ps.taskOrder',
   ui: 'ps.ui',
   quickCommands: 'ps.quickCommands',
   /** 用户最近一次查看任务台的时间（角标"新完成 ✓"以此为界） */
   taskAckAt: 'ps.taskAckAt',
 } as const;
+
+/** 单会话记录键 */
+export function sessionKey(id: string): string {
+  return `ps.s.${id}`;
+}
+
+/** 单任务记录键 */
+export function taskKey(id: string): string {
+  return `ps.t.${id}`;
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   llmBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',

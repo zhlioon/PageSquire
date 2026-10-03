@@ -66,8 +66,11 @@ export function registerChatPort(): void {
     if (port.name !== 'ps-chat') return;
     let abort: AbortController | null = null;
     let stopKeepalive: (() => void) | null = null;
+    // 代际号：同端口重复 chat.start 时旧流被中止，旧流的回调不得再向端口发消息
+    let generation = 0;
 
     port.onDisconnect.addListener(() => {
+      generation++; // 端口断开：所有在途回调失效
       abort?.abort();
       stopKeepalive?.();
     });
@@ -78,12 +81,19 @@ export function registerChatPort(): void {
       const messages = buildLlmMessages(session);
 
       abort?.abort(); // 同端口重复 start：先中止旧流
+      const gen = ++generation;
       abort = new AbortController();
       stopKeepalive?.();
       stopKeepalive = startKeepalive();
       const stop = () => {
         stopKeepalive?.();
         stopKeepalive = null;
+      };
+      const send = (m: unknown): void => {
+        if (gen !== generation) return; // 旧流/已断开：不再发送
+        try {
+          port.postMessage(m);
+        } catch { /* 接收端已断开 */ }
       };
 
       (async () => {
@@ -95,34 +105,40 @@ export function registerChatPort(): void {
             messages,
             {
               onDelta: (t) => {
-                try {
-                  port.postMessage({ type: 'delta', text: t });
-                } catch { /* 接收端已断开 */ }
+                if (gen !== generation) return;
+                send({ type: 'delta', text: t });
               },
-              onDone: (full) => {
+              onDone: (full, meta) => {
+                if (gen !== generation) return;
                 stop();
-                try {
-                  port.postMessage({ type: 'done', full });
-                } catch { /* ignore */ }
+                // 截断（finish_reason=length）明确告知前端，前端标记 incomplete 徽标（R3）
+                send({
+                  type: 'done',
+                  full,
+                  ...(meta.finishReason === 'length' ? { incomplete: 'truncated' as const } : {}),
+                });
               },
               onError: (m) => {
+                if (gen !== generation) return;
                 stop();
-                try {
-                  port.postMessage({ type: 'error', message: m });
-                } catch { /* ignore */ }
+                send({ type: 'error', message: m });
+              },
+              onAbort: (partial) => {
+                // 外部中止（新 start 抢占 / 端口即将关闭）：保留已生成部分，绝不报告为完成（R1/R3）
+                stop();
+                send({ type: 'stopped', partial });
               },
             },
             abort.signal,
           );
         } catch (e) {
           stop();
+          if (gen !== generation) return;
           const message =
             e instanceof LlmConfigError
               ? e.message
               : `请求失败：${e instanceof Error ? e.message : String(e)}`;
-          try {
-            port.postMessage({ type: 'error', message });
-          } catch { /* ignore */ }
+          send({ type: 'error', message });
         }
       })();
     });

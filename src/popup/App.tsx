@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { BiliRef, Task } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
-import { getTasks, getTaskOrder, onStorageChanged, KEYS } from '../shared/storage';
+import { getTasks, getTaskIndex, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
 import { parseBiliUrl } from '../lib/bili-url';
 import './styles.css';
 
@@ -19,11 +19,13 @@ export function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
 
   // 队列刷新（每次刷新顺带 ack：任务台开着时用户正看着队列，不算"未读完成"）
+  // R5：任务索引（ps.tasks）与任意任务记录键（ps.t.<id>）变化都刷新；挂载时做一次孤儿调和
   useEffect(() => {
+    void sweepOrphans().catch(() => undefined);
     void refresh();
     void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
     return onStorageChanged((key) => {
-      if (key === KEYS.tasks || key === KEYS.taskOrder) {
+      if (key === KEYS.tasks || key.startsWith('ps.t.')) {
         void refresh();
         void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
       }
@@ -47,7 +49,7 @@ export function App() {
   }, []);
 
   async function refresh() {
-    const [map, order] = await Promise.all([getTasks(), getTaskOrder()]);
+    const [map, order] = await Promise.all([getTasks(), getTaskIndex()]);
     const list = order.map((id) => map[id]).filter((t): t is Task => !!t);
     setTasks(list.slice(-30).reverse()); // 最新在前，最多显示 30 条
   }
@@ -141,6 +143,8 @@ function TaskRow({ task }: { task: Task }) {
   const [draftBody, setDraftBody] = useState('');
   const [draftTags, setDraftTags] = useState('');
   const [draftLinks, setDraftLinks] = useState('');
+  // 写入失败信息（R4：失败不丢弃编辑态，就地提示可重试）
+  const [writeError, setWriteError] = useState('');
 
   async function retry() {
     setBusy(true);
@@ -152,6 +156,7 @@ function TaskRow({ task }: { task: Task }) {
     setDraftBody(task.noteBody ?? '');
     setDraftTags((task.draftTags ?? []).join(', '));
     setDraftLinks((task.draftLinks ?? []).join(', '));
+    setWriteError('');
     setEditing(true);
   }
 
@@ -171,8 +176,13 @@ function TaskRow({ task }: { task: Task }) {
       links: splitList(draftLinks),
     })) as { ok: boolean; message?: string };
     setBusy(false);
+    if (!r?.ok) {
+      // 写入失败（R4）：保留编辑态与编辑内容，就地展示原因，可直接重试
+      setWriteError(r?.message ?? '未知错误');
+      return;
+    }
+    setWriteError('');
     setEditing(false);
-    if (!r?.ok) alert('写入失败：' + (r?.message ?? '未知错误'));
   }
 
   async function discard() {
@@ -210,8 +220,14 @@ function TaskRow({ task }: { task: Task }) {
       {task.status === 'review' && !editing && (
         <div class="review-hint">草稿就绪，请预览确认后写入</div>
       )}
+      {task.incomplete === 'truncated' && (task.status === 'review' || (task.status === 'failed' && editing)) && (
+        <div class="rev-warn">⚠ 内容已截断：模型输出达到长度上限，正文可能不完整，可编辑补全后写入</div>
+      )}
+      {task.incomplete === 'timeout' && task.partialBody && (
+        <div class="rev-warn">⏱ 上次生成超时，已保留部分结果（任务详情见编辑器外"重试"）</div>
+      )}
       <div class="t2">
-        {task.status === 'failed' || task.status === 'waiting-rest' ? (
+        {(task.status === 'failed' && !editing) || task.status === 'waiting-rest' ? (
           <button class="retry" disabled={busy} onClick={retry} data-testid="btn-retry">
             {busy ? '重试中…' : '↻ 重试'}
           </button>
@@ -222,7 +238,9 @@ function TaskRow({ task }: { task: Task }) {
           </button>
         )}
       </div>
-      {task.status === 'review' && editing && (
+      {((task.status === 'review' && editing) ||
+        // 写入失败后保留编辑器（R4）：编辑内容已持久化到任务，就地重试不丢弃
+        (task.status === 'failed' && editing)) && (
         <div class="review-editor" data-testid="review-editor">
           <div class="rev-label">笔记正文（Markdown，可编辑）</div>
           <textarea
@@ -247,6 +265,11 @@ function TaskRow({ task }: { task: Task }) {
             data-testid="review-links"
           />
           {task.tagWarn && <div class="rev-warn">打标提示：{task.tagWarn}</div>}
+          {writeError && (
+            <div class="rev-warn" data-testid="write-error">
+              ⚠ 写入失败：{writeError}（编辑内容已保留，可直接重试）
+            </div>
+          )}
           <div class="rev-actions">
             <button class="rev-ok" disabled={busy || !draftBody.trim()} onClick={confirmWrite} data-testid="btn-confirm-write">
               {busy ? '写入中…' : '✓ 确认写入 Obsidian'}

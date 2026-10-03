@@ -1,18 +1,18 @@
 // 转写→打标→写入 管线（共享执行器：SW 与 offscreen 均可运行，storage 锁互斥）
 // 全部状态落盘 chrome.storage.local；串行消费 queued；waiting-rest 由独立轮询恢复
-import type { Task } from '../shared/types';
+import type { Settings, Task } from '../shared/types';
 import { DEFAULT_TRANSCRIBE_PROMPT, REST_POLL_INTERVAL } from '../shared/constants';
 import {
   getSettings,
   getTasks,
-  getTaskOrder,
-  setTasks,
+  getTaskIndex,
+  getTaskRecord,
+  putTaskRecord,
   updateTask,
-  KEYS,
 } from '../shared/storage';
 import { restConnFromSettings, probeRest, putNote, getVaultFile, type RestConn } from './localRest';
 import { getVideoInfo, fetchSubtitle, formatSubtitleText } from './bilibili';
-import { streamChat } from './llm';
+import { streamChat, type StreamDoneMeta } from './llm';
 import { runTagging, composeNote, composeRawSubtitleArchive } from './tagging';
 import { sanitizeFileName, localDateTime, uid } from '../shared/util';
 
@@ -98,7 +98,7 @@ async function loop(): Promise<void> {
 }
 
 async function pickNext(): Promise<Task | null> {
-  const [tasks, order] = await Promise.all([getTasks(), getTaskOrder()]);
+  const [tasks, order] = await Promise.all([getTasks(), getTaskIndex()]);
   const runnable = order
     .map((id) => tasks[id])
     .filter((t): t is Task => !!t && t.status === 'queued');
@@ -130,29 +130,48 @@ function scheduleWaitingRestPoll(): void {
   }, REST_POLL_INTERVAL);
 }
 
-/** 启动时复位：崩溃/重启遗留的"进行中"任务回到 queued（幂等续跑） */
+/** 启动时复位：崩溃/重启遗留的"进行中"任务回到 queued（幂等续跑；逐条记录写，不整表覆盖） */
 export async function recoverStaleTasks(): Promise<void> {
   const lock = await readLock();
   if (lock && Date.now() - lock.at < LOCK_TTL) return; // 有执行器在跑，不动
-  const tasks = await getTasks();
-  let dirty = false;
-  for (const t of Object.values(tasks)) {
+  const tasks = Object.values(await getTasks());
+  for (const t of tasks) {
     if (['fetching', 'transcribing', 'tagging', 'writing'].includes(t.status)) {
-      t.status = 'queued';
-      t.updatedAt = Date.now();
-      dirty = true;
+      await updateTask(t.id, { status: 'queued' });
     }
   }
-  if (dirty) await setTasks(tasks);
 }
 
-/** 带超时的 LLM 调用（管线用，防挂起卡死队列；存档等场景复用） */
-export async function llmOnce(
+/** 生成超时错误：携带已生成的部分文本（保留到任务 partialBody，但不作为成功产物） */
+export class LlmTimeoutError extends Error {
+  readonly partial: string;
+  constructor(message: string, partial: string) {
+    super(message);
+    this.name = 'LlmTimeoutError';
+    this.partial = partial;
+  }
+}
+
+/** 单次 LLM 请求超时取值：settings.llmTimeoutOverrideMs > 0 时覆盖默认（仅供测试注入） */
+function llmTimeoutMs(settings: Settings, defaultMs: number): number {
+  const v = Number(settings.llmTimeoutOverrideMs ?? 0);
+  return Number.isFinite(v) && v > 0 ? v : defaultMs;
+}
+
+export interface LlmOnceResult {
+  text: string;
+  finishReason: StreamDoneMeta['finishReason'];
+}
+
+/** 带超时的 LLM 调用（管线用，防挂起卡死队列；存档等场景复用）。
+ *  四终态（R1/R2）：完整完成 → 正常返回；截断（finish_reason=length）→ 正常返回但带标志；
+ *  超时中止 → 抛 LlmTimeoutError（partial 为已生成部分，不作为成功返回）；流错误 → 抛错。
+ *  429 限流指数退避重试（0/30/90/180s）保持；非限流错误不重试保持。 */
+async function llmOnceEx(
   settings: Parameters<typeof streamChat>[0],
   prompt: string,
   timeoutMs: number,
-): Promise<string> {
-  // 429 限流指数退避重试（自动化管线必须自己扛住免费档 TPM 限制）
+): Promise<LlmOnceResult> {
   const delays = [0, 30000, 90000, 180000];
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < delays.length; attempt++) {
@@ -163,6 +182,8 @@ export async function llmOnce(
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     let acc = '';
     let err: string | null = null;
+    let timedOut = false;
+    let result: LlmOnceResult | null = null;
     try {
       await streamChat(
         settings,
@@ -171,11 +192,15 @@ export async function llmOnce(
           onDelta: (t) => {
             acc += t;
           },
-          onDone: (full) => {
-            acc = full || acc;
+          onDone: (full, meta) => {
+            result = { text: full || acc, finishReason: meta.finishReason };
           },
           onError: (m) => {
             err = m;
+          },
+          onAbort: (partial) => {
+            timedOut = true; // 中止 ≠ 完成（R1）；当前唯一中止源是本函数的超时 abort
+            acc = partial || acc;
           },
         },
         ac.signal,
@@ -185,11 +210,25 @@ export async function llmOnce(
     } finally {
       clearTimeout(timer);
     }
-    if (!err) return acc;
+    if (timedOut) {
+      // 超时不是成功：明确报错，部分文本挂在错误对象上（调用方保留到任务）
+      throw new LlmTimeoutError(`生成超时（${Math.round(timeoutMs / 1000)} 秒），已保留部分结果`, acc);
+    }
+    if (!err && result) return result;
+    if (!err) return { text: acc, finishReason: null }; // 理论兜底
     lastErr = new Error(err);
     if (!/HTTP 429|429|rate/i.test(err)) break; // 非限流错误不重试
   }
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+/** 简单包装：只关心正文文本的调用方（打标、存档） */
+export async function llmOnce(
+  settings: Parameters<typeof streamChat>[0],
+  prompt: string,
+  timeoutMs: number,
+): Promise<string> {
+  return (await llmOnceEx(settings, prompt, timeoutMs)).text;
 }
 
 async function processTask(task: Task): Promise<void> {
@@ -234,9 +273,28 @@ async function processTask(task: Task): Promise<void> {
       await updateTask(task.id, { status: 'transcribing' });
       const subtitleText = formatSubtitleText(task.subtitle ?? []);
       const prompt = `${settings.transcribePromptOverride.trim() || DEFAULT_TRANSCRIBE_PROMPT}\n\n【视频标题】\n${task.title}\n\n【字幕全文】\n${subtitleText}`;
-      const body = (await llmOnce(settings, prompt, 10 * 60_000)).trim();
+      let r: LlmOnceResult;
+      try {
+        r = await llmOnceEx(settings, prompt, llmTimeoutMs(settings, 10 * 60_000));
+      } catch (e) {
+        // 超时：部分结果保留到任务但不当作成功产物（R2）
+        if (e instanceof LlmTimeoutError) {
+          await updateTask(task.id, {
+            ...(e.partial ? { partialBody: e.partial } : {}),
+            incomplete: 'timeout',
+          });
+        }
+        throw e;
+      }
+      const body = r.text.trim();
       if (!body) throw new Error('转写结果为空（模型未返回内容）');
-      await updateTask(task.id, { noteBody: body });
+      // 截断（finish_reason=length）：正文照常产出，任务标记 truncated，管线继续（review 态用户可见警示）
+      await updateTask(
+        task.id,
+        r.finishReason === 'length'
+          ? { noteBody: body, incomplete: 'truncated' }
+          : { noteBody: body, incomplete: undefined },
+      );
       task.noteBody = body;
     }
 
@@ -257,7 +315,7 @@ async function processTask(task: Task): Promise<void> {
     let tagWarn: string | null = null;
     try {
       const r = await runTagging(settings, conn, task.title, task.noteBody!, (p) =>
-        llmOnce(settings, p, 5 * 60_000),
+        llmOnce(settings, p, llmTimeoutMs(settings, 5 * 60_000)),
       );
       tags = r.tags;
       links = r.links;
@@ -287,14 +345,16 @@ async function processTask(task: Task): Promise<void> {
 }
 
 /** review → 用户确认（可选携带编辑后的正文/标签/双链）→ 写入 Obsidian → done。
- *  previewBeforeWrite 关闭时由 processTask 直呼（编辑为 undefined 即用管线产物）。 */
+ *  previewBeforeWrite 关闭时由 processTask 直呼（编辑为 undefined 即用管线产物）。
+ *  写入失败向上抛出（R4）：任务置 failed 后 rethrow，调用方（task.confirm）回 ok:false。
+ *  失败后允许从 failed 直接重确认（编辑内容在首次尝试时已持久化到任务记录，重试原样沿用）。 */
 export async function writeReviewedNote(
   taskId: string,
   edits?: { body?: string; tags?: string[]; links?: string[] },
 ): Promise<void> {
-  const tasks = await getTasks();
-  const task = tasks[taskId];
-  if (!task || (task.status !== 'review' && task.status !== 'tagging')) {
+  const task = await getTaskRecord(taskId);
+  // 'failed' 仅指上次写入失败（noteBody 已在册）的重试入口；其余失败态由 task.retry 走完整管线
+  if (!task || !['review', 'tagging', 'failed'].includes(task.status)) {
     throw new Error('任务不存在或不处于可写入状态');
   }
   try {
@@ -305,6 +365,7 @@ export async function writeReviewedNote(
     const tags = edits?.tags ?? task.draftTags ?? [];
     const links = edits?.links ?? task.draftLinks ?? [];
 
+    // 先把编辑结果持久化到任务记录（R4/R5：失败重试沿用编辑；只写本任务键，不覆盖并发任务）
     await updateTask(task.id, { status: 'writing', noteBody: body, draftTags: tags, draftLinks: links });
     const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
     const dirNorm = dir.endsWith('/') ? dir : dir + '/';
@@ -340,7 +401,7 @@ export async function writeReviewedNote(
       }
     }
 
-    await updateTask(task.id, { status: 'done', notePath, error: undefined });
+    await updateTask(task.id, { status: 'done', notePath, error: undefined, incomplete: undefined });
     notifySw(
       '书童：笔记已写入 Obsidian',
       `《${task.title.slice(0, 40)}》已保存到 ${notePath}${task.tagWarn ? `（打标失败已跳过：${task.tagWarn.slice(0, 60)}）` : ''}${links.length ? `，双链 ${links.length} 条` : ''}`,
@@ -349,14 +410,14 @@ export async function writeReviewedNote(
     const message = e instanceof Error ? e.message : String(e);
     await updateTask(task.id, { status: 'failed', error: message });
     notifySw('书童：写入失败', `《${task.title.slice(0, 40)}》${message.slice(0, 120)}`, `ps-task-fail-${task.id}`);
+    throw e; // 失败必须向上传递：不得让调用方误报成功（R4）
   }
 }
 
-/** 用户在预览中放弃：标记 cancelled，不写入库 */
+/** 用户在预览中放弃：标记 cancelled，不写入库（failed=写入失败后放弃） */
 export async function cancelReviewedTask(taskId: string): Promise<boolean> {
-  const tasks = await getTasks();
-  const task = tasks[taskId];
-  if (!task || task.status !== 'review') return false;
+  const task = await getTaskRecord(taskId);
+  if (!task || (task.status !== 'review' && task.status !== 'failed')) return false;
   await updateTask(taskId, { status: 'cancelled', error: undefined });
   return true;
 }
@@ -377,7 +438,7 @@ export async function uniquePath(conn: RestConn, path: string): Promise<string> 
   return insert(`-${uid().slice(0, 8)}`); // 兜底：随机后缀
 }
 
-/** 入队（由 SW 调用；tasks 与 taskOrder 一次原子写，满足 1 秒内响应） */
+/** 入队（由 SW 调用；记录级写：先写任务记录键，再并入索引——不同标签页并发入队互不覆盖） */
 export async function enqueueTask(input: {
   bvid?: string;
   aid?: number;
@@ -387,8 +448,6 @@ export async function enqueueTask(input: {
   title: string;
   pageUrl?: string;
 }): Promise<Task> {
-  const tasks = await getTasks();
-  const order = await getTaskOrder();
   const now = Date.now();
   const task: Task = {
     id: uid('t_'),
@@ -407,10 +466,6 @@ export async function enqueueTask(input: {
   if (!task.bvid && !task.aid && !task.epId && !task.seasonId) {
     throw new Error('缺少视频定位（bvid/aid/epId/seasonId）');
   }
-  tasks[task.id] = task;
-  await chrome.storage.local.set({
-    [KEYS.tasks]: tasks,
-    [KEYS.taskOrder]: [...order, task.id],
-  });
+  await putTaskRecord(task);
   return task;
 }

@@ -6,10 +6,19 @@ export interface LlmChatMessage {
   content: string;
 }
 
+/** 流式完成元信息 */
+export interface StreamDoneMeta {
+  /** SSE finish_reason：'stop'=完整完成；'length'=输出被 max_tokens 截断；null=流自然结束且未携带（按完成对待） */
+  finishReason: 'stop' | 'length' | null;
+}
+
 export interface StreamHandlers {
   onDelta: (text: string) => void;
-  onDone: (full: string) => void;
+  /** 完整完成或输出截断（meta.finishReason 区分），或无 finish_reason 的自然结束 */
+  onDone: (full: string, meta: StreamDoneMeta) => void;
   onError: (message: string) => void;
+  /** 外部中止（AbortSignal 触发），partial 为已生成部分。中止不是完成，不得伪装成 onDone */
+  onAbort?: (partial: string) => void;
 }
 
 export class LlmConfigError extends Error {}
@@ -108,7 +117,10 @@ export async function streamChat(
       signal,
     });
   } catch (e) {
-    if (e instanceof Error && e.name === 'AbortError') return;
+    if (e instanceof Error && e.name === 'AbortError') {
+      handlers.onAbort?.(''); // 请求尚未发出即被中止
+      return;
+    }
     throw new Error(`无法连接 LLM 服务：${e instanceof Error ? e.message : String(e)}`);
   }
 
@@ -127,10 +139,13 @@ export async function streamChat(
 
   if (!res.body) {
     // 无流 body 的兜底（理论上不该发生）
-    const j = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const j = (await res.json()) as {
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
+    };
     const full = j.choices?.[0]?.message?.content ?? '';
-    handlers.onDelta(full);
-    handlers.onDone(full);
+    const fr = j.choices?.[0]?.finish_reason;
+    if (full) handlers.onDelta(full);
+    handlers.onDone(full, { finishReason: fr === 'length' ? 'length' : fr === 'stop' ? 'stop' : null });
     return;
   }
 
@@ -138,6 +153,7 @@ export async function streamChat(
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  let finishReason: 'stop' | 'length' | null = null;
 
   try {
     for (;;) {
@@ -154,24 +170,29 @@ export async function streamChat(
           if (!data || data === '[DONE]') continue;
           try {
             const j = JSON.parse(data) as {
-              choices?: { delta?: { content?: string; reasoning_content?: string } }[];
+              choices?: {
+                delta?: { content?: string; reasoning_content?: string };
+                finish_reason?: string | null;
+              }[];
             };
-            const delta = j.choices?.[0]?.delta;
+            const choice = j.choices?.[0];
             // 思考型模型：reasoning_content 不上抛，UI 只渲染 content
-            if (delta?.content) {
-              full += delta.content;
-              handlers.onDelta(delta.content);
+            if (choice?.delta?.content) {
+              full += choice.delta.content;
+              handlers.onDelta(choice.delta.content);
             }
+            if (choice?.finish_reason === 'length') finishReason = 'length';
+            else if (choice?.finish_reason === 'stop' && finishReason === null) finishReason = 'stop';
           } catch {
             // 忽略无法解析的片段（心跳、注释等）
           }
         }
       }
     }
-    handlers.onDone(full);
+    handlers.onDone(full, { finishReason });
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
-      handlers.onDone(full); // 中止时保留已生成部分
+      handlers.onAbort?.(full); // 中止：保留已生成部分，但绝不报告为完成
       return;
     }
     handlers.onError(`流式传输中断：${e instanceof Error ? e.message : String(e)}`);

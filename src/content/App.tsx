@@ -11,6 +11,7 @@ import {
   getQuickCommands,
   setQuickCommands,
   onStorageChanged,
+  sweepOrphans,
   KEYS,
   type QuickCommand,
 } from '../shared/storage';
@@ -126,10 +127,13 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 当前流式占位 mid 与完成标志 */
   const pendingMidRef = useRef<string | null>(null);
   const finishedRef = useRef(true);
+  /** 已流式输出的累计文本（停止/切换会话时保留部分内容用） */
+  const accRef = useRef('');
 
   // 初始化：恢复可见性 + 会话 + 悬浮球记忆位置；完成后消化注入早期排队的命令
   useEffect(() => {
     (async () => {
+      void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
       const settings = await getSettings();
       const ui = await getUiState();
       if (ui.ballPos) {
@@ -172,10 +176,10 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }, [visible, ballPos]);
 
-  // 跨标签页/其他上下文的同步
+  // 跨标签页/其他上下文的同步（R5：记录级键 ps.s.<id> 与索引 ps.sessions 都监听）
   useEffect(() => {
     return onStorageChanged((key) => {
-      if (key === KEYS.sessions && !streamingRef.current) refreshSessions(false);
+      if ((key === KEYS.sessions || key.startsWith('ps.s.')) && !streamingRef.current) refreshSessions(false);
       if (key === KEYS.activeSessionId && !streamingRef.current) refreshSessions(true);
       if (key === KEYS.quickCommands) getQuickCommands().then(setCustoms);
     });
@@ -269,6 +273,7 @@ export function App({ setHostPos, drainPending }: Props) {
       setActive({ ...updated });
       pendingMidRef.current = mid;
       finishedRef.current = false;
+      accRef.current = '';
 
       setStreaming(true);
       setStreamText('');
@@ -285,12 +290,17 @@ export function App({ setHostPos, drainPending }: Props) {
       }
       portRef.current = port;
       let acc = '';
-      port.onMessage.addListener((m: { type: string; text?: string; full?: string; message?: string }) => {
+      port.onMessage.addListener((m: { type: string; text?: string; full?: string; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated' }) => {
         if (m.type === 'delta' && m.text) {
           acc += m.text;
+          accRef.current = acc;
           setStreamText(acc);
         } else if (m.type === 'done') {
-          finishAssistant(mid, session.id, m.full ?? acc, undefined);
+          // 模型输出截断（finish_reason=length）：正文保留 + incomplete 徽标，不算错误（R3）
+          finishAssistant(mid, session.id, m.full ?? acc, undefined, m.incomplete);
+        } else if (m.type === 'stopped') {
+          // 流被中止（非错误）：保留已生成部分 + 已停止标记
+          finishAssistant(mid, session.id, m.partial ?? acc, undefined, 'stopped');
         } else if (m.type === 'error') {
           finishAssistant(mid, session.id, acc, m.message ?? '未知错误');
         }
@@ -308,7 +318,13 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  async function finishAssistant(mid: string, sessionId: string, content: string, error?: string) {
+  async function finishAssistant(
+    mid: string,
+    sessionId: string,
+    content: string,
+    error?: string,
+    incomplete?: ChatMessage['incomplete'],
+  ) {
     if (finishedRef.current) return; // done 与 onDisconnect 双触发防护
     finishedRef.current = true;
     abortStream();
@@ -319,21 +335,31 @@ export function App({ setHostPos, drainPending }: Props) {
       ts: Date.now(),
       mid,
       ...(error ? { error } : {}),
+      ...(!error && incomplete ? { incomplete } : {}),
     };
     const updated = await replaceMessageByMid(sessionId, mid, aiMsg).catch(() => null);
     if (updated) setActive({ ...updated });
     else await refreshSessions(false);
     setStreamText('');
     pendingMidRef.current = null;
+    accRef.current = '';
   }
 
-  /** 切换/新建前若仍在流式，先把占位回写为中断错误，避免永久残留 */
+  /** 用户点击「停止」：保留已生成部分并标记 incomplete='stopped'（非错误气泡，R3）。
+   *  finishAssistant 首行即置 finishedRef，随后断开端口触发的 onDisconnect 不会误报"连接断开"。 */
+  function onStopStreaming() {
+    const mid = pendingMidRef.current;
+    const s = activeRef.current;
+    if (!mid || !s || finishedRef.current) return;
+    void finishAssistant(mid, s.id, accRef.current, undefined, 'stopped');
+  }
+
+  /** 切换/新建前若仍在流式：保留已生成部分并按"已停止"标记回写（不再静默丢弃，R3） */
   function settlePendingStream() {
     const mid = pendingMidRef.current;
     const s = activeRef.current;
     if (mid && s && !finishedRef.current) {
-      abortStream();
-      void finishAssistant(mid, s.id, '', '会话已切换，本轮回答中断');
+      void finishAssistant(mid, s.id, accRef.current, undefined, 'stopped');
     } else {
       abortStream();
     }
@@ -555,15 +581,22 @@ export function App({ setHostPos, drainPending }: Props) {
               <div class="bubble">{m.content}</div>
               <span class="meta">{localDateTime(m.ts).slice(11)}</span>
             </div>
-          ) : !m.content && !m.error ? null : (
+          ) : !m.content && !m.error && !m.incomplete ? null : (
             <div class="msg ai" key={i}>
               <div class={`bubble md${m.error ? ' error-bubble' : ''}`}>
                 {m.error ? (
                   <span>⚠ {m.error}</span>
-                ) : (
+                ) : m.content ? (
                   <div dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+                ) : (
+                  <span style="color:#9ca3af">（未生成内容）</span>
                 )}
               </div>
+              {m.incomplete && !m.error && (
+                <div class={`incomplete-badge ${m.incomplete}`} data-testid={`badge-incomplete-${m.incomplete}`}>
+                  {m.incomplete === 'stopped' ? '⏹ 已停止 · 内容可能不完整' : '✂ 内容已截断'}
+                </div>
+              )}
               {!m.error && m.content && (
                 <div class="actions">
                   {savedMids[m.mid ?? String(i)] ? (
@@ -651,6 +684,17 @@ export function App({ setHostPos, drainPending }: Props) {
               }
             }}
           />
+          {streaming && (
+            <button
+              class="stopbtn"
+              title="停止生成（保留已生成部分）"
+              onClick={onStopStreaming}
+              data-testid="btn-stop"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+              停止
+            </button>
+          )}
           <button
             class="sendbtn"
             title="发送"
