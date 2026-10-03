@@ -8,3 +8,5 @@ qa/tmp/
 Thumbs.db
 *.pem
 *.log
+.scratch/
+.tmp/
