@@ -328,8 +328,9 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 .minibtn.ghost { background: #eef0f6; color: #4b5563; }
 
 .msg .actions {
-  display: flex; align-items: center; gap: 8px;
-  opacity: 0; transition: opacity .15s;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  /* U3：常显不隐藏（原 hover 才显） */
+  opacity: 1;
 }
 .msg:hover .actions { opacity: 1; }
 .savebtn {
@@ -339,6 +340,46 @@ textarea.ps-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,7
 .savebtn:hover { border-color: #4f46e5; color: #4f46e5; }
 .savebtn:disabled { opacity: .5; cursor: default; }
 .saved { font-size: 11.5px; color: #059669; }
+
+/* U1：面板左缘拖拽调宽手柄 */
+.resize-handle {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 7px;
+  cursor: ew-resize;
+  z-index: 8;
+  background: transparent;
+  touch-action: none;
+}
+.resize-handle:hover { background: rgba(79, 70, 229, 0.18); }
+
+/* U2：「⋯」更多菜单（历史/任务/设置收纳于此） */
+.menu-backdrop {
+  position: fixed; inset: 0; z-index: 9;
+}
+.header-menu {
+  position: absolute;
+  top: 46px; right: 10px;
+  z-index: 10;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 10px 32px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+}
+.header-menu button {
+  border: none; background: none; text-align: left;
+  font: inherit; font-size: 13px; color: #374151;
+  border-radius: 8px; padding: 8px 10px; cursor: pointer;
+}
+.header-menu button:hover { background: #f4f5fa; color: #4f46e5; }
+
+/* U5：GFM 表格（气泡内） */
+.bubble.md table { border-collapse: collapse; margin: 6px 0; width: 100%; font-size: 12.5px; }
+.bubble.md th, .bubble.md td { border: 1px solid #e5e7eb; padding: 4px 8px; }
+.bubble.md th { background: #f4f5fa; font-weight: 600; }
 
 .toast {
   /* 屏幕居中显示（fix6：右下角提示易被忽略） */

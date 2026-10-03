@@ -25,7 +25,7 @@ import {
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { captureStamp, initSelectionTracker } from './stamp';
-import { renderMarkdown } from './md';
+import { renderMarkdown } from '../lib/md';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { uid, localDateTime } from '../shared/util';
 
@@ -41,13 +41,15 @@ function clampBall(p: { x: number; y: number }): { x: number; y: number } {
   return { x: clamp(p.x, 8, window.innerWidth - 54), y: clamp(p.y, 8, window.innerHeight - 54) };
 }
 
-/** 面板展开位置：以球为锚点朝屏幕中心方向展开，并夹进视口 */
-function anchorForPanel(b: { x: number; y: number }): { x: number; y: number } {
-  const pw = 400;
+/** 面板宽度范围（U1：可拖拽调整） */
+const PANEL_MIN_W = 360;
+
+/** 面板展开位置：以球为锚点朝屏幕中心方向展开，并按实际宽度夹进视口 */
+function anchorForPanel(b: { x: number; y: number }, pw: number): { x: number; y: number } {
   const ph = Math.min(620, window.innerHeight - 40);
   const x = b.x > window.innerWidth / 2 ? b.x - pw + 46 : b.x;
   const y = b.y > window.innerHeight / 2 ? b.y - ph + 46 : b.y;
-  return { x: clamp(x, 8, window.innerWidth - pw - 8), y: clamp(y, 8, window.innerHeight - ph - 8) };
+  return { x: clamp(x, 8, Math.max(8, window.innerWidth - pw - 8)), y: clamp(y, 8, window.innerHeight - ph - 8) };
 }
 
 export function App({ setHostPos, drainPending }: Props) {
@@ -72,9 +74,20 @@ export function App({ setHostPos, drainPending }: Props) {
   }));
   const ballPosRef = useRef(ballPos);
   ballPosRef.current = ballPos;
+  /** 面板宽度（U1：拖拽左缘调整，持久化 ps.ui.panelWidth） */
+  const [panelW, setPanelW] = useState(400);
+  const panelWRef = useRef(panelW);
+  panelWRef.current = panelW;
+  /** 「⋯」菜单（U2：历史/任务/设置收纳） */
+  const [menuOpen, setMenuOpen] = useState(false);
   /** 当前页面 URL（轮询捕捉 SPA 站内跳转，B 站按钮据此显隐） */
   const [pageUrl, setPageUrl] = useState(location.href);
   const pageUrlRef = useRef(pageUrl);
+  /** U4：用户是否贴近消息区底部（贴近才自动跟随滚动） */
+  const nearBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  /** 发送新消息时强制跟随一次（用户可能在上方阅读，自己的新消息仍应滚入视野） */
+  const forceFollowRef = useRef(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   function showToast(kind: 'ok' | 'err', text: string): void {
@@ -180,6 +193,12 @@ export function App({ setHostPos, drainPending }: Props) {
         ballPosRef.current = p;
         setBallPosState(p);
       }
+      if (ui.panelWidth && ui.panelWidth >= PANEL_MIN_W) {
+        // U1：恢复记忆宽度并夹紧到当前视口
+        const w = clamp(ui.panelWidth, PANEL_MIN_W, window.innerWidth - 16);
+        panelWRef.current = w;
+        setPanelW(w);
+      }
       const showInitial = settings.autoExpand ? true : ui.floatingVisible;
       setVisible(showInitial);
       await refreshSessions(true);
@@ -204,16 +223,79 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => clearInterval(timer);
   }, []);
 
-  // 宿主定位：面板可见 → 面板锚定；收起 → 悬浮球位置
+  // 宿主定位：面板可见 → 面板锚定（按实际宽度）；收起 → 悬浮球位置
   useEffect(() => {
     if (visible) {
-      const { x, y } = anchorForPanel(ballPosRef.current);
+      const { x, y } = anchorForPanel(ballPosRef.current, panelWRef.current);
       setHostPos(x, y);
     } else {
       const { x, y } = ballPosRef.current;
       setHostPos(x, y);
     }
-  }, [visible, ballPos]);
+  }, [visible, ballPos, panelW]);
+
+  /** U1：左缘拖拽调宽（宽度持久化 ps.ui.panelWidth，重开恢复并夹紧视口） */
+  function onResizePointerDown(e: preact.JSX.TargetedEvent<HTMLElement, PointerEvent>) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const el = e.currentTarget;
+    const startX = e.clientX;
+    const orig = panelWRef.current;
+    let moved = false;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch { /* ignore */ }
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (!moved && Math.abs(dx) < 3) return;
+      moved = true;
+      const w = clamp(orig - dx, PANEL_MIN_W, window.innerWidth - 16);
+      panelWRef.current = w;
+      setPanelW(w);
+      if (visible) {
+        const { x, y } = anchorForPanel(ballPosRef.current, w);
+        setHostPos(x, y);
+      }
+    };
+    const onUp = () => {
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+      try {
+        el.releasePointerCapture(e.pointerId);
+      } catch { /* ignore */ }
+      if (moved) void setUiState({ panelWidth: Math.round(panelWRef.current) }); // 宽度记忆
+    };
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+  }
+
+  /** U3：复制文本（clipboard API 优先，textarea+execCommand 兜底） */
+  async function copyText(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  async function onCopy(content: string) {
+    const ok = await copyText(content);
+    showToast(ok ? 'ok' : 'err', ok ? '已复制' : '复制失败，请手动选择文本复制');
+  }
 
   // 跨标签页/其他上下文的同步（R5：记录级键 ps.s.<id> 与索引 ps.sessions 都监听）
   useEffect(() => {
@@ -235,10 +317,20 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => chrome.runtime.onMessage.removeListener(listener);
   }, []);
 
-  // 自动滚动
+  // U4：自动滚动仅在用户贴近底部（距底 ≤48px）时跟随；上滚阅读不被流式增量拉回。
+  // 双重判定：标志位（scroll 事件维护）+ 实测距离——滚动事件可能与流式自动滚动合并
+  // （合并事件在底部触发，会把标志位误置回 true），实测距离保证"人不在底部就不拉"。
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (forceFollowRef.current) {
+      forceFollowRef.current = false;
+      nearBottomRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    const away = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (nearBottomRef.current && away <= 48) el.scrollTop = el.scrollHeight;
   }, [active?.messages.length, streamText, drawer]);
 
   async function refreshSessions(followActive: boolean) {
@@ -313,6 +405,8 @@ export function App({ setHostPos, drainPending }: Props) {
       pendingMidRef.current = mid;
       finishedRef.current = false;
       accRef.current = '';
+      nearBottomRef.current = true; // U4：新消息发出时恢复自动跟随
+      forceFollowRef.current = true;
 
       setStreaming(true);
       setStreamText('');
@@ -580,7 +674,13 @@ export function App({ setHostPos, drainPending }: Props) {
   ) : null;
 
   return (
-    <div class="panel" data-testid="ps-panel">
+    <div class="panel" data-testid="ps-panel" data-width={Math.round(panelW)} style={{ width: `${Math.round(panelW)}px` }}>
+      <div
+        class="resize-handle"
+        data-testid="btn-resize"
+        title="拖动调整面板宽度"
+        onPointerDown={onResizePointerDown}
+      />
       <div class="header">
         <img class="logo" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
         <span class="title">书童</span>
@@ -590,15 +690,43 @@ export function App({ setHostPos, drainPending }: Props) {
             字幕转笔记
           </button>
         )}
-        <button class="iconbtn" title="历史会话" onClick={() => setDrawer(true)} data-testid="btn-history">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+        <button class="iconbtn" title="更多（历史会话 · 任务队列 · 设置）" onClick={() => setMenuOpen((v) => !v)} data-testid="btn-menu">
+          <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
         </button>
-        <button class="iconbtn" title="任务队列（转笔记进度）" onClick={openTaskConsole} data-testid="btn-tasks">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-        </button>
-        <button class="iconbtn" title="设置" onClick={openSettings} data-testid="btn-settings">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+        {menuOpen && (
+          <>
+            <div class="menu-backdrop" onClick={() => setMenuOpen(false)} />
+            <div class="header-menu" data-testid="ps-menu">
+              <button
+                data-testid="btn-history"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setDrawer(true);
+                }}
+              >
+                🕘 历史会话
+              </button>
+              <button
+                data-testid="btn-tasks"
+                onClick={() => {
+                  setMenuOpen(false);
+                  openTaskConsole();
+                }}
+              >
+                📋 任务队列
+              </button>
+              <button
+                data-testid="btn-settings"
+                onClick={() => {
+                  setMenuOpen(false);
+                  openSettings();
+                }}
+              >
+                ⚙ 设置
+              </button>
+            </div>
+          </>
+        )}
         <button class="iconbtn accent" title="新对话" onClick={onNewChat} data-testid="btn-new-chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
@@ -622,7 +750,19 @@ export function App({ setHostPos, drainPending }: Props) {
         <span>{msgs.length ? `${msgs.length} 条` : ''}</span>
       </div>
 
-      <div class="messages" ref={scrollRef}>
+      <div
+        class="messages"
+        ref={scrollRef}
+        data-nb={nearBottomRef.current ? '1' : '0'}
+        onScroll={(e) => {
+          const el = e.target as HTMLDivElement;
+          const away = el.scrollHeight - el.scrollTop - el.clientHeight;
+          const down = el.scrollTop > lastScrollTopRef.current + 1; // 向下滚动（内容收缩导致的夹紧不算）
+          lastScrollTopRef.current = el.scrollTop;
+          if (away > 48) nearBottomRef.current = false; // 上滚离开底部 → 停止跟随
+          else if (down) nearBottomRef.current = true; // 主动向下贴近底部 → 恢复跟随
+        }}
+      >
         {msgs.length === 0 && !streaming && (
           <div class="empty">
             <div class="big">📚</div>
@@ -659,6 +799,9 @@ export function App({ setHostPos, drainPending }: Props) {
               )}
               {!m.error && m.content && (
                 <div class="actions">
+                  <button class="savebtn" onClick={() => void onCopy(m.content)} data-testid="btn-copy">
+                    ⧉ 复制
+                  </button>
                   {m.archived?.notePath ? (
                     <>
                       <span class="saved" data-testid="arch-done" title={m.archived.notePath}>✓ 已归档</span>

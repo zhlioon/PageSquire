@@ -6,6 +6,7 @@ import type { BiliRef, Task } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
 import { getTasks, getTaskIndex, updateTask, getSettings, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
 import { parseBiliUrl } from '../lib/bili-url';
+import { renderMarkdown } from '../lib/md';
 import './styles.css';
 
 interface BiliTarget extends BiliRef {
@@ -168,6 +169,8 @@ function TaskRow({ task }: { task: Task }) {
   const [writeError, setWriteError] = useState('');
   // 打开笔记的提示（未配置 vault 名时显示路径）
   const [noteHint, setNoteHint] = useState('');
+  // U5：编辑/预览切换（预览用与浮窗同一 Markdown renderer，含表格）
+  const [previewing, setPreviewing] = useState(false);
   // T1 草稿防抖落盘
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -328,18 +331,36 @@ function TaskRow({ task }: { task: Task }) {
         // 写入失败后保留编辑器（R4）：编辑内容已持久化到任务，就地重试不丢弃
         (task.status === 'failed' && editing)) && (
         <div class="review-editor" data-testid="review-editor">
-          <div class="rev-label">笔记正文（Markdown，可编辑；草稿自动保存）</div>
-          <textarea
-            class="rev-body"
-            rows={14}
-            value={draftBody}
-            onInput={(e) => {
-              const v = (e.target as HTMLTextAreaElement).value;
-              setDraftBody(v);
-              persistDraft(v, draftTags, draftLinks);
-            }}
-            data-testid="review-body"
-          />
+          <div class="rev-label">
+            笔记正文（Markdown{previewing ? ' · 预览' : '，可编辑；草稿自动保存'}）
+            <button
+              class="prev-toggle"
+              disabled={busy}
+              onClick={() => setPreviewing((v) => !v)}
+              data-testid="btn-preview-toggle"
+            >
+              {previewing ? '✎ 编辑' : '👁 预览'}
+            </button>
+          </div>
+          {previewing ? (
+            <div
+              class="rev-preview"
+              data-testid="rev-preview"
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(draftBody || '（空）') }}
+            />
+          ) : (
+            <textarea
+              class="rev-body"
+              rows={14}
+              value={draftBody}
+              onInput={(e) => {
+                const v = (e.target as HTMLTextAreaElement).value;
+                setDraftBody(v);
+                persistDraft(v, draftTags, draftLinks);
+              }}
+              data-testid="review-body"
+            />
+          )}
           <div class="rev-label">标签（逗号分隔）</div>
           <input
             class="rev-tags"

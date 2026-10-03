@@ -11,6 +11,36 @@ export interface UiState {
   floatingVisible: boolean;
   /** 悬浮球位置（视口左上原点 px；拖拽后记忆，跨页面/重启恢复） */
   ballPos?: { x: number; y: number };
+  /** 面板宽度（U1：拖拽左缘调整后记忆，重开恢复并夹紧视口） */
+  panelWidth?: number;
+}
+
+/** F3：连接验证状态 */
+export interface VerifyState {
+  llm?: { at: number; ok: boolean; baseUrl?: string; model?: string };
+  rest?: { at: number; ok: boolean; port?: number };
+}
+
+export async function getVerifyState(): Promise<VerifyState> {
+  const v = (await chrome.storage.local.get(KEYS.verifyState))[KEYS.verifyState] as
+    | VerifyState
+    | undefined;
+  return v ?? {};
+}
+
+export async function setVerifyState(patch: VerifyState): Promise<void> {
+  const cur = await getVerifyState();
+  await chrome.storage.local.set({ [KEYS.verifyState]: { ...cur, ...patch } });
+}
+
+/** F1：向导完成标记 */
+export async function isWizardDone(): Promise<boolean> {
+  const v = (await chrome.storage.local.get(KEYS.wizardDone))[KEYS.wizardDone];
+  return v === true;
+}
+
+export async function setWizardDone(): Promise<void> {
+  await chrome.storage.local.set({ [KEYS.wizardDone]: true });
 }
 
 export async function getSettings(): Promise<Settings> {

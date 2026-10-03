@@ -122,7 +122,35 @@ button.primary:hover { background: #4338ca; }
 }
 .review-btn:hover { background: #059669; }
 .review-editor { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
-.rev-label { font-size: 11.5px; color: #6b7280; font-weight: 600; margin-top: 4px; }
+.rev-label {
+  font-size: 11.5px; color: #6b7280; font-weight: 600; margin-top: 4px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+/* U5：编辑/预览切换按钮 */
+.prev-toggle {
+  border: 1px solid #e0e2ec; background: #fff; color: #4f46e5;
+  border-radius: 8px; padding: 3px 10px; font-size: 11.5px; cursor: pointer;
+  font-weight: 600;
+}
+.prev-toggle:hover { border-color: #4f46e5; background: #eef2ff; }
+/* U5：Markdown 预览（与浮窗同一 renderer，支持表格） */
+.rev-preview {
+  width: 100%; box-sizing: border-box;
+  border: 1px solid #d1d5db; border-radius: 8px; padding: 10px 12px;
+  min-height: 180px; max-height: 320px; overflow-y: auto;
+  background: #fff; font-size: 12.5px; line-height: 1.7; color: #1f2430;
+}
+.rev-preview p { margin: 0 0 6px; }
+.rev-preview p:last-child { margin-bottom: 0; }
+.rev-preview h1, .rev-preview h2, .rev-preview h3, .rev-preview h4 { margin: 8px 0 4px; font-size: 1.05em; }
+.rev-preview ul, .rev-preview ol { margin: 4px 0 6px; padding-left: 20px; }
+.rev-preview code { background: #f0f1f6; border-radius: 4px; padding: 1px 5px; font-size: 11.5px; }
+.rev-preview pre { background: #f4f4f7; border-radius: 8px; padding: 8px 10px; overflow-x: auto; }
+.rev-preview pre code { background: none; padding: 0; }
+.rev-preview blockquote { border-left: 3px solid #c7d2fe; padding-left: 10px; color: #555; margin: 6px 0; }
+.rev-preview table { border-collapse: collapse; margin: 6px 0; width: 100%; }
+.rev-preview th, .rev-preview td { border: 1px solid #e5e7eb; padding: 4px 8px; }
+.rev-preview th { background: #f4f5fa; font-weight: 600; }
 .rev-body {
   width: 100%; box-sizing: border-box;
   font: 12px/1.6 ui-monospace, Consolas, "Courier New", monospace;

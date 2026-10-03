@@ -1,0 +1,57 @@
+[
+  {
+    "id": "gfm-table-rendered-safe",
+    "pass": true,
+    "detail": "{\"hasTable\":true,\"thCount\":3,\"th2Align\":\"center\",\"lastTdAlign\":\"right\",\"imgs\":0,\"injectEscaped\":true,\"boldRendered\":true}"
+  },
+  {
+    "id": "actions-visible-and-copy",
+    "pass": true,
+    "detail": "{\"opacity\":\"1\",\"clipHead\":\"\",\"toast\":\"已复制\"}"
+  },
+  {
+    "id": "header-menu-collects-entries",
+    "pass": true,
+    "detail": "{\"directNewChat\":1,\"directCollapse\":1,\"menuHist\":1,\"menuTasks\":1,\"menuSettings\":1,\"drawerShown\":1,\"menuClosedAfterClick\":true}"
+  },
+  {
+    "id": "scroll-not-yanked",
+    "pass": true,
+    "detail": "{\"posMid\":484,\"posEndTop\":484,\"awayFromBottom\":1569,\"nb\":\"1\",\"token\":\"A\",\"events\":[{\"top\":484,\"sh\":969}]}"
+  },
+  {
+    "id": "panel-width-persist",
+    "pass": true,
+    "detail": "{\"widthBefore\":\"400\",\"widthAfter\":\"520\",\"widthRestored\":\"520\",\"inViewport\":true}"
+  },
+  {
+    "id": "wizard-full-flow",
+    "pass": true,
+    "detail": "{\"wizardGone\":true,\"wizardDone6\":true,\"key\":\"mock-key\",\"restPort\":9733}"
+  },
+  {
+    "id": "wizard-skip-rest",
+    "pass": true,
+    "detail": "{\"wizardDone\":true,\"key\":true,\"restKey\":\"\"}"
+  },
+  {
+    "id": "advanced-fold-dirty-save",
+    "pass": true,
+    "detail": "{\"dirtyBefore\":0,\"openBefore\":true,\"noteDirVisible\":true,\"dirtyAfter\":1,\"dirtySaved\":0,\"readback\":\"11_Generate/.ps-rel3-edited/\"}"
+  },
+  {
+    "id": "verify-state-transitions",
+    "pass": true,
+    "detail": "{\"verifyLlm1\":\"✓ 已验证 · 刚刚（mock-model）\",\"verifyLlm2\":\"待重新验证（连接参数已修改）\",\"verifyRestOk\":\"✓ 已验证 · 刚刚\"}"
+  },
+  {
+    "id": "preview-toggle-table",
+    "pass": true,
+    "detail": "{\"hasTable\":true,\"align\":\"right\",\"scripts\":0,\"text\":true,\"backToEdit\":\"预览正文：\\n\\n| 甲\"}"
+  },
+  {
+    "id": "no-page-errors",
+    "pass": true,
+    "detail": "{\"errors\":[]}"
+  }
+]

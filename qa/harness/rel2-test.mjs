@@ -701,6 +701,8 @@ try {
   await page.waitForLoadState('domcontentloaded');
   await showFloating(page);
   await sleep(600);
+  // U2（阶段三）起 历史会话入口收进「⋯」菜单：先开菜单再点
+  await page.getByTestId('btn-menu').click();
   await page.getByTestId('btn-history').click();
   await page.getByTestId('ps-drawer').waitFor({ timeout: 5000 });
   const legacyVisible = await page.locator('.session-item').filter({ hasText: '旧版会话' }).count();

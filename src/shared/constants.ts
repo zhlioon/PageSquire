@@ -15,6 +15,10 @@ export const KEYS = {
   quickCommands: 'ps.quickCommands',
   /** 用户最近一次查看任务台的时间（角标"新完成 ✓"以此为界） */
   taskAckAt: 'ps.taskAckAt',
+  /** F3：连接验证状态（llm/rest 各自 {at, ok, baseUrl?, model?}），修改字段后转"待重新验证" */
+  verifyState: 'ps.verifyState',
+  /** F1：用户已完成首次配置向导（避免无 LLM key 用户被反复拉回向导） */
+  wizardDone: 'ps.wizardDone',
 } as const;
 
 /** 单会话记录键 */
