@@ -81,12 +81,33 @@ button.primary:hover { background: #4338ca; }
   color: #059669; font-size: 11.5px; margin-top: 3px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.t2 { display: flex; justify-content: flex-end; }
+.t2 { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .retry {
   border: 1px solid #e0e2ec; background: #fff; border-radius: 8px;
   padding: 3px 12px; font-size: 12px; cursor: pointer; color: #4f46e5; margin-top: 5px;
 }
 .retry:hover { border-color: #4f46e5; }
+/* T3：任务类型徽标与来源/打开笔记入口 */
+.kind-chip {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  border-radius: 6px;
+  padding: 1px 6px;
+  background: #f0f1f6;
+  color: #6b7280;
+  font-weight: 600;
+}
+.srclink {
+  border: 1px solid #e0e2ec; background: #fff; border-radius: 8px;
+  padding: 3px 12px; font-size: 12px; cursor: pointer; color: #6b7280; margin-top: 5px;
+}
+.srclink:hover { border-color: #4f46e5; color: #4f46e5; }
+.done-capped {
+  text-align: center;
+  color: #9ca3af;
+  font-size: 11.5px;
+  padding: 8px 0 2px;
+}
 
 /* ---- review 态（待确认预览）---- */
 .task.review { border-color: #a7f3d0; background: #f2fdf8; box-shadow: 0 1px 4px rgba(16,185,129,.08); }

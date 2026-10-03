@@ -4,33 +4,39 @@ import type { Session } from '../shared/types';
 import { getSettings } from '../shared/storage';
 import { streamChat, LlmConfigError, type LlmChatMessage } from '../lib/llm';
 import { llmOrigin } from '../lib/origin';
+import { collectSources, normalizeSourceUrl, sourceRefLabel } from '../lib/context';
 
 const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。
-用户消息可能附带【页面邮戳】——即用户提问时所浏览网页的标题、URL 与正文摘录。
-请优先依据页面邮戳内容回答；邮戳缺失或与问题无关时可按通用知识回答，并说明未基于页面内容。
-用户可能跨页面提问、要求对比不同页面，此时请综合各条邮戳作答。
+用户浏览过的页面正文以【引用N｜标题｜URL】引用块的形式集中在系统提示末尾（每页一份，多轮追问不重复）。
+回答时请优先依据相关引用块的内容，并可自然地提及来源（如「根据引用2」）；引用块未覆盖或与问题无关时按通用知识回答并说明。
+用户消息末尾可能标注「（本条提问时页面：引用N）」表示提问时所看的页面；用户可能跨页面提问、要求对比不同页面，此时请综合多条引用作答。
 回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。`;
 
-/** 进入上下文的邮戳预算：仅保留最近 4 条完整邮戳，更早的以标题占位 */
-const STAMP_CONTEXT_BUDGET = 4;
+export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources'>;
 
-export function buildLlmMessages(session: Pick<Session, 'messages'>): LlmChatMessage[] {
-  const msgs: LlmChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }];
-  // 带邮戳的轮次：仅最近 STAMP_CONTEXT_BUDGET 条保留全文，更早的以标题占位
-  const withStamps = session.messages
-    .map((m, i) => ({ m, i }))
-    .filter((x) => x.m.role === 'user' && x.m.stamp);
-  const keepIdx = new Set(withStamps.slice(-STAMP_CONTEXT_BUDGET).map((x) => x.i));
+/** 组装 LLM messages（C1 引用块结构）：
+ *  system = 提示词 + 按预算选出的引用块（固定页必进，其余按最近使用优先）；
+ *  用户消息只含问题文本 +（提问时页面的）引用编号指针，正文不再逐条内嵌。 */
+export function buildLlmMessages(session: ChatStartSession): LlmChatMessage[] {
+  const sources = collectSources(session.messages ?? [], session.pinnedSources ?? []);
+  const included = sources.filter((s) => s.included);
+  const blocks = included.map(
+    (s, i) => `【${sourceRefLabel(i)}｜${s.title}｜${s.url}】\n${s.text}`,
+  );
+  const refSection =
+    included.length > 0
+      ? `\n\n【引用资料】以下是用户浏览过页面的正文摘录（${included.length} 条，同页多轮提问只保留最新一份）：\n\n${blocks.join('\n\n')}`
+      : '';
+  const msgs: LlmChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT + refSection }];
+  const keyToRef = new Map(included.map((s, i) => [s.key, sourceRefLabel(i)]));
 
-  for (const [i, m] of session.messages.entries()) {
+  for (const m of session.messages ?? []) {
     if (m.role === 'user') {
       let content = m.content;
       if (m.stamp) {
-        if (keepIdx.has(i)) {
-          content = `【页面邮戳｜${m.stamp.title}｜${m.stamp.url}】\n${m.stamp.text}\n\n【用户提问】\n${m.content}`;
-        } else {
-          content = `【页面邮戳｜${m.stamp.title}（正文已省略）】\n\n【用户提问】\n${m.content}`;
-        }
+        const ref = keyToRef.get(normalizeSourceUrl(m.stamp.url));
+        if (ref) content = `${content}\n（本条提问时页面：${ref}）`;
+        // 引用被预算挤出或该页提取失败时不加指针，避免指向不存在的引用
       }
       msgs.push({ role: 'user', content });
     } else {
@@ -77,7 +83,7 @@ export function registerChatPort(): void {
 
     port.onMessage.addListener((msg) => {
       if (msg?.type !== 'chat.start') return;
-      const session = (msg as { session?: Pick<Session, 'messages'> }).session ?? { messages: [] };
+      const session = (msg as { session?: ChatStartSession }).session ?? { messages: [] };
       const messages = buildLlmMessages(session);
 
       abort?.abort(); // 同端口重复 start：先中止旧流

@@ -16,6 +16,7 @@ import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { registerChatPort } from './chat';
 import {
   enqueueTask,
+  enqueueChatTask,
   kickPipeline,
   recoverStaleTasks,
   setPipelineOwner,
@@ -23,12 +24,9 @@ import {
   writeReviewedNote,
   cancelReviewedTask,
 } from '../lib/pipeline';
-import { runTagging, composeNote } from '../lib/tagging';
-import { llmOnce } from '../lib/pipeline';
+import { pruneExpiredSessions, markMessageArchived } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
-import { pruneExpiredSessions } from '../lib/sessions';
 import { withKeepalive } from '../lib/keepalive';
-import { localDateTime, sanitizeFileName } from '../shared/util';
 import { isBiliWatchUrl } from '../lib/bili-url';
 
 setPipelineOwner('sw');
@@ -395,59 +393,60 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: true });
         return;
       }
-      case 'chat.saveNote': {
-        // 浮窗"存入 Obsidian"：该条 AI 回复 + 来源页面 frontmatter，经打标后写入
-        // 打标 = 递归列目录 + LLM，耗时可能远超 SW idle 期，必须带 keepalive
-        const { title, url, content } = msg as { title: string; url: string; content: string };
-        await withKeepalive(async () => {
-          try {
-            const settings = await getSettings();
-            const conn = restConnFromSettings(settings);
-            const probe = await probeRest(conn);
-            if (!probe.ok) {
-              await notify(
-                '书童：无法写入 Obsidian',
-                'Local REST API 未连接。请在 Obsidian 中启用 Local REST API 插件后重试（设置页有安装指引）。',
-              );
-              sendResponse({ ok: false, message: probe.message });
-              return;
-            }
-            let tags: string[] = [];
-            let links: string[] = [];
-            let tagWarn: string | null = null;
-            try {
-              const r = await runTagging(settings, conn, title, content, (p) =>
-                llmOnce(settings, p, 5 * 60_000),
-              );
-              tags = r.tags;
-              links = r.links;
-              if (r.skipped) tagWarn = r.skipReason ?? '打标被跳过';
-            } catch (e) {
-              tagWarn = e instanceof Error ? e.message : String(e); // 打标失败降级存原文
-            }
-            const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
-            const dirNorm = dir.endsWith('/') ? dir : dir + '/';
-            const notePath = await uniquePath(conn, `${dirNorm}${sanitizeFileName(title)}.md`);
-            const md = composeNote({
-              title,
-              url,
-              date: localDateTime(),
-              body: content,
-              tags,
-              links,
-              sourceType: 'web',
-            });
-            await putNote(conn, notePath, md);
-            // 先回包再通知：通知失败不得把"已写入"误报为失败
-            sendResponse({ ok: true, path: notePath, tagWarn });
-            void notify(
-              '书童：已存入 Obsidian',
-              `《${title.slice(0, 40)}》已保存到 ${notePath}${tagWarn ? '（打标失败已跳过）' : ''}`,
-            ).catch(() => undefined);
-          } catch (e) {
-            sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+      case 'task.enqueueChat': {
+        // T3 网页回复归档：入队 kind='chat' 任务（预览确认流），并立即把消息标记为已入队（浮窗显示"任务台待确认"）
+        const { title, url, content, sessionId, mid } = msg as {
+          title: string;
+          url: string;
+          content: string;
+          sessionId?: string;
+          mid?: string;
+        };
+        try {
+          const task = await enqueueChatTask({ title, url, content, sessionId, mid });
+          if (sessionId && mid) {
+            await markMessageArchived(sessionId, mid, { taskId: task.id }).catch(() => undefined);
           }
-        });
+          sendResponse({ ok: true, taskId: task.id });
+          void (async () => {
+            await refreshBadge();
+            await kickOffscreen();
+          })();
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'open.note': {
+        // 打开笔记：配置了 vault 名 → obsidian:// 直达；未配置 → 返回路径由前端复制+提示
+        const { notePath } = msg as { notePath?: string };
+        if (!notePath) {
+          sendResponse({ ok: false, message: '缺少笔记路径' });
+          return;
+        }
+        const s = await getSettings();
+        const vault = (s.obsidianVaultName ?? '').trim();
+        if (vault) {
+          await chrome.tabs
+            .create({
+              url: `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(notePath)}`,
+            })
+            .catch(() => undefined);
+          sendResponse({ ok: true, opened: true });
+        } else {
+          sendResponse({ ok: true, opened: false, path: notePath });
+        }
+        return;
+      }
+      case 'open.external': {
+        // 打开外部链接（返回来源等）：仅允许 http(s)，防任意协议跳转
+        const { url } = msg as { url?: string };
+        if (!url || !/^https?:\/\//i.test(url)) {
+          sendResponse({ ok: false, message: '仅支持 http(s) 链接' });
+          return;
+        }
+        await chrome.tabs.create({ url }).catch(() => undefined);
+        sendResponse({ ok: true });
         return;
       }
       case 'rest.probe': {

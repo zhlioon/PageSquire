@@ -65,6 +65,67 @@ export const FLOAT_CSS = `
   cursor: pointer;
 }
 .session-bar .name:hover { color: #4f46e5; }
+/* C3 引用入口（session-bar 内） */
+.srcbtn {
+  border: 1px solid #e0e2ec;
+  background: #fff;
+  color: #6d28d9;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.srcbtn:hover { border-color: #6d28d9; background: #f5f3ff; }
+
+/* C3 引用面板 */
+.source-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+}
+.source-item:hover { background: #f4f5fa; }
+.source-item.excl { opacity: 0.66; }
+.source-item .info { flex: 1; min-width: 0; }
+.source-item .t {
+  font-size: 13px;
+  color: #1f2430;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source-item .d { font-size: 11px; color: #9ca3af; }
+.source-item .d.url {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pinbtn {
+  border: 1px solid #e0e2ec;
+  background: #fff;
+  color: #6b7280;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.pinbtn:hover { border-color: #6d28d9; color: #6d28d9; }
+.pinbtn.on {
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+  color: #6d28d9;
+  font-weight: 600;
+}
+.empty-src {
+  padding: 26px 18px;
+  text-align: center;
+  color: #9ca3af;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
 
 .messages {
   flex: 1;

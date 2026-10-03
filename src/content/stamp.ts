@@ -1,24 +1,96 @@
-// 页面邮戳：发送时提取当前页快照（标题/URL/Readability 正文）
+// 页面邮戳：发送时提取当前页快照（标题/URL/正文或选区）
+// C3：如实记录提取方式（page/selection/failed）、实际字符数、是否截断；
+// C4：发送时若页面存在非平凡选区（≥SELECTION_MIN_CHARS），正文以选区为主。
 import { Readability } from '@mozilla/readability';
 import type { PageStamp } from '../shared/types';
-import { STAMP_TEXT_LIMIT } from '../shared/constants';
+import { STAMP_TEXT_LIMIT, SELECTION_MIN_CHARS } from '../shared/constants';
 import { clampText } from '../shared/util';
+
+/** 浮窗宿主 id（选区跟踪时用于排除面板内文本选择） */
+const HOST_ID = '__pagesquire_host__';
+
+let lastSelection: { text: string; at: number } | null = null;
+
+function selectionInsidePanel(node: Node | null): boolean {
+  let cur: Node | null = node;
+  while (cur) {
+    if (cur instanceof Element && cur.id === HOST_ID) return true;
+    cur = cur.parentNode;
+  }
+  return false;
+}
+
+/** 初始化选区跟踪：记录页面上最近一次非平凡选区（面板内选择不算）。
+ *  背景：用户选中正文后再点击浮窗输入框，document 选区会被移到输入框内——
+ *  发送时 window.getSelection() 拿不到原选区，因此持续跟踪最近一次页面选区。 */
+export function initSelectionTracker(): void {
+  document.addEventListener('selectionchange', () => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    if (selectionInsidePanel(sel.anchorNode) || selectionInsidePanel(sel.focusNode)) return;
+    const text = String(sel);
+    if (text.trim().length >= SELECTION_MIN_CHARS) {
+      lastSelection = { text: text.trim(), at: Date.now() };
+    }
+  });
+}
+
+/** 当前有效选区：优先实时选区（面板外），其次最近跟踪到的页面选区 */
+function effectiveSelection(): string | null {
+  const sel = window.getSelection();
+  if (sel && !selectionInsidePanel(sel.anchorNode)) {
+    const live = String(sel).trim();
+    if (live.length >= SELECTION_MIN_CHARS) return live;
+  }
+  if (lastSelection && lastSelection.text.length >= SELECTION_MIN_CHARS) {
+    return lastSelection.text;
+  }
+  return null;
+}
+
+/** 页面正文提取：克隆文档并剔除浮窗宿主与 script/style，避免面板文字/代码文本混入邮戳 */
+function pageBodyText(): string {
+  try {
+    const docClone = document.cloneNode(true) as Document;
+    docClone.getElementById?.(HOST_ID)?.remove();
+    docClone.querySelectorAll('script,style,noscript').forEach((el) => el.remove());
+    const article = new Readability(docClone).parse();
+    const fromReadability = article?.textContent?.trim() ?? '';
+    if (fromReadability) return fromReadability;
+    return (docClone.body?.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
+  } catch {
+    return '';
+  }
+}
 
 export function captureStamp(): PageStamp {
   const url = location.href;
   const title = (document.title || location.hostname || '未知页面').trim();
-  let text = '';
-  try {
-    const docClone = document.cloneNode(true) as Document;
-    const article = new Readability(docClone).parse();
-    text = article?.textContent?.trim() ?? '';
-  } catch {
-    text = '';
+
+  // C4：选区优先
+  const selText = effectiveSelection();
+  if (selText) {
+    return {
+      title,
+      url,
+      text: clampText(selText, STAMP_TEXT_LIMIT),
+      mode: 'selection',
+      chars: selText.length,
+      truncated: selText.length > STAMP_TEXT_LIMIT,
+    };
   }
+
+  const text = pageBodyText();
+  // C3：两种途径都拿不到正文 → 如实标记 failed，不再伪装成有正文
   if (!text) {
-    text = document.body?.innerText?.trim() ?? '(无法提取正文)';
+    return { title, url, text: '', mode: 'failed', chars: 0, truncated: false };
   }
-  // 压缩多余空行
-  text = text.replace(/\n{3,}/g, '\n\n');
-  return { title, url, text: clampText(text, STAMP_TEXT_LIMIT) };
+  return {
+    title,
+    url,
+    text: clampText(text, STAMP_TEXT_LIMIT),
+    mode: 'page',
+    chars: text.length,
+    truncated: text.length > STAMP_TEXT_LIMIT,
+  };
 }

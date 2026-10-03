@@ -21,8 +21,10 @@ import {
   appendMessage,
   replaceMessageByMid,
   deleteSession,
+  setSourcePinned,
 } from '../lib/sessions';
-import { captureStamp } from './stamp';
+import { collectSources, type SourceEntry } from '../lib/context';
+import { captureStamp, initSelectionTracker } from './stamp';
 import { renderMarkdown } from './md';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { uid, localDateTime } from '../shared/util';
@@ -60,7 +62,8 @@ export function App({ setHostPos, drainPending }: Props) {
   const [cmdForm, setCmdForm] = useState(false);
   const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [savedMids, setSavedMids] = useState<Record<string, string>>({});
+  /** 引用面板（C3）：当前会话实际进入上下文的页面列表 */
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [savingMid, setSavingMid] = useState<string | null>(null);
   /** 悬浮球位置（视口坐标，拖拽后记忆） */
   const [ballPos, setBallPosState] = useState<{ x: number; y: number }>(() => ({
@@ -80,10 +83,11 @@ export function App({ setHostPos, drainPending }: Props) {
     toastTimerRef.current = setTimeout(() => setToast(null), 4000);
   }
 
+  /** T3 统一归档流：网页回复存入 Obsidian = 入队 kind='chat' 任务（任务台预览确认后写入） */
   async function saveToObsidian(index: number): Promise<void> {
     const msgs = active?.messages ?? [];
     const m = msgs[index];
-    if (!m || m.role !== 'assistant' || !m.content || m.error) return;
+    if (!m || m.role !== 'assistant' || !m.content || m.error || m.archived) return;
     // 来源 = 该轮用户消息的页面邮戳（跨页对话时保留当时页面）
     let stamp: ChatMessage['stamp'] = undefined;
     for (let i = index - 1; i >= 0; i--) {
@@ -97,22 +101,56 @@ export function App({ setHostPos, drainPending }: Props) {
     setSavingMid(key);
     try {
       const r = (await chrome.runtime.sendMessage({
-        type: 'chat.saveNote',
+        type: 'task.enqueueChat',
         title,
-        url: stamp?.url ?? '',
+        url: stamp?.url ?? location.href,
         content: m.content,
-      })) as { ok: boolean; path?: string; message?: string };
-      if (r?.ok && r.path) {
-        setSavedMids((prev) => ({ ...prev, [key]: r.path! }));
-        showToast('ok', `已存入 ${r.path}`);
+        sessionId: active?.id,
+        mid: m.mid,
+      })) as { ok: boolean; taskId?: string; message?: string };
+      if (r?.ok) {
+        // SW 会回写消息 archived.taskId → storage 事件驱动本组件刷新出「任务台待确认」标识
+        showToast('ok', '已加入归档任务，到任务台预览确认后写入');
       } else {
-        showToast('err', r?.message ?? '存入失败');
+        showToast('err', r?.message ?? '归档失败');
       }
     } catch (e) {
       showToast('err', e instanceof Error ? e.message : String(e));
     } finally {
       setSavingMid(null);
     }
+  }
+
+  /** T3 打开笔记：配置 vault 名 → obsidian:// 直达；未配置 → 复制路径并提示 */
+  async function openNote(notePath: string): Promise<void> {
+    try {
+      const r = (await chrome.runtime.sendMessage({ type: 'open.note', notePath })) as {
+        ok: boolean;
+        opened?: boolean;
+        path?: string;
+        message?: string;
+      };
+      if (r?.ok && r.opened) return;
+      if (r?.ok && r.path) {
+        try {
+          await navigator.clipboard.writeText(r.path);
+          showToast('ok', `已复制笔记路径（设置页填写 vault 名可一键直达）：${r.path}`);
+        } catch {
+          showToast('ok', `笔记已保存到：${r.path}`);
+        }
+      } else {
+        showToast('err', r?.message ?? '打开笔记失败');
+      }
+    } catch (e) {
+      showToast('err', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** C2 固定来源：pin 随会话记录持久化，固定页正文始终进入上下文 */
+  async function onTogglePin(sourceKey: string, pinned: boolean) {
+    if (!active) return;
+    const updated = await setSourcePinned(active.id, sourceKey, pinned).catch(() => null);
+    if (updated) setActive({ ...updated });
   }
 
   const portRef = useRef<chrome.runtime.Port | null>(null);
@@ -132,6 +170,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // 初始化：恢复可见性 + 会话 + 悬浮球记忆位置；完成后消化注入早期排队的命令
   useEffect(() => {
+    initSelectionTracker(); // C4：跟踪页面非平凡选区（点击输入框后原选区会丢失）
     (async () => {
       void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
       const settings = await getSettings();
@@ -310,9 +349,12 @@ export function App({ setHostPos, drainPending }: Props) {
           finishAssistant(mid, session.id, acc, '连接已断开（service worker 重启或扩展更新）');
         }
       });
-      // 发起：把含本轮用户消息的会话发给 SW
+      // 发起：把含本轮用户消息的会话发给 SW（C1：pinnedSources 参与引用集计算）
       const msgs = [...(updated.messages ?? [])];
-      port.postMessage({ type: 'chat.start', session: { messages: msgs } });
+      port.postMessage({
+        type: 'chat.start',
+        session: { messages: msgs, pinnedSources: updated.pinnedSources },
+      });
     } finally {
       sendingRef.current = false;
     }
@@ -514,6 +556,16 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   const msgs = active?.messages ?? [];
+  // 引用集（C3：与 SW 组装上下文同源的纯函数计算；引用编号 = 进入上下文的顺序号）
+  const sources: SourceEntry[] = active ? collectSources(active.messages, active.pinnedSources ?? []) : [];
+  const sourceRows: Array<{ s: SourceEntry; ref: number | null }> = [];
+  {
+    let n = 0;
+    for (const s of sources) {
+      if (s.included) n++;
+      sourceRows.push({ s, ref: s.included ? n : null });
+    }
+  }
   const streamingView = streaming ? (
     <div class="msg ai">
       <div class="bubble md">
@@ -559,6 +611,14 @@ export function App({ setHostPos, drainPending }: Props) {
         <span class="name" title={active?.title ?? ''} onClick={() => setDrawer(true)}>
           {active?.title ?? '新对话'}
         </span>
+        <button
+          class="srcbtn"
+          title="引用页面：查看实际进入上下文的页面正文/字符数/截断与固定状态"
+          onClick={() => setSourcesOpen(true)}
+          data-testid="btn-sources"
+        >
+          引用 {sourceRows.filter((r) => r.s.included).length}
+        </button>
         <span>{msgs.length ? `${msgs.length} 条` : ''}</span>
       </div>
 
@@ -599,8 +659,15 @@ export function App({ setHostPos, drainPending }: Props) {
               )}
               {!m.error && m.content && (
                 <div class="actions">
-                  {savedMids[m.mid ?? String(i)] ? (
-                    <span class="saved" title={savedMids[m.mid ?? String(i)]}>✓ 已存入 Obsidian</span>
+                  {m.archived?.notePath ? (
+                    <>
+                      <span class="saved" data-testid="arch-done" title={m.archived.notePath}>✓ 已归档</span>
+                      <button class="savebtn" onClick={() => openNote(m.archived!.notePath!)} data-testid="btn-open-note">
+                        📂 打开笔记
+                      </button>
+                    </>
+                  ) : m.archived ? (
+                    <span class="saved" data-testid="arch-pending" title="已加入归档任务，在任务台预览确认">📋 任务台待确认</span>
                   ) : (
                     <button
                       class="savebtn"
@@ -608,7 +675,7 @@ export function App({ setHostPos, drainPending }: Props) {
                       onClick={() => saveToObsidian(i)}
                       data-testid="btn-save-note"
                     >
-                      {savingMid === (m.mid ?? String(i)) ? '存入中…' : '⬇ 存入 Obsidian'}
+                      {savingMid === (m.mid ?? String(i)) ? '归档中…' : '⬇ 存入 Obsidian'}
                     </button>
                   )}
                 </div>
@@ -740,6 +807,60 @@ export function App({ setHostPos, drainPending }: Props) {
                   }}
                 >
                   🗑
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {sourcesOpen && (
+        <div class="drawer" data-testid="ps-sources-drawer">
+          <div class="drawer-head">
+            <button
+              class="iconbtn"
+              style="background:#f0f1f6;color:#4b5563"
+              title="返回"
+              onClick={() => setSourcesOpen(false)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <span>引用页面（{sourceRows.filter((r) => r.s.included).length}/{sourceRows.length} 进入上下文）</span>
+          </div>
+          <div class="session-list">
+            {sourceRows.length === 0 && (
+              <div class="empty-src">还没有引用页面。发送第一条消息后，提问页面的正文会作为「引用」进入上下文；同一页面多轮追问只保留最新一份。</div>
+            )}
+            {sourceRows.map(({ s, ref }, i) => (
+              <div class={`source-item${s.included ? '' : ' excl'}`} key={s.key} data-testid="source-item">
+                <div class="info">
+                  <div class="t" title={s.title}>
+                    {ref ? `【引用${ref}】` : ''}{s.title}
+                  </div>
+                  <div class="d url" title={s.url}>{s.url}</div>
+                  <div class="d">
+                    {s.mode === 'failed'
+                      ? '⚠ 未提取到正文'
+                      : s.mode === 'selection'
+                        ? `✂ 选区 ${s.chars} 字符`
+                        : `${s.chars} 字符`}
+                    {s.truncated ? ' · 已截断' : ''}
+                    {' · '}
+                    {s.included
+                      ? '进入上下文'
+                      : s.excludeReason === 'over-budget'
+                        ? '超出预算，未进上下文'
+                        : '未进上下文'}
+                  </div>
+                </div>
+                <button
+                  class={`pinbtn${s.pinned ? ' on' : ''}`}
+                  data-pinned={s.pinned ? 'true' : 'false'}
+                  title={s.pinned ? '已固定：正文始终进入上下文，点击取消' : '固定：正文始终进入上下文，不被预算/轮次挤出'}
+                  onClick={() => onTogglePin(s.key, !s.pinned)}
+                  data-testid={`src-pin-${i}`}
+                >
+                  📌 {s.pinned ? '已固定' : '固定'}
                 </button>
               </div>
             ))}

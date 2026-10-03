@@ -1,8 +1,10 @@
-// popup：任务控制台（M3：B站转笔记 + 队列/重试 + 页面问答入口）
-import { useEffect, useState } from 'preact/hooks';
+// popup：任务控制台（B站转笔记 + 网页归档统一队列 + 预览确认 + 重试 + 页面问答入口）
+// T1：预览编辑草稿防抖落盘到任务记录（重开恢复）；T2：待办置顶不受 30 条截断；
+// T3：chat/bili 任务统一预览确认流 + 打开笔记（obsidian://）/返回来源。
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { BiliRef, Task } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
-import { getTasks, getTaskIndex, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
+import { getTasks, getTaskIndex, updateTask, getSettings, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
 import { parseBiliUrl } from '../lib/bili-url';
 import './styles.css';
 
@@ -12,11 +14,15 @@ interface BiliTarget extends BiliRef {
   pageUrl: string;
 }
 
+/** 未完结状态（T2：全部置顶，时间正序） */
+const PENDING_STATUSES = ['queued', 'fetching', 'transcribing', 'tagging', 'review', 'writing', 'waiting-rest', 'failed'];
+
 export function App() {
   const [bili, setBili] = useState<BiliTarget | null>(null);
   const [checked, setChecked] = useState(false);
   const [hint, setHint] = useState('');
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [doneCapped, setDoneCapped] = useState(false);
 
   // 队列刷新（每次刷新顺带 ack：任务台开着时用户正看着队列，不算"未读完成"）
   // R5：任务索引（ps.tasks）与任意任务记录键（ps.t.<id>）变化都刷新；挂载时做一次孤儿调和
@@ -50,8 +56,16 @@ export function App() {
 
   async function refresh() {
     const [map, order] = await Promise.all([getTasks(), getTaskIndex()]);
-    const list = order.map((id) => map[id]).filter((t): t is Task => !!t);
-    setTasks(list.slice(-30).reverse()); // 最新在前，最多显示 30 条
+    const all = order.map((id) => map[id]).filter((t): t is Task => !!t);
+    // T2：未完结全部置顶（创建时间正序，先到先办）；done/cancelled 最新在前，封顶 30 条
+    const pending = all
+      .filter((t) => PENDING_STATUSES.includes(t.status))
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const finished = all
+      .filter((t) => t.status === 'done' || t.status === 'cancelled')
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    setDoneCapped(finished.length > 30);
+    setTasks([...pending, ...finished.slice(0, 30)]);
   }
 
   async function enqueue() {
@@ -110,7 +124,7 @@ export function App() {
       )}
       {checked && !bili && (
         <button class="primary" onClick={summon} data-testid="popup-qa">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2  2 0 0 1 2 2z"/></svg>
           页面问答
         </button>
       )}
@@ -120,7 +134,7 @@ export function App() {
       <div class="queue-head">
         <span>任务队列</span>
         <span class="dim">
-          {tasks.filter((t) => ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(t.status)).length} 进行中
+          {tasks.filter((t) => PENDING_STATUSES.includes(t.status)).length} 进行中
           {tasks.filter((t) => t.status === 'review').length > 0 && (
             <span class="review-count"> · {tasks.filter((t) => t.status === 'review').length} 待确认</span>
           )}
@@ -131,20 +145,36 @@ export function App() {
         {tasks.map((t) => (
           <TaskRow key={t.id} task={t} />
         ))}
+        {doneCapped && <div class="done-capped">已完成任务较多，仅显示最近 30 条；未完结任务始终全部展示</div>}
       </div>
     </div>
   );
 }
 
+/** 任务的来源链接（chat=来源页面；bili=原始页面或视频 URL） */
+function sourceUrlOf(task: Task): string | undefined {
+  if (task.kind === 'chat') return task.sourceUrl || task.pageUrl;
+  return task.pageUrl || (task.bvid ? `https://www.bilibili.com/video/${task.bvid}` : undefined);
+}
+
 function TaskRow({ task }: { task: Task }) {
   const [busy, setBusy] = useState(false);
-  // 预览编辑态（仅 review 任务）：正文 Markdown + 标签 + 双链
+  // 预览编辑态（review/写入失败任务）：正文 Markdown + 标签 + 双链
   const [editing, setEditing] = useState(false);
   const [draftBody, setDraftBody] = useState('');
   const [draftTags, setDraftTags] = useState('');
   const [draftLinks, setDraftLinks] = useState('');
   // 写入失败信息（R4：失败不丢弃编辑态，就地提示可重试）
   const [writeError, setWriteError] = useState('');
+  // 打开笔记的提示（未配置 vault 名时显示路径）
+  const [noteHint, setNoteHint] = useState('');
+  // T1 草稿防抖落盘
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (draftTimer.current) clearTimeout(draftTimer.current);
+    };
+  }, []);
 
   async function retry() {
     setBusy(true);
@@ -166,7 +196,20 @@ function TaskRow({ task }: { task: Task }) {
       .map((x) => x.trim())
       .filter(Boolean);
 
+  /** T1：编辑内容防抖 400ms 落盘到任务记录（记录级写，安全）；重开任务台从记录恢复 */
+  function persistDraft(body: string, tags: string, links: string) {
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+    draftTimer.current = setTimeout(() => {
+      void updateTask(task.id, {
+        noteBody: body.trim() || task.noteBody,
+        draftTags: splitList(tags),
+        draftLinks: splitList(links),
+      }).catch(() => undefined);
+    }, 400);
+  }
+
   async function confirmWrite() {
+    if (draftTimer.current) clearTimeout(draftTimer.current); // 先停防抖，避免落盘与确认竞态
     setBusy(true);
     const r = (await chrome.runtime.sendMessage({
       type: 'task.confirm',
@@ -193,6 +236,33 @@ function TaskRow({ task }: { task: Task }) {
     setEditing(false);
   }
 
+  /** T3 打开笔记：配置 vault 名 → obsidian:// 直达；未配置 → 复制路径并提示 */
+  async function openNote() {
+    if (!task.notePath) return;
+    const s = await getSettings();
+    const vault = (s.obsidianVaultName ?? '').trim();
+    if (vault) {
+      await chrome.tabs
+        .create({
+          url: `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(task.notePath)}`,
+        })
+        .catch(() => undefined);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(task.notePath);
+      setNoteHint(`已复制笔记路径（设置页填写 vault 名可直达）：${task.notePath}`);
+    } catch {
+      setNoteHint(`笔记路径：${task.notePath}`);
+    }
+  }
+
+  /** T3 返回来源页面 */
+  function openSource() {
+    const url = sourceUrlOf(task);
+    if (url && /^https?:\/\//i.test(url)) void chrome.tabs.create({ url, active: true });
+  }
+
   const statusCls =
     task.status === 'done'
       ? 'ok'
@@ -205,9 +275,12 @@ function TaskRow({ task }: { task: Task }) {
             : task.status === 'cancelled'
               ? 'cancel'
               : 'run';
+  const isChat = task.kind === 'chat';
+  const srcUrl = sourceUrlOf(task);
   return (
-    <div class={`task ${statusCls}`} data-testid="task-row" data-status={task.status}>
+    <div class={`task ${statusCls}`} data-testid="task-row" data-status={task.status} data-kind={task.kind ?? 'bili'}>
       <div class="t1">
+        <span class="kind-chip" title={isChat ? '网页回复归档' : 'B站字幕转笔记'}>{isChat ? '网页' : 'B站'}</span>
         <span class="tname" title={task.title}>{task.title}</span>
         <span class={`st ${statusCls}`}>{TASK_STATUS_LABEL[task.status]}</span>
       </div>
@@ -237,31 +310,56 @@ function TaskRow({ task }: { task: Task }) {
             👁 预览并确认
           </button>
         )}
+        {srcUrl && ['review', 'failed', 'done', 'writing'].includes(task.status) && (
+          <button class="srclink" disabled={busy} onClick={openSource} data-testid="btn-open-source" title={srcUrl}>
+            ↗ 返回来源
+          </button>
+        )}
+        {task.status === 'done' && task.notePath && (
+          <button class="review-btn" disabled={busy} onClick={openNote} data-testid="btn-open-note">
+            📂 打开笔记
+          </button>
+        )}
       </div>
+      {noteHint && (
+        <div class="rev-warn" data-testid="open-note-hint">{noteHint}</div>
+      )}
       {((task.status === 'review' && editing) ||
         // 写入失败后保留编辑器（R4）：编辑内容已持久化到任务，就地重试不丢弃
         (task.status === 'failed' && editing)) && (
         <div class="review-editor" data-testid="review-editor">
-          <div class="rev-label">笔记正文（Markdown，可编辑）</div>
+          <div class="rev-label">笔记正文（Markdown，可编辑；草稿自动保存）</div>
           <textarea
             class="rev-body"
             rows={14}
             value={draftBody}
-            onInput={(e) => setDraftBody((e.target as HTMLTextAreaElement).value)}
+            onInput={(e) => {
+              const v = (e.target as HTMLTextAreaElement).value;
+              setDraftBody(v);
+              persistDraft(v, draftTags, draftLinks);
+            }}
             data-testid="review-body"
           />
           <div class="rev-label">标签（逗号分隔）</div>
           <input
             class="rev-tags"
             value={draftTags}
-            onInput={(e) => setDraftTags((e.target as HTMLInputElement).value)}
+            onInput={(e) => {
+              const v = (e.target as HTMLInputElement).value;
+              setDraftTags(v);
+              persistDraft(draftBody, v, draftLinks);
+            }}
             data-testid="review-tags"
           />
           <div class="rev-label">双链（逗号分隔，[[页面名]]）</div>
           <input
             class="rev-links"
             value={draftLinks}
-            onInput={(e) => setDraftLinks((e.target as HTMLInputElement).value)}
+            onInput={(e) => {
+              const v = (e.target as HTMLInputElement).value;
+              setDraftLinks(v);
+              persistDraft(draftBody, draftTags, v);
+            }}
             data-testid="review-links"
           />
           {task.tagWarn && <div class="rev-warn">打标提示：{task.tagWarn}</div>}

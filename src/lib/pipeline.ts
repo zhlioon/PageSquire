@@ -14,6 +14,7 @@ import { restConnFromSettings, probeRest, putNote, getVaultFile, type RestConn }
 import { getVideoInfo, fetchSubtitle, formatSubtitleText } from './bilibili';
 import { streamChat, type StreamDoneMeta } from './llm';
 import { runTagging, composeNote, composeRawSubtitleArchive } from './tagging';
+import { markMessageArchived } from './sessions';
 import { sanitizeFileName, localDateTime, uid } from '../shared/util';
 
 /** 执行器标识：'sw' | 'offscreen'（初始化时注入） */
@@ -236,66 +237,69 @@ async function processTask(task: Task): Promise<void> {
     const settings = await getSettings();
     const conn = restConnFromSettings(settings);
 
-    // ---- 1. 抓字幕（已有字幕则跳过，用于重试/续跑）----
-    if (!task.subtitle || task.subtitle.length === 0) {
-      await updateTask(task.id, { status: 'fetching' });
-      let bvid = task.bvid;
-      let page = task.page;
-      let title = task.title;
-      // URL 兜底：先解析 URL 再提取 BV 号
-      if (bvid.startsWith('http')) {
-        const u = new URL(bvid);
-        const m = u.pathname.match(/video\/(BV[0-9A-Za-z]+)/);
-        if (!m) throw new Error('无法从 URL 解析 BV 号');
-        bvid = m[1];
-        page = Number(u.searchParams.get('p') ?? '1') || 1;
-      }
-      // av 号 / 番剧入口归一化：view API 解析出规范 bvid + cid 后走既有链路
-      const ref = bvid
-        ? { bvid }
-        : { aid: task.aid, epId: task.epId, seasonId: task.seasonId };
-      const info = await getVideoInfo(ref, page);
-      if (info.bvid && info.bvid !== bvid) {
-        bvid = info.bvid;
-        await updateTask(task.id, { bvid });
-        task.bvid = bvid;
-      }
-      if (info.title) title = info.title;
-      const sub = await fetchSubtitle(bvid, info.cid, task.epId);
-      await updateTask(task.id, { subtitle: sub.lines, subtitleLang: sub.lang, title });
-      task.subtitle = sub.lines;
-      task.subtitleLang = sub.lang;
-      task.title = title;
-    }
-
-    // ---- 2. LLM 转写（已有正文则跳过）----
-    if (!task.noteBody) {
-      await updateTask(task.id, { status: 'transcribing' });
-      const subtitleText = formatSubtitleText(task.subtitle ?? []);
-      const prompt = `${settings.transcribePromptOverride.trim() || DEFAULT_TRANSCRIBE_PROMPT}\n\n【视频标题】\n${task.title}\n\n【字幕全文】\n${subtitleText}`;
-      let r: LlmOnceResult;
-      try {
-        r = await llmOnceEx(settings, prompt, llmTimeoutMs(settings, 10 * 60_000));
-      } catch (e) {
-        // 超时：部分结果保留到任务但不当作成功产物（R2）
-        if (e instanceof LlmTimeoutError) {
-          await updateTask(task.id, {
-            ...(e.partial ? { partialBody: e.partial } : {}),
-            incomplete: 'timeout',
-          });
+    // chat 任务（网页回复归档）：noteBody 即回复正文，跳过抓取与转写，直接进打标→（预览/写入）
+    if (task.kind !== 'chat') {
+      // ---- 1. 抓字幕（已有字幕则跳过，用于重试/续跑）----
+      if (!task.subtitle || task.subtitle.length === 0) {
+        await updateTask(task.id, { status: 'fetching' });
+        let bvid = task.bvid;
+        let page = task.page;
+        let title = task.title;
+        // URL 兜底：先解析 URL 再提取 BV 号
+        if (bvid.startsWith('http')) {
+          const u = new URL(bvid);
+          const m = u.pathname.match(/video\/(BV[0-9A-Za-z]+)/);
+          if (!m) throw new Error('无法从 URL 解析 BV 号');
+          bvid = m[1];
+          page = Number(u.searchParams.get('p') ?? '1') || 1;
         }
-        throw e;
+        // av 号 / 番剧入口归一化：view API 解析出规范 bvid + cid 后走既有链路
+        const ref = bvid
+          ? { bvid }
+          : { aid: task.aid, epId: task.epId, seasonId: task.seasonId };
+        const info = await getVideoInfo(ref, page);
+        if (info.bvid && info.bvid !== bvid) {
+          bvid = info.bvid;
+          await updateTask(task.id, { bvid });
+          task.bvid = bvid;
+        }
+        if (info.title) title = info.title;
+        const sub = await fetchSubtitle(bvid, info.cid, task.epId);
+        await updateTask(task.id, { subtitle: sub.lines, subtitleLang: sub.lang, title });
+        task.subtitle = sub.lines;
+        task.subtitleLang = sub.lang;
+        task.title = title;
       }
-      const body = r.text.trim();
-      if (!body) throw new Error('转写结果为空（模型未返回内容）');
-      // 截断（finish_reason=length）：正文照常产出，任务标记 truncated，管线继续（review 态用户可见警示）
-      await updateTask(
-        task.id,
-        r.finishReason === 'length'
-          ? { noteBody: body, incomplete: 'truncated' }
-          : { noteBody: body, incomplete: undefined },
-      );
-      task.noteBody = body;
+
+      // ---- 2. LLM 转写（已有正文则跳过）----
+      if (!task.noteBody) {
+        await updateTask(task.id, { status: 'transcribing' });
+        const subtitleText = formatSubtitleText(task.subtitle ?? []);
+        const prompt = `${settings.transcribePromptOverride.trim() || DEFAULT_TRANSCRIBE_PROMPT}\n\n【视频标题】\n${task.title}\n\n【字幕全文】\n${subtitleText}`;
+        let r: LlmOnceResult;
+        try {
+          r = await llmOnceEx(settings, prompt, llmTimeoutMs(settings, 10 * 60_000));
+        } catch (e) {
+          // 超时：部分结果保留到任务但不当作成功产物（R2）
+          if (e instanceof LlmTimeoutError) {
+            await updateTask(task.id, {
+              ...(e.partial ? { partialBody: e.partial } : {}),
+              incomplete: 'timeout',
+            });
+          }
+          throw e;
+        }
+        const body = r.text.trim();
+        if (!body) throw new Error('转写结果为空（模型未返回内容）');
+        // 截断（finish_reason=length）：正文照常产出，任务标记 truncated，管线继续（review 态用户可见警示）
+        await updateTask(
+          task.id,
+          r.finishReason === 'length'
+            ? { noteBody: body, incomplete: 'truncated' }
+            : { noteBody: body, incomplete: undefined },
+        );
+        task.noteBody = body;
+      }
     }
 
     // ---- 3+4. 打标 + 写入（不通则 waiting-rest，由轮询恢复）----
@@ -330,8 +334,8 @@ async function processTask(task: Task): Promise<void> {
     if (settings.previewBeforeWrite) {
       await updateTask(task.id, { status: 'review', error: undefined });
       notifySw(
-        '书童：转写完成，待确认',
-        `《${task.title.slice(0, 40)}》笔记草稿已就绪。点工具栏书童图标打开任务台预览、修改并确认写入 Obsidian。`,
+        task.kind === 'chat' ? '书童：网页笔记待确认' : '书童：转写完成，待确认',
+        `《${task.title.slice(0, 40)}》${task.kind === 'chat' ? '网页笔记草稿已就绪' : '笔记草稿已就绪'}。点工具栏书童图标打开任务台预览、修改并确认写入 Obsidian。`,
         `ps-task-review-${task.id}`,
       );
       return;
@@ -371,7 +375,10 @@ export async function writeReviewedNote(
     const dirNorm = dir.endsWith('/') ? dir : dir + '/';
     const base = sanitizeFileName(task.title);
     const notePath = await uniquePath(conn, dirNorm + base + '.md');
-    const sourceUrl = task.pageUrl || `https://www.bilibili.com/video/${task.bvid}`;
+    const sourceUrl =
+      task.kind === 'chat'
+        ? task.sourceUrl || task.pageUrl || ''
+        : task.pageUrl || `https://www.bilibili.com/video/${task.bvid}`;
     const content = composeNote({
       title: task.title,
       url: sourceUrl,
@@ -379,6 +386,7 @@ export async function writeReviewedNote(
       body,
       tags,
       links,
+      ...(task.kind === 'chat' ? { sourceType: 'web' as const } : {}),
     });
     await putNote(conn, notePath, content);
 
@@ -402,6 +410,12 @@ export async function writeReviewedNote(
     }
 
     await updateTask(task.id, { status: 'done', notePath, error: undefined, incomplete: undefined });
+    // chat 任务：归档标识持久化回会话消息（浮窗据此显示"已归档/打开笔记"）
+    if (task.kind === 'chat' && task.sessionId && task.mid) {
+      await markMessageArchived(task.sessionId, task.mid, { taskId: task.id, notePath }).catch(
+        () => undefined,
+      );
+    }
     notifySw(
       '书童：笔记已写入 Obsidian',
       `《${task.title.slice(0, 40)}》已保存到 ${notePath}${task.tagWarn ? `（打标失败已跳过：${task.tagWarn.slice(0, 60)}）` : ''}${links.length ? `，双链 ${links.length} 条` : ''}`,
@@ -466,6 +480,37 @@ export async function enqueueTask(input: {
   if (!task.bvid && !task.aid && !task.epId && !task.seasonId) {
     throw new Error('缺少视频定位（bvid/aid/epId/seasonId）');
   }
+  await putTaskRecord(task);
+  return task;
+}
+
+/** chat 任务入队（T3 网页回复归档）：noteBody=回复正文、sourceUrl=来源页面，
+ *  从 queued 起步由串行队列驱动（跳过抓取/转写直达打标；失败重试与 bili 任务同路径）。
+ *  sessionId+mid 供确认写入成功后回填消息 archived.notePath。 */
+export async function enqueueChatTask(input: {
+  title: string;
+  url: string;
+  content: string;
+  sessionId?: string;
+  mid?: string;
+}): Promise<Task> {
+  const now = Date.now();
+  const task: Task = {
+    id: uid('t_'),
+    kind: 'chat',
+    bvid: '',
+    page: 1,
+    title: input.title || '网页笔记',
+    status: 'queued',
+    createdAt: now,
+    updatedAt: now,
+    attempts: 1,
+    noteBody: input.content,
+    sourceUrl: input.url,
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.mid ? { mid: input.mid } : {}),
+  };
+  if (!task.noteBody?.trim()) throw new Error('归档内容为空');
   await putTaskRecord(task);
   return task;
 }

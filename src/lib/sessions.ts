@@ -90,6 +90,38 @@ export async function renameSession(id: string, title: string): Promise<void> {
   await putSessionRecord({ ...s, title });
 }
 
+/** C2 固定来源：把归一化 URL 加入/移出会话的 pinnedSources（随会话记录持久化） */
+export async function setSourcePinned(
+  sessionId: string,
+  sourceKey: string,
+  pinned: boolean,
+): Promise<Session | null> {
+  const s = await getSessionRecord(sessionId);
+  if (!s) return null;
+  const cur = new Set(s.pinnedSources ?? []);
+  if (pinned) cur.add(sourceKey);
+  else cur.delete(sourceKey);
+  const next = { ...s, pinnedSources: [...cur] };
+  await putSessionRecord(next);
+  return next;
+}
+
+/** T3 归档标识持久化：按 mid 回写消息 archived（taskId 入队时写入；notePath 确认写入成功后回填） */
+export async function markMessageArchived(
+  sessionId: string,
+  mid: string,
+  archived: { taskId: string; notePath?: string },
+): Promise<Session | null> {
+  const s = await getSessionRecord(sessionId);
+  if (!s) return null;
+  const messages = s.messages.map((m) =>
+    m.role === 'assistant' && m.mid === mid ? { ...m, archived } : m,
+  );
+  const next = { ...s, messages, updatedAt: Date.now() };
+  await putSessionRecord(next);
+  return next;
+}
+
 /** 按保留天数清理过期会话；返回被删除的 id 列表 */
 export async function pruneExpiredSessions(retentionDays: number): Promise<string[]> {
   const days = Number(retentionDays);

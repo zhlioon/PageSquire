@@ -218,6 +218,20 @@ export function App() {
           />
           <div class="desc">该文件需放在 vault 内，内容为自定义打标/双链规则，将由 AI 读取并执行。</div>
         </div>
+        <div class="field">
+          <label>Vault 名称 <span class="hint">可空；用于"打开笔记"一键直达</span></label>
+          <input
+            type="text"
+            data-testid="obsidian-vault-name"
+            value={s.obsidianVaultName ?? ''}
+            placeholder="例如：Personal_knowledge_base（Obsidian 左下角显示的库名）"
+            onInput={(e) => patch({ obsidianVaultName: (e.target as HTMLInputElement).value })}
+          />
+          <div class="desc">
+            填写后任务台/浮窗的「打开笔记」会用 obsidian:// 协议直接在 Obsidian 中打开对应笔记；
+            留空则点击时复制笔记路径（需手动到 Obsidian 定位）。仅对本机已安装 Obsidian 有效。
+          </div>
+        </div>
         <label class="checkline">
           <input
             type="checkbox"

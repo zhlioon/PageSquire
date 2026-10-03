@@ -40,10 +40,19 @@ export const DEFAULT_SETTINGS: Settings = {
   archiveRawSubtitle: false,
   transcribePromptOverride: '',
   previewBeforeWrite: true,
+  obsidianVaultName: '',
 };
 
 /** 页面邮戳正文截断上限（字符） */
 export const STAMP_TEXT_LIMIT = 12000;
+
+/** 引用块（页面正文）总字符预算。
+ *  理由：GLM 系列 128k 上下文窗口下 36000 字符（约 2 万 token）兼顾长正文与首 token 延迟；
+ *  免费档 TPM 分钟级限流由既有 429 退避（0/30/90/180s）兜底，不在此重复压缩。固定页不受此预算限制。 */
+export const SOURCE_CONTEXT_BUDGET = 36000;
+
+/** C4 选区优先：非平凡选区的最小字符数 */
+export const SELECTION_MIN_CHARS = 20;
 
 /** Local REST 不可达时的轮询间隔（ms） */
 export const REST_POLL_INTERVAL = 5000;

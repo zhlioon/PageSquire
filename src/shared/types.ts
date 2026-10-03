@@ -22,16 +22,27 @@ export interface Settings {
   transcribePromptOverride: string;
   /** 转笔记写入前预览确认（默认开；关闭则转写完直接写入 Obsidian） */
   previewBeforeWrite: boolean;
+  /** Obsidian vault 名称（用于 obsidian:// 直达笔记；空 = 打开笔记退化为复制路径） */
+  obsidianVaultName?: string;
   /** 单次 LLM 请求超时覆盖（ms，>0 生效）。缺省按用途取默认（转写 10 分钟 / 打标 5 分钟）。
    *  仅供自动化测试注入故障，不在设置页暴露。 */
   llmTimeoutOverrideMs?: number;
 }
 
+/** 页面邮戳提取方式 */
+export type StampMode = 'page' | 'selection' | 'failed';
+
 export interface PageStamp {
   title: string;
   url: string;
-  /** Readability 提取的正文（纯文本，已截断至上限） */
+  /** 正文（选区优先；failed 时为空字符串，如实反映"未提取到正文"） */
   text: string;
+  /** 提取方式：page=Readability/正文；selection=用户选区；failed=未能提取 */
+  mode?: StampMode;
+  /** 实际提取字符数（截断前的原始长度；failed=0） */
+  chars?: number;
+  /** 是否被 STAMP_TEXT_LIMIT（12000）截断 */
+  truncated?: boolean;
 }
 
 export interface ChatMessage {
@@ -46,6 +57,8 @@ export interface ChatMessage {
   error?: string;
   /** 回复不完整标志：stopped=用户主动停止（保留已生成部分）；truncated=模型输出被 max_tokens 截断 */
   incomplete?: 'stopped' | 'truncated';
+  /** 已归档到 Obsidian：taskId 在入队时写入，notePath 在任务台确认写入成功后回填 */
+  archived?: { taskId: string; notePath?: string };
 }
 
 export interface Session {
@@ -55,6 +68,8 @@ export interface Session {
   createdAt: number;
   updatedAt: number;
   messages: ChatMessage[];
+  /** 固定来源（C2）：归一化 URL 列表，固定页正文始终进入上下文（不被预算与轮次挤出） */
+  pinnedSources?: string[];
 }
 
 export type TaskStatus =
@@ -89,6 +104,8 @@ export interface BiliRef {
 
 export interface Task {
   id: string;
+  /** 任务类型：bili=B站字幕转笔记（缺省，兼容旧数据）；chat=网页回复归档 */
+  kind?: 'bili' | 'chat';
   bvid: string;
   /** av 号入口（归一化后回填 bvid，保留作诊断） */
   aid?: number;
@@ -97,6 +114,11 @@ export interface Task {
   seasonId?: number;
   /** 触发时的页面地址（番剧/活动页笔记保留原始来源链接，不拼接 /video/BV） */
   pageUrl?: string;
+  /** chat 任务的来源页面 URL（写入笔记的 source；bili 任务用 pageUrl/视频 URL） */
+  sourceUrl?: string;
+  /** chat 任务反查会话消息：确认写入成功后回填消息 archived.notePath */
+  sessionId?: string;
+  mid?: string;
   /** 分 P 号，默认 1 */
   page: number;
   title: string;

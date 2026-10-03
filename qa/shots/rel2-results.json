@@ -1,0 +1,72 @@
+[
+  {
+    "id": "same-page-3-rounds-dedup",
+    "pass": true,
+    "detail": "{\"sysQbit\":1,\"userMsgs\":3,\"userHasBody\":false}"
+  },
+  {
+    "id": "cross-page-5-rounds-both-present",
+    "pass": true,
+    "detail": "{\"a\":1,\"b\":1}"
+  },
+  {
+    "id": "pin-toggle-in-drawer",
+    "pass": true,
+    "detail": "data-pinned=true"
+  },
+  {
+    "id": "pinned-survives-budget-eviction",
+    "pass": true,
+    "detail": "{\"a\":1,\"longIncluded\":2,\"b\":1,\"sysLen\":25271}"
+  },
+  {
+    "id": "selection-priority",
+    "pass": true,
+    "detail": "{\"mode\":\"selection\",\"chars\":85,\"drawerHasSel\":true}"
+  },
+  {
+    "id": "pin-persisted-after-reload",
+    "pass": true,
+    "detail": "{\"pinStateAfterReload\":\"true\",\"firstIsA\":true}"
+  },
+  {
+    "id": "truncated-stamp-marked",
+    "pass": true,
+    "detail": "{\"truncated\":true,\"chars\":13875,\"textLen\":12022,\"drawerHasMark\":true}"
+  },
+  {
+    "id": "failed-extraction-honest",
+    "pass": true,
+    "detail": "{\"mode\":\"failed\",\"chars\":0,\"drawerHasFail\":true}"
+  },
+  {
+    "id": "draft-persist-and-retry",
+    "pass": true,
+    "detail": "{\"persisted\":true,\"reopenedHasDraft\":true,\"failed\":true,\"done\":true,\"putHasDraft\":true}"
+  },
+  {
+    "id": "pending-visible-beyond-30",
+    "pass": true,
+    "detail": "{\"firstStatus\":\"review\",\"reviewVisible\":1,\"rowCount\":31}"
+  },
+  {
+    "id": "chat-archive-e2e",
+    "pass": true,
+    "detail": "{\"pendingShown\":true,\"chatId\":\"t_mus7uvfop93txgna\",\"kindChip\":\"网页\",\"done\":true,\"putHasEdit\":true,\"putIsWeb\":true,\"putHasSource\":true,\"archDoneShown\":true,\"archDoneAfterReload\":true,\"notePath\":\"11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
+  },
+  {
+    "id": "chat-archive-back-to-source",
+    "pass": true,
+    "detail": "{\"openedUrl\":\"http://127.0.0.1:8787/a.html\"}"
+  },
+  {
+    "id": "open-note-copies-path-when-no-vault",
+    "pass": true,
+    "detail": "{\"hint\":\"已复制笔记路径（设置页填写 vault 名可直达）：11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
+  },
+  {
+    "id": "legacy-data-compat",
+    "pass": true,
+    "detail": "{\"noErr\":true,\"legacyVisible\":1,\"drawerHasLegacy\":true,\"errors\":[]}"
+  }
+]
