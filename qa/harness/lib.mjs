@@ -7,16 +7,32 @@ export const ROOT = path.resolve(import.meta.dirname, '..', '..');
 export const DIST = path.join(ROOT, 'dist');
 export const PROFILE = path.join(ROOT, 'qa', 'tmp', 'edge-profile');
 export const SHOTS = path.join(ROOT, 'qa', 'shots');
-export const VAULT = 'C:/Personal_knowledge_base';
+
+// ===== 测试库化改造（2026-10-03，本轮五项优化）=====
+// VAULT 默认指向 .scratch/ 专用测试库（vault-psqa，独立 Obsidian 实例 + REST 27224），
+// 环境变量 PS_VAULT 可覆盖。用户真实库 C:/Personal_knowledge_base 本轮一律只读（铁律），
+// 既有套件的任何写入类用例必须落到测试库。
+export const VAULT = process.env.PS_VAULT || 'C:/Project/PageSquire/.scratch/vault-psqa';
 export const QA_DIR = '11_Generate/.ps-qa';
 
-fs.mkdirSync(SHOTS, { recursive: true });
-
-/** 读取本机 Local REST API key（仅测试运行时使用，绝不写入仓库/日志） */
-export function readRestApiKey() {
+/** 测试库 Local REST API 插件配置（单一来源：data.json；key 只在内存使用） */
+function vaultRestConfig() {
   const f = path.join(VAULT, '.obsidian/plugins/obsidian-local-rest-api/data.json');
-  return JSON.parse(fs.readFileSync(f, 'utf8')).apiKey;
+  return JSON.parse(fs.readFileSync(f, 'utf8'));
 }
+
+/** 测试库 REST HTTP 端口（insecure server；env PS_REST_PORT 可覆盖） */
+export function readRestPort() {
+  if (process.env.PS_REST_PORT) return Number(process.env.PS_REST_PORT);
+  return vaultRestConfig().insecurePort ?? 27224;
+}
+
+/** 读取测试库 Local REST API key（仅测试运行时使用，绝不写入仓库/日志） */
+export function readRestApiKey() {
+  return vaultRestConfig().apiKey;
+}
+
+fs.mkdirSync(SHOTS, { recursive: true });
 
 /** LLM 测试 key 从环境变量或 qa/harness/.env（gitignored）读取 */
 export function readLlmApiKey() {
