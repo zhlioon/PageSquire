@@ -27,18 +27,37 @@ const LOCK_KEY = 'ps.queue.lock';
 const LOCK_TTL = 45_000;
 
 function notifySw(title: string, message: string, id?: string): void {
-  // 通知职责在 service worker；offscreen 上下文经消息转发（会唤醒 SW）
+  // 通知职责在 service worker。SW 上下文直接创建通知——runtime.sendMessage 不会送达发送者
+  // 自身，此前在"无其他扩展页打开"时管线通知会静默丢失（验收缺陷 #2 的"无 toast"因素）；
+  // offscreen 等无 notifications 权限的上下文仍经消息转发（会唤醒 SW）。
+  if (chrome.notifications?.create) {
+    const options = {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title,
+      message,
+      priority: 2,
+    } as const;
+    try {
+      if (id) void chrome.notifications.create(id, options);
+      else void chrome.notifications.create(options);
+      return;
+    } catch { /* 落回消息转发 */ }
+  }
   void chrome.runtime
     .sendMessage({ type: 'ps.notify', title, message, ...(id ? { notifId: id } : {}) })
     .catch(() => undefined);
 }
 
-/** 存活心跳：执行期间定期调用扩展 API，防止 SW idle 退出（同时续锁） */
+/** 存活心跳：执行期间定期调用扩展 API，防止 SW idle 退出（同时续锁）。
+ *  验收缺陷 #1：getPlatformInfo 对 Edge 153 idle 回收的保活不够稳——叠加一个非 ps. 前缀的
+ *  storage 写（ps. 前缀会触发自家监听器刷角标/踢管线，故用 sw.hb；所有监听器均过滤 ps. 前缀，互不可见）。 */
 let heartbeat: ReturnType<typeof setInterval> | null = null;
 function startHeartbeat(): void {
   if (heartbeat) return;
   heartbeat = setInterval(() => {
     void chrome.runtime.getPlatformInfo(() => undefined);
+    void chrome.storage.local.set({ 'sw.hb': Date.now() }).catch(() => undefined);
     void renewLock();
   }, 20_000);
 }

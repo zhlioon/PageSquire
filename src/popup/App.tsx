@@ -214,13 +214,19 @@ function TaskRow({ task }: { task: Task }) {
   async function confirmWrite() {
     if (draftTimer.current) clearTimeout(draftTimer.current); // 先停防抖，避免落盘与确认竞态
     setBusy(true);
-    const r = (await chrome.runtime.sendMessage({
-      type: 'task.confirm',
-      taskId: task.id,
-      body: draftBody.trim() || task.noteBody,
-      tags: splitList(draftTags),
-      links: splitList(draftLinks),
-    })) as { ok: boolean; message?: string };
+    let r: { ok: boolean; message?: string } | null = null;
+    try {
+      r = (await chrome.runtime.sendMessage({
+        type: 'task.confirm',
+        taskId: task.id,
+        body: draftBody.trim() || task.noteBody,
+        tags: splitList(draftTags),
+        links: splitList(draftLinks),
+      })) as { ok: boolean; message?: string };
+    } catch (e) {
+      // SW 中途被回收等导致消息端口关闭：视为失败但保留编辑态（自愈 alarm 会复位任务为可重试）
+      r = { ok: false, message: `连接扩展服务中断（${e instanceof Error ? e.message.slice(0, 60) : String(e).slice(0, 60)}），请重试` };
+    }
     setBusy(false);
     if (!r?.ok) {
       // 写入失败（R4）：保留编辑态与编辑内容，就地展示原因，可直接重试

@@ -35,15 +35,29 @@ chrome.runtime.onInstalled.addListener(() => {
   void bootstrap();
   void recoverOrphanTabs(); // 扩展更新/重载后，旧标签页的 content script isolate 已终止（DOM 僵尸、点击无反应）
   void chrome.alarms.create('ps-cleanup', { periodInMinutes: 360 });
+  void chrome.alarms.create('ps-selfheal', { periodInMinutes: 1 });
 });
 
 chrome.runtime.onStartup.addListener(() => {
   void bootstrap();
+  void chrome.alarms.create('ps-selfheal', { periodInMinutes: 1 });
 });
 
-// 定期清理过期会话（30 天，可在设置页调整）
+// 冷启动自愈（验收缺陷 #1/#2 的恢复兜底）：SW 被 idle 回收后由消息/alarm 唤醒时，
+// onInstalled/onStartup 都不会触发——此前 writing/tagging 在制任务无人复位（pickNext 只认 queued），
+// waiting-rest 轮询器也随 SW 一起死亡。每次 SW 脚本求值都执行一次复位+续跑（幂等，锁新鲜时跳过）。
+void recoverStaleTasks()
+  .then(() => kickPipeline())
+  .catch(() => undefined);
+
+// 每分钟自愈 alarm：即使无任何用户活动，也定期唤醒 SW 复位在制任务、重臂 waiting-rest 轮询。
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'ps-cleanup') void cleanupSessions().catch(() => undefined);
+  if (alarm.name === 'ps-selfheal') {
+    void recoverStaleTasks()
+      .then(() => kickPipeline()) // loop 退出时会重臂 waiting-rest 轮询器
+      .catch(() => undefined);
+  }
 });
 
 async function cleanupSessions(): Promise<void> {

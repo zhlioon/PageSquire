@@ -57,7 +57,7 @@
   {
     "id": "chat-archive-e2e",
     "pass": true,
-    "detail": "{\"pendingShown\":true,\"chatId\":\"t_musaaxbm1ttstglh\",\"kindChip\":\"网页\",\"done\":true,\"putHasEdit\":true,\"putIsWeb\":true,\"putHasSource\":true,\"archDoneShown\":true,\"archDoneAfterReload\":true,\"notePath\":\"11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
+    "detail": "{\"pendingShown\":true,\"chatId\":\"t_musf2hykj5ybatf1\",\"kindChip\":\"网页\",\"done\":true,\"putHasEdit\":true,\"putIsWeb\":true,\"putHasSource\":true,\"archDoneShown\":true,\"archDoneAfterReload\":true,\"notePath\":\"11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
   },
   {
     "id": "chat-archive-back-to-source",
@@ -68,6 +68,16 @@
     "id": "open-note-copies-path-when-no-vault",
     "pass": true,
     "detail": "{\"hint\":\"已复制笔记路径（设置页填写 vault 名可直达）：11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
+  },
+  {
+    "id": "chat-archive-rest-down-waiting-rest",
+    "pass": true,
+    "detail": "{\"waitingStatus\":\"waiting-rest\",\"waitingError\":\"无法连接 http://127.0.0.1:9990，请确认 Obsidian \",\"recoveredStatus\":\"review\"}"
+  },
+  {
+    "id": "chat-archive-tagging-keeps-sw-alive",
+    "pass": true,
+    "detail": "{\"status\":\"review\",\"tagAborted\":false,\"tagDur\":45045,\"enqueueToTagEnd\":45175}"
   },
   {
     "id": "legacy-data-compat",

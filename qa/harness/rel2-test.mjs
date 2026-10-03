@@ -33,7 +33,7 @@ function freePort() {
 }
 
 // ---------- mock LLM：ok（标记回复）/ echo（上下文摘要） ----------
-const llmState = { mode: 'ok' };
+const llmState = { mode: 'ok', slowTagOnce: false, tag: null };
 let llmPort = await freePort();
 
 /** 把 messages 压缩成可断言的摘要：system/user 中"标记类 token"出现次数 + 长度 + 用户消息片段 */
@@ -66,12 +66,25 @@ const llmServer = http.createServer((req, res) => {
   req.on('end', () => {
     let parsed = { messages: [] };
     let marker = 'NOMARK';
+    let isTagging = false;
     try {
       parsed = JSON.parse(body || '{}');
       const users = (parsed.messages ?? []).filter((m) => m.role === 'user');
-      const m = (users.at(-1)?.content ?? '').match(/MRK[0-9A-Z]+/);
+      const last = users.at(-1)?.content ?? '';
+      const m = last.match(/MRK[0-9A-Z]+/);
       if (m) marker = m[0];
+      isTagging = last.includes('打标规则'); // 管线打标提示词特征
     } catch { /* ignore */ }
+    // 验收缺陷 #1 注入：首个打标请求挂起 45s（超过 SW ~30s idle 窗口），
+    // 期间测试不产生任何扩展活动——若 keepalive 失效，SW 死亡会中断该连接（tagAborted 置位）
+    let delayMs = 0;
+    let replyOverride = null;
+    if (isTagging && llmState.slowTagOnce) {
+      llmState.slowTagOnce = false;
+      delayMs = 45000;
+      replyOverride = '{"tags": ["回归测试"], "links": []}';
+      llmState.tag = { startAt: Date.now(), endAt: null, aborted: false };
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
     let timer = null;
@@ -79,32 +92,45 @@ const llmServer = http.createServer((req, res) => {
     res.on('close', () => {
       closed = true;
       if (timer) clearInterval(timer);
+      if (llmState.tag && llmState.tag.endAt === null) llmState.tag.aborted = true;
     });
     res.on('error', () => {
       closed = true;
       if (timer) clearInterval(timer);
     });
     const reply =
-      llmState.mode === 'echo'
+      replyOverride ??
+      (llmState.mode === 'echo'
         ? digest(parsed.messages ?? [])
-        : `回答完成。关于 ${marker}：第一要点；第二要点；第三要点。`;
+        : `回答完成。关于 ${marker}：第一要点；第二要点；第三要点。`);
     const chunks = reply.match(/.{1,40}/gs) ?? [reply];
     let i = 0;
-    timer = setInterval(() => {
-      if (closed) {
-        clearInterval(timer);
-        return;
-      }
-      if (i >= chunks.length) {
-        clearInterval(timer);
-        send({ choices: [{ delta: {}, finish_reason: 'stop' }] });
-        res.write('data: [DONE]\n\n');
-        res.end();
-        return;
-      }
-      send({ choices: [{ delta: { content: chunks[i] } }] });
-      i++;
-    }, 10);
+    const stream = () => {
+      timer = setInterval(() => {
+        if (closed) {
+          clearInterval(timer);
+          return;
+        }
+        if (i >= chunks.length) {
+          clearInterval(timer);
+          send({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+          res.write('data: [DONE]\n\n');
+          res.end();
+          if (llmState.tag) llmState.tag.endAt = Date.now();
+          return;
+        }
+        send({ choices: [{ delta: { content: chunks[i] } }] });
+        i++;
+      }, 10);
+    };
+    if (delayMs > 0) {
+      // 挂起 N ms 后再开流；期间连接被客户端断开（SW 死亡）→ tag.aborted
+      setTimeout(() => {
+        if (!closed) stream();
+      }, delayMs);
+    } else {
+      stream();
+    }
   });
 });
 await new Promise((r) => llmServer.listen(llmPort, '127.0.0.1', r));
@@ -116,9 +142,10 @@ const restState = { puts: [], files: new Map() };
 const restConns = new Set();
 const restServer = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url ?? '/');
-  if (req.method === 'GET' && url === '/vault/') {
+  if (req.method === 'GET' && (url === '/vault/' || url === '/vault')) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(['11_Generate/']));
+    // 含规则文件与既有笔记（打标流程需要：读规则 + vault 清单防红链）
+    res.end(JSON.stringify(['11_Generate/', 'rules/打标规则.md', 'notes/已有笔记.md']));
     return;
   }
   if (req.method === 'GET' && url.startsWith('/vault/')) {
@@ -126,10 +153,20 @@ const restServer = http.createServer((req, res) => {
     if (restState.files.has(p)) {
       res.writeHead(200);
       res.end(restState.files.get(p));
-    } else {
-      res.writeHead(404);
-      res.end('{"error":"not found"}');
+      return;
     }
+    if (p.endsWith('/')) {
+      // 目录列表（listVaultMarkdown 递归遍历用）：返回该前缀下的文件与子目录名
+      const names = new Set();
+      for (const k of restState.files.keys()) {
+        if (k.startsWith(p)) names.add(k.slice(p.length));
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([...names]));
+      return;
+    }
+    res.writeHead(404);
+    res.end('{"error":"not found"}');
     return;
   }
   if (req.method === 'PUT' && url.startsWith('/vault/')) {
@@ -690,6 +727,104 @@ try {
   rec.record('open-note-copies-path-when-no-vault', /已复制笔记路径|笔记路径/.test(hint9 ?? ''), JSON.stringify({ hint: (hint9 ?? '').slice(0, 90) }));
   await L.shot(popup9, 'rel2-09b-open-note-hint.png');
   await popup9.close().catch(() => {});
+
+  // ============ 用例 9b（验收缺陷 #2）：REST 坏端口 → chat 任务 waiting-rest 挂起语义 + 恢复 ============
+  {
+    const badPort = await freePort(); // 无人监听的坏端口
+    await seedSettings({ restPort: badPort });
+    await page.getByTestId('btn-new-chat').click();
+    await sleep(500);
+    await ask(page, '坏端口归档提问 MRKBAD');
+    const aiBad = await waitReply('MRKBAD');
+    if (!aiBad) throw new Error('用例 9b 前置失败：未收到回复');
+    const t9b = Date.now();
+    await page.getByTestId('btn-save-note').last().click();
+    // 等任务进入 waiting-rest（probe 拒连即时失败；不打标、不 failed、不 review）
+    const findChatSince = async (since) => {
+      const st = await readAll();
+      return Object.entries(st)
+        .filter(([k, v]) => k.startsWith('ps.t.') && v && v.kind === 'chat' && v.createdAt >= since)
+        .map(([, v]) => v)
+        .sort((a, b) => b.createdAt - a.createdAt)[0];
+    };
+    const waitStatus = async (pred, timeoutMs, since) => {
+      const t0 = Date.now();
+      let last = null;
+      while (Date.now() - t0 < timeoutMs) {
+        last = await findChatSince(since);
+        if (last && pred(last)) return last;
+        await sleep(300);
+      }
+      return last;
+    };
+    const waiting = await waitStatus((t) => t.status === 'waiting-rest', 30000, t9b);
+    // 恢复：把端口改回 mock REST → 轮询器应自动转 queued 并推进到 review（tagRulesPath 空 → 打标跳过）
+    await seedSettings();
+    const recovered = await waitStatus((t) => t.status === 'review', 40000, t9b);
+    rec.record(
+      'chat-archive-rest-down-waiting-rest',
+      !!waiting &&
+        waiting.status === 'waiting-rest' &&
+        !!waiting.error &&
+        !!recovered &&
+        recovered.status === 'review',
+      JSON.stringify({
+        waitingStatus: waiting?.status,
+        waitingError: (waiting?.error ?? '').slice(0, 40),
+        recoveredStatus: recovered?.status,
+      }),
+    );
+    await L.shot(page, 'rel2-09b-waiting-rest.png');
+  }
+
+  // ============ 用例 9c（验收缺陷 #1）：打标 45s 期间无任何扩展活动 → SW 存活自愈 ============
+  {
+    // 前置：规则文件 + tagRulesPath 指向它（触发真实打标链路：读规则→列清单→LLM 打标）
+    restState.files.set('rules/打标规则.md', '- tags 第一项固定为回归测试\n- links 只指向库内已有文件');
+    await seedSettings({ tagRulesPath: 'rules/打标规则.md' });
+    llmState.slowTagOnce = true; // 首个打标请求挂起 45s（超过 SW ~30s idle 窗口）
+    await page.getByTestId('btn-new-chat').click();
+    await sleep(500);
+    await ask(page, '打标存活提问 MRKALIVE');
+    const aiAlive = await waitReply('MRKALIVE');
+    if (!aiAlive) throw new Error('用例 9c 前置失败：未收到回复');
+    const t9c = Date.now(); // 入队时间基准（任务记录 createdAt 与之比对）
+    await page.getByTestId('btn-save-note').last().click();
+    // 等「任务台待确认」出现（入队完成）——此后的静默窗口从现在开始
+    for (let i = 0; i < 25; i++) {
+      if ((await page.getByTestId('arch-pending').count()) === 1) break;
+      await sleep(200);
+    }
+    // 【关键】70s 内不产生任何扩展活动（不 ctrl.evaluate、不开 popup、不发消息）：
+    // keepalive 有效 → 打标请求完整送达（45s 后 finish，连接不中断）；
+    // keepalive 失效 → SW 死亡中断连接（tag.aborted=true），自愈 alarm 兜底重跑（连接会被记录为中断）。
+    await sleep(70000);
+    const stAlive = await readAll();
+    const taskAlive = Object.entries(stAlive)
+      .filter(([k, v]) => k.startsWith('ps.t.') && v && v.kind === 'chat' && v.createdAt >= t9c)
+      .map(([, v]) => v)
+      .sort((a, b) => b.createdAt - a.createdAt)[0];
+    const tag = llmState.tag;
+    const tagDur = tag && tag.endAt ? tag.endAt - tag.startAt : -1;
+    rec.record(
+      'chat-archive-tagging-keeps-sw-alive',
+      !!taskAlive &&
+        taskAlive.status === 'review' &&
+        !!tag &&
+        !tag.aborted &&
+        tag.endAt !== null &&
+        tagDur >= 43000 &&
+        tagDur < 90000 &&
+        tag.endAt - t9c < 90000,
+      JSON.stringify({
+        status: taskAlive?.status,
+        tagAborted: tag?.aborted,
+        tagDur,
+        enqueueToTagEnd: tag?.endAt ? tag.endAt - t9c : -1,
+      }),
+    );
+    await seedSettings(); // 还原 tagRulesPath
+  }
 
   // ============ 用例 10：旧版数据兼容 ============
   const errBefore = pageErrors.length;
