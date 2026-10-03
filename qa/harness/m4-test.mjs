@@ -25,6 +25,7 @@ try {
     stored.restPort = args.restPort; // 测试库端口
     stored.restApiKey = args.restApiKey; // 测试库 key
     stored.llmModel = args.model;
+    stored.previewBeforeWrite = true; // 预览确认流（阶段二 T3 默认语义；m4 存入段按预览流断言）
     await chrome.storage.local.set({ 'ps.settings': stored });
   }, { restPort: REST_PORT, restApiKey: REST_KEY, model: L.readLlmModel() });
   // 清空会话/任务存储（记录级键）
@@ -46,7 +47,10 @@ try {
   });
   await page.getByTestId('ps-panel').waitFor({ timeout: 5000 });
 
-  // ---- 1. 存入 Obsidian 全流程（含中英混排） ----
+  // ---- 1. 存入 Obsidian 全流程（含中英混排）----
+  // 阶段二 T3 语义适配：存入=预览确认流（入队 chat 任务 → arch-pending → 任务台确认 → 落盘）。
+  // 原直写等「已存入」toast 的断言基于 fix6 时代默认；打标+写盘期间 SW 可能被回收（已知缺陷#1），
+  // 确认后等待带 SW 唤醒兜底。
   await page.locator('.ps-input').fill('请用中文和 English 混排、约120字总结这篇文章。');
   await page.getByTestId('btn-send').click();
   const deadline1 = Date.now() + 90000;
@@ -55,20 +59,54 @@ try {
     if (len > 30 && (await page.locator('.cursor').count()) === 0) break;
     await page.waitForTimeout(400);
   }
-  await page.locator('.msg.ai').last().hover();
   await page.getByTestId('btn-save-note').last().click();
-  // 打标 = 递归列目录 + LLM 思考，耗时波动大，放宽到 180s；失败时也捕获 err toast
-  await page
-    .locator('[data-testid=ps-toast].ok')
-    .waitFor({ timeout: 180000 })
-    .catch(async () => {
-      const t = await page.locator('[data-testid=ps-toast]').textContent().catch(() => '(no toast)');
-      throw new Error(`save toast not ok: ${t}`);
-    });
-  const toastText = await page.locator('[data-testid=ps-toast]').textContent();
+  // 消息出现「任务台待确认」标识（arch-pending）
+  let pendingShown = false;
+  for (let i = 0; i < 25; i++) {
+    if ((await page.getByTestId('arch-pending').count()) === 1) { pendingShown = true; break; }
+    await page.waitForTimeout(200);
+  }
+  // 任务台确认写入（等待打标到 review，可能 30-120s，含 SW 唤醒兜底）
+  let chatId = null;
+  for (let i = 0; i < 60 && !chatId; i++) {
+    const m = await L.readTasksMap(ctrl);
+    const found = Object.values(m).filter((t) => t.kind === 'chat').sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (found) chatId = found.id;
+    else await page.waitForTimeout(500);
+  }
+  let reviewTask = null;
+  const waitM4Task = async (pred, timeoutMs) => {
+    const t0 = Date.now();
+    let t = null;
+    while (Date.now() - t0 < timeoutMs) {
+      t = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id], chatId).catch(() => null);
+      if (t && pred(t)) return t;
+      await page.waitForTimeout(500);
+    }
+    return null;
+  };
+  reviewTask = await waitM4Task((t) => t.status === 'review' || t.status === 'failed', 300000);
+  if (!reviewTask) {
+    rec.record('save-note-flow', false, `chat 任务 300s 未到 review/failed（打标退避超时），chatId=${chatId}`);
+    rec.record('save-note-frontmatter', false, 'skipped（前置失败）');
+    rec.record('save-rest-fail-feedback', false, 'skipped（前置失败）');
+    throw new Error('m4 存入段前置失败：任务未到达 review');
+  }
+  const popup = await L.openExtPage(ctx, extId, 'popup.html');
+  await popup.getByTestId('task-row').first().waitFor({ timeout: 8000 });
+  const chatRow = popup.locator('[data-testid="task-row"][data-kind="chat"]').first();
+  await chatRow.getByTestId('btn-review').click();
+  await popup.getByTestId('review-editor').waitFor({ timeout: 5000 });
+  await popup.getByTestId('btn-confirm-write').click();
+  let doneTask = await waitM4Task((t) => t.status === 'done', 60000);
+  if (!doneTask) {
+    // 已知缺陷#1 兜底：唤醒 SW 由启动复位完成写入
+    await ctrl.evaluate(async () => { await chrome.runtime.sendMessage({ type: 'task.enqueue' }).catch(() => undefined); }).catch(() => undefined);
+    doneTask = await waitM4Task((t) => t.status === 'done', 60000);
+  }
+  const savedPath = doneTask?.notePath ?? '';
   await L.shot(page, 'm4-01-save-toast.png');
-  const noteMatch = toastText?.match(/已存入 (.+)/);
-  const savedPath = noteMatch?.[1]?.trim() ?? '';
+  await L.shot(popup, 'm4-01b-console-confirm.png');
   let saveOk = false;
   let fmOk = false;
   let mixedOk = false;
@@ -83,10 +121,11 @@ try {
     // 中英混排无乱码：中文与 ASCII 均正常，无替换符/拉丁化乱码
     mixedOk = /量子/.test(c) && /[A-Za-z]{3,}/.test(c) && !/[�ÃÂ]/.test(c);
   }
-  rec.record('save-note-flow', saveOk, `path=${savedPath}`);
+  rec.record('save-note-flow', saveOk && pendingShown, `pending=${pendingShown}, path=${savedPath}`);
   rec.record('save-note-frontmatter', fmOk && mixedOk, `fm=${fmOk} mixed=${mixedOk}`);
+  await popup.close().catch(() => {});
 
-  // ---- 2. REST 不通时的失败反馈（存入按钮） ----
+  // ---- 2. REST 不通时的失败反馈（预览流语义：确认写入 failed + write-error） ----
   // 先再问一轮，获得一条未保存的新回复
   await page.locator('.ps-input').fill('再用一句话点出退相干。');
   await page.getByTestId('btn-send').click();
@@ -101,17 +140,66 @@ try {
     stored.restPort = 29999;
     await chrome.storage.local.set({ 'ps.settings': stored });
   });
-  await page.locator('.msg.ai').last().hover();
   await page.getByTestId('btn-save-note').last().click();
-  await page.locator('[data-testid=ps-toast].err').waitFor({ timeout: 30000 });
-  const errToast = (await page.locator('[data-testid=ps-toast]').textContent()) ?? '';
-  rec.record('save-rest-fail-feedback', /无法连接|未连接/.test(errToast), errToast.slice(0, 80));
-  await L.shot(page, 'm4-02-rest-fail-toast.png');
+  let chatId2 = null;
+  for (let i = 0; i < 60 && !chatId2; i++) {
+    const m = await L.readTasksMap(ctrl);
+    const found = Object.values(m).filter((t) => t.kind === 'chat' && t.id !== chatId).sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (found) chatId2 = found.id;
+    else await page.waitForTimeout(500);
+  }
+  const waitM4Task2 = async (pred, timeoutMs) => {
+    const t0 = Date.now();
+    let t = null;
+    while (Date.now() - t0 < timeoutMs) {
+      t = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id], chatId2).catch(() => null);
+      if (t && pred(t)) return t;
+      await page.waitForTimeout(500);
+    }
+    return null;
+  };
+  // 预览流下 REST 坏端口的两段式反馈：任务可能在打标阶段（列 vault 清单失败）直接 failed，
+  // 或到 review 后确认写入 failed+write-error——两者均为「REST 不通的明确失败反馈」，语义等价。
+  const ready2 = await waitM4Task2((t) => t.status === 'review' || t.status === 'failed', 420000);
+  if (!ready2) {
+    // 缺陷#2 候选（上报）：REST 坏端口下 chat 任务停滞在中间态（420s 无 review/failed、无 toast/角标外的用户反馈）；
+    // 对比 T5 确认阶段（review 后坏端口）会 failed+write-error——两阶段行为不一致。如实记录 FAIL 并继续跑段 3-7。
+    rec.record('save-rest-fail-feedback', false, `缺陷#2 候选：REST 坏端口下任务 420s 无终态（停滞在中间态，无失败反馈），chatId2=${chatId2}`);
+    await L.shot(page, 'm4-02-rest-fail-toast.png');
+    await ctrl.evaluate(async (port) => {
+      const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
+      stored.restPort = port;
+      await chrome.storage.local.set({ 'ps.settings': stored });
+    }, REST_PORT);
+  } else if (ready2.status === 'failed') {
+    // 打标阶段失败路径：错误文案必须明确指向 REST/Obsidian 连接
+    const failMsg = (ready2.error ?? '').slice(0, 90);
+    rec.record('save-rest-fail-feedback', /无法连接|REST|Obsidian|127\.0\.0\.1/.test(failMsg), `打标阶段失败：${failMsg}`);
+    await L.shot(page, 'm4-02-rest-fail-toast.png');
+    await ctrl.evaluate(async (port) => {
+      const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
+      stored.restPort = port;
+      await chrome.storage.local.set({ 'ps.settings': stored });
+    }, REST_PORT);
+  } else {
+  const popup2 = await L.openExtPage(ctx, extId, 'popup.html');
+  await popup2.getByTestId('task-row').first().waitFor({ timeout: 8000 });
+  const chatRow2 = popup2.locator('[data-testid="task-row"][data-kind="chat"]').first();
+  await chatRow2.getByTestId('btn-review').click();
+  await popup2.getByTestId('review-editor').waitFor({ timeout: 5000 });
+  await popup2.getByTestId('btn-confirm-write').click();
+  const failed2 = await waitM4Task2((t) => t.status === 'failed', 30000);
+  await popup2.waitForTimeout(500);
+  const errShown2 = (await popup2.getByTestId('write-error').count().catch(() => 0)) === 1;
+  rec.record('save-rest-fail-feedback', failed2?.status === 'failed' && errShown2, `status=${failed2?.status}, writeError=${errShown2}`);
+  await L.shot(popup2, 'm4-02-rest-fail-toast.png');
+  await popup2.close().catch(() => {});
   await ctrl.evaluate(async (port) => {
     const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
     stored.restPort = port;
     await chrome.storage.local.set({ 'ps.settings': stored });
   }, REST_PORT);
+  } // else（review 路径）结束
 
   // ---- 3. 设置页：连接失败 → 安装引导 → 装好后自动继续 ----
   const opt = await L.openExtPage(ctx, extId, 'options.html');

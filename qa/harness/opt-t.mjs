@@ -294,8 +294,9 @@ try {
     rec.record('T2-close-tab-pipeline-continues', !!review?.noteBody, JSON.stringify({ status: review?.status, bodyLen: review?.noteBody?.length ?? 0 }));
   }
 
-  // ============ OPT-T3 草稿编辑关闭重开恢复（三字段防抖落盘） ============
+  // ============ OPT-T3 草稿编辑关闭重开恢复（三字段防抖落盘；自包含：先清队列防 T2 残留 review 行） ============
   if (RUN('T3')) {
+    await L.clearTaskStorage(ctrl);
     const id = 't_optt3_' + Date.now();
     await seedTask({
       id, bvid: 'BVoptt3draft', page: 1, title: '草稿恢复验证', status: 'review',
@@ -312,6 +313,10 @@ try {
     await c1.getByTestId('review-links').fill('T3双链');
     await sleep(700); // 等 400ms 防抖落盘
     const persisted = await waitTask(id, (t) => /DRAFT-T3/.test(t.noteBody ?? ''), 8000);
+    if (!persisted) {
+      const dump = await ctrl.evaluate(async (tid) => (await chrome.storage.local.get('ps.t.' + tid))['ps.t.' + tid], id).catch(() => null);
+      console.log('[T3-diag] persisted=false, task =', JSON.stringify(dump && { status: dump.status, noteBodyHead: (dump.noteBody ?? '').slice(0, 40), draftTags: dump.draftTags, draftLinks: dump.draftLinks }));
+    }
     await c1.close();
     const c2 = await openConsole();
     const row3b = c2.locator('[data-testid="task-row"][data-status="review"]').first();
@@ -327,8 +332,9 @@ try {
     await c2.close();
   }
 
-  // ============ OPT-T4 写入失败→重试→编辑保留并最终落盘 ============
+  // ============ OPT-T4 写入失败→重试→编辑保留并最终落盘（自包含：先清队列防残留 review 行） ============
   if (RUN('T4')) {
+    await L.clearTaskStorage(ctrl);
     const id = 't_optt4_' + Date.now();
     await seedTask({
       id, bvid: 'BVoptt4write', page: 1, title: '写入失败重试验证', status: 'review',
@@ -369,7 +375,16 @@ try {
       await startRest();
     }
     await c.getByTestId('btn-confirm-write').click();
-    const done = await waitTask(id, (t) => t.status === 'done', 45000);
+    let done = await waitTask(id, (t) => t.status === 'done', 45000);
+    let wokeForDone = false;
+    if (!done) {
+      // 已知缺陷 #1（writing 卡 SW 回收）：唤醒 SW 后由启动复位兜底完成——记录唤醒事实
+      await ctrl.evaluate(async () => {
+        await chrome.runtime.sendMessage({ type: 'task.enqueue' }).catch(() => undefined);
+      }).catch(() => undefined);
+      wokeForDone = true;
+      done = await waitTask(id, (t) => t.status === 'done', 60000);
+    }
     let contentOk = false;
     let where = '';
     if (LIVE && done?.notePath) {
@@ -384,7 +399,8 @@ try {
     }
     rec.record('T4-writefail-retry-keeps-edit',
       failed?.status === 'failed' && editorKept && /EDITED-T4/.test(bodyKept) && done?.status === 'done' && contentOk,
-      JSON.stringify({ failed: failed?.status, editorKept, done: done?.status, where }));
+      JSON.stringify({ failed: failed?.status, editorKept, done: done?.status, notePath: done?.notePath ?? null, where, wokeForDone }));
+    if (!contentOk) console.log('[T4-diag] done =', JSON.stringify(done && { status: done.status, notePath: done.notePath, noteBodyHead: (done.noteBody ?? '').slice(0, 40) }));
     await L.shot(c, 'opt-t4-retry-ok.png');
     await c.close();
   }

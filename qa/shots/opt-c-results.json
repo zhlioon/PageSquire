@@ -7,7 +7,7 @@
   {
     "id": "C2-pin-compare-two-pages",
     "pass": true,
-    "detail": "{\"pinA\":\"true\",\"pinB\":\"true\",\"pinnedKeys\":[\"http://127.0.0.1:1266/a.html\",\"http://127.0.0.1:1266/b.html\"],\"live\":false,\"both\":true,\"answerSnippet\":\"{\\\"sysCounts\\\":{\\\"PAGE-BETA-555\\\":1,\\\"BODYSEG-BETA\\\":1,\\\"TAILSEG-BE\"}"
+    "detail": "{\"pinA\":\"true\",\"pinB\":\"true\",\"pinnedKeys\":[\"http://127.0.0.1:7252/a.html\",\"http://127.0.0.1:7252/b.html\"],\"live\":false,\"both\":true,\"answerSnippet\":\"思考中…\"}"
   },
   {
     "id": "C3-samepage-dedupe",
@@ -17,7 +17,7 @@
   {
     "id": "C4-sources-panel-truthful",
     "pass": true,
-    "detail": "{\"count\":3,\"rows\":[{\"t\":\"【引用1】甲页·阿尔法专题\",\"url\":\"http://127.0.0.1:1266/a.html\",\"meta\":\"http://127.0.0.1:1266/a.html 145 字符 · 进入上下文\",\"pinned\":\"true\"},{\"t\":\"【引用2】乙页·贝塔专题\",\"url\":\"http://127.0.0.1:1266/b.html\",\"meta\":\"http://127.0.0.1:1266/b.html 140 字符 · 进入上下文\",\"pinned\":\"true\"},{\"t\":\"【引用3】丙页·伽马专题\",\"url\":\"http://127.0.0.1:1266/c.html\",\"meta\":\"http://127.0.0.1:1266/c.html 143 字符 · 进入上下文\",\"pinned\":\"false\"}]}"
+    "detail": "{\"count\":3,\"rows\":[{\"t\":\"【引用1】甲页·阿尔法专题\",\"url\":\"http://127.0.0.1:7252/a.html\",\"meta\":\"http://127.0.0.1:7252/a.html 145 字符 · 进入上下文\",\"pinned\":\"true\"},{\"t\":\"【引用2】乙页·贝塔专题\",\"url\":\"http://127.0.0.1:7252/b.html\",\"meta\":\"http://127.0.0.1:7252/b.html 140 字符 · 进入上下文\",\"pinned\":\"true\"},{\"t\":\"【引用3】丙页·伽马专题\",\"url\":\"http://127.0.0.1:7252/c.html\",\"meta\":\"http://127.0.0.1:7252/c.html 143 字符 · 进入上下文\",\"pinned\":\"false\"}]}"
   },
   {
     "id": "C5-selection-first",

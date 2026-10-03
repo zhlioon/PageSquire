@@ -1,0 +1,17 @@
+[
+  {
+    "id": "R11-sw-restart-resume",
+    "pass": false,
+    "detail": "SKIP-live-timing: live 转写窗口不可控，mock 下验证同一 SW 启动复位路径"
+  },
+  {
+    "id": "R12-legacy-migration",
+    "pass": true,
+    "detail": "{\"idxS\":[\"s_old_r12\"],\"idxT\":[\"t_old_r12\"],\"orderGone\":true}"
+  },
+  {
+    "id": "R13-429-backoff",
+    "pass": false,
+    "detail": "SKIP: 429 为确定性 mock 注入；live 资源包耗尽的机会性观察记录于 env-report"
+  }
+]

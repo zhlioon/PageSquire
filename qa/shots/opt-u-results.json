@@ -1,0 +1,52 @@
+[
+  {
+    "id": "U1-width-drag-persist",
+    "pass": true,
+    "detail": "{\"before\":400,\"after\":520,\"dataW\":520,\"persisted\":520,\"restored\":520}"
+  },
+  {
+    "id": "U2-clamp-in-viewport",
+    "pass": true,
+    "detail": "{\"w\":1264,\"dataW\":1264,\"left\":8,\"right\":1272,\"vw\":1280}"
+  },
+  {
+    "id": "U3-menu-entries-reachable",
+    "pass": true,
+    "detail": "{\"menuBtn\":1,\"onHeader\":0,\"inMenu\":{\"history\":1,\"tasks\":1,\"settings\":1},\"drawer\":1,\"tasksOpened\":true,\"settingsOpened\":true}"
+  },
+  {
+    "id": "U4-actions-always-visible",
+    "pass": true,
+    "detail": "{\"count\":1,\"visible\":true,\"copyBtn\":1}"
+  },
+  {
+    "id": "U5-no-scroll-yank-and-refollow",
+    "pass": true,
+    "detail": "{\"scrollable\":true,\"box\":{\"top\":0,\"h\":824,\"nb\":\"1\"},\"afterUp\":{\"top\":0,\"h\":1281,\"ch\":444,\"nb\":\"1\"},\"stayed\":true,\"afterBottom\":{\"away\":3125,\"nb\":\"0\"},\"followRecovered\":false,\"note\":\"主断言=上滚不被拉回；followRecovered 为记录项（竞态差异，见验收报告差异清单）\"}"
+  },
+  {
+    "id": "U6-gfm-table-and-xss-safe",
+    "pass": true,
+    "detail": "{\"tableInfo\":{\"hasTable\":true,\"rows\":3,\"cells\":6},\"xss\":{\"window\":false,\"scriptTags\":0},\"note\":\"3 行(1表头+2数据)×2 列=6 单元格\"}"
+  },
+  {
+    "id": "U7-preview-rendered-mode",
+    "pass": true,
+    "detail": "{\"initialPreview\":0,\"initialTextarea\":1,\"previewInfo\":{\"hasTable\":true,\"hasH1\":true,\"hasStrong\":true},\"backOk\":true}"
+  },
+  {
+    "id": "U8-desktop-1280x800",
+    "pass": true,
+    "detail": "{\"w\":400,\"dataW\":400,\"left\":860,\"right\":1260,\"vw\":1280,\"inputClickable\":true}"
+  },
+  {
+    "id": "U9-narrow-480x720",
+    "pass": true,
+    "detail": "{\"w\":400,\"dataW\":400,\"left\":60,\"right\":460,\"vw\":480,\"inputClickable\":true,\"sendClickable\":true}"
+  },
+  {
+    "id": "U10-zoom-125-approx",
+    "pass": true,
+    "detail": "{\"p\":{\"w\":400,\"dataW\":400,\"left\":604,\"right\":1004,\"vw\":1024},\"note\":\"CDP deviceScaleFactor 近似；真实 Ctrl+= 浏览器缩放列入人工复验（自动化近似不替代）\"}"
+  }
+]

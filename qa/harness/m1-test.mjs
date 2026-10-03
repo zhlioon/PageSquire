@@ -1,7 +1,7 @@
 // M1 真机验收：设置保存/回读、连接测试、REST 真实写入测试 md
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchEdge, getExtId, openExtPage, shot, makeRecorder, readRestApiKey, readLlmApiKey, VAULT, QA_DIR } from './lib.mjs';
+import { launchEdge, getExtId, openExtPage, shot, makeRecorder, readRestApiKey, readRestPort, readLlmApiKey, VAULT, QA_DIR } from './lib.mjs';
 
 const rec = makeRecorder('m1');
 const restKey = readRestApiKey();
@@ -23,8 +23,11 @@ try {
   await page.locator('[data-testid=llm-base-url]').fill(llmBase);
   await page.locator('[data-testid=llm-api-key]').fill(llmKey);
   await page.locator('[data-testid=llm-model]').fill('glm-5.3-flash');
-  await page.locator('[data-testid=rest-port]').fill(String(L.readRestPort()));
+  await page.locator('[data-testid=rest-port]').fill(String(readRestPort()));
   await page.locator('[data-testid=rest-api-key]').fill(restKey);
+  // 阶段三适配：目录/规则字段在「高级设置」折叠区内，先展开（语义不变）
+  await page.getByTestId('advanced-section').locator('summary').click();
+  await page.waitForTimeout(300);
   await page.locator('[data-testid=note-dir]').fill('11_Generate/');
   await page.locator('[data-testid=tag-rules-path]').fill('.ps-qa/rules-test.md');
   await page.locator('[data-testid=retention-days]').fill('30');
@@ -63,7 +66,7 @@ try {
   const expectFields = {
     llmBaseUrl: llmBase,
     llmModel: 'glm-5.3-flash',
-    restPort: L.readRestPort(),
+    restPort: readRestPort(),
     noteDir: '11_Generate/',
     tagRulesPath: '.ps-qa/rules-test.md',
     sessionRetentionDays: 30,

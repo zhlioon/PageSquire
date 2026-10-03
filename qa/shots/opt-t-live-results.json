@@ -1,0 +1,47 @@
+[
+  {
+    "id": "T1-bili-logged-subtitle-e2e",
+    "pass": false,
+    "detail": "BLOCKED(B1): bilibili=NOT-LOGGED-IN；解锁=在 QA Edge profile 人工登录 B 站一次（profile 持久保留登录态）"
+  },
+  {
+    "id": "T2-close-tab-pipeline-continues",
+    "pass": true,
+    "detail": "{\"status\":\"review\",\"bodyLen\":498}"
+  },
+  {
+    "id": "T3-draft-recover-after-reopen",
+    "pass": true,
+    "detail": "{\"persisted\":true,\"bodyOk\":true,\"tagsOk\":true,\"linksOk\":true}"
+  },
+  {
+    "id": "T4-writefail-retry-keeps-edit",
+    "pass": true,
+    "detail": "{\"failed\":\"failed\",\"editorKept\":true,\"done\":\"done\",\"notePath\":\"11_Generate/.ps-opt/写入失败重试验证-20261003-194634.md\",\"where\":\"disk:11_Generate/.ps-opt/写入失败重试验证-20261003-194634.md\",\"wokeForDone\":false}"
+  },
+  {
+    "id": "T5-chat-archive-e2e",
+    "pass": true,
+    "detail": "{\"pendingShown\":true,\"chatId\":\"t_musbtyg7r9cdsyz1\",\"kindChip\":\"网页\",\"failLeg\":true,\"editKeptAfterFail\":true,\"done\":true,\"putOk\":true,\"putSrc\":\"disk\",\"archShown\":true,\"archAfterReload\":true,\"openedUrl\":\"http://127.0.0.1:8787/a.html\",\"hint\":\"已复制笔记路径（设置页填写 vault 名可直达）：11_Generate/.p\"}"
+  },
+  {
+    "id": "T6-pending-visible-beyond-30",
+    "pass": true,
+    "detail": "{\"rowCount\":35,\"reviewVisible\":1,\"spot\":[1,1,1]}"
+  },
+  {
+    "id": "T7-raw-archive-switch",
+    "pass": true,
+    "detail": "{\"status\":\"done\",\"rawWhere\":\"disk:3 files\"}"
+  },
+  {
+    "id": "T8-discard-no-write",
+    "pass": true,
+    "detail": "{\"status\":\"cancelled\",\"noFile\":true}"
+  },
+  {
+    "id": "T9-legacy-draft-migrates",
+    "pass": true,
+    "detail": "{\"migrated\":true,\"bodyOk\":true,\"status\":\"done\"}"
+  }
+]

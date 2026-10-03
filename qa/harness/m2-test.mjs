@@ -14,6 +14,15 @@ await new Promise((r) => setTimeout(r, 1200));
 
 const ctx = await L.launchEdge();
 try {
+/** 阶段三适配：btn-history/btn-settings/btn-tasks 已收进 ⋯ 菜单（语义不变，先开菜单再点） */
+const openMenuAnd = async (page, testid) => {
+  if ((await page.getByTestId('ps-menu').count()) === 0) {
+    await page.getByTestId('btn-menu').click();
+    await page.getByTestId('ps-menu').waitFor({ timeout: 4000 });
+  }
+  await page.getByTestId(testid).click();
+};
+
   const extId = await L.getExtId(ctx);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log('[pageerror]', String(e).slice(0, 200)));
@@ -146,7 +155,7 @@ try {
   await page.getByTestId('btn-new-chat').click();
   await page.waitForTimeout(500);
   const emptyShown = await page.locator('.empty').count();
-  await page.getByTestId('btn-history').click();
+  await openMenuAnd(page, 'btn-history');
   await page.getByTestId('ps-drawer').waitFor({ timeout: 3000 });
   const items = await page.locator('.session-item').count();
   await L.shot(page, 'm2-04-sessions-drawer.png');
@@ -159,7 +168,7 @@ try {
   rec.record('switch-session', backMsgs >= 1, `msgsAfterSwitch=${backMsgs}`);
 
   // 删除空会话（当前 active 的空会话）—— .del 仅 hover 可见，先悬停
-  await page.getByTestId('btn-history').click();
+  await openMenuAnd(page, 'btn-history');
   await page.getByTestId('ps-drawer').waitFor({ timeout: 3000 });
   await page.locator('.session-item').first().hover();
   page.once('dialog', (d) => d.accept());

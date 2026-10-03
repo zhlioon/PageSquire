@@ -2,7 +2,7 @@
   {
     "id": "save-note-flow",
     "pass": true,
-    "detail": "path=11_Generate/.ps-qa/量子计算入门科普 - 测试页A.md"
+    "detail": "pending=true, path=11_Generate/.ps-qa/量子计算入门科普 - 测试页A-20261003-203909.md"
   },
   {
     "id": "save-note-frontmatter",
@@ -11,8 +11,8 @@
   },
   {
     "id": "save-rest-fail-feedback",
-    "pass": true,
-    "detail": "无法连接 http://127.0.0.1:29999，请确认 Obsidian 与 Local REST API 插件已启动"
+    "pass": false,
+    "detail": "缺陷#2 候选：REST 坏端口下任务 420s 无终态（停滞在中间态，无失败反馈），chatId2=t_musdpdoxs71dt7f3"
   },
   {
     "id": "options-guide-and-auto-recover",

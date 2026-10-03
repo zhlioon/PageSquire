@@ -1,0 +1,7 @@
+[
+  {
+    "id": "T5-chat-archive-e2e",
+    "pass": true,
+    "detail": "{\"pendingShown\":true,\"chatId\":\"t_musb0xo4y4vdkgoe\",\"kindChip\":\"网页\",\"failLeg\":true,\"editKeptAfterFail\":true,\"done\":true,\"putOk\":true,\"putSrc\":\"mock\",\"archShown\":true,\"archAfterReload\":true,\"openedUrl\":\"http://127.0.0.1:8787/a.html\",\"hint\":\"已复制笔记路径（设置页填写 vault 名可直达）：11_Generate/.p\"}"
+  }
+]

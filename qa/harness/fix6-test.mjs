@@ -72,7 +72,8 @@ try {
   await new Promise((r) => setTimeout(r, 1500));
   const badgeFailed = await badge();
   rec.record('badge-failed-exclam', badgeFailed === '!', `badge="${badgeFailed}"`);
-  // 清掉失败任务，种 review 任务 → 绿数字（记录级键）
+  // 清掉失败任务，种 review 任务 → 绿数字（原语义：清场后仅剩 review 任务；记录级键清空）
+  await L.clearTaskStorage(ctrl);
   const t1 = 't_rev1_' + Date.now();
   await L.writeTaskRecord(ctrl, {
     id: t1, bvid: 'BV1fZap6CEw6', page: 1, title: '预览确认流测试', status: 'review',

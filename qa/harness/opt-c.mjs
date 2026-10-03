@@ -194,14 +194,14 @@ try {
     await p.locator('.ps-input').fill(q);
     await p.getByTestId('btn-send').click();
   };
-  /** 等最新 AI 消息完成（无 cursor）取回文本 */
+  /** 等最新 AI 消息完成（无 cursor）取回文本（live 思考型：过滤「思考中…」占位） */
   const waitAnswer = async (p, timeoutMs = 90000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) {
       const cur = await p.locator('.cursor').count().catch(() => 1);
       if (cur === 0) {
         const txt = await p.locator('.msg.ai .bubble').last().evaluate((el) => el.textContent ?? '').catch(() => '');
-        if (txt.length > 3) return txt;
+        if (txt.length > 3 && !/^(思考中|生成中)/.test(txt)) return txt;
       }
       await sleep(250);
     }
@@ -274,7 +274,7 @@ try {
       if (!LIVE) await askAndDigest(pageB, `乙页追问第 ${i} 轮：本页代号是什么？MRKC1B${i}`, `MRKC1B${i}`);
       else { await ask(pageB, `乙页追问第 ${i} 轮：本页代号是什么？MRKC1B${i}`); await waitAnswer(pageB, 120000); }
     }
-    await ask(pageB, '现在请只回答：你最早看过的那个页面（甲页）的独有代号是什么？MRKC1FINAL');
+    await ask(pageB, '在你的引用资料里，标题为「甲页·阿尔法专题」的那个页面的独有识别代号是什么？只回答代号本身。MRKC1FINAL');
     const answer = await waitAnswer(pageB, LIVE ? 120000 : 40000);
     const d = !LIVE ? await askAndDigest(pageB, '请再报告一次你可用引用的代号列表 MRKC1D', 'MRKC1D') : null;
     const mockOk = !!d && (d.sysCounts['PAGE-ALPHA-777'] ?? 0) >= 1 && (d.sysCounts['PAGE-BETA-555'] ?? 0) >= 1;

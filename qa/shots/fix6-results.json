@@ -7,7 +7,7 @@
   {
     "id": "toast-centered",
     "pass": true,
-    "detail": "{\"cx\":632.3333358764648,\"cy\":378,\"vw\":1280,\"vh\":900}"
+    "detail": "{\"cx\":632.5,\"cy\":378,\"vw\":1280,\"vh\":900}"
   },
   {
     "id": "badge-failed-exclam",
@@ -32,7 +32,7 @@
   {
     "id": "review-edit-confirm-writes",
     "pass": true,
-    "detail": "editor=true, status=done, path=11_Generate/.ps-qa/预览确认流测试-20261001-234554.md, edited=true, tag=true"
+    "detail": "editor=true, status=done, path=11_Generate/预览确认流测试-20261003-195346.md, edited=true, tag=true"
   },
   {
     "id": "badge-done-cleared-after-ack",

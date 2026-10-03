@@ -11,6 +11,15 @@ await new Promise((r) => setTimeout(r, 1200));
 
 const ctx = await L.launchEdge();
 try {
+/** 阶段三适配：btn-history/btn-settings/btn-tasks 已收进 ⋯ 菜单（语义不变，先开菜单再点） */
+const openMenuAnd = async (page, testid) => {
+  if ((await page.getByTestId('ps-menu').count()) === 0) {
+    await page.getByTestId('btn-menu').click();
+    await page.getByTestId('ps-menu').waitFor({ timeout: 4000 });
+  }
+  await page.getByTestId(testid).click();
+};
+
   const extId = await L.getExtId(ctx);
   let ctrl = await L.openExtPage(ctx, extId, 'options.html');
   await ctrl.getByText('书童 PageSquire · 设置').waitFor({ timeout: 5000 });
@@ -53,7 +62,7 @@ try {
   await L.shot(page, 'fix2-01-summon.png');
 
   // ---- 2. 浮窗头部：⚙设置 / 📋任务队列 ----
-  await page.locator('[data-testid=btn-settings]').click();
+  await openMenuAnd(page, 'btn-settings');
   await page.waitForTimeout(1200);
   // openOptionsPage：已有 options 标签页时是聚焦而非新建
   const settingsActive = await ctrl.evaluate(async () => {
@@ -63,7 +72,7 @@ try {
   const settingsOk = settingsActive.includes('options.html');
   rec.record('header-settings-entry', settingsOk, settingsActive.slice(0, 70));
   const tasksPagePromise = ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null);
-  await page.locator('[data-testid=btn-tasks]').click();
+  await openMenuAnd(page, 'btn-tasks');
   const tasksPage = await tasksPagePromise;
   const tasksOk = !!tasksPage && (await tasksPage.url()).includes('popup.html');
   rec.record('header-tasks-entry', tasksOk, tasksPage ? await tasksPage.url() : 'no page');

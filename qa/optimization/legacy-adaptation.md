@@ -106,3 +106,26 @@
 
 - 测试库就绪：`node opt-vault.mjs && node opt-open-vault.mjs`（REST 27224 起来后老套件写入均落 `.scratch/vault-psqa/11_Generate/.ps-qa/`）
 - m3/m4/fix6 首段会自种 restPort/restApiKey；m1 经表单种入；无任何路径再写用户真实库
+
+## 追加：候选 7d974a7 验收期适配（2026-10-03，主 Agent 授权）
+
+阶段三（UI 收纳/设置页重构）落地后，老套件的 4 处 UI 入口适配（语义不变）：
+
+| 文件 | 位置 | 改动 | 原因 |
+|---|---|---|---|
+| m1-test.mjs | note-dir/tag-rules-path fill 前 | 插入展开 advanced-section（点 summary） | 目录/规则字段移入「高级设置」折叠区，折叠态不可见不可填 |
+| m2-test.mjs | 两处 btn-history 点击 | 封装 openMenuAnd：先点 btn-menu 开 ps-menu 再点 btn-history | 历史会话入口收进 ⋯ 菜单 |
+| fix2-test.mjs | btn-settings / btn-tasks 点击 | 同上 openMenuAnd 前置 | 设置/任务队列入口收进 ⋯ 菜单 |
+
+其余老套件（m3/m4/fix1/fix3/fix4/fix5/fix6）不使用被收纳入口（popup 页与 header 的 B 站按钮均未变），无需适配；fix3 滚动断言沿用 overscroll-behavior 效果路径未动。
+
+## 追加：m4 预览流语义适配（2026-10-03 验收期，主 Agent 授权范围内）
+
+阶段二 T3 后「存入 Obsidian」默认预览确认流，m4 原「直写等已存入 toast」断言基于 fix6 时代默认。验收期实测 previewBeforeWrite=false 直写在 live 下稳定踩中缺陷#1（打标+写盘一次跑完期间 SW 回收），且该设置已非产品默认。按产品当前默认语义做等价适配：
+
+| 段 | 改动 | 说明 |
+|---|---|---|
+| 环境准备 | `previewBeforeWrite = true`（显式预览流，产品默认） | 存入段按预览流断言 |
+| 段 1 存入 | 等 arch-pending → 任务台 data-kind=chat 确认（含 SW 唤醒兜底）→ **磁盘**校验 frontmatter/source/混排（原断言集不变，证据从 toast 改为落盘文件） | 语义等价增强：原 toast 路径改直接读测试库文件 |
+| 段 2 REST 失败 | 坏端口下任务两段式判定：打标阶段 failed（断言错误文案含 REST/Obsidian）或 review 后确认 failed+write-error | 实测走第三形态：**停滞无反馈（缺陷#2）**→ 如实 FAIL 记录并继续段 3-7 |
+| 防御 | 段 1/2 前置超时（300s/420s）不再 throw 中断（段 2 已知缺陷#2 记录后继续） | 保证段 3-7（引导/清理/归档/开关/UI）可执行 |
