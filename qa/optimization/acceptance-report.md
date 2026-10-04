@@ -307,7 +307,7 @@
 | 磁盘·正文编辑保留 | 含 T1-EDITED | editedKept=true（磁盘第 29 行「T1-EDITED 真链路人工编辑段。」）✓ |
 | 磁盘·双链 | bad=0 | links=0 badLinks=0（AI 打标宁缺毋滥语义，空集无坏链）✓ |
 
-**磁盘独立核对（QA 直读测试库）**：`.scratch/vault-psqa/11_Generate/.ps-opt/【官方 MV】Never Gonna Give You Up - Rick Astley-20261004-204439.md`——frontmatter 六字段齐全（title/source/source_type/date/tags×5），正文 1321 字符含 T1-EDITED，双链 0 条 bad=0。证据：candidate3-t1-live.log + qa/shots/opt-t1-confirmed-done.png（任务台确认态截图）+ 上述磁盘文件。
+**磁盘独立核对（QA 直读测试库）**：`.scratch/vault-psqa/11_Generate/.ps-opt/【官方 MV】Never Gonna Give You Up - Rick Astley-20261004-204439.md`——frontmatter 五字段齐全（title/source/source_type/date/tags×5），正文 1321 字符含 T1-EDITED，双链 0 条 bad=0。证据：candidate3-t1-live.log + qa/shots/opt-t1-confirmed-done.png（任务台确认态截图）+ 上述磁盘文件。
 
 **未使用替代路径**：全程无种子字幕、无模拟接口、无未登录失败路径替代（前两次失败轮的选片/配置根因均已定位为环境/驱动问题并修复后重跑）。
 
@@ -317,7 +317,7 @@
 
 依据：final-decision.md 四项退回事项（D1-D4）**全部关闭且证据完整**——
 
-1. **D1 关闭** ✅（2026-10-04 20:44，用户扫码后）：T1 真实链路全绿——真实 B 站视频页（BV1GJ411x7h7）→ 真实抓取 CC/AI 字幕（47 条，非种子）→ 关闭来源页后台续跑 → 真 LLM 转写（990 字符）+ 打标（5 标签、规则首项「B站」）→ review 编辑（T1-EDITED）确认 → done（无唤醒，keepalive 生效）→ 测试库落盘磁盘核对（frontmatter 六字段/标签/编辑保留/双链 bad=0）。
+1. **D1 关闭** ✅（2026-10-04 20:44，用户扫码后）：T1 真实链路全绿——真实 B 站视频页（BV1GJ411x7h7）→ 真实抓取 CC/AI 字幕（47 条，非种子）→ 关闭来源页后台续跑 → 真 LLM 转写（990 字符）+ 打标（5 标签、规则首项「B站」）→ review 编辑（T1-EDITED）确认 → done（无唤醒，keepalive 生效）→ 测试库落盘磁盘核对（frontmatter 五字段/标签/编辑保留/双链 bad=0）。
 2. **D2 关闭** ✅：真设置页四路径 8/8（含保存/刷新零闪现采样、失败横幅清除、REST 独立覆盖）+ rel3 14/14（三条 D2 用例）。final-decision 所列「仅比较 LLM 地址和模型/REST 端口」缺口在候选 3 已修复并实证。
 3. **D3 关闭** ✅：真实浏览器缩放五用例 5/5（tabs.setZoom 备路径如实记录，零 deviceScaleFactor；浮窗/任务台/设置页布局与操作+恢复 100%）。CDP 合成键盘不触发 Edge 浏览器级快捷键为已知行为，备路径与 Ctrl+= 同机制。
 4. **D4 关闭** ✅：mock opt-r 全量 14 记录单次连跑留存（R11/R13 缺口补）+ live R2/R9/R10 候选 3 复跑 4/4（JSON 覆盖缺口补，候选 2 旧值已备份）+ version-calibration.md 终稿（候选 3 SHA/驱动终版 blob/证据绑定/总账对账，§1-§6 草案历史保留不改写）。
