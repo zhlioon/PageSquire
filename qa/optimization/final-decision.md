@@ -34,3 +34,16 @@
 开发先关闭 D2，主 Agent 提交产品与测试改动并冻结新候选；QA 在该候选完成 D1、D2、D3 以及受影响用例和核心端到端回归，同时关闭 D4 的证据追溯问题；主 Agent 再核对最终源码、测试版本、构建哈希和逐项覆盖后裁决。
 
 本轮保持功能分支，不合并 main、不推送、不发布；项目记忆记录为“待补验与修复”，不得记录为“全部完成”。
+
+## 关闭轮进展（2026-10-04 · 候选 3 第二轮验收后）
+
+候选 3 = `177e85ef2b81ed7d610c32bac4838e815126e90c`（D2 修复 + 驱动齐备；dist 哈希见 CANDIDATE.md v3）。QA 独立验收结果：
+
+| 退回项 | 状态 | 关闭证据 |
+|---|---|---|
+| D2 API Key 验证状态 | **已关闭** | opt-d2.mjs 8/8 四路径（qa/shots/opt-d2-*.png）+ rel3 14/14 绑定候选 3；实现=verifyState 增 apiKeyFp 指纹（提交 ab6553f） |
+| D3 真实 125% 缩放 | **已关闭** | opt-zoom.mjs 5/5（dpr 1.25 实证、恢复 100% 强制断言；Ctrl+= 在 CDP 不触发浏览器快捷键，全程 tabs.setZoom 同机制备路径，方法如实记录于 results meta） |
+| D4 版本统计校准 | **已关闭** | version-calibration.md 终稿 §7：36+ 驱动 blob 台账（含候选 3 后 opt-d2 新增、opt-r/opt-t/opt-zoom 适配，均绑定执行日志）；mock opt-r 13 用例全量首次完整留存（R11/R13 缺口关闭）；live R2/R9/R10 4/4 复跑留存（旧 JSON 已备份）；R 组修订为 8 PASS+5 SKIP=13 用例（交付态 42 PASS+1 BLOCKED+5 SKIP=48）；54↔48 映射与四分类逐条对账 |
+| D1 T1 登录态链路 | **仍 BLOCKED(B1)** | 4 轮共 60 分钟扫码窗口均超时（用户未扫码，nav code=-101；第 4 轮已修复窗口可见性：最大化+每 20s 置前）；T1 驱动就绪（nav API 主判据+全链路断言）待登录后执行 `node opt-t.mjs --live --only=T1` |
+
+**裁决维持：任务未完成。** 唯一剩余步骤 = 用户在 QA 浏览器扫码登录 B 站（`cd qa/harness && node opt-login-bili.mjs`）→ QA 执行 T1 → 回填 acceptance-report C3-5 与总账（42+1+5 → 43+5）→ 主 Agent 终裁。被测产品代码自 177e85e 后零变更（git 核对：后续提交仅 QA 驱动/证据/文档）。

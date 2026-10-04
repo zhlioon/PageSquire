@@ -1,6 +1,6 @@
 {
   "purpose": "D1 前置证据：QA profile B 站登录态（OPT-T1 解锁）",
-  "runAt": "2026-10-04T08:31:03.568Z",
+  "runAt": "2026-10-04T09:06:04.323Z",
   "waitMin": 15,
   "isLogin": false,
   "method": null,
