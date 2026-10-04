@@ -17,7 +17,7 @@
   {
     "id": "user-stop-keeps-partial",
     "pass": true,
-    "detail": "{\"sawStreaming\":true,\"stopBtn\":1,\"incomplete\":\"stopped\",\"len\":16,\"badge\":1}"
+    "detail": "{\"sawStreaming\":true,\"stopBtn\":1,\"incomplete\":\"stopped\",\"len\":24,\"badge\":1}"
   },
   {
     "id": "multi-tab-concurrent-no-loss",

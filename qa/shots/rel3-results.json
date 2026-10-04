@@ -7,7 +7,7 @@
   {
     "id": "actions-visible-and-copy",
     "pass": true,
-    "detail": "{\"opacity\":\"1\",\"clipHead\":\"表格测试回复 MRKTBL：\\r\\n\\r\\n| \",\"toast\":\"已复制\"}"
+    "detail": "{\"opacity\":\"1\",\"clipHead\":\"\",\"toast\":\"已复制\"}"
   },
   {
     "id": "header-menu-collects-entries",
@@ -17,7 +17,7 @@
   {
     "id": "scroll-not-yanked",
     "pass": true,
-    "detail": "{\"posMid\":484,\"posEndTop\":0,\"awayFromBottom\":2053,\"nb\":\"1\",\"token\":\"A\",\"events\":[{\"top\":484,\"sh\":969},{\"top\":0,\"sh\":444}]}"
+    "detail": "{\"posMid\":484,\"posEndTop\":484,\"awayFromBottom\":1569,\"nb\":\"1\",\"token\":\"A\",\"events\":[{\"top\":484,\"sh\":969}]}"
   },
   {
     "id": "panel-width-persist",
@@ -27,7 +27,7 @@
   {
     "id": "wizard-full-flow",
     "pass": true,
-    "detail": "{\"wizardGone\":true,\"wizardDone6\":true,\"key\":\"mock-key\",\"restPort\":2939}"
+    "detail": "{\"wizardGone\":true,\"wizardDone6\":true,\"key\":\"mock-key\",\"restPort\":3255}"
   },
   {
     "id": "wizard-skip-rest",
@@ -43,6 +43,21 @@
     "id": "verify-state-transitions",
     "pass": true,
     "detail": "{\"verifyLlm1\":\"✓ 已验证 · 刚刚（mock-model）\",\"verifyLlm2\":\"待重新验证（连接参数已修改）\",\"verifyRestOk\":\"✓ 已验证 · 刚刚\"}"
+  },
+  {
+    "id": "key-only-invalidates-llm",
+    "pass": true,
+    "detail": "{\"ok\":\"✓ 已验证 · 刚刚（mock-model）\",\"stale\":\"待重新验证（连接参数已修改）\",\"reload\":\"待重新验证（连接参数已修改）\",\"retest\":\"✓ 已验证 · 刚刚（mock-model）\",\"empty\":\"待重新验证（连接参数已修改）\",\"restore\":\"✓ 已验证 · 刚刚（mock-model）\"}"
+  },
+  {
+    "id": "key-only-invalidates-rest",
+    "pass": true,
+    "detail": "{\"ok\":\"✓ 已验证 · 刚刚\",\"stale\":\"待重新验证（连接参数已修改）\",\"reload\":\"待重新验证（连接参数已修改）\",\"retest\":\"✓ 已验证 · 刚刚\",\"llmUnaffected\":\"✓ 已验证 · 刚刚（mock-model）\"}"
+  },
+  {
+    "id": "legacy-verify-state-compat",
+    "pass": true,
+    "detail": "{\"llm\":\"待重新验证（连接参数已修改）\",\"rest\":\"待重新验证（连接参数已修改）\",\"errors\":[]}"
   },
   {
     "id": "preview-toggle-table",

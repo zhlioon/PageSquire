@@ -15,10 +15,12 @@ export interface UiState {
   panelWidth?: number;
 }
 
-/** F3：连接验证状态 */
+/** F3：连接验证状态。
+ *  apiKeyFp = 验证时 API Key 的 SHA-256 前 16 hex 指纹（非明文）；
+ *  旧记录无该字段 → 视为待重新验证（不报错）。 */
 export interface VerifyState {
-  llm?: { at: number; ok: boolean; baseUrl?: string; model?: string };
-  rest?: { at: number; ok: boolean; port?: number };
+  llm?: { at: number; ok: boolean; baseUrl?: string; model?: string; apiKeyFp?: string };
+  rest?: { at: number; ok: boolean; port?: number; apiKeyFp?: string };
 }
 
 export async function getVerifyState(): Promise<VerifyState> {

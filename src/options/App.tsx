@@ -13,6 +13,7 @@ import {
   type VerifyState,
 } from '../shared/storage';
 import { probeRest, restConnFromSettings } from '../lib/localRest';
+import { keyFingerprint } from '../lib/fingerprint';
 import { llmOrigin } from '../lib/origin';
 import './styles.css';
 
@@ -23,6 +24,11 @@ type TestState =
   | { phase: 'fail'; kind: 'unreachable' | 'unauthorized' | 'error'; message: string };
 
 type SaveState = { phase: 'idle' | 'saving' } | { phase: 'ok'; message: string } | { phase: 'fail'; message: string };
+
+/** 当前输入框 key 的指纹缓存：key 为算指纹时的原文。
+ *  key 与当前输入不一致（正在输入/刚修改）→ 直接视为已修改，不等异步哈希完成，
+ *  保证"输入框变化即刻转待重新验证"；指纹就绪后再做精确比对。 */
+type KeyFp = { key: string; fp: string };
 
 const REST_PLUGIN_MARKET = 'https://obsidian.md/plugins?search=local%20rest%20api';
 const REST_PLUGIN_GITHUB = 'https://github.com/coddingtonbear/obsidian-local-rest-api';
@@ -61,10 +67,19 @@ export function App() {
   const [test, setTest] = useState<TestState>({ phase: 'idle' });
   const [llmTest, setLlmTest] = useState<{ phase: 'idle' | 'testing' } | { phase: 'ok' | 'fail'; message: string }>({ phase: 'idle' });
   const [save, setSave] = useState<SaveState>({ phase: 'idle' });
+  const [llmKeyFp, setLlmKeyFp] = useState<KeyFp | null>(null);
+  const [restKeyFp, setRestKeyFp] = useState<KeyFp | null>(null);
 
   useEffect(() => {
     (async () => {
       const v = await getSettings();
+      // 指纹先于 setS 就绪，避免首帧用旧指纹闪现错误的验证状态
+      const [llmFp, restFp] = await Promise.all([
+        keyFingerprint(v.llmApiKey),
+        keyFingerprint(v.restApiKey),
+      ]);
+      setLlmKeyFp({ key: v.llmApiKey, fp: llmFp });
+      setRestKeyFp({ key: v.restApiKey, fp: restFp });
       setS(v);
       setSnapshot(JSON.stringify(v));
       setVerify(await getVerifyState());
@@ -72,6 +87,29 @@ export function App() {
       if (!v.llmApiKey.trim() && !done) setWizardStep(1); // F1：未配置且未走过向导 → 进入向导
     })();
   }, []);
+
+  // key 变化 → 重算指纹（含清空/换 key；异步就绪前展示层按 key 不一致先判"待重新验证"）
+  useEffect(() => {
+    const key = s?.llmApiKey ?? '';
+    let alive = true;
+    void keyFingerprint(key).then((fp) => {
+      if (alive) setLlmKeyFp({ key, fp });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [s?.llmApiKey]);
+
+  useEffect(() => {
+    const key = s?.restApiKey ?? '';
+    let alive = true;
+    void keyFingerprint(key).then((fp) => {
+      if (alive) setRestKeyFp({ key, fp });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [s?.restApiKey]);
 
   const dirty = !!s && JSON.stringify(s) !== snapshot;
 
@@ -101,12 +139,19 @@ export function App() {
       message: string;
     };
     setLlmTest({ phase: r?.ok ? 'ok' : 'fail', message: r?.message ?? '测试失败' });
-    if (r?.ok) {
-      // F3：验证成功持久化（记录当时 baseUrl/model，后续字段变化即显示"待重新验证"）
-      const next = { llm: { at: Date.now(), ok: true, baseUrl: s.llmBaseUrl.trim(), model: s.llmModel.trim() } };
-      await setVerifyState(next);
-      setVerify((v) => ({ ...v, ...next }));
-    }
+    // F3：验证结果持久化（记录当时的 baseUrl/model/key 指纹）。
+    // 失败同样记录——旧的成功状态不能代表刚刚失败测试后的连接状况。
+    const next = {
+      llm: {
+        at: Date.now(),
+        ok: !!r?.ok,
+        baseUrl: s.llmBaseUrl.trim(),
+        model: s.llmModel.trim(),
+        apiKeyFp: await keyFingerprint(s.llmApiKey),
+      },
+    };
+    await setVerifyState(next);
+    setVerify((v) => ({ ...v, ...next }));
   }
 
   async function onTestConnection() {
@@ -116,12 +161,15 @@ export function App() {
     const r = await probeRest(conn);
     if (r.ok) {
       setTest({ phase: 'ok', message: '连接成功：Local REST API 工作正常' });
-      const next = { rest: { at: Date.now(), ok: true, port: s.restPort || 27123 } };
-      await setVerifyState(next);
-      setVerify((v) => ({ ...v, ...next }));
     } else {
       setTest({ phase: 'fail', kind: r.kind, message: r.message });
     }
+    // F3：成功/失败都记录当时配置（端口 + key 指纹），失败结果同样只对当时配置有效
+    const next = {
+      rest: { at: Date.now(), ok: r.ok, port: s.restPort || 27123, apiKeyFp: await keyFingerprint(s.restApiKey) },
+    };
+    await setVerifyState(next);
+    setVerify((v) => ({ ...v, ...next }));
   }
 
   /** 保存（含 LLM 域名动态权限申请；被拒不阻断其余保存） */
@@ -158,11 +206,18 @@ export function App() {
     setWizardStep(0);
   }
 
-  // ---- F3 验证状态展示（与当前字段比对；字段变化 → 待重新验证） ----
+  // ---- F3 验证状态展示（与当前字段比对，含 API Key 指纹） ----
+  // key 比对：指纹缓存须对应当前输入值（否则说明刚修改、异步哈希未就绪）、当前 key 非空、
+  // 且与验证时记录的指纹一致。旧记录无 apiKeyFp → 不一致 → 待重新验证（兼容，不报错）。
+  const keyMatch = (fp: KeyFp | null, current: string, recorded?: string): boolean =>
+    !!fp && fp.key === current && current !== '' && !!recorded && recorded === fp.fp;
   const llmVerified = (() => {
     const v = verify.llm;
     if (!v || !v.ok) return null;
-    const same = (v.baseUrl ?? '') === s.llmBaseUrl.trim() && (v.model ?? '') === s.llmModel.trim();
+    const same =
+      (v.baseUrl ?? '') === s.llmBaseUrl.trim() &&
+      (v.model ?? '') === s.llmModel.trim() &&
+      keyMatch(llmKeyFp, s.llmApiKey, v.apiKeyFp);
     return same
       ? { stale: false, text: `✓ 已验证 · ${relTime(v.at)}${v.model ? `（${v.model}）` : ''}` }
       : { stale: true, text: '待重新验证（连接参数已修改）' };
@@ -170,7 +225,7 @@ export function App() {
   const restVerified = (() => {
     const v = verify.rest;
     if (!v || !v.ok) return null;
-    const same = (v.port ?? 0) === (s.restPort || 27123);
+    const same = (v.port ?? 0) === (s.restPort || 27123) && keyMatch(restKeyFp, s.restApiKey, v.apiKeyFp);
     return same
       ? { stale: false, text: `✓ 已验证 · ${relTime(v.at)}` }
       : { stale: true, text: '待重新验证（连接参数已修改）' };

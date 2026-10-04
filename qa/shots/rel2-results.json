@@ -57,7 +57,7 @@
   {
     "id": "chat-archive-e2e",
     "pass": true,
-    "detail": "{\"pendingShown\":true,\"chatId\":\"t_musg3ak5ntoujhyw\",\"kindChip\":\"网页\",\"done\":true,\"putHasEdit\":true,\"putIsWeb\":true,\"putHasSource\":true,\"archDoneShown\":true,\"archDoneAfterReload\":true,\"notePath\":\"11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
+    "detail": "{\"pendingShown\":true,\"chatId\":\"t_muth1lfm1rv1s8ah\",\"kindChip\":\"网页\",\"done\":true,\"putHasEdit\":true,\"putIsWeb\":true,\"putHasSource\":true,\"archDoneShown\":true,\"archDoneAfterReload\":true,\"notePath\":\"11_Generate/.ps-rel2/量子计算入门科普 - 测试页A.md\"}"
   },
   {
     "id": "chat-archive-back-to-source",
@@ -72,12 +72,12 @@
   {
     "id": "chat-archive-rest-down-waiting-rest",
     "pass": true,
-    "detail": "{\"waitingStatus\":\"waiting-rest\",\"waitingError\":\"无法连接 http://127.0.0.1:4165，请确认 Obsidian \",\"recoveredStatus\":\"review\"}"
+    "detail": "{\"waitingStatus\":\"waiting-rest\",\"waitingError\":\"无法连接 http://127.0.0.1:9852，请确认 Obsidian \",\"recoveredStatus\":\"review\"}"
   },
   {
     "id": "chat-archive-tagging-keeps-sw-alive",
     "pass": true,
-    "detail": "{\"status\":\"review\",\"tagAborted\":false,\"tagDur\":45039,\"enqueueToTagEnd\":45093}"
+    "detail": "{\"status\":\"review\",\"tagAborted\":false,\"tagDur\":45041,\"enqueueToTagEnd\":45109}"
   },
   {
     "id": "legacy-data-compat",

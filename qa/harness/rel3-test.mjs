@@ -8,6 +8,9 @@
 //  7) 仅填 AI 时向导允许跳过 Obsidian
 //  8) 高级设置默认折叠、展开可编辑，保存后回读（含脏标记出现/消失）
 //  9) 验证状态：LLM 测试通过 → 已验证；修改模型名 → 待重新验证
+// 9b) 仅改 LLM/REST API Key → 立即待重新验证；保存+刷新仍待重新验证；用新 key 重测恢复已验证；
+//     清空 key 不显示已验证；填回原 key（未重测）状态恢复已验证
+// 9c) 旧版 verifyState（无 apiKeyFp 指纹）：设置页打开不报错，LLM/REST 均显示待重新验证
 // 10) 任务台预览切换：Markdown 表格在预览态渲染、编辑态内容保留
 // 全程 mock LLM / mock REST，不碰真实 key 与 127.0.0.1:27123。
 import { spawn } from 'node:child_process';
@@ -516,12 +519,141 @@ try {
     JSON.stringify({ verifyLlm1: (verifyLlm1 ?? '').slice(0, 30), verifyLlm2: (verifyLlm2 ?? '').slice(0, 30), verifyRestOk: (verifyRestOk ?? '').slice(0, 30) }),
   );
   await L.shot(opt4, 'rel3-09-verify.png');
+
+  // ============ 9b. 仅改 API Key → 立即待重新验证；保存+刷新仍待重新验证；新 key 重测恢复 ============
+  // 存量（9 节结束时）：settings = mock 默认（mock-key / mock-rest-key），verifyState 带 9/7 节写入的指纹记录
+  const opt5 = await L.openExtPage(ctx, extId, 'options.html');
+  await opt5.getByTestId('btn-save').waitFor({ timeout: 6000 });
+  await sleep(300);
+  // --- LLM 路径 ---
+  await opt5.getByTestId('btn-llm-test').click();
+  await opt5.getByTestId('verify-llm').filter({ hasText: '已验证' }).waitFor({ timeout: 15000 });
+  const kbLlmOk = await opt5.getByTestId('verify-llm').textContent();
+  // 只改 LLM API Key（地址/模型不动）→ 立即待重新验证
+  await opt5.getByTestId('llm-api-key').fill('mock-key-rotated');
+  await sleep(400);
+  const kbLlmStale = await opt5.getByTestId('verify-llm').textContent();
+  // 保存 → 刷新页面 → 仍待重新验证（不恢复旧验证状态）
+  await opt5.getByTestId('btn-save').click();
+  await opt5.locator('.status.ok').waitFor({ timeout: 8000 });
+  await opt5.reload();
+  await opt5.waitForLoadState('domcontentloaded');
+  await opt5.getByTestId('btn-save').waitFor({ timeout: 6000 });
+  await sleep(400);
+  const kbLlmReload = await opt5.getByTestId('verify-llm').textContent();
+  // 用新 key 重测 → 已验证（记录携带新指纹）
+  await opt5.getByTestId('btn-llm-test').click();
+  await opt5.getByTestId('verify-llm').filter({ hasText: '已验证' }).waitFor({ timeout: 15000 });
+  const kbLlmRetest = await opt5.getByTestId('verify-llm').textContent();
+  // 清空 key → 不允许已验证；再填回新 key（未重测）→ 指纹重新匹配 → 恢复已验证
+  await opt5.getByTestId('llm-api-key').fill('');
+  await sleep(400);
+  const kbLlmEmpty = await opt5.getByTestId('verify-llm').textContent();
+  await opt5.getByTestId('llm-api-key').fill('mock-key-rotated');
+  await sleep(400);
+  const kbLlmRestore = await opt5.getByTestId('verify-llm').textContent();
+  rec.record(
+    'key-only-invalidates-llm',
+    /已验证/.test(kbLlmOk ?? '') &&
+      /待重新验证/.test(kbLlmStale ?? '') &&
+      /待重新验证/.test(kbLlmReload ?? '') &&
+      /已验证/.test(kbLlmRetest ?? '') &&
+      /待重新验证/.test(kbLlmEmpty ?? '') &&
+      /已验证/.test(kbLlmRestore ?? ''),
+    JSON.stringify({
+      ok: (kbLlmOk ?? '').slice(0, 24),
+      stale: (kbLlmStale ?? '').slice(0, 24),
+      reload: (kbLlmReload ?? '').slice(0, 24),
+      retest: (kbLlmRetest ?? '').slice(0, 24),
+      empty: (kbLlmEmpty ?? '').slice(0, 24),
+      restore: (kbLlmRestore ?? '').slice(0, 24),
+    }),
+  );
+  await L.shot(opt5, 'rel3-09b-key-only-llm.png');
+  // --- REST 路径（单独覆盖） ---
+  // 注意：第⑦步向导"跳过 REST"后，存储中 restPort=27123 / restApiKey=''（默认值）。
+  // 必须先填回 mock 端口与 key 再测——否则会探测真实 127.0.0.1:27123，违反 harness 约束。
+  await opt5.getByTestId('rest-port').fill(String(restPort));
+  await opt5.getByTestId('rest-api-key').fill('mock-rest-key');
+  await opt5.getByTestId('btn-test').click();
+  await opt5.getByTestId('verify-rest').filter({ hasText: '已验证' }).waitFor({ timeout: 15000 });
+  const kbRestOk = await opt5.getByTestId('verify-rest').textContent();
+  await opt5.getByTestId('rest-api-key').fill('mock-rest-key-rotated');
+  await sleep(400);
+  const kbRestStale = await opt5.getByTestId('verify-rest').textContent();
+  await opt5.getByTestId('btn-save').click();
+  await opt5.locator('.status.ok').waitFor({ timeout: 8000 });
+  await opt5.reload();
+  await opt5.waitForLoadState('domcontentloaded');
+  await opt5.getByTestId('btn-save').waitFor({ timeout: 6000 });
+  await sleep(400);
+  const kbRestReload = await opt5.getByTestId('verify-rest').textContent();
+  await opt5.getByTestId('btn-test').click();
+  await opt5.getByTestId('verify-rest').filter({ hasText: '已验证' }).waitFor({ timeout: 15000 });
+  const kbRestRetest = await opt5.getByTestId('verify-rest').textContent();
+  // 同时核对：REST key 变更期间，未变的 LLM 验证状态保持（9b LLM 已验证仍在）
+  const kbLlmUnaffected = await opt5.getByTestId('verify-llm').textContent();
+  rec.record(
+    'key-only-invalidates-rest',
+    /已验证/.test(kbRestOk ?? '') &&
+      /待重新验证/.test(kbRestStale ?? '') &&
+      /待重新验证/.test(kbRestReload ?? '') &&
+      /已验证/.test(kbRestRetest ?? '') &&
+      /已验证/.test(kbLlmUnaffected ?? ''),
+    JSON.stringify({
+      ok: (kbRestOk ?? '').slice(0, 24),
+      stale: (kbRestStale ?? '').slice(0, 24),
+      reload: (kbRestReload ?? '').slice(0, 24),
+      retest: (kbRestRetest ?? '').slice(0, 24),
+      llmUnaffected: (kbLlmUnaffected ?? '').slice(0, 24),
+    }),
+  );
+  await L.shot(opt5, 'rel3-09b-key-only-rest.png');
+
+  // ============ 9c. 旧版 verifyState（无指纹字段）兼容 ============
+  // 种旧结构记录（baseUrl/model/port 与已保存 settings 完全一致、仅缺 apiKeyFp）
+  // → 打开设置页不报错，且 LLM/REST 均显示待重新验证
+  await ctrl.evaluate(async (ports) => {
+    const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+    await chrome.storage.local.set({
+      'ps.verifyState': {
+        llm: { at: Date.now(), ok: true, baseUrl: cur.llmBaseUrl ?? '', model: cur.llmModel ?? '' },
+        rest: { at: Date.now(), ok: true, port: cur.restPort ?? ports.restPort },
+      },
+    });
+  }, { restPort });
+  const opt6Errors = [];
+  const opt6 = await ctx.newPage();
+  opt6.on('pageerror', (e) => opt6Errors.push(String(e)));
+  await opt6.goto(`chrome-extension://${extId}/options.html`);
+  await opt6.waitForLoadState('domcontentloaded');
+  await opt6.getByTestId('btn-save').waitFor({ timeout: 6000 });
+  await sleep(500);
+  const lgLlm = await opt6.getByTestId('verify-llm').textContent().catch(() => '');
+  const lgRest = await opt6.getByTestId('verify-rest').textContent().catch(() => '');
+  rec.record(
+    'legacy-verify-state-compat',
+    /待重新验证/.test(lgLlm ?? '') &&
+      /待重新验证/.test(lgRest ?? '') &&
+      !/已验证 ·/.test(lgLlm ?? '') &&
+      !/已验证 ·/.test(lgRest ?? '') &&
+      opt6Errors.length === 0,
+    JSON.stringify({
+      llm: (lgLlm ?? '').slice(0, 24),
+      rest: (lgRest ?? '').slice(0, 24),
+      errors: opt6Errors.slice(0, 2),
+    }),
+  );
+  await L.shot(opt6, 'rel3-09c-legacy-verify.png');
+
   // 收尾：把被改乱的设置恢复为 mock 可用（后续 rel1/rel2 复跑各自会重种）
   await seedSettings();
   await opt1.close().catch(() => {});
   await opt2.close().catch(() => {});
   await opt3.close().catch(() => {});
   await opt4.close().catch(() => {});
+  await opt5.close().catch(() => {});
+  await opt6.close().catch(() => {});
 
   // ============ 10. 任务台预览切换渲染表格 ============
   const t10 = {
