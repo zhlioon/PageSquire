@@ -17,7 +17,7 @@
   {
     "id": "scroll-not-yanked",
     "pass": true,
-    "detail": "{\"posMid\":484,\"posEndTop\":484,\"awayFromBottom\":1569,\"nb\":\"1\",\"token\":\"A\",\"events\":[{\"top\":484,\"sh\":969}]}"
+    "detail": "{\"posMid\":484,\"posEndTop\":0,\"awayFromBottom\":2053,\"nb\":\"1\",\"token\":\"A\",\"events\":[{\"top\":484,\"sh\":969},{\"top\":0,\"sh\":444}]}"
   },
   {
     "id": "panel-width-persist",
@@ -27,7 +27,7 @@
   {
     "id": "wizard-full-flow",
     "pass": true,
-    "detail": "{\"wizardGone\":true,\"wizardDone6\":true,\"key\":\"mock-key\",\"restPort\":3255}"
+    "detail": "{\"wizardGone\":true,\"wizardDone6\":true,\"key\":\"mock-key\",\"restPort\":7449}"
   },
   {
     "id": "wizard-skip-rest",
