@@ -1,0 +1,14 @@
+{
+  "purpose": "D1 前置证据：QA profile B 站登录态（OPT-T1 解锁）",
+  "runAt": "2026-10-04T07:06:21.157Z",
+  "waitMin": 15,
+  "isLogin": false,
+  "method": null,
+  "degraded": null,
+  "unameMasked": null,
+  "cookieFacts": null,
+  "dedeUserIdVisibleFromPageJs": null,
+  "t1Implication": null,
+  "screenshot": "qa/shots/opt-login-bili-success.png",
+  "secretPolicy": "零 cookie 值 / 零凭据落盘；截图为登录后首页"
+}
