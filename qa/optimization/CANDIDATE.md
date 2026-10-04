@@ -19,4 +19,12 @@
   - D1：opt-t.mjs --live --only=T1（**前置：用户在 QA 浏览器扫码登录，未登录保持 BLOCKED**）；建议先用 nav API 核对/适配 opt-t.mjs T1 的登录判据（现 document.cookie 判 DedeUserID 可能受 httpOnly 影响）
   - D4：补跑 mock opt-r 全量留存（修复 R11/R13 mock 无独立留存 + opt-r-live-results.json 被覆盖两缺口）；version-calibration.md 终稿（补候选 3 SHA 与驱动终版 blob）
   - 受影响回归：D2 影响面=opt-f 组 + m1 设置页用例 + rel3；核心端到端 m2/m3 各一轮
-- 已知限制沿用候选 2 清单 8 项（qa/optimization/CANDIDATE.md 历史版本见 git 历史）
+- 候选 2 的限制清单仅作历史参考：其中 API Key 单独变更问题已由 D2 修复并验收，真实缩放验证缺口已由 D3 补齐；其余记录见历史版本与 acceptance-report.md 候选 3 章节，T1 仍为必需验收阻塞。
+
+## 当前验收状态（2026-10-04，核对至 ace7fcf）
+
+- **任务未完成**：D2/D3/D4 已关闭，D1/T1 仍 BLOCKED；冻结记录上方的“本候选验收范围”为验收前安排，不代表当前剩余清单。
+- 证据核对：opt-d2 为 8/8 PASS，opt-zoom 为 5/5 PASS，opt-r 完整故障注入为 14/14 记录（13 用例）；产品源码自本候选后无变化，现有 dist 六个关键文件 SHA-256 与本记录一致，本次未重复执行浏览器测试。
+- T1 驱动已将登录主判据改为 nav API；四轮登录等待窗口结束后仍未取得登录态，等待用户明确准备好再启动登录助手，超时本身不能证明用户是否在电脑前。
+- 关闭轮后的登录助手和共享启动库改动已在 version-calibration.md §7.6 单独登记；后续 T1 必须记录实际执行的驱动版本。
+- 登录完成后从 qa/harness 执行 `node opt-t.mjs --live --only=T1`，实际通过后再回填结果、检查产物及版本并终裁；出现失败则继续修复与复测，不预填 PASS 或承诺固定完成时间。
