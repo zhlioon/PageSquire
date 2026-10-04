@@ -128,7 +128,7 @@ killStaleQaEdge();
 if (!fs.existsSync(L.DIST)) {
   console.error(`[login-bili] 缺少 dist/（${L.DIST}），扩展不加载也能完成登录检测，继续...`);
 }
-const ctx = await L.launchEdge({ width: 1280, height: 900 });
+const ctx = await L.launchEdge({ width: 1280, height: 900, extraArgs: ['--start-maximized'] });
 let exitCode = 1;
 try {
   const loginPage = await ctx.newPage();
@@ -146,7 +146,12 @@ try {
   let last = null;
   let stableCookieFallback = 0;
   let lastRecover = 0; // 探针页自恢复节流
+  let lastFront = 0; // 登录页周期性置前：Windows 下窗口可能被其他应用压住，用户看不到二维码
   while (Date.now() < deadline) {
+    if (Date.now() - lastFront > 20000) {
+      lastFront = Date.now();
+      await loginPage.bringToFront().catch(() => {});
+    }
     const p = await probe(ctx, probePage);
     last = p;
     // 探针页失效自恢复（首轮实测：长会话中 bilibili.com 页可能崩溃/被关，evaluate 与 cookies 探测同挂）

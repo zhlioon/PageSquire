@@ -153,7 +153,7 @@ export function readLlmModel() {
   return 'glm-5.3-flash';
 }
 
-export async function launchEdge({ width = 1280, height = 900 } = {}) {
+export async function launchEdge({ width = 1280, height = 900, extraArgs = [] } = {}) {
   const ctx = await chromium.launchPersistentContext(PROFILE, {
     channel: 'msedge',
     headless: false,
@@ -165,6 +165,7 @@ export async function launchEdge({ width = 1280, height = 900 } = {}) {
       '--no-default-browser-check',
       '--disable-popup-blocking',
       '--lang=zh-CN',
+      ...extraArgs,
     ],
   });
   return ctx;
