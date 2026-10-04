@@ -331,7 +331,7 @@ try {
       subtitle: Array.from({ length: 40 }, (_, i) => ({ from: i * 4, to: i * 4 + 4, content: `第 ${i + 1} 句：反向传播与注意力机制的协作测试。` })),
       subtitleLang: 'zh',
     });
-    const review = await waitTask(id, (t) => t.status === 'review', LIVE ? 300000 : 120000);
+    const review = await waitTask(id, (t) => t.status === 'review', LIVE ? 600000 : 120000);
     rec.record('R2-pipeline-reached-review', !!review?.noteBody, `bodyLen=${review?.noteBody?.length ?? 0}`);
     const confirmRes = await ctrl.evaluate(async (tid) => {
       const t = (await chrome.storage.local.get('ps.t.' + tid))['ps.t.' + tid];
@@ -565,7 +565,9 @@ try {
       await startRest();
     }
     await popup.getByTestId('btn-confirm-write').click();
-    const done = await waitTask(id, (t) => t.status === 'done', 45000);
+    // 关闭轮适配：真 LLM 打标当前延迟波动大（实测同 key ping 1.5s~37s），45s 窗口不足致假失败；
+    // 放宽至 180s（历史环境对策同性质：超时放宽，断言语义不变）
+    const done = await waitTask(id, (t) => t.status === 'done', 180000);
     let contentOk = false;
     let where = '';
     if (LIVE && done?.notePath) {

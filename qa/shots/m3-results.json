@@ -2,12 +2,12 @@
   {
     "id": "enqueue-then-close-tab",
     "pass": true,
-    "detail": "enqueueRespMs=1962, ok=true"
+    "detail": "enqueueRespMs=1921, ok=true"
   },
   {
     "id": "enqueue-fast-response",
     "pass": true,
-    "detail": "{\"ok\":true,\"taskId\":\"t_musg0i9t35hbyvgk\"}"
+    "detail": "{\"ok\":true,\"taskId\":\"t_mutj3unr6jrjj0lx\"}"
   },
   {
     "id": "nosubtitle-explicit-fail",
@@ -32,22 +32,22 @@
   {
     "id": "pipeline-review-paused",
     "pass": true,
-    "detail": "status=review, draftTags=[\"B站\",\"深度学习\",\"教程\",\"基础\",\"算法\"], bodyLen=364"
+    "detail": "status=review, draftTags=[\"B站\",\"深度学习\",\"教程\",\"算法\"], bodyLen=1368"
   },
   {
     "id": "pipeline-done",
     "pass": true,
-    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261003-214523.md, status=done, error="
+    "detail": "notePath=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261004-160024.md, status=done, error="
   },
   {
     "id": "note-file-created",
     "pass": true,
-    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261003-214523.md"
+    "detail": "path=11_Generate/.ps-qa/深度学习入门三十讲（长视频转写测试）-20261004-160024.md"
   },
   {
     "id": "tagging-rules-applied",
     "pass": true,
-    "detail": "\ntitle: \"深度学习入门三十讲（长视频转写测试）\"\nsource: https://www.bilibili.com/video/BV1GJ411x7h7\nsource_type: bilibili\ndate: \"2026-10-03"
+    "detail": "\ntitle: \"深度学习入门三十讲（长视频转写测试）\"\nsource: https://www.bilibili.com/video/BV1GJ411x7h7\nsource_type: bilibili\ndate: \"2026-10-04"
   },
   {
     "id": "links-no-red",
@@ -57,7 +57,7 @@
   {
     "id": "transcribe-quality",
     "pass": true,
-    "detail": "contentLen=576"
+    "detail": "contentLen=1571"
   },
   {
     "id": "badge-terminal",

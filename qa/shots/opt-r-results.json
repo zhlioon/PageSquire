@@ -23,5 +23,50 @@
     "id": "R4-concurrent-record-writes",
     "pass": true,
     "detail": "{\"sessions\":40,\"tasks\":40,\"idxS\":40,\"idxT\":40}"
+  },
+  {
+    "id": "R5-timeout-marked-incomplete",
+    "pass": true,
+    "detail": "{\"status\":\"failed\",\"incomplete\":\"timeout\",\"err\":\"生成超时（3 秒），已保留部分结果\",\"partialLen\":27}"
+  },
+  {
+    "id": "R6-cut-is-error-not-done",
+    "pass": true,
+    "detail": "{\"err\":\"流式传输中断：network error\",\"incomplete\":null,\"errorBubble\":true}"
+  },
+  {
+    "id": "R7-user-stop-keeps-partial",
+    "pass": true,
+    "detail": "{\"sawStreaming\":true,\"stopBtn\":1,\"incomplete\":\"stopped\",\"len\":12,\"badge\":1}"
+  },
+  {
+    "id": "R8-length-flag",
+    "pass": true,
+    "detail": "{\"incomplete\":\"truncated\",\"badge\":1}"
+  },
+  {
+    "id": "R9-write-fail-ok-false-keeps-edit",
+    "pass": true,
+    "detail": "{\"status\":\"failed\",\"editorKept\":true,\"bodyKept\":\"EDITED-BODY-OPTR9 人工编辑后的正文，失败重\"}"
+  },
+  {
+    "id": "R10-retry-keeps-edit-and-lands",
+    "pass": true,
+    "detail": "{\"status\":\"done\",\"where\":\"mockPut:11_Generate/.ps-opt/写入失败重试验证.md\"}"
+  },
+  {
+    "id": "R11-sw-restart-resume",
+    "pass": true,
+    "detail": "{\"status\":\"review\",\"bodyLen\":32,\"instances\":1}"
+  },
+  {
+    "id": "R12-legacy-migration",
+    "pass": true,
+    "detail": "{\"idxS\":[\"s_old_r12\"],\"idxT\":[\"t_old_r12\"],\"orderGone\":true}"
+  },
+  {
+    "id": "R13-429-backoff",
+    "pass": true,
+    "detail": "{\"status\":\"review\",\"attempts\":1,\"llmHits\":2}"
   }
 ]

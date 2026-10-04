@@ -237,22 +237,59 @@ try {
   };
 
   // ============ OPT-T1 真实登录 B 站全链路（BLOCKED B1：未登录则 SKIP+记录，不伪造） ============
+  // 关闭轮适配（候选 3 验收）：
+  //   1) 登录判据改为 nav API isLogin 为主（Node 侧 ctx.request 与浏览器共享 cookie，httpOnly 一并携带，
+  //      无 CORS 问题）；document.cookie DedeUserID 仅作 nav 网络不可达时的退化判据（旧判据，保留兼容）。
+  //   2) 全链路增强（final-decision D1 关闭口径）：真实视频页抓字幕 → 关页 → 后台续跑 → review 草稿
+  //      确认（先编辑追加 T1-EDITED）→ 测试库落盘 → 磁盘核对最终 Markdown（正文编辑保留 / frontmatter
+  //      source=真实 bvid / source_type=bilibili / tags 非空 / 双链 bad=0）。
   if (RUN('T1')) {
-    const bili = await ctx.newPage();
+    const NAV_API = 'https://api.bilibili.com/x/web-interface/nav';
+    const NAV_UA =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0';
     let loginState = 'PROBE-ERROR';
+    let loginMethod = null;
+    let navProbe = null;
     try {
-      await bili.goto('https://www.bilibili.com', { timeout: 45000, waitUntil: 'domcontentloaded' });
-      await bili.waitForTimeout(2500);
-      loginState = (await bili.evaluate(() => document.cookie.includes('DedeUserID'))) ? 'LOGGED-IN' : 'NOT-LOGGED-IN';
-    } catch (e) {
-      loginState = 'PROBE-ERROR: ' + String(e).slice(0, 60);
+      const r = await ctx.request.get(NAV_API, {
+        timeout: 15000,
+        headers: { 'User-Agent': NAV_UA, Referer: 'https://www.bilibili.com/' },
+      });
+      const j = await r.json().catch(() => null);
+      navProbe = { code: j?.code ?? null, isLogin: j?.data?.isLogin ?? null };
+      if (j?.code === 0 && j?.data?.isLogin === true) {
+        loginState = 'LOGGED-IN';
+        loginMethod = 'nav-api';
+      } else if (j) {
+        loginState = 'NOT-LOGGED-IN';
+        loginMethod = 'nav-api';
+      }
+    } catch {
+      /* nav 网络不可达 → 退化 document.cookie 判据 */
+    }
+    if (loginState === 'PROBE-ERROR') {
+      const bp = await ctx.newPage();
+      try {
+        await bp.goto('https://www.bilibili.com', { timeout: 45000, waitUntil: 'domcontentloaded' });
+        await bp.waitForTimeout(2500);
+        loginState = (await bp.evaluate(() => document.cookie.includes('DedeUserID'))) ? 'LOGGED-IN' : 'NOT-LOGGED-IN';
+        loginMethod = 'cookie-fallback';
+      } catch (e) {
+        loginState = 'PROBE-ERROR: ' + String(e).slice(0, 60);
+      } finally {
+        await bp.close().catch(() => {});
+      }
     }
     if (loginState !== 'LOGGED-IN') {
-      rec.record('T1-bili-logged-subtitle-e2e', false, `BLOCKED(B1): bilibili=${loginState}；解锁=在 QA Edge profile 人工登录 B 站一次（profile 持久保留登录态）`);
-      await bili.close().catch(() => {});
+      rec.record(
+        'T1-bili-logged-subtitle-e2e',
+        false,
+        `BLOCKED(B1): bilibili=${loginState}（method=${loginMethod}，nav=${JSON.stringify(navProbe)}）；解锁=cd qa/harness && node opt-login-bili.mjs 等待扫码（QA profile 持久登录态）`,
+      );
     } else {
       const bvid = process.env.PS_BILI_CC_BVID || 'BV1FZap6CEw6'; // 需已知有 CC 字幕的视频，可用 env 覆盖
       const t0 = Date.now();
+      const bili = await ctx.newPage();
       try {
         await bili.goto(`https://www.bilibili.com/video/${bvid}`, { timeout: 45000, waitUntil: 'domcontentloaded' });
         await bili.waitForTimeout(2500);
@@ -268,13 +305,72 @@ try {
           if (newest) tid = newest.id;
           await sleep(400);
         }
-        const review = tid ? await waitTask(tid, (t) => t.status === 'review' || t.status === 'done' || t.status === 'failed', LIVE ? 420000 : 120000) : null;
         const enqueueMs = Date.now() - t0;
-        rec.record('T1-bili-logged-subtitle-e2e',
-          !!review && review.status !== 'failed' && enqueueMs < 5000,
-          JSON.stringify({ bvid, tid, status: review?.status, error: (review?.error ?? '').slice(0, 60), enqueueMs }));
+        const review = tid
+          ? await waitTask(tid, (t) => t.status === 'review' || t.status === 'done' || t.status === 'failed', LIVE ? 420000 : 120000)
+          : null;
+        // —— 全链路后半段：review 编辑 → 确认 → 落盘 → 磁盘核对（live） ——
+        let confirmed = null;
+        let wokeForDone = false;
+        const disk = { checked: false, fm: false, sourceOk: false, sourceTypeOk: false, tagsOk: false, editedKept: false, links: 0, badLinks: 0, bodyLen: 0, notePath: null };
+        if (review && review.status === 'review' && tid) {
+          const c = await openConsole();
+          try {
+            // T1 为套件首个用例（开场已 clearTaskStorage），任务台内唯一 review 即本任务
+            const rr = c.locator('[data-testid="task-row"][data-status="review"]').first();
+            await rr.getByTestId('btn-review').click();
+            await c.getByTestId('review-editor').waitFor({ timeout: 8000 });
+            const orig = await c.getByTestId('review-body').inputValue();
+            await c.getByTestId('review-body').fill(orig + '\n\nT1-EDITED 真链路人工编辑段。');
+            await c.getByTestId('btn-confirm-write').click();
+            confirmed = await waitTask(tid, (t) => t.status === 'done' || t.status === 'failed', 120000);
+            if (!confirmed || confirmed.status !== 'done') {
+              // 兜底唤醒（候选 2 起 keepalive 已修复，理论不触发；触发则如实记录）
+              await ctrl.evaluate(async () => {
+                await chrome.runtime.sendMessage({ type: 'task.enqueue' }).catch(() => undefined);
+              }).catch(() => undefined);
+              wokeForDone = true;
+              confirmed = await waitTask(tid, (t) => t.status === 'done' || t.status === 'failed', 120000);
+            }
+            if (LIVE && confirmed?.status === 'done' && confirmed.notePath) {
+              const fp = path.join(L.VAULT, confirmed.notePath);
+              const ct = fs.existsSync(fp) ? fs.readFileSync(fp, 'utf8') : '';
+              const links = [...ct.matchAll(/\[\[([^\]]+)\]\]/g)].map((m) => m[1]);
+              const badLinks = links.filter((l) => !fs.existsSync(path.join(L.VAULT, `${l}.md`)));
+              disk.checked = true;
+              disk.fm = /^---\n/.test(ct);
+              disk.sourceOk = new RegExp(`bilibili\\.com/video/${bvid}`).test(ct);
+              disk.sourceTypeOk = /source_type: bilibili/.test(ct);
+              disk.tagsOk = /tags:/.test(ct) && (ct.match(/^  - "/gm) ?? []).length > 0;
+              disk.editedKept = /T1-EDITED/.test(ct);
+              disk.links = links.length;
+              disk.badLinks = badLinks.length;
+              disk.bodyLen = ct.length;
+              disk.notePath = confirmed.notePath;
+              await L.shot(c, 'opt-t1-confirmed-done.png');
+            }
+          } finally {
+            await c.close().catch(() => {});
+          }
+        }
+        const diskOk = LIVE
+          ? disk.checked && disk.fm && disk.sourceOk && disk.sourceTypeOk && disk.tagsOk && disk.editedKept && disk.badLinks === 0
+          : false;
+        rec.record(
+          'T1-bili-logged-subtitle-e2e',
+          !!review && review.status === 'review' && enqueueMs < 5000 && confirmed?.status === 'done' && diskOk,
+          JSON.stringify({
+            bvid, tid, loginMethod, enqueueMs,
+            reviewStatus: review?.status,
+            subtitleLen: review?.subtitle?.length ?? null,
+            noteBodyLen: review?.noteBody?.length ?? 0,
+            confirmStatus: confirmed?.status ?? null,
+            wokeForDone, disk,
+          }),
+        );
+        // 证据截图：入队视频页已按语义关闭（后台续跑），留存=opt-t1-confirmed-done.png（任务台确认态）
       } catch (e) {
-        rec.record('T1-bili-logged-subtitle-e2e', false, 'RUN-ERROR: ' + String(e).slice(0, 120));
+        rec.record('T1-bili-logged-subtitle-e2e', false, 'RUN-ERROR: ' + String(e).slice(0, 160));
         await bili.close().catch(() => {});
       }
     }

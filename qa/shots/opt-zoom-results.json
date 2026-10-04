@@ -1,0 +1,27 @@
+[
+  {
+    "id": "U10R-0-zoom-125-applied",
+    "pass": true,
+    "detail": "method=tabs.setZoom(ok) dpr 1→1.25（期望×1.25）；Edge=153.0.0.0；candidate=abf0442d588e；禁止项核查：无 deviceScaleFactor/无 viewport 伪造"
+  },
+  {
+    "id": "U10R-1-float-panel-at-125",
+    "pass": true,
+    "detail": "{\"width\":{\"before\":400,\"after\":500},\"sendOk\":true,\"scroll\":{\"ok\":true,\"max\":147,\"topAfter\":148},\"drawer\":1,\"vv\":{\"w\":1024,\"h\":720}}"
+  },
+  {
+    "id": "U10R-2-popup-tasks-at-125",
+    "pass": true,
+    "detail": "{\"zoom\":\"tabs.setZoom(ok)\",\"rows\":2,\"rowsOk\":true,\"scroll\":{\"max\":0,\"topAfter\":0},\"actionOk\":true}"
+  },
+  {
+    "id": "U10R-3-options-form-at-125",
+    "pass": true,
+    "detail": "{\"zoom\":\"tabs.setZoom(ok)\",\"dirty\":{\"clean\":0,\"dirty\":1},\"adv\":{\"open\":true,\"w\":720,\"right\":866},\"scroll\":{\"max\":1026,\"moved\":100},\"llmTestOk\":true,\"restBtnEnabled\":true}"
+  },
+  {
+    "id": "U10R-4-zoom-restored",
+    "pass": true,
+    "detail": "float dpr→1 options dpr→1（基线 1.0；popup 标签已关随销毁）；method={\"float\":\"tabs.setZoom\",\"popup\":\"tabs.setZoom\",\"options\":\"tabs.setZoom\"}"
+  }
+]

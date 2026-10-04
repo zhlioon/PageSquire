@@ -12,6 +12,56 @@
   {
     "id": "F3-archive-after-obsidian",
     "pass": true,
-    "detail": "{\"status\":\"done\",\"notePath\":\"11_Generate/.ps-opt/量子计算入门科普 - 测试页A-20261003-212552.md\",\"fmOk\":true,\"srcOk\":true}"
+    "detail": "{\"status\":\"done\",\"notePath\":\"11_Generate/.ps-opt/量子计算入门科普 - 测试页A-20261004-155408.md\",\"fmOk\":true,\"srcOk\":true}"
+  },
+  {
+    "id": "F4-dirty-mark-and-beforeunload",
+    "pass": true,
+    "detail": "{\"cleanCount\":0,\"dirtyShown\":1,\"dirtyText\":\"● 有未保存的修改\",\"dialogSeen\":true}"
+  },
+  {
+    "id": "F5-verified-state-persist-stale",
+    "pass": true,
+    "detail": "{\"verifiedText\":\"✓ 已验证 · 刚刚（glm-4.5-flash）\",\"vsOk\":true,\"afterReload\":1,\"staleText\":\"待重新验证（连接参数已修改）\"}"
+  },
+  {
+    "id": "F6-data-scope-accurate",
+    "pass": true,
+    "detail": "{\"pageParts\":true,\"subtitle\":true,\"keyOnlyLlm\":true,\"localRest\":true}"
+  },
+  {
+    "id": "F7-advanced-collapse",
+    "pass": true,
+    "detail": "{\"collapsedByDefault\":true,\"hiddenWhileCollapsed\":true,\"open\":true,\"noteDir\":\"11_Generate/.ps-opt/\",\"retention\":30}"
+  },
+  {
+    "id": "F8-regress-sessions",
+    "pass": false,
+    "detail": "DEFERRED: m2 套件独立执行（见 acceptance-report 老套件回归段）"
+  },
+  {
+    "id": "F9-regress-ball-collapse-wheel",
+    "pass": false,
+    "detail": "DEFERRED: fix2/fix3/fix4 独立执行"
+  },
+  {
+    "id": "F10-regress-bili-entries",
+    "pass": false,
+    "detail": "DEFERRED: fix5/fix6 独立执行"
+  },
+  {
+    "id": "F11-regress-background",
+    "pass": false,
+    "detail": "DEFERRED: m3 独立执行"
+  },
+  {
+    "id": "F12-regress-rest-recover",
+    "pass": false,
+    "detail": "DEFERRED: m4 独立执行"
+  },
+  {
+    "id": "F13-regress-llm-test",
+    "pass": false,
+    "detail": "DEFERRED: fix1 独立执行"
   }
 ]

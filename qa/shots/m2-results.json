@@ -22,12 +22,12 @@
   {
     "id": "stamp-answer",
     "pass": true,
-    "detail": "根据引用1，文章提到的原型机代号是QBIT-777，审稿编号是PSQ-A-2026。\n文章主要介绍了量子计算的基本概念。量子计算机使用量子比特(qubit)作为基本信息单位，与经典比特不同，量子比特可以处于叠加态。叠加态使量子计算机能同时表"
+    "detail": "根据引用1，文章提到的原型机代号是QBIT-777，审稿编号是PSQ-A-2026。\n文章主要介绍了量子计算的基本概念，指出量子计算机使用量子比特作为基本信息单位，与经典比特不同，量子比特可以处于叠加态。文中详细解释了叠加与纠缠这两个核心特"
   },
   {
     "id": "streaming",
     "pass": true,
-    "detail": "increments=19, samples=46, lastLen=260"
+    "detail": "increments=21, samples=59, lastLen=263"
   },
   {
     "id": "auto-expand-on-navigate",
@@ -37,32 +37,32 @@
   {
     "id": "history-restored",
     "pass": true,
-    "detail": "userMsgs=1"
+    "detail": "userMsgs=2"
   },
   {
     "id": "cross-page-compare",
     "pass": true,
-    "detail": "根据引用1，当前页面主题是手工烤面包的制作方法与技巧。根据引用2，之前页面主题是量子计算的基本概念与应用前景。"
+    "detail": "当前页面（引用1）的主题是家庭手工制作欧式面包的直接发酵法流程与技巧。\n上一个页面（引用2）的主题是量子计算机的基本原理、量子特性及潜在应用领域介绍。"
   },
   {
     "id": "new-session",
     "pass": true,
-    "detail": "emptyHint=1, drawerItems=2"
+    "detail": "emptyHint=1, drawerItems=3"
   },
   {
     "id": "switch-session",
     "pass": true,
-    "detail": "msgsAfterSwitch=2"
+    "detail": "msgsAfterSwitch=3"
   },
   {
     "id": "delete-session",
     "pass": true,
-    "detail": "before=2, after=1"
+    "detail": "before=3, after=2"
   },
   {
     "id": "persist-after-reload",
     "pass": true,
-    "detail": "msgs=4"
+    "detail": "msgs=6"
   },
   {
     "id": "summon-on-normal-site",

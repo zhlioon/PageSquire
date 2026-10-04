@@ -209,3 +209,104 @@
 3. 核心端到端（m2/m3）与开发回归（rel1/rel2/rel3）+ QA 独立复跑（rel2 17/17）一致全绿；
 4. 遗留仅 T1（BLOCKED B1，环境前置，非产品缺陷）与 CANDIDATE.md 已知限制 8 项（均为非阻塞，已记录）。
 统计口径：候选 2 交付态 = opt 矩阵 43 PASS + 1 BLOCKED + 4 注入 SKIP；老套件 92/92（m4 段 2 转 PASS）。
+
+---
+
+# 候选 3 关闭轮章节（最终裁决 D1-D4 关闭·第二轮正式验收）
+
+## C3-0. 候选 3 自证与环境基线
+
+| 项 | 值 |
+|---|---|
+| 候选提交 | `177e85ef2b81ed7d610c32bac4838e815126e90c`（分支 codex/pagesquire-optimization；冻结记录 CANDIDATE.md 第 3 版；相对候选 2 唯一产品变更=D2 修复 ab6553f） |
+| 验收时工作区 | HEAD `abf0442` = 候选 3 + QA 产物（截图/结果 JSON/CANDIDATE 文档），**src/dist/构建配置零差异**（git diff 为空）；验收期间产品代码零改动 |
+| dist 哈希比对 | 6/6 全匹配 CANDIDATE.md v3（manifest `e7779e2d…`/background `4a8f84ba…`/content `93b25bd3…`/popup `f012c684…`/options `43ca8346…`（D2 修复致变，其余与候选 2 一致）/offscreen `2de3a04b…`） |
+| 行为自证 | D2 修复特征在位：key 单独变更即刻「待重新验证」、失败测试清除旧横幅（opt-d2 八断言）；options.html 哈希恰为六文件中唯一变化者，与「修复仅在设置页」吻合 |
+| 执行时间 | 2026-10-04 15:10 – 16:05（UTC+8，D2→D3→D4→回归）；D1/T1 时段见 C3-5 |
+| 浏览器 | 系统 Edge **153.0.4234.48**（msedge.exe 文件版本，与历轮一致；UA 冻结显示 Edg/153.0.0.0；注册表 DisplayVersion 已现 154.0.4258.53 待浏览器重启生效，本轮未启用） |
+| 模型 | glm-4.5-flash（.env；本轮实测延迟波动 1.5s~37.6s，已按历史对策放宽驱动等待窗口，见 version-calibration §7.3） |
+| Obsidian | 测试库 vault-psqa + Local REST 127.0.0.1:27224；**关闭轮事件**：执行中段 REST 掉线致 live R2/R10 两轮假失败（error=Failed to fetch），经诊断脚本实锤为 psqa Obsidian 实例退出（非产品缺陷），恢复后第三次复跑 4/4；此后每轮执行前恢复 27224 探测自检 |
+| 驱动版本 | 关闭轮驱动终版台账与适配明细见 version-calibration.md §7.1/§7.3（新增 opt-d2.mjs；opt-zoom/opt-t/opt-r 三处适配，均 QA 侧，断言语义不变或按关闭轮口径增强） |
+| 真实写入 | 全部 live 落盘用例读测试库磁盘核对；凭据零落盘（报告/日志/截图无 key/cookie 值） |
+
+## C3-1. D2 关闭（真设置页四路径 + rel3 回归）
+
+**分类标注：D2 四路径 = 真实扩展中的注入（真浏览器真设置页 + mock LLM/REST 可切 401）；rel3 = 真实扩展中的注入（mock 服务）**
+
+| 编号 | 需求 | 前置 | 步骤 | 预期 | 实际 | 时间 | 浏览器/模型 | 候选 SHA | 证据 |
+|---|---|---|---|---|---|---|---|---|---|
+| D2-a | F3：仅改 LLM API Key → 验证状态失效 | mock LLM（8087 段口）；settings 指向 mock；清 verifyState | 测试通过→读横幅→仅 fill llm-api-key→立即读→500ms 后再读 | 「✓ 已验证」→「待重新验证」（立即，不等异步指纹） | PASS：verified=✓ 已验证 · 刚刚（mock-model）→ immediate/settled 均=待重新验证（连接参数已修改）；storage 已记 apiKeyFp | 15:10 | Edge 153.0.4234.48 / mock LLM | 177e85e | opt-d2-close.log + opt-d2-a-llm-immediate-stale.png |
+| D2-b | F3：改 key 保存→刷新不闪回 | 承接 a（key 已改） | btn-save→.status.ok→reload（addInitScript 自 navigationStart 40ms 采样横幅） | 全程无「已验证」闪现、终态待重新验证 | PASS：13 采样 everVerified=false、firstNonEmpty=待重新验证、final=待重新验证 | 15:11 | 同上 | 177e85e | opt-d2-b-llm-reload-stale.png |
+| D2-c1 | F3：新 key 重测→已验证且刷新保持 | 承接 b | btn-llm-test→已验证→保存→reload 采样 | 已验证→刷新后仍已验证 | PASS：verified/afterReload 均=✓ 已验证；flashProbe everVerified=true（首帧即已验证，无闪现） | 15:12 | 同上 | 177e85e | opt-d2-c1-llm-retest-verified.png |
+| D2-c2 | F3：测试失败不残留旧成功横幅 | 承接 c1（已验证） | mock 切 401+再改 key→btn-llm-test→读失败文案/横幅/storage | 显示「✗ …」；verify-llm 横幅清除；storage ok:false 且记指纹 | PASS：failText=✗ HTTP 401：API Key 无效或已过期；bannerCount=0；storage {ok:false, fpRecorded:true} | 15:13 | 同上 | 177e85e | opt-d2-c2-llm-fail-cleared.png |
+| D2-d1 | F3：仅改 REST key → 立即失效（独立覆盖） | 承接 c2；mock REST（8088 段口） | btn-test→已验证→仅 fill rest-api-key→立即/稳定读 | 已验证→待重新验证 | PASS：verified=✓ 已验证→immediate/settled=待重新验证 | 15:13 | 同上 | 177e85e | opt-d2-d1-rest-immediate-stale.png |
+| D2-d2 | F3：REST key 保存→刷新不闪回 | 承接 d1 | 保存→reload 采样 | 不闪现、仍待重新验证 | PASS：39 采样 everVerified=false、final=待重新验证 | 15:14 | 同上 | 177e85e | opt-d2-d2-rest-reload-stale.png |
+| D2-d3 | F3：REST 新 key 重测→刷新保持 | 承接 d2 | btn-test→已验证→reload | 已验证并保持 | PASS：verified/afterReload 均=✓ 已验证 | 15:15 | 同上 | 177e85e | opt-d2-d3-rest-retest-verified.png |
+| D2-d4 | F3：REST 失败不残留横幅 | 承接 d3 | mock REST 切 401+改 key→btn-test→读 | 失败显示+横幅清除+storage ok:false 带指纹 | PASS：failText=✗ Local REST API 已启动，但 API Key…；bannerCount=0；storage {ok:false, fpRecorded:true, port} | 15:15 | 同上 | 177e85e | opt-d2-d4-rest-fail-cleared.png |
+| rel3 全量 | D2 影响回归 | mock LLM/REST | node rel3-test.mjs | 14/14（含 9b key-only-invalidates-llm/rest、9c legacy-verify-state-compat） | PASS 14/14（9b 六态/五态全对、9c 旧记录无指纹→待重验不报错） | 15:16-15:17 | 同上 | 177e85e | candidate3-rel3-recheck.log + rel3-09b/09c 截图 |
+
+## C3-2. D3 关闭（真实 125% 缩放）
+
+**分类标注：真实链路（真浏览器真实页面缩放机制；LLM 为 mock 仅服务发问操作）**
+
+| 编号 | 需求 | 前置 | 步骤 | 预期 | 实际 | 时间 | 浏览器/模型 | 候选 SHA | 证据 |
+|---|---|---|---|---|---|---|---|---|---|
+| U10R-0 | U10R：缩放真实生效 | QA profile+种子任务 | resetZoom→Ctrl+= 主路径×3→未达切 tabs.setZoom 备路径 | dpr=基线×1.25（±0.06）；零 deviceScaleFactor/viewport 伪造 | PASS：dpr 1→1.25；method=tabs.setZoom（CDP 合成键盘不触发浏览器级快捷键，备路径如实记录） | 15:18-15:22 | Edge 153.0.4234.48 / mock LLM | 177e85e（日志 HEAD=abf0442，产品零差异自证见 C3-0） | opt-zoom-close.log + opt-zoom-0-applied.png |
+| U10R-1 | U10R：浮窗@125% | 8787 测试页+浮窗 | 真实拖拽调宽→发问（mock 流式）→消息区滚动→引用面板 | 调宽生效且界内；AI 消息到达；scrollTop 可达 max；抽屉界内 | PASS：宽 400→500、sendOk=true、scroll max=147 可达、drawer 界内（vv 1024×720=1280×900÷1.25） | 同上 | 同上 | 同上 | opt-zoom-1-float.png |
+| U10R-2 | U10R：任务台@125% | 种子任务×2 | popup.html 缩放→行可见/滚动/按钮可点 | 行界内、可滚（或如实记录不足一屏）、review 可打开 | PASS：rows=2 界内、scrollMax=0（不足一屏如实记录）、actionOk=true（review 编辑器开/关） | 同上 | 同上 | 同上 | opt-zoom-2-popup.png |
+| U10R-3 | U10R：设置页@125% | 控制页 | 缩放→填模型→dirty→展开高级→滚动→btn-llm-test/btn-test | dirty 出现、折叠展开界内、滚动可用、按钮可点 | PASS：dirty 0→1、adv open right=866≤视口、scroll moved=100、llmTestOk=true、restBtnEnabled=true | 同上 | 同上 | 同上 | opt-zoom-3-options.png |
+| U10R-4 | U10R：恢复 100% | — | Ctrl+0（未回基线再 setZoom(0)） | dpr 回基线（不恢复=FAIL） | PASS：float dpr→1、options dpr→1（popup 标签已关随销毁）；methods 全记录 | 同上 | 同上 | 同上 | opt-zoom-4-restored.png |
+
+## C3-3. D4 关闭（证据补跑与版本校准）
+
+**分类标注：mock opt-r 全量 = 真实扩展中的注入（mock LLM/REST 故障注入）；live 段 = 真实链路**
+
+| 编号 | 需求 | 前置 | 步骤 | 预期 | 实际 | 时间 | 浏览器/模型 | 候选 SHA | 证据 |
+|---|---|---|---|---|---|---|---|---|---|
+| mock opt-r 全量 | D4：R11/R13 mock PASS 独立留存缺口 | mock LLM（七模式故障注入）+mock REST | node opt-r.mjs 单进程连跑 13 用例 | 13/13 且完整 results JSON 留存 | PASS：14 条记录（R2 双记录）一次连跑全绿；qa/shots/opt-r-results.json 完整 14 条（历史仅存最后段 5 条） | 15:22-15:23 | Edge 153.0.4234.48 / mock | 177e85e | candidate3-optr-mock-full.log + opt-r-results.json |
+| live R2（复跑） | D4：opt-r-live-results.json 被覆盖缺口 | 测试库 REST 27224（恢复后 200）+真 LLM | 种子字幕→转写→review→确认→磁盘核对 | review bodyLen>0；落盘 frontmatter/双链 bad=0 | PASS：bodyLen=1715；`可靠性笔记写入验证-20261004-155245.md` fm=true links=0 bad=0 | 15:44-15:52（含两轮假失败诊断） | Edge 153.0.4234.48 / glm-4.5-flash | 177e85e | candidate3-optr-live-r2r9r10.log + opt-r-live-results.json（候选 2 旧值备份 opt-r-live-results-candidate2-backup.json） |
+| live R9（复跑） | 同上 | 同上 | 坏端口 29999 确认→failed+编辑保留 | failed 且编辑在 | PASS：status=failed、editorKept=true、EDITED-BODY-OPTR9 保留 | 同上 | 同上 | 同上 | 同上 |
+| live R10（复跑） | 同上 | 同上 | 恢复 27224→再确认→done→磁盘 | done+磁盘含编辑 | PASS：status=done、disk:写入失败重试验证-20261004-155248.md | 同上 | 同上 | 同上 | 同上 |
+| version-calibration 终稿 | D4：版本追溯 | 关闭轮全部执行完成 | 回填候选 3 SHA/驱动终版 blob/证据绑定/总账对账 | 草案 §6 四项待办全关 | 完成：§1.1 回填、§7.1 四驱动台账（opt-d2 新增 `9a6a012c…`/opt-zoom `0a53c0cf…`/opt-t `a8ffdf8b…`/opt-r `656f6f1e…`）、§7.2 证据绑定、§7.4 总账（对 acceptance-report §1/§2/C2-4 历史数字逐项说明） | 16:05-16:20 | — | — | version-calibration.md §7 |
+
+## C3-4. 受影响回归（D2 影响面 + 核心端到端）
+
+**分类标注：opt-f F1-F3 真链路（真 LLM/测试库 REST）；F4-F7 真浏览器交互；m1/m2/m3 真链路**
+
+| 套件 | 需求 | 结果 | 关键证据 | 时间 | 备注 |
+|---|---|---|---|---|---|
+| opt-f 全量 | D2 影响面（设置页全功能） | **F1-F7 7/7 PASS** | F1 向导三步真实验证（glm-4.5-flash 200+REST 27224）；F3 确认→done 自然完成（`量子计算入门科普 - 测试页A-20261004-155408.md` fm/src ✓，无唤醒）；F5 已验证→改模型→待重验 | 15:53-15:54 | F8-F13 为 DEFERRED 占位（老套件承载，与历史口径一致，不计入 opt-f 实际 7 用例） |
+| m1 | 设置页用例 | **6/6** | 设置保存回读/REST 真写 `11_Generate/.ps-qa/M1-连接测试.md` onDisk/坏端口文案 | 15:54-15:55 | |
+| m2 | 核心端到端（对话） | **14/14**（重跑） | stamp QBIT-777/PSQ-A-2026、streaming increments=21、cross-page 双页对比、persist-after-reload msgs=6 | 15:55-15:57 | 首轮 13/14：persist-after-reload msgs=2 为切会话 400ms 渲染竞态（真 LLM 延迟波动下 updatedAt 时序变化），重跑 14/14；两份日志均留存，判非产品缺陷（D2 改动不涉会话层） |
+| m3 | 核心端到端（字幕转写全管线） | **13/13** | enqueueRespMs=1921、review draftTags=[B站,深度学习,教程,算法]、done 落盘 `深度学习入门三十讲…-20261004-160024.md`、links bad=[]、无字幕显式失败文案 | 15:58-16:00 | |
+| m4 | 影响面核对（不复跑） | 沿用候选 2 证据（8/8） | — | — | D2 修复仅涉 options 页 verifyState 层（App.tsx/fingerprint.ts/constants/storage 四文件），m4 save-rest-fail 恢复链不经设置页验证状态，不受影响 |
+
+## C3-5. D1/T1（真实登录 B 站全链路）
+
+**分类标注：真实链路（真实 B 站视频页 + 真 LLM 转写打标 + 测试库真实落盘）**
+
+T1 前置（登录助手，两轮各 15 分钟，2026-10-04 16:01-16:16 与 16:16-16:31）：`node opt-login-bili.mjs` 弹出 passport.bilibili.com 扫码窗口，nav API 轮询（5s 间隔）至超时——用户未扫码（nav code=-101、DedeUserID/SESSDATA 均未就位）。证据：qa/optimization/opt-login-bili-run2.log / opt-login-bili-run3.log / opt-login-bili-evidence.json（零 cookie 值）。
+
+T1 登录判据适配（本轮完成，见 version-calibration §7.1 opt-t 行）：主判据已改为 nav API `isLogin`（Node 侧共享浏览器 cookie，httpOnly 不影响）；`document.cookie` DedeUserID 仅作 nav 网络不可达时退化判据。链路断言已按关闭轮口径增强（review 编辑确认→落盘→磁盘核对 frontmatter source/source_type/tags/双链/编辑保留）。适配后驱动就绪，**仅缺登录态**。
+
+| 编号 | 需求 | 前置 | 步骤 | 预期 | 实际 | 时间 | 浏览器/模型 | 候选 SHA | 证据 |
+|---|---|---|---|---|---|---|---|---|---|
+| OPT-T1 | T3：登录 B 站抓字幕关页续跑全链路 | QA profile 登录态（**待用户扫码**） | 登录检测（nav API）→视频页 btn-bili-convert→关页→后台续跑→review→编辑 T1-EDITED→确认→磁盘核对 | review（真实字幕）→done→磁盘 frontmatter/标签/双链/编辑全对 | **BLOCKED(B1)**：两轮 15 分钟登录窗口（16:01-16:16、16:16-16:31）用户未扫码，nav code=-101；不伪造、不以种子字幕/模拟接口/未登录失败路径替代 | 16:01-16:31 | Edge 153.0.4234.48 / —（未到 LLM 环节） | 177e85e（驱动适配就绪） | opt-login-bili-run2/run3.log + opt-login-bili-evidence.json |
+
+**解锁步骤（用户操作）**：`cd qa/harness && node opt-login-bili.mjs` 在弹出窗口扫码（≤15 分钟）→ 登录成功后 `node opt-t.mjs --live --only=T1`（约 3-5 分钟，真 LLM 转写+测试库落盘）→ T1 转正后 D1 关闭。
+
+## C3-6. 关闭轮结论
+
+**部分通过：D2、D3、D4 全部关闭且证据完整；D1/T1 保持 BLOCKED（B1，待用户扫码），不满足「D1-D4 全部关闭」的整体验收条件，不得宣布验收通过。**
+
+1. **D2 关闭** ✅：真设置页四路径 8/8（含保存/刷新零闪现采样、失败横幅清除、REST 独立覆盖）+ rel3 14/14（三条 D2 用例）。final-decision 所列「仅比较 LLM 地址和模型/REST 端口」缺口在候选 3 已修复并实证。
+2. **D3 关闭** ✅：真实浏览器缩放五用例 5/5（tabs.setZoom 备路径如实记录，零 deviceScaleFactor；浮窗/任务台/设置页布局与操作+恢复 100%）。CDP 合成键盘不触发 Edge 浏览器级快捷键为已知行为，备路径与 Ctrl+= 同机制。
+3. **D4 关闭** ✅：mock opt-r 全量 14 记录单次连跑留存（R11/R13 缺口补）+ live R2/R9/R10 候选 3 复跑 4/4（JSON 覆盖缺口补，候选 2 旧值已备份）+ version-calibration.md 终稿（候选 3 SHA/驱动终版 blob/证据绑定/总账对账，§1-§6 草案历史保留不改写）。
+4. **受影响回归** ✅：opt-f F1-F7 7/7、m1 6/6、m2 14/14（重跑，首轮竞态已披露）、m3 13/13；m4 不受 D2 影响已说明（改动仅设置页 verifyState 层）。
+5. **D1 未关闭** ❌：T1 真链路前置（QA 浏览器扫码登录 B 站）在两轮共 30 分钟窗口内未完成，按规则保持 BLOCKED(B1) 并如实记录；种子字幕/模拟接口/未登录失败路径均不得替代（未使用）。
+
+交付态统计（T1 BLOCKED 口径，详见 version-calibration §7.4）：opt 矩阵 48 用例 = **42 PASS + 1 BLOCKED + 5 注入类 SKIP**（与候选 2 交付态相同基数；关闭轮新增验收面 D2×8 + D3×5 + D4 补跑 mock 13 + live 3 + 回归 54 全绿）；老套件 92/92 沿用（m1/m2/m3 复跑实证）。T1 转正后即 43 PASS + 5 SKIP。
+
+剩余步骤（唯一）：用户扫码登录 → `node opt-t.mjs --live --only=T1` → 回填 C3-5/§7.2/§7.4 → 结论可改写为「验收通过、可进入最终裁决」。
+
+合规重申：关闭轮全程分段执行防连跑退出（mock opt-r 单进程连跑为 D4 留存必需且一次成功）；密钥零落盘（LLM key 仅内存、REST key 仅内存、报告/日志/截图无任何凭据值，登录证据 JSON 零 cookie 值）；测试库写入仅 .ps-opt/.ps-qa 指定目录；临时诊断脚本 diag-live-tagging.mjs 置于 .scratch/；git 零写操作（验收期间无 commit/branch/push）。

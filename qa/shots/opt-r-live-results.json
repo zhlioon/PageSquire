@@ -2,12 +2,12 @@
   {
     "id": "R2-pipeline-reached-review",
     "pass": true,
-    "detail": "bodyLen=201"
+    "detail": "bodyLen=1715"
   },
   {
     "id": "R2-note-written-live",
     "pass": true,
-    "detail": "path=11_Generate/.ps-opt/可靠性笔记写入验证-20261003-214227.md, fm=true, links=0, bad=0"
+    "detail": "path=11_Generate/.ps-opt/可靠性笔记写入验证-20261004-155245.md, fm=true, links=0, bad=0"
   },
   {
     "id": "R9-write-fail-ok-false-keeps-edit",
@@ -17,6 +17,6 @@
   {
     "id": "R10-retry-keeps-edit-and-lands",
     "pass": true,
-    "detail": "{\"status\":\"done\",\"where\":\"disk:11_Generate/.ps-opt/写入失败重试验证-20261003-214228.md\"}"
+    "detail": "{\"status\":\"done\",\"where\":\"disk:11_Generate/.ps-opt/写入失败重试验证-20261004-155248.md\"}"
   }
 ]

@@ -1,8 +1,8 @@
 # 测试版本与统计校准（D4 关闭交付物）
 
-> **状态：草案（2026-10-04）**——产品候选当前仍为 `1b24b6c0c758bb13f00c5116e93fb5cd92e46c38`（候选 2）。**候选 3 冻结后须回填终稿**：更新候选 3 SHA、将本轮新增驱动（opt-login-bili.mjs / opt-zoom.mjs）与新复测结果按本文口径入账，方可关闭 D4。
-> 依据：final-decision.md D4 退回意见。本文不改写 acceptance-report.md 历史段落，矛盾以「修订」节呈现。
-> 数据来源：git 只读命令（hash-object / ls-tree / show / log）+ qa/optimization 既有日志 + qa/shots 结果 JSON。本轮未执行任何浏览器验收用例（候选 3 未冻结）。
+> **状态：终稿（2026-10-04，候选 3 关闭轮）**——产品候选 `177e85ef2b81ed7d610c32bac4838e815126e90c`（候选 3）已冻结并完成 QA 正式验收（第二轮=关闭轮）。终稿内容见 §7；§1-§6 为草案历史记录，**不改写**，矛盾处以修订节累加呈现。
+> 依据：final-decision.md D4 退回意见。本文不改写 acceptance-report.md 历史段落。
+> 数据来源：git 只读命令（hash-object / ls-tree / show / log）+ qa/optimization 既有日志 + qa/shots 结果 JSON + 关闭轮 QA 执行（见 §7）。
 
 ## 1. 版本台账
 
@@ -15,7 +15,8 @@
 | 候选 2（产品冻结，**当前候选**） | `1b24b6c0c758bb13f00c5116e93fb5cd92e46c38` | 缺陷 #1/#2 修复；冻结记录 2209927（CANDIDATE.md v2） |
 | 候选 2 复测证据 | `b8acd56` | acceptance-report C2 章节 + 9 份 recheck 日志 |
 | 最终裁决（当前 HEAD） | `5bf3e8f` | final-decision.md；其后驱动零变更 |
-| 候选 3（D2 修复后冻结） | **待回填** | 冻结后由 QA 做正式验收（第二轮） |
+| 候选 3（D2 修复后冻结） | `177e85ef2b81ed7d610c32bac4838e815126e90c`（终稿回填；占位行按草案设计意图填充） | 冻结记录 17532ce/abf0442（CANDIDATE.md v3）；关闭轮 QA 验收见 §7 |
+| 候选 3 验收时工作区 | HEAD `abf0442d588e5b2e6c54dfd0d61af16ed2e66e75` = 候选 3 + QA 产物（截图/结果 JSON/CANDIDATE 文档），src/dist/构建配置零差异（`git diff 177e85e..工作区 -- src/ dist/` = 空）；dist 六文件 SHA-256 与 CANDIDATE.md v3 全匹配 | 关闭轮验收绑定实际执行代码 = 候选 3（opt-zoom/opt-d2 驱动日志中的 candidateSha 取自 HEAD，产品代码一致性以上述零差异+哈希自证为准） |
 
 ### 1.2 测试驱动 git blob SHA 台账（当前工作区 = HEAD 5bf3e8f + 本轮新增，`git hash-object`）
 
@@ -159,3 +160,68 @@
 2. 按修订口径出正式统计（42 PASS + 1 BLOCKED + 5 SKIP 为候选 2 交付态基线；候选 3 增量另列）。
 3. 补跑 mock opt-r 全量留存 results JSON（消除 §3 附带缺口 2），或将其列入披露。
 4. D1（T1 真链路）/D2（Key 失效逻辑）/D3（真实 125% 缩放）复测结果并入 §4.3 绑定表后，D4 方可宣告关闭。
+
+---
+
+## 7. 终稿（2026-10-04 关闭轮·候选 3 正式验收）
+
+### 7.1 关闭轮驱动终版台账（`git hash-object` 实测）
+
+相对候选 3 冻结点（177e85e 树）的驱动变更共 4 项，全部为 QA 侧适配/新增，**不触碰任何产品代码**；适配根因逐项见 7.3。
+
+| 驱动 | 冻结点 177e85e | 关闭轮终版 | 变更性质 |
+|---|---|---|---|
+| opt-d2.mjs | —（不存在） | `9a6a012cdb1942e9839c25737d6eeee46d1392a0` | **新增**：D2 专用验收驱动（四路径八断言，mock LLM/REST 可切 401） |
+| opt-zoom.mjs | `08added3af768e482a295d624f5dcb22a899ea1a`（草案台账值） | `0a53c0cf6d394a9cb726203e5ce14f85c42d1d16` | 适配 ×2：setZoomViaApi 的 tabs.find 加 url truthy 守卫；U10R-1 等待循环由「cursor 消失即 break」改为轮询 .msg.ai（原逻辑在回复开始前即退出致假失败） |
+| opt-t.mjs | `e91a697cb6421d670202cdf9d565658232adfaac` | `a8ffdf8bfa862afbb9bb1bf51edf87613bca1d46` | 适配 ×1：T1 按关闭轮口径增强——登录判据改 nav API isLogin 主判据（document.cookie 退化保留）+ 全链路（review 编辑确认→落盘→磁盘核对 frontmatter/标签/双链）。原 T1 断言仅到 review |
+| opt-r.mjs | `fd4df4e17346cc12782e0b61ae55fed422c4ebd0` | `656f6f1ed59f912198ff7be48a977614ff7aca14` | 适配 ×1：真 LLM 延迟波动（实测同 key ping 1.5s~37s）下放宽等待窗口（R2 live 300s→600s、R10 done 45s→180s）；断言语义不变 |
+| 其余 33 个驱动 | — | 与 §1.2 台账一致（零变更） | 关闭轮未触碰 |
+
+### 7.2 关闭轮执行结果与证据绑定（候选 3 = 177e85e）
+
+| 关闭项 | 执行 | 结果 | 证据 |
+|---|---|---|---|
+| D2 四路径（真设置页） | opt-d2.mjs 全量 | **8/8 PASS**：a 仅改 LLM key→立即待重验（指纹已记录）；b 保存+刷新 13 采样零闪现、终态待重验；c1 新 key 重测→已验证→刷新保持；c2 mock 401→「✗ HTTP 401」+旧成功横幅清除+storage ok:false 带指纹；d1-d4 REST 同四路径全过 | qa/optimization/opt-d2-close.log + qa/shots/opt-d2-results.json + opt-d2-a/b/c1/c2/d1/d2/d3/d4-*.png 八图 |
+| D2 回归（绑定候选 3） | rel3-test.mjs 全量 | **14/14 PASS**（含 9b key-only-invalidates-llm/rest、9c legacy-verify-state-compat 三条 D2 用例） | candidate3-rel3-recheck.log + qa/shots/rel3-results.json + rel3-09b/09c 截图 |
+| D3 真实 125% 缩放 | opt-zoom.mjs 全量 | **5/5 PASS**：U10R-0 dpr 1→1.25（method=tabs.setZoom 备路径，键盘 Ctrl+= 未生效见 7.3）；U10R-1 浮窗调宽/发问/滚动(max=147)/引用面板界内；U10R-2 任务台行可见+按钮可点；U10R-3 设置页 dirty/折叠展开/测试按钮/滚动；U10R-4 恢复 dpr=1.0 | opt-zoom-close.log + qa/shots/opt-zoom-results.json（含 meta：zoomTarget/methods/candidate）+ opt-zoom-0..4-*.png 五图 |
+| D4 补跑 A：mock opt-r 全量 | opt-r.mjs（mock）单进程连跑 | **14 条记录（13 用例）全 PASS 一次完成**——R5/R6/R8/R11/R13 的 mock PASS 首次有独立可复核留存（§3 附带缺口 2 关闭） | candidate3-optr-mock-full.log + qa/shots/opt-r-results.json（14 条完整） |
+| D4 补跑 B：live R2/R9/R10 | opt-r.mjs --live --only=R2,R9,R10 | **4/4 PASS**：R2 转写 bodyLen=1715+落盘 frontmatter ✓ bad=0；R9 坏端口失败腿；R10 done+磁盘含 EDITED-BODY-OPTR9（§3 附带缺口 1 关闭：旧 4 条已备份 opt-r-live-results-candidate2-backup.json，本轮 JSON 为候选 3 绑定留存） | candidate3-optr-live-r2r9r10.log + qa/shots/opt-r-live-results.json + 磁盘 可靠性笔记写入验证-20261004-155245.md / 写入失败重试验证-20261004-155248.md |
+| 受影响回归 | opt-f / m1 / m2 / m3 | opt-f **F1-F7 7/7**（F8-F13 DEFERRED 占位由老套件承载，与历史口径一致）；m1 **6/6**；m2 **14/14**（首轮 13/14，persist-after-reload msgs=2 为切会话 400ms 渲染竞态，重跑 14/14 msgs=6，非产品缺陷，两份日志均留存）；m3 **13/13**（B 站 tags 首项+落盘+双链 bad=[]） | candidate3-optf-recheck / -m1-recheck / -m2-recheck(+recheck2) / -m3-recheck.log |
+| m4 影响面说明 | 不复跑 | D2 修复仅涉 src/options/App.tsx、src/lib/fingerprint.ts、src/shared/{constants,storage}.ts 的 verifyState 层；m4（save-rest-fail-feedback）不经设置页验证状态，不受影响，沿用候选 2 证据（m4 8/8） | CANDIDATE.md v3 变更清单 + ab6553f diff 范围 |
+| D1/T1 | opt-login-bili.mjs → opt-t.mjs --live --only=T1 | **T1 保持 BLOCKED(B1)**：两轮各 15 分钟登录窗口（16:07-16:22、16:23-16:38）用户未扫码（nav code=-101，DedeUserID/SESSDATA 未就位）；T1 驱动已按关闭轮口径完成适配（nav API 主判据+全链路断言）待登录态解锁；不以种子字幕/模拟接口/未登录失败路径替代 | opt-login-bili-run2/run3.log + opt-login-bili-evidence.json（零 cookie 值）+ acceptance-report C3-5 |
+
+### 7.3 关闭轮适配与环境事件明细（如实记录）
+
+1. **opt-zoom 键盘主路径未生效**：CDP 合成键盘事件（Input.dispatchKeyEvent）不触发 Edge 浏览器级缩放快捷键（已知 Playwright/CDP 行为），三次 Ctrl+= 后 dpr 无变化，自动切换 tabs.setZoom 备路径（浏览器 zoom API，与 Ctrl+= 同一页面缩放机制，非 deviceScaleFactor 近似）。methods 已如实记录于 opt-zoom-results.json 与日志。
+2. **测试库 REST 27224 掉线事件**：关闭轮首两次 live R2/R9/R10 中 R2/R10 FAIL（error=Failed to fetch，R2 等 review 超时、R10 done 未达）；诊断脚本实锤根因=psqa Obsidian 实例不在运行（27224 连接拒绝），非产品缺陷。经手动拉起 psqa 实例 + opt-open-vault.mjs 完成保活（GET /vault/ → 200）后第三次复跑 4/4 全过。教训已吸收：恢复历史先例「每轮执行前 27224 探测 200 自检」（后续 m1/m3 前均已自检）。诊断脚本用毕已留在 .scratch/（diag-live-tagging.mjs）。
+3. **真 LLM 延迟波动**：同 key ping 实测 1.5s/6.4s/37.6s 波动，opt-r.mjs 的 R2 live 窗口（300s→600s）与 R10 done 窗口（45s→180s）放宽适配；断言语义不变（仍要求终态正确+内容核对）。与 acceptance-report §6 历史对策（TPM 限流冷却/超时放宽）同性质。
+4. **m2 首轮 persist-after-reload 竞态**：switch-session 后固定 400ms 渲染等待不足（真 LLM 慢→会话 updatedAt 时序变化），msgs=2 假失败；重跑同套件 14/14（msgs=6）。判定为驱动等待窗口竞态非产品缺陷（该断言历史上稳定，D2 改动不涉会话层）。
+
+### 7.4 交付态总账（终稿口径，与历史数字逐项对账）
+
+**opt 矩阵（48 用例）——候选 3 关闭轮交付态：42 PASS + 1 BLOCKED（T1/B1 待用户扫码）+ 5 注入类 SKIP = 48 执行**（T1 两轮 30 分钟登录窗口未解锁，按 final-decision 规则不得宣布整体通过；基数与候选 2 交付态相同，关闭轮完成 D2/D3/D4 与全部受影响回归的实证补强。T1 转正后即 43 PASS + 5 SKIP）。
+
+与 acceptance-report 历史数字的关系：
+
+| 历史数字 | 修正/演进 | 说明 |
+|---|---|---|
+| §1「opt 矩阵 43/48」（43 PASS+1 BLOCKED+4 SKIP） | → 候选 2 修正 42+1+5（§3 修订）→ **候选 3 关闭轮维持 42+1+5（T1 待扫码）** | 历史 §1 计数错误（R2 双记录重复计）在 §3 已修订；关闭轮 D2/D3/D4 全关、唯 T1 前置未完成 |
+| §2 R 组「9 PASS/4 SKIP」 | → 8 PASS/5 SKIP（§3 修订）→ 候选 3 不变（R 组用例级结果无变化；live R2/R9/R10 复跑 4/4、mock 13/13 为证据补强非新增用例） | R2 在驱动中固定双记录 |
+| §2 T 组「8 PASS+1 BLOCKED」 | → 候选 3 关闭轮维持 8 PASS+1 BLOCKED（T1 判据/链路已增强待解锁；解锁后 9+0） | T1 增强见 7.1 opt-t 行 |
+| §2 老套件 91/92 | → 候选 2 起 92/92；候选 3 沿用（D2 改动不涉老套件代码路径；关闭轮 m1 6/6、m2 14/14、m3 13/13 复跑实证核心，其余沿用候选绑定） | m4 8/8 沿用候选 2（影响面见 7.2） |
+| C2-4「43 PASS + 4 注入 SKIP」 | → 42+5（§3 修订）→ 候选 3 维持 42+1+5 | 同 §1 行 |
+| PASS 率 95.7%（134/140 合并口径） | 合并口径重算：候选 3 关闭轮 = opt 42 PASS + 老套件 92 = 134/140（SKIP/BLOCKED 不计 PASS，分母含 5 SKIP+1 BLOCKED）；T1 转正后 135/140 | 分母定义两种口径均注明 |
+
+**关闭轮新增验收面（不属于 48 用例矩阵，为 D1-D4 关闭条件直接产物）**：
+
+| 面板 | 用例数 | 结果 |
+|---|---|---|
+| D2 四路径（opt-d2） | 8 断言（4 路径 × 2 侧） | 8/8 |
+| D3 真实缩放（opt-zoom U10R-0..4） | 5 | 5/5 |
+| D4 证据补强（mock opt-r 全量留存） | 13（14 记录） | 14/14 记录 |
+| D4 证据补强（live R2/R9/R10 候选 3 复跑） | 3（4 记录） | 4/4 记录 |
+| 受影响回归（opt-f7 + m1 6 + m2 14 + m3 13 + rel3 14） | 54 | 54/54 |
+
+### 7.5 D4 关闭声明
+
+D4 四项退回要点全部关闭：① 驱动版本与产品 SHA 全链路入账（§1.1 候选 3 行、§7.1 终版台账，含适配根因）；② 候选后驱动变更逐项对应执行证据（§7.2/§7.3）；③ R 组 SKIP 计数矛盾以修订口径为准（§3，关闭轮维持 42+1+5）；④ 必需项无「未绑定候选的预演结果替代」——关闭轮全部执行绑定候选 3（工作区零差异自证见 §1.1 候选 3 行）。D1（T1）为独立退回项，不属 D4 范畴，其状态见 §7.2 末行与 acceptance-report C3-5。

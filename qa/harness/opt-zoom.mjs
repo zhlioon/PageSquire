@@ -161,7 +161,9 @@ try {
     const url = p.url();
     return ctrl.evaluate(async ({ url, factor }) => {
       const tabs = await chrome.tabs.query({});
-      const t = tabs.find((x) => x.url === url || url.startsWith(x.url) || x.url.startsWith(url));
+      // 修复（关闭轮实跑发现）：部分标签（如 edge:// 权限受限页）url 为 undefined，
+      // 原判定 x.url.startsWith(url) 直接抛 TypeError——加 truthy 守卫，匹配语义不变。
+      const t = tabs.find((x) => !!x.url && (x.url === url || url.startsWith(x.url) || x.url.startsWith(url)));
       if (!t) return 'tab-not-found';
       await chrome.tabs.setZoom(t.id, factor); // factor=0 → 重置默认
       return 'ok';
@@ -236,16 +238,40 @@ try {
     const vw = await page.evaluate(() => innerWidth);
     const widthOk = !hb || (pr.width >= before + 60 && pr.right <= vw + 2);
     // b) 发问（mock LLM 流式）
+    // 修复（关闭轮实跑发现）：原循环「cursor 消失即 break」在回复开始前 cursor 尚未出现，
+    // 第一轮就退出导致过早断言（storage 诊断：user 消息已存、无错误、仅回复未到）。
+    // 改为直接轮询 .msg.ai 出现（40×500ms）。
     await page.locator('.ps-input').fill('MRKZOOM');
     await page.getByTestId('btn-send').click();
-    for (let i = 0; i < 40; i++) {
-      if ((await page.locator('.cursor').count().catch(() => 1)) === 0) break;
-      await sleep(500);
+    let sendOk = false;
+    for (let i = 0; i < 40 && !sendOk; i++) {
+      sendOk =
+        (await page
+          .evaluate(() => {
+            const host = document.getElementById('__pagesquire_host__')?.shadowRoot;
+            return host?.querySelectorAll('.msg.ai').length ?? 0;
+          })
+          .catch(() => 0)) >= 1;
+      if (!sendOk) await sleep(500);
     }
-    const sendOk = (await page.evaluate(() => {
-      const host = document.getElementById('__pagesquire_host__')?.shadowRoot;
-      return host?.querySelectorAll('.msg.ai').length ?? 0;
-    })) >= 1;
+    if (!sendOk) {
+      // 诊断（保留）：读 storage 会话消息与错误气泡，定位发问失败原因
+      const diag = await ctrl.evaluate(async () => {
+        const raw = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'];
+        const ids = Array.isArray(raw) ? raw : Object.keys(raw ?? {});
+        const recs = await chrome.storage.local.get(ids.map((i) => 'ps.s.' + i));
+        const ss = ids.map((i) => recs['ps.s.' + i]).filter(Boolean);
+        return {
+          sessions: ss.length,
+          lastMsgs: ss[0] ? (ss[0].messages ?? []).map((m) => ({ role: m.role, len: (m.content ?? '').length, error: m.error ?? null })).slice(-3) : null,
+        };
+      });
+      const bubbleErr = await page.evaluate(() => {
+        const host = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        return host ? Array.from(host.querySelectorAll('.msg.error, .error')).map((e) => (e.textContent ?? '').slice(0, 60)) : [];
+      });
+      console.log('[U10R1-diag] storage=', JSON.stringify(diag), 'errBubbles=', JSON.stringify(bubbleErr));
+    }
     // c) 滚动可用
     const scroll = await page.evaluate(() => {
       const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('.messages');

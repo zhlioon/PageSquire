@@ -1,0 +1,42 @@
+[
+  {
+    "id": "D2-a-llm-key-only-immediate-stale",
+    "pass": true,
+    "detail": "{\"verified\":\"✓ 已验证 · 刚刚（mock-model）\",\"immediate\":\"待重新验证（连接参数已修改）\",\"settled\":\"待重新验证（连接参数已修改）\",\"recordedFp\":true}"
+  },
+  {
+    "id": "D2-b-llm-save-reload-still-stale",
+    "pass": true,
+    "detail": "{\"flashProbe\":{\"everVerified\":false,\"everStale\":true,\"firstNonEmpty\":\"待重新验证（连接参数已修改）\",\"n\":13},\"final\":\"待重新验证（连接参数已修改）\"}"
+  },
+  {
+    "id": "D2-c1-llm-newkey-retest-verified",
+    "pass": true,
+    "detail": "{\"verified\":\"✓ 已验证 · 刚刚（mock-model）\",\"afterReload\":\"✓ 已验证 · 刚刚（mock-model）\",\"flashProbe\":{\"everVerified\":true,\"first\":\"✓ 已验证 · 刚刚（mock-model）\"}}"
+  },
+  {
+    "id": "D2-c2-llm-fail-no-stale-banner",
+    "pass": true,
+    "detail": "{\"failText\":\"✗ HTTP 401：API Key 无效或已过期\",\"bannerCount\":0,\"storage\":{\"ok\":false,\"fpRecorded\":true,\"baseUrl\":\"http://127.0.0.1:8527/v1\"}}"
+  },
+  {
+    "id": "D2-d1-rest-key-only-immediate-stale",
+    "pass": true,
+    "detail": "{\"verified\":\"✓ 已验证 · 刚刚\",\"immediate\":\"待重新验证（连接参数已修改）\",\"settled\":\"待重新验证（连接参数已修改）\",\"llmUnaffected\":\"\"}"
+  },
+  {
+    "id": "D2-d2-rest-save-reload-still-stale",
+    "pass": true,
+    "detail": "{\"flashProbe\":{\"everVerified\":false,\"everStale\":true,\"firstNonEmpty\":\"待重新验证（连接参数已修改）\",\"n\":39},\"final\":\"待重新验证（连接参数已修改）\"}"
+  },
+  {
+    "id": "D2-d3-rest-newkey-retest-verified",
+    "pass": true,
+    "detail": "{\"verified\":\"✓ 已验证 · 刚刚\",\"afterReload\":\"✓ 已验证 · 刚刚\"}"
+  },
+  {
+    "id": "D2-d4-rest-fail-no-stale-banner",
+    "pass": true,
+    "detail": "{\"failText\":\"✗ Local REST API 已启动，但 API Key\",\"bannerCount\":0,\"storage\":{\"ok\":false,\"fpRecorded\":true,\"port\":8528}}"
+  }
+]

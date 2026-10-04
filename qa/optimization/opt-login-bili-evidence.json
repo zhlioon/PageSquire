@@ -1,14 +1,18 @@
 {
   "purpose": "D1 前置证据：QA profile B 站登录态（OPT-T1 解锁）",
-  "runAt": "2026-10-04T07:06:21.157Z",
+  "runAt": "2026-10-04T08:31:03.568Z",
   "waitMin": 15,
   "isLogin": false,
   "method": null,
   "degraded": null,
   "unameMasked": null,
-  "cookieFacts": null,
-  "dedeUserIdVisibleFromPageJs": null,
+  "cookieFacts": {
+    "dedeUserIdPresent": false,
+    "dedeUserIdHttpOnly": null,
+    "sessdataPresent": false
+  },
+  "dedeUserIdVisibleFromPageJs": false,
   "t1Implication": null,
-  "screenshot": "qa/shots/opt-login-bili-success.png",
-  "secretPolicy": "零 cookie 值 / 零凭据落盘；截图为登录后首页"
+  "screenshot": null,
+  "secretPolicy": "零 cookie 值 / 零凭据落盘；截图（仅登录成功时）为登录后首页"
 }
