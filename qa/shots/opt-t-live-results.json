@@ -1,12 +1,7 @@
 [
   {
-    "id": "T4-writefail-retry-keeps-edit",
+    "id": "T1-bili-logged-subtitle-e2e",
     "pass": true,
-    "detail": "{\"failed\":\"failed\",\"editorKept\":true,\"done\":\"done\",\"notePath\":\"11_Generate/.ps-opt/写入失败重试验证-20261003-212631.md\",\"where\":\"disk:11_Generate/.ps-opt/写入失败重试验证-20261003-212631.md\",\"wokeForDone\":false}"
-  },
-  {
-    "id": "T5-chat-archive-e2e",
-    "pass": true,
-    "detail": "{\"pendingShown\":true,\"chatId\":\"t_musfenoki5nxbzmn\",\"kindChip\":\"网页\",\"failLeg\":true,\"editKeptAfterFail\":true,\"done\":true,\"putOk\":true,\"putSrc\":\"disk\",\"archShown\":true,\"archAfterReload\":true,\"openedUrl\":\"http://127.0.0.1:8787/a.html\",\"hint\":\"已复制笔记路径（设置页填写 vault 名可直达）：11_Generate/.p\"}"
+    "detail": "{\"bvid\":\"BV1GJ411x7h7\",\"tid\":\"t_mutt9cfvaee1qjtb\",\"loginMethod\":\"nav-api\",\"enqueueMs\":-11,\"reviewStatus\":\"review\",\"subtitleLen\":47,\"noteBodyLen\":990,\"confirmStatus\":\"done\",\"wokeForDone\":false,\"disk\":{\"checked\":true,\"fm\":true,\"sourceOk\":true,\"sourceTypeOk\":true,\"tagsOk\":true,\"editedKept\":true,\"links\":0,\"badLinks\":0,\"bodyLen\":1321,\"notePath\":\"11_Generate/.ps-opt/【官方 MV】Never Gonna Give You Up - Rick Astley-20261004-204439.md\"},\"tagWarn\":null}"
   }
 ]

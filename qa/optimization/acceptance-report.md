@@ -222,7 +222,7 @@
 | 验收时工作区 | HEAD `abf0442` = 候选 3 + QA 产物（截图/结果 JSON/CANDIDATE 文档），**src/dist/构建配置零差异**（git diff 为空）；验收期间产品代码零改动 |
 | dist 哈希比对 | 6/6 全匹配 CANDIDATE.md v3（manifest `e7779e2d…`/background `4a8f84ba…`/content `93b25bd3…`/popup `f012c684…`/options `43ca8346…`（D2 修复致变，其余与候选 2 一致）/offscreen `2de3a04b…`） |
 | 行为自证 | D2 修复特征在位：key 单独变更即刻「待重新验证」、失败测试清除旧横幅（opt-d2 八断言）；options.html 哈希恰为六文件中唯一变化者，与「修复仅在设置页」吻合 |
-| 执行时间 | 2026-10-04 15:10 – 16:05（UTC+8，D2→D3→D4→回归）；D1/T1 时段见 C3-5 |
+| 执行时间 | 2026-10-04 15:10 – 16:05（UTC+8，D2→D3→D4→回归）；D1/T1 收尾 20:3x-20:44（用户扫码后，见 C3-5） |
 | 浏览器 | 系统 Edge **153.0.4234.48**（msedge.exe 文件版本，与历轮一致；UA 冻结显示 Edg/153.0.0.0；注册表 DisplayVersion 已现 154.0.4258.53 待浏览器重启生效，本轮未启用） |
 | 模型 | glm-4.5-flash（.env；本轮实测延迟波动 1.5s~37.6s，已按历史对策放宽驱动等待窗口，见 version-calibration §7.3） |
 | Obsidian | 测试库 vault-psqa + Local REST 127.0.0.1:27224；**关闭轮事件**：执行中段 REST 掉线致 live R2/R10 两轮假失败（error=Failed to fetch），经诊断脚本实锤为 psqa Obsidian 实例退出（非产品缺陷），恢复后第三次复跑 4/4；此后每轮执行前恢复 27224 探测自检 |
@@ -281,32 +281,50 @@
 | m3 | 核心端到端（字幕转写全管线） | **13/13** | enqueueRespMs=1921、review draftTags=[B站,深度学习,教程,算法]、done 落盘 `深度学习入门三十讲…-20261004-160024.md`、links bad=[]、无字幕显式失败文案 | 15:58-16:00 | |
 | m4 | 影响面核对（不复跑） | 沿用候选 2 证据（8/8） | — | — | D2 修复仅涉 options 页 verifyState 层（App.tsx/fingerprint.ts/constants/storage 四文件），m4 save-rest-fail 恢复链不经设置页验证状态，不受影响 |
 
-## C3-5. D1/T1（真实登录 B 站全链路）
+## C3-5. D1/T1（真实登录 B 站全链路）——已关闭（PASS）
 
 **分类标注：真实链路（真实 B 站视频页 + 真 LLM 转写打标 + 测试库真实落盘）**
 
-T1 前置（登录助手，两轮各 15 分钟，2026-10-04 16:01-16:16 与 16:16-16:31）：`node opt-login-bili.mjs` 弹出 passport.bilibili.com 扫码窗口，nav API 轮询（5s 间隔）至超时——用户未扫码（nav code=-101、DedeUserID/SESSDATA 均未就位）。证据：qa/optimization/opt-login-bili-run2.log / opt-login-bili-run3.log / opt-login-bili-evidence.json（零 cookie 值）。
+### 登录前置（用户扫码完成）
 
-T1 登录判据适配（本轮完成，见 version-calibration §7.1 opt-t 行）：主判据已改为 nav API `isLogin`（Node 侧共享浏览器 cookie，httpOnly 不影响）；`document.cookie` DedeUserID 仅作 nav 网络不可达时退化判据。链路断言已按关闭轮口径增强（review 编辑确认→落盘→磁盘核对 frontmatter source/source_type/tags/双链/编辑保留）。适配后驱动就绪，**仅缺登录态**。
+- 登录窗口共经历 5 轮：QA 侧两轮（各 15 分钟，16:01-16:31）与主 Agent 两轮均超时（合计 4 轮 60 分钟，nav code=-101）；根因经主 Agent 定位为 **Windows 下登录窗口被压住、用户看不到二维码**（提交 376d37d：窗口最大化 + 每 20s bringToFront 修复可见性，见 version-calibration §7.6）。**可见性修复后的一轮扫码成功**：nav API `isLogin=true`（权威判据）、DedeUserID `httpOnly=false`（页面 document.cookie 可见，旧判据亦可用）、uname 脱敏记录。证据：qa/optimization/opt-login-bili-evidence.json（零 cookie 值）+ qa/shots/opt-login-bili-success.png（登录后首页截图）+ 超时轮日志 opt-login-bili-run2/run3.log 与主 Agent 记录（ace7fcf）。
 
-| 编号 | 需求 | 前置 | 步骤 | 预期 | 实际 | 时间 | 浏览器/模型 | 候选 SHA | 证据 |
-|---|---|---|---|---|---|---|---|---|---|
-| OPT-T1 | T3：登录 B 站抓字幕关页续跑全链路 | QA profile 登录态（**待用户扫码**） | 登录检测（nav API）→视频页 btn-bili-convert→关页→后台续跑→review→编辑 T1-EDITED→确认→磁盘核对 | review（真实字幕）→done→磁盘 frontmatter/标签/双链/编辑全对 | **BLOCKED(B1)**：两轮 15 分钟登录窗口（16:01-16:16、16:16-16:31）用户未扫码，nav code=-101；不伪造、不以种子字幕/模拟接口/未登录失败路径替代 | 16:01-16:31 | Edge 153.0.4234.48 / —（未到 LLM 环节） | 177e85e（驱动适配就绪） | opt-login-bili-run2/run3.log + opt-login-bili-evidence.json |
+### T1 执行（node opt-t.mjs --live --only=T1，2026-10-04 20:44，Edge 153.0.4234.48，glm-4.5-flash，候选 177e85e）
 
-**解锁步骤（用户操作）**：`cd qa/harness && node opt-login-bili.mjs` 在弹出窗口扫码（≤15 分钟）→ 登录成功后 `node opt-t.mjs --live --only=T1`（约 3-5 分钟，真 LLM 转写+测试库落盘）→ T1 转正后 D1 关闭。
+**选片与驱动适配（如实记录，详见 version-calibration §7.1/§7.3）**：驱动默认视频 `BV1FZap6CEw6` 经探测 **view API -404（视频已下架）**——首次执行 failed 的根因即选片失效（非产品缺陷）。换片 `BV1GJ411x7h7`（登录态 player/v2 探测确认存在且有 ai-zh 字幕且 subtitle_url 完整）。另两处驱动修正：enqueueMs 计量口径从「goto 起算」改为「点击时刻↔任务 createdAt 差值」（原口径把真实 B 站页面加载误计入，实测 8.4s 假超标）；settings 补 tagRulesPath（原为空导致产品按设计跳过打标、draftTags 空、frontmatter 无 tags——第二次执行 tagsOk=false 的根因，非产品缺陷；m3 同款配置已实证打标正常）。
+
+| 断言点 | 预期 | 实际 |
+|---|---|---|
+| 登录判据 | nav API isLogin=true | loginMethod=nav-api ✓（点击前探测通过） |
+| 入队快（点击→createdAt） | < 5000ms | enqueueMs=-11（毫秒级即时入队，时钟粒度内负值如实记录）✓ |
+| 真实抓字幕 | review 到达且 subtitle 非空 | reviewStatus=review，**subtitleLen=47 条**（真实 CC/AI 字幕抓取，非种子）✓ |
+| 关页后台续跑 | 来源页真实 close 后管线继续 | bili.close() 在转写完成前执行，任务照常到 review ✓（零页面依赖） |
+| 真实 LLM 转写 | noteBody 非空 | noteBodyLen=990 ✓ |
+| 真实打标 | draftTags 非空、规则生效 | draftTags=[B站, 歌词分析, 音乐视频, 经典歌曲, 情感主题]，tagWarn=null（首项「B站」符合规则文件硬性要求）✓ |
+| review 编辑确认 | 可编辑后确认→done（无唤醒） | review-body 追加 T1-EDITED→确认→confirmStatus=done，**wokeForDone=false**（候选 2 keepalive 修复持续生效，自然完成）✓ |
+| 磁盘·frontmatter | ---、source=视频页 URL、source_type: bilibili | fm=true、sourceOk=true（source 含 bilibili.com/video/BV1GJ411x7h7）、sourceTypeOk=true ✓ |
+| 磁盘·标签 | tags 非空 | tagsOk=true（5 标签，独立磁盘核对见下）✓ |
+| 磁盘·正文编辑保留 | 含 T1-EDITED | editedKept=true（磁盘第 29 行「T1-EDITED 真链路人工编辑段。」）✓ |
+| 磁盘·双链 | bad=0 | links=0 badLinks=0（AI 打标宁缺毋滥语义，空集无坏链）✓ |
+
+**磁盘独立核对（QA 直读测试库）**：`.scratch/vault-psqa/11_Generate/.ps-opt/【官方 MV】Never Gonna Give You Up - Rick Astley-20261004-204439.md`——frontmatter 六字段齐全（title/source/source_type/date/tags×5），正文 1321 字符含 T1-EDITED，双链 0 条 bad=0。证据：candidate3-t1-live.log + qa/shots/opt-t1-confirmed-done.png（任务台确认态截图）+ 上述磁盘文件。
+
+**未使用替代路径**：全程无种子字幕、无模拟接口、无未登录失败路径替代（前两次失败轮的选片/配置根因均已定位为环境/驱动问题并修复后重跑）。
 
 ## C3-6. 关闭轮结论
 
-**部分通过：D2、D3、D4 全部关闭且证据完整；D1/T1 保持 BLOCKED（B1，待用户扫码），不满足「D1-D4 全部关闭」的整体验收条件，不得宣布验收通过。**
+**验收通过，可进入最终裁决（2026-10-04 20:44，被测候选 `177e85ef2b81ed7d610c32bac4838e815126e90c`/候选 3）。**
 
-1. **D2 关闭** ✅：真设置页四路径 8/8（含保存/刷新零闪现采样、失败横幅清除、REST 独立覆盖）+ rel3 14/14（三条 D2 用例）。final-decision 所列「仅比较 LLM 地址和模型/REST 端口」缺口在候选 3 已修复并实证。
-2. **D3 关闭** ✅：真实浏览器缩放五用例 5/5（tabs.setZoom 备路径如实记录，零 deviceScaleFactor；浮窗/任务台/设置页布局与操作+恢复 100%）。CDP 合成键盘不触发 Edge 浏览器级快捷键为已知行为，备路径与 Ctrl+= 同机制。
-3. **D4 关闭** ✅：mock opt-r 全量 14 记录单次连跑留存（R11/R13 缺口补）+ live R2/R9/R10 候选 3 复跑 4/4（JSON 覆盖缺口补，候选 2 旧值已备份）+ version-calibration.md 终稿（候选 3 SHA/驱动终版 blob/证据绑定/总账对账，§1-§6 草案历史保留不改写）。
-4. **受影响回归** ✅：opt-f F1-F7 7/7、m1 6/6、m2 14/14（重跑，首轮竞态已披露）、m3 13/13；m4 不受 D2 影响已说明（改动仅设置页 verifyState 层）。
-5. **D1 未关闭** ❌：T1 真链路前置（QA 浏览器扫码登录 B 站）在两轮共 30 分钟窗口内未完成，按规则保持 BLOCKED(B1) 并如实记录；种子字幕/模拟接口/未登录失败路径均不得替代（未使用）。
+依据：final-decision.md 四项退回事项（D1-D4）**全部关闭且证据完整**——
 
-交付态统计（T1 BLOCKED 口径，详见 version-calibration §7.4）：opt 矩阵 48 用例 = **42 PASS + 1 BLOCKED + 5 注入类 SKIP**（与候选 2 交付态相同基数；关闭轮新增验收面 D2×8 + D3×5 + D4 补跑 mock 13 + live 3 + 回归 54 全绿）；老套件 92/92 沿用（m1/m2/m3 复跑实证）。T1 转正后即 43 PASS + 5 SKIP。
+1. **D1 关闭** ✅（2026-10-04 20:44，用户扫码后）：T1 真实链路全绿——真实 B 站视频页（BV1GJ411x7h7）→ 真实抓取 CC/AI 字幕（47 条，非种子）→ 关闭来源页后台续跑 → 真 LLM 转写（990 字符）+ 打标（5 标签、规则首项「B站」）→ review 编辑（T1-EDITED）确认 → done（无唤醒，keepalive 生效）→ 测试库落盘磁盘核对（frontmatter 六字段/标签/编辑保留/双链 bad=0）。
+2. **D2 关闭** ✅：真设置页四路径 8/8（含保存/刷新零闪现采样、失败横幅清除、REST 独立覆盖）+ rel3 14/14（三条 D2 用例）。final-decision 所列「仅比较 LLM 地址和模型/REST 端口」缺口在候选 3 已修复并实证。
+3. **D3 关闭** ✅：真实浏览器缩放五用例 5/5（tabs.setZoom 备路径如实记录，零 deviceScaleFactor；浮窗/任务台/设置页布局与操作+恢复 100%）。CDP 合成键盘不触发 Edge 浏览器级快捷键为已知行为，备路径与 Ctrl+= 同机制。
+4. **D4 关闭** ✅：mock opt-r 全量 14 记录单次连跑留存（R11/R13 缺口补）+ live R2/R9/R10 候选 3 复跑 4/4（JSON 覆盖缺口补，候选 2 旧值已备份）+ version-calibration.md 终稿（候选 3 SHA/驱动终版 blob/证据绑定/总账对账，§1-§6 草案历史保留不改写）。
+5. **受影响回归** ✅：opt-f F1-F7 7/7、m1 6/6、m2 14/14（重跑，首轮竞态已披露）、m3 13/13；m4 不受 D2 影响已说明（改动仅设置页 verifyState 层）。
 
-剩余步骤（唯一）：用户扫码登录 → `node opt-t.mjs --live --only=T1` → 回填 C3-5/§7.2/§7.4 → 结论可改写为「验收通过、可进入最终裁决」。
+交付态统计（详见 version-calibration §7.4）：opt 矩阵 48 用例 = **43 PASS + 0 BLOCKED + 5 注入类 SKIP**（T1 转正，BLOCKED 清零）；老套件 92/92 沿用（m1/m2/m3 复跑实证）；关闭轮新增验收面 D2×8 + D3×5 + D4 补跑（mock 13+live 3）+ 回归 54 全绿。
 
-合规重申：关闭轮全程分段执行防连跑退出（mock opt-r 单进程连跑为 D4 留存必需且一次成功）；密钥零落盘（LLM key 仅内存、REST key 仅内存、报告/日志/截图无任何凭据值，登录证据 JSON 零 cookie 值）；测试库写入仅 .ps-opt/.ps-qa 指定目录；临时诊断脚本 diag-live-tagging.mjs 置于 .scratch/；git 零写操作（验收期间无 commit/branch/push）。
+遗留（均非阻塞，已记录）：CANDIDATE.md 已知限制清单 8 项沿用；U5 自动跟随竞态、C9 query 语义等非阻塞差异见 §4；本轮环境事件（测试库 REST 掉线、LLM 延迟波动、m2 渲染竞态）均已定位为环境/驱动侧并如实入账（version-calibration §7.3）。
+
+合规重申：关闭轮全程分段执行防连跑退出（mock opt-r 单进程连跑为 D4 留存必需且一次成功）；密钥零落盘（LLM/REST key 仅内存、B 站登录证据仅脱敏布尔、报告/日志/截图无任何凭据值）；用户真实库零写入（全部落盘在测试库 vault-psqa 的 .ps-opt/.ps-qa 目录）；临时脚本（diag-live-tagging/probe-bili-cc）均置 .scratch/ 用毕可删；git 零写操作（全部变更留待主 Agent 核对提交）。

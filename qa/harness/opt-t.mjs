@@ -170,7 +170,10 @@ try {
     restPort: LIVE ? LIVE_REST.port : mockRestPort,
     restApiKey: LIVE ? LIVE_REST.key : 'mock-rest-key',
     noteDir: '11_Generate/.ps-opt/',
-    tagRulesPath: '',
+    // 关闭轮修正（T1 真实打标）：tagRulesPath 空 → 产品按设计跳过打标（tagWarn=未配置打标规则，
+    // draftTags 空 → 落盘 frontmatter 无 tags，T1 磁盘核对「标签」必然失败）。
+    // 指向 m3 同款规则文件（测试库 .ps-qa/rules-test.md，m3 已实证该配置下真实打标 tags 首项=「B站」）
+    tagRulesPath: '11_Generate/.ps-qa/rules-test.md',
     sessionRetentionDays: 30,
     autoExpand: false,
     archiveRawSubtitle: false,
@@ -295,17 +298,21 @@ try {
         await bili.waitForTimeout(2500);
         await showFloating(bili);
         await bili.getByTestId('btn-bili-convert').click();
+        // enqueueMs 计量口径（关闭轮修正）：从点击（入队请求发出）到任务记录 createdAt 的差值，
+        // 即产品真实入队时延——原口径从 goto 起算，把真实 B 站页面加载时间误计入（实测 8.4s 假超标）
+        const tClick = Date.now();
         await bili.waitForTimeout(1200);
         await bili.close(); // 立即关页 → 后台续跑
         // 找到刚入队的任务
         let tid = null;
+        let createdAt = null;
         for (let i = 0; i < 30 && !tid; i++) {
           const m = await L.readTasksMap(ctrl);
           const newest = Object.values(m).filter((t) => t.bvid === bvid).sort((a, b) => b.createdAt - a.createdAt)[0];
-          if (newest) tid = newest.id;
+          if (newest) { tid = newest.id; createdAt = newest.createdAt; }
           await sleep(400);
         }
-        const enqueueMs = Date.now() - t0;
+        const enqueueMs = createdAt ? createdAt - tClick : -1;
         const review = tid
           ? await waitTask(tid, (t) => t.status === 'review' || t.status === 'done' || t.status === 'failed', LIVE ? 420000 : 120000)
           : null;
@@ -314,6 +321,12 @@ try {
         let wokeForDone = false;
         const disk = { checked: false, fm: false, sourceOk: false, sourceTypeOk: false, tagsOk: false, editedKept: false, links: 0, badLinks: 0, bodyLen: 0, notePath: null };
         if (review && review.status === 'review' && tid) {
+          // 诊断（关闭轮）：dump 打标产物与告警，判别 tags 缺失根因（打标降级 vs UI 链路丢失）
+          const revDump = await ctrl.evaluate(async (k) => {
+            const t = (await chrome.storage.local.get(k))[k];
+            return { draftTags: t?.draftTags ?? null, draftLinks: t?.draftLinks ?? null, tagWarn: t?.tagWarn ?? null };
+          }, 'ps.t.' + tid);
+          console.log('[T1-diag] review dump =', JSON.stringify(revDump));
           const c = await openConsole();
           try {
             // T1 为套件首个用例（开场已 clearTaskStorage），任务台内唯一 review 即本任务
@@ -365,7 +378,7 @@ try {
             subtitleLen: review?.subtitle?.length ?? null,
             noteBodyLen: review?.noteBody?.length ?? 0,
             confirmStatus: confirmed?.status ?? null,
-            wokeForDone, disk,
+            wokeForDone, disk, tagWarn: (await ctrl.evaluate(async (k) => ((await chrome.storage.local.get(k))[k]?.tagWarn) ?? null, 'ps.t.' + tid).catch(() => null)),
           }),
         );
         // 证据截图：入队视频页已按语义关闭（后台续跑），留存=opt-t1-confirmed-done.png（任务台确认态）
