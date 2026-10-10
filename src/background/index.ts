@@ -23,6 +23,7 @@ import {
   uniquePath,
   writeReviewedNote,
   cancelReviewedTask,
+  stopRunningTask,
 } from '../lib/pipeline';
 import { pruneExpiredSessions, markMessageArchived } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
@@ -479,10 +480,27 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           links?: string[];
         };
         try {
-          await withKeepalive(() => writeReviewedNote(taskId, { body, tags, links }));
-          sendResponse({ ok: true });
+          const notePath = await withKeepalive(() => writeReviewedNote(taskId, { body, tags, links }));
+          sendResponse({ ok: true, notePath }); // 回执（对话指令写入）需要最终落盘路径
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'task.stopRunning': {
+        // 停止运行中的管线任务（任务卡片「停止」按钮）：中止在途 LLM 请求 → cancelled
+        const { taskId } = msg as { taskId?: string };
+        if (!taskId) {
+          sendResponse({ ok: false, message: '缺少 taskId' });
+          return;
+        }
+        const ok = await stopRunningTask(taskId);
+        sendResponse({ ok });
+        if (ok) {
+          void (async () => {
+            await refreshBadge();
+            kickPipeline();
+          })();
         }
         return;
       }

@@ -1,0 +1,32 @@
+[
+  {
+    "id": "F1-quick-convert",
+    "pass": true,
+    "detail": "reply=ok tasks(bili)=1 card=1 入队step=true"
+  },
+  {
+    "id": "F2-no-false-positive",
+    "pass": true,
+    "detail": "reply=ok tasks=0 cards=0"
+  },
+  {
+    "id": "F3-quick-subtitle",
+    "pass": true,
+    "detail": "reply=ok subtitle=30条/中文（自动生成）"
+  },
+  {
+    "id": "F4-write-command",
+    "pass": true,
+    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261011-020727.md file=true doneCard=1"
+  },
+  {
+    "id": "F5-model-tool-call",
+    "pass": true,
+    "detail": "task=t_mv2piincekap2tu6 reply=ok 请求带tools=true"
+  },
+  {
+    "id": "F6-stop-running",
+    "pass": true,
+    "detail": "status=cancelled partial=true 已停止step=true"
+  }
+]

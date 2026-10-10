@@ -167,6 +167,8 @@ export interface Task {
   partialBody?: string;
   /** 任务产物不完整标志：timeout=生成超时（见 partialBody）；truncated=模型输出被截断（正文已产出）；stopped=被中止 */
   incomplete?: 'timeout' | 'truncated' | 'stopped';
+  /** 审计轨迹（任务卡片展开区）：管线各状态转移点追加，旧任务无此字段须容错 */
+  steps?: Array<{ at: number; event: string; detail?: string }>;
 }
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {

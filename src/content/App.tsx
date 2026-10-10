@@ -1,6 +1,7 @@
 // 浮窗主组件：多会话 + 页面邮戳 + 流式对话
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ChatMessage, Session, SubtitleLine, Task } from '../shared/types';
+import type { ChatMessage, Session, SubtitleLine, Task, TaskStatus } from '../shared/types';
+import { TASK_STATUS_LABEL } from '../shared/types';
 import { QUICK_COMMANDS, SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
 import {
   getSettings,
@@ -139,6 +140,12 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 审阅抽屉开合与其中展开编辑的任务 id（null = 列表视图） */
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewId, setReviewId] = useState<string | null>(null);
+  /** B2 任务卡片：本面板会话期间到达终态（done/cancelled）的任务定格可见；切会话/收起清空 */
+  const [seenTerm, setSeenTerm] = useState<Set<string>>(new Set());
+  /** 卡片「轨迹 ▾」展开集合（按任务 id） */
+  const [auditOpen, setAuditOpen] = useState<Set<string>>(new Set());
+  /** 上一帧任务状态快照（判定「期间到达终态」：非终态 → 终态才入 seen） */
+  const prevStatusRef = useRef<Map<string, TaskStatus>>(new Map());
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   function showToast(kind: 'ok' | 'err', text: string): void {
@@ -218,10 +225,12 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** C5：把当前 B 站视频的 CC 字幕引入会话上下文（与转笔记同源抓取链路，一次性拉取）。
+   *  抽成可复用函数：按钮（toast）与对话指令「引入字幕」（回执消息）共用。
    *  无会话时先建会话（以当前页面为邮戳）；换视频重新引入即覆盖旧字幕源。 */
-  async function onPullSubtitle() {
+  async function pullSubtitle(): Promise<{ ok: boolean; lines?: number; truncated?: boolean; message?: string }> {
     const ref = parseBiliUrl(pageUrlRef.current);
-    if (!ref || subLoading) return;
+    if (!ref) return { ok: false, message: '当前页面不是 B 站视频页，无法引入字幕' };
+    if (subLoading) return { ok: false, message: '字幕获取中，请稍候' };
     setSubLoading(true);
     try {
       const { page, ...loc } = ref;
@@ -238,8 +247,7 @@ export function App({ setHostPos, drainPending }: Props) {
         message?: string;
       };
       if (!r?.ok || !r.lines || r.lines.length === 0) {
-        showToast('err', r?.message ?? '字幕获取失败');
-        return;
+        return { ok: false, message: r?.message ?? '字幕获取失败' };
       }
       const full = formatSubtitleText(r.lines);
       const capped = full.length > SUBTITLE_CONTEXT_LIMIT;
@@ -257,23 +265,32 @@ export function App({ setHostPos, drainPending }: Props) {
         truncated: capped,
         fetchedAt: Date.now(),
       });
-      if (updated) {
-        // 会话还没有对话时标题随引入的视频走（createSession 同款命名），
-        // 消除"引入字幕按钮旁挂着旧页面标题"的歧义；已有对话的会话不改名（标题=对话身份）
-        let next = updated;
-        if (updated.messages.length === 0) {
-          const title = `${videoTitle} · ${localDateTime(Date.now()).slice(5)}`;
-          await renameSession(updated.id, title).catch(() => undefined);
-          next = { ...updated, title };
-          void refreshSessions(false); // 历史抽屉列表同步新标题
-        }
-        setActive(next);
-        showToast('ok', `字幕已引入（${r.lines.length} 条${capped ? '，超长已截断' : ''}），直接提问即可`);
+      if (!updated) return { ok: false, message: '字幕引入失败：会话已变化' };
+      // 会话还没有对话时标题随引入的视频走（createSession 同款命名），
+      // 消除"引入字幕按钮旁挂着旧页面标题"的歧义；已有对话的会话不改名（标题=对话身份）
+      let view = updated;
+      if (updated.messages.length === 0) {
+        const title = `${videoTitle} · ${localDateTime(Date.now()).slice(5)}`;
+        await renameSession(updated.id, title).catch(() => undefined);
+        view = { ...updated, title };
+        void refreshSessions(false); // 历史抽屉列表同步新标题
       }
+      setActive(view); // 立即刷新（引用面板/字幕入口状态不等 storage 事件）
+      return { ok: true, lines: r.lines.length, truncated: capped };
     } catch (e) {
-      showToast('err', e instanceof Error ? e.message : String(e));
+      return { ok: false, message: e instanceof Error ? e.message : String(e) };
     } finally {
       setSubLoading(false);
+    }
+  }
+
+  /** 「引入字幕」按钮入口：核心链路 + toast 反馈 */
+  async function onPullSubtitle() {
+    const r = await pullSubtitle();
+    if (r.ok) {
+      showToast('ok', `字幕已引入（${r.lines} 条${r.truncated ? '，超长已截断' : ''}），直接提问即可`);
+    } else {
+      showToast('err', r.message ?? '字幕获取失败');
     }
   }
 
@@ -529,7 +546,7 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     const away = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (nearBottomRef.current && away <= 48) el.scrollTop = el.scrollHeight;
-  }, [active?.messages.length, streamText, drawer]);
+  }, [active?.messages.length, streamText, drawer, tasks]);
 
   // U5b：阅读位置恢复——面板展开（收起重开 / 刷新后加载完会话）时回到上次读到的地方；
   // 无记录但有历史消息 → 默认定位到底部（最新回复）。须在 U4 之后声明，恢复值优先。
@@ -566,10 +583,40 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  /** 任务队列快照（待确认列表与审阅编辑器数据源） */
+  /** 任务队列快照（待确认列表与审阅编辑器数据源）；顺带维护任务卡片的终态定格集合 */
   async function refreshTasks() {
     const [map, order] = await Promise.all([getTasks(), getTaskIndex()]);
-    setTasks(order.map((id) => map[id]).filter((t): t is Task => !!t));
+    const list = order.map((id) => map[id]).filter((t): t is Task => !!t);
+    setTasks(list);
+    // B2：非终态 → 终态（done/cancelled）的任务加入 seen（继续显示定格卡）；
+    // 记录被删除的任务（清库等）从 seen 移除。挂载首帧 prev 为空 → 既有终态任务不显示。
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = new Map(list.map((t) => [t.id, t.status]));
+    const newlyTerm = list.filter(
+      (t) =>
+        (t.status === 'done' || t.status === 'cancelled') &&
+        prev.has(t.id) &&
+        prev.get(t.id) !== 'done' &&
+        prev.get(t.id) !== 'cancelled',
+    );
+    setSeenTerm((s) => {
+      const live = new Set(list.map((t) => t.id));
+      let next: Set<string> | null = null;
+      const ensure = () => (next ??= new Set(s));
+      for (const t of newlyTerm) {
+        if (!s.has(t.id)) ensure().add(t.id);
+      }
+      for (const id of s) {
+        if (!live.has(id)) ensure().delete(id);
+      }
+      return next ?? s; // 无变化时保持引用，跳过重渲染
+    });
+  }
+
+  /** B2：任务卡片生命周期——切会话/收起面板即消失（清空终态定格与轨迹展开态） */
+  function resetTaskCards(): void {
+    setSeenTerm(new Set());
+    setAuditOpen(new Set());
   }
 
   /** U5b：立即记录当前阅读位置（收起面板前调用；ref + 镜像双写） */
@@ -600,6 +647,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
   function toggle() {
     captureScrollNow(); // U5b：收起前记录阅读位置（展开方向球态无容器，自动 no-op）
+    resetTaskCards(); // B2：收起面板 → 任务卡片消失
     setVisible((v) => {
       const nv = !v;
       updateUiMirror({ v: nv ? 1 : 0 });
@@ -647,6 +695,29 @@ export function App({ setHostPos, drainPending }: Props) {
     setInput('');
     try {
       const session = await ensureSession();
+      // A1 快速通道：固定说法命中 → 执行动作 + 回执落盘，不发起 LLM 请求。
+      // 写入/放弃仅在存在可写任务（review/failed）时拦截，其余情况照常走聊天流。
+      const intent = matchQuickIntent(q);
+      const gated = intent && (intent.kind === 'write' || intent.kind === 'discard');
+      if (intent && !(gated && !(await hasWritableTasks()))) {
+        const stamp = captureStamp();
+        let updated = await appendMessage(session.id, { role: 'user', content: q, ts: Date.now(), stamp });
+        if (!updated) {
+          setInput(q);
+          await refreshSessions(true);
+          return;
+        }
+        const receipt = await execQuickIntent(intent, q);
+        updated = await appendMessage(session.id, {
+          role: 'assistant',
+          content: receipt,
+          ts: Date.now(),
+          mid: uid('m_'),
+        });
+        if (updated) setActive({ ...updated });
+        else await refreshSessions(false);
+        return;
+      }
       const stamp = captureStamp();
       const userMsg: ChatMessage = { role: 'user', content: q, ts: Date.now(), stamp };
       const mid = uid('m_');
@@ -720,7 +791,12 @@ export function App({ setHostPos, drainPending }: Props) {
       }
     });
     // 发起：把含本轮用户消息的会话发给 SW（C1：pinnedSources 参与引用集计算；C5：字幕源始终进入；
-    // sessionId+mid 供 SW 在页面关闭后续跑落盘——方案C 关页续答）
+    // sessionId+mid 供 SW 在页面关闭后续跑落盘——方案C 关页续答）；
+    // pageCtx 为模型通道工具的执行依据（当前页是否 B 站视频页、标题、地址）
+    const ref = parseBiliUrl(pageUrlRef.current);
+    const bili = ref
+      ? { bvid: ref.bvid, aid: ref.aid, epId: ref.epId, seasonId: ref.seasonId }
+      : undefined;
     port.postMessage({
       type: 'chat.start',
       session: {
@@ -730,6 +806,12 @@ export function App({ setHostPos, drainPending }: Props) {
       },
       sessionId,
       mid,
+      pageCtx: {
+        isBili: isBiliWatchUrl(pageUrlRef.current) && !!ref,
+        ...(bili ? { bili } : {}),
+        title: ref ? biliPageTitle() || document.title : document.title,
+        url: location.href,
+      },
     });
   }
 
@@ -826,6 +908,7 @@ export function App({ setHostPos, drainPending }: Props) {
   async function onNewChat() {
     settlePendingStream();
     setStreaming(false);
+    resetTaskCards(); // B2：切会话 → 任务卡片消失
     const s = await createSession(captureStamp());
     await refreshSessions(false);
     setActive(s);
@@ -848,6 +931,7 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     settlePendingStream();
     setStreaming(false);
+    resetTaskCards(); // B2：切会话 → 任务卡片消失
     await setActiveSessionId(id);
     const s = sessions.find((x) => x.id === id) ?? null;
     setActive(s);
@@ -982,25 +1066,143 @@ export function App({ setHostPos, drainPending }: Props) {
   const activeSubtitleForPage =
     !!active?.subtitleSource &&
     normalizeSourceUrl(active.subtitleSource.url) === normalizeSourceUrl(pageUrl);
-  async function onBiliConvert() {
-    if (!biliRef) return;
-    const title = (document.title || biliRef.bvid || '')
+  /** B 站当前页 → 干净视频标题（去掉站点后缀；与 SW 快捷键命令同口径） */
+  function biliPageTitle(): string {
+    return (document.title || biliRef?.bvid || '')
       .replace(/_哔哩哔哩.*$/, '')
       .replace(/ - bilibili.*$/i, '')
       .trim();
+  }
+  /** 当前 B 站视频入队转写任务（按钮 toast 与对话指令「转笔记」回执共用链路） */
+  async function enqueueBiliNote(): Promise<{ ok: boolean; message?: string; title: string }> {
+    const ref = parseBiliUrl(pageUrlRef.current);
+    if (!ref) return { ok: false, message: '当前页面不是 B 站视频页', title: '' };
+    const title = biliPageTitle() || ref.bvid || '';
     try {
       const r = (await chrome.runtime.sendMessage({
         type: 'task.enqueue',
-        ...biliRef,
-        title: title || biliRef.bvid || '',
-        pageUrl,
+        ...ref,
+        title,
+        pageUrl: pageUrlRef.current,
       })) as { ok: boolean; message?: string };
-      if (r?.ok) showToast('ok', '已加入转写队列，页面可以关了');
-      else showToast('err', r?.message ?? '入队失败');
+      return { ok: !!r?.ok, message: r?.message ?? '入队失败', title };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      showToast('err', msg.includes('invalidated') ? '扩展已更新或重载，请刷新本页面后重试' : msg);
+      return {
+        ok: false,
+        message: msg.includes('invalidated') ? '扩展已更新或重载，请刷新本页面后重试' : msg,
+        title,
+      };
     }
+  }
+  async function onBiliConvert() {
+    const r = await enqueueBiliNote();
+    if (r.ok) showToast('ok', '已加入转写队列，页面可以关了');
+    else showToast('err', r.message ?? '入队失败');
+  }
+
+  // ---- A1 快速通道：固定说法 → 直接执行动作（零模型延迟），回执作为普通 assistant 消息落盘 ----
+
+  type QuickIntentKind = 'convert' | 'archive' | 'subtitle' | 'write' | 'discard';
+
+  /** 纯正则匹配（无副作用）。写入/放弃为整句固定说法；其余为包含式说法。
+   *  引入字幕兼顾两种语序（「引入字幕」/「字幕引入」——后者为规格测试样例的原话）。
+   *  回归套件的既有输入（「视频第三分钟讲了什么？」「第一问」等）不得命中——见注释逐条核对过。 */
+  function matchQuickIntent(q: string): { kind: QuickIntentKind } | null {
+    if (/转(成|为)?笔记/.test(q)) return { kind: 'convert' };
+    if (/(存|保存|归档)[入进到]?.{0,6}(obsidian|库|笔记)/i.test(q)) return { kind: 'archive' };
+    if (/(引入|加载|导入|拉取).{0,4}字幕|字幕.{0,2}(引入|加载)/.test(q)) return { kind: 'subtitle' };
+    // 写入/放弃允许紧跟《标题》指名任务（多条就绪并存时；execQuickIntent 按《》子串选中）
+    if (/^(可以了|好了|存进去|存入|写入吧?|保存吧?|存吧)(《[^》]+》)?[。！!?？，,\s]*$/.test(q)) return { kind: 'write' };
+    if (/^(不要了?|放弃|算了吧)(《[^》]+》)?[。！!?？，,\s]*$/.test(q)) return { kind: 'discard' };
+    return null;
+  }
+
+  /** 写入/放弃的拦截门槛：存在可写任务（review=草稿就绪；failed=写入失败重试，画布提示行依赖） */
+  async function hasWritableTasks(): Promise<boolean> {
+    const map = await getTasks();
+    return Object.values(map).some((t) => t.status === 'review' || t.status === 'failed');
+  }
+
+  /** 执行命中的意图，返回回执文字（结果语言）。 */
+  async function execQuickIntent(intent: { kind: QuickIntentKind }, q: string): Promise<string> {
+    if (intent.kind === 'convert') {
+      const r = await enqueueBiliNote();
+      if (r.ok) return `已开始转写《${r.title || '当前视频'}》，完成后这里会出现提醒卡片；页面可以关了`;
+      return r.message ?? '入队失败';
+    }
+    if (intent.kind === 'archive') {
+      // 最近一条有内容、无错误且未归档的 assistant 回复（与「存入 Obsidian」按钮同口径）
+      const msgs = activeRef.current?.messages ?? [];
+      let idx = -1;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const m = msgs[i];
+        if (m.role === 'assistant' && m.content && !m.error && !m.archived) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx < 0) return '还没有可归档的回复';
+      const m = msgs[idx];
+      // 来源 = 该轮用户消息的页面邮戳（跨页对话时保留当时页面）
+      let stamp: ChatMessage['stamp'] = undefined;
+      for (let i = idx - 1; i >= 0; i--) {
+        if (msgs[i].role === 'user') {
+          stamp = msgs[i].stamp;
+          break;
+        }
+      }
+      const s = activeRef.current;
+      try {
+        const r = (await chrome.runtime.sendMessage({
+          type: 'task.enqueueChat',
+          title: stamp?.title ?? s?.title ?? '书童对话',
+          url: stamp?.url ?? location.href,
+          content: m.content,
+          sessionId: s?.id,
+          mid: m.mid,
+        })) as { ok: boolean; message?: string };
+        if (r?.ok) return '已把上一条回复加入归档任务，草稿就绪后这里会提醒';
+        return `归档任务未能开始：${r?.message ?? '入队失败'}`;
+      } catch (e) {
+        return `归档任务未能开始：${e instanceof Error ? e.message : String(e)}`;
+      }
+    }
+    if (intent.kind === 'subtitle') {
+      const r = await pullSubtitle();
+      if (r.ok) return `字幕已引入（${r.lines} 条${r.truncated ? '，超长已截断' : ''}），直接提问即可`;
+      return r.message ?? '字幕获取失败';
+    }
+    if (intent.kind === 'write' || intent.kind === 'discard') {
+      // 多条并存时：消息含《标题》子串可选中该任务，否则选 createdAt 最新
+      const map = await getTasks();
+      const cand = Object.values(map).filter((t) => t.status === 'review' || t.status === 'failed');
+      if (cand.length === 0) return '当前没有待写入的笔记草稿';
+      const m = /《([^》]+)》/.exec(q);
+      const picked = (m && cand.find((t) => t.title.includes(m[1]!))) ?? cand.sort((a, b) => b.createdAt - a.createdAt)[0]!;
+      if (!picked) return '当前没有待写入的笔记草稿';
+      if (intent.kind === 'discard') {
+        try {
+          const r = (await chrome.runtime.sendMessage({ type: 'task.cancel', taskId: picked.id })) as { ok: boolean };
+          return r?.ok ? '已放弃，未写入 Obsidian' : '未能放弃该任务（可能已被处理）';
+        } catch (e) {
+          return `未能放弃该任务：${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      try {
+        // 不带编辑参数：沿用任务记录里已持久化的草稿（画布/任务台编辑已防抖落盘）
+        const r = (await chrome.runtime.sendMessage({ type: 'task.confirm', taskId: picked.id })) as {
+          ok: boolean;
+          notePath?: string;
+          message?: string;
+        };
+        if (r?.ok) return `已存入 Obsidian：${r.notePath ?? picked.title}`;
+        return `写入失败：${r?.message ?? '未知错误'}（草稿已保留，可重试）`;
+      } catch (e) {
+        return `写入失败：${e instanceof Error ? e.message : String(e)}（草稿已保留，可重试）`;
+      }
+    }
+    return '（未识别的操作）';
   }
 
   // 按下浮窗外网页区域（主键）→ 立即收起面板（pointerdown 阶段响应，不等 click 合成，
@@ -1013,6 +1215,7 @@ export function App({ setHostPos, drainPending }: Props) {
       if (e.pointerType === 'mouse' && e.button !== 0) return; // 右键/中键不收起
       if (host.contains(e.target as Node)) return; // 浮窗内（含胶囊）按下不收起
       captureScrollNow(); // U5b：收起前记录阅读位置
+      resetTaskCards(); // B2：收起面板 → 任务卡片消失
       setVisible(false);
       updateUiMirror({ v: 0 });
       void setUiState({ floatingVisible: false });
@@ -1103,6 +1306,8 @@ export function App({ setHostPos, drainPending }: Props) {
           onPointerDown={onBallPointerDown}
         >
           <img src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
+          {/* B2：收起期间有任务到达待确认 → 悬浮球红点提醒（点开面板即清除） */}
+          {tasks.some((t) => t.status === 'review') && <span class="ball-dot" data-testid="ball-dot" />}
         </button>
         {toast && <div class={`toast ${toast.kind}`} data-testid="ps-toast">{toast.text}</div>}
       </>
@@ -1144,6 +1349,33 @@ export function App({ setHostPos, drainPending }: Props) {
   // 其余（已放弃/记录消失）自动回落列表视图
   const editorTask =
     reviewTask && ['review', 'failed', 'done'].includes(reviewTask.status) ? reviewTask : null;
+
+  // B2 任务卡片：所有非终态任务 + 本面板会话期间到达终态定格的任务（面板级，非会话消息）
+  const cardTasks = tasks
+    .filter((t) => !['done', 'cancelled'].includes(t.status) || seenTerm.has(t.id))
+    .sort((a, b) => a.createdAt - b.createdAt);
+
+  /** 卡片「轨迹 ▾」展开/收起 */
+  function toggleAudit(id: string): void {
+    setAuditOpen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+
+  /** 卡片「停止」→ task.stopRunning（SW 中止在途 LLM 请求，任务转 cancelled） */
+  async function stopTask(id: string): Promise<void> {
+    try {
+      const r = (await chrome.runtime.sendMessage({ type: 'task.stopRunning', taskId: id })) as {
+        ok: boolean;
+      };
+      if (!r?.ok) showToast('err', '该任务已不在运行中');
+    } catch (e) {
+      showToast('err', e instanceof Error ? e.message : String(e));
+    }
+  }
 
   return (
     <div class="panel" data-testid="ps-panel" data-width={Math.round(panelW)} style={{ width: `${Math.round(panelW)}px` }}>
@@ -1381,6 +1613,22 @@ export function App({ setHostPos, drainPending }: Props) {
           ),
         )}
         {streamingView}
+        {/* B2 任务卡片区：面板级系统卡片（不属于任何会话的消息），消息流末尾追加 */}
+        {cardTasks.length > 0 && (
+          <div class="task-cards" data-testid="task-cards">
+            {cardTasks.map((t) => (
+              <TaskCard
+                key={t.id}
+                task={t}
+                auditOpen={auditOpen.has(t.id)}
+                onToggleAudit={() => toggleAudit(t.id)}
+                onStop={() => void stopTask(t.id)}
+                onOpenReview={() => openReviewDrawer(t.id)}
+                onOpenNote={(p) => void openNote(p)}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       <div class="foot">
@@ -1629,7 +1877,6 @@ export function App({ setHostPos, drainPending }: Props) {
               key={editorTask.id}
               task={editorTask}
               onBack={() => setReviewId(null)}
-              showToast={showToast}
               openNote={openNote}
             />
           ) : (
@@ -1661,31 +1908,19 @@ export function App({ setHostPos, drainPending }: Props) {
 }
 
 /** A 方案：浮窗内审阅编辑器（与任务台编辑器共用 useNoteDraft，草稿跨入口接力）。
+ *  B3 画布化：无确认/放弃按钮——写入与放弃由对话指令（「存进去」「不要了」）触发。
  *  task 状态驱动视图：review/failed=编辑器（failed 为写入失败就地重试），done=写入结果页。 */
 function ReviewEditor({
   task,
   onBack,
-  showToast,
   openNote,
 }: {
   task: Task;
   onBack: () => void;
-  showToast: (kind: 'ok' | 'err', text: string) => void;
   openNote: (notePath: string) => void;
 }) {
   const d = useNoteDraft(task);
   const [previewing, setPreviewing] = useState(false);
-
-  async function onConfirm() {
-    if (await d.confirmWrite()) {
-      showToast('ok', '已写入 Obsidian');
-      // 与任务台打开同款语义：用户正在看队列并亲自确认完成，推进"新完成 ✓"角标分界
-      void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
-    }
-  }
-  async function onDiscard() {
-    if (await d.discard()) onBack();
-  }
 
   if (task.status === 'done') {
     return (
@@ -1709,6 +1944,16 @@ function ReviewEditor({
   return (
     <div class="rev-editor" data-testid="review-editor">
       <div class="rev-title" title={task.title}>{task.title}</div>
+      {/* B3 画布提示行：写入/放弃回到对话，用一句话完成 */}
+      {task.status === 'failed' ? (
+        <div class="rev-hint err" data-testid="rev-hint">
+          写入失败过：{task.error ?? '未知原因'}。编辑后回对话说“存进去”重试
+        </div>
+      ) : (
+        <div class="rev-hint" data-testid="rev-hint">
+          编辑后回到对话，说“存进去”即可写入；说“不要了”放弃
+        </div>
+      )}
       <div class="rev-label">
         笔记正文（Markdown{previewing ? ' · 预览' : '，可编辑；草稿自动保存'}）
         <button class="prev-toggle" onClick={() => setPreviewing((v) => !v)} data-testid="btn-preview-toggle">
@@ -1753,14 +1998,141 @@ function ReviewEditor({
           写入失败：{d.writeError}（编辑内容已保留，可直接重试）
         </div>
       )}
-      <div class="rev-actions">
-        <button class="minibtn" disabled={d.busy || !d.draftBody.trim()} onClick={() => void onConfirm()} data-testid="btn-confirm-write">
-          {d.busy ? '写入中…' : '✓ 确认写入 Obsidian'}
-        </button>
-        <button class="minibtn ghost" disabled={d.busy} onClick={() => void onDiscard()} data-testid="btn-discard">
-          ✕ 放弃
-        </button>
-      </div>
     </div>
   );
 }
+
+/** B2 任务卡片（对话流内的系统卡片）：运行中（阶段/进度/停止/轨迹+计划）→
+ *  就绪（整卡可点开画布）→ 定格（已存入/已放弃/失败摘要）。样式源自
+ *  docs/ui-preview/muse-chat-prototype.html 的 .task-card 系列。 */
+function TaskCard({
+  task,
+  auditOpen,
+  onToggleAudit,
+  onStop,
+  onOpenReview,
+  onOpenNote,
+}: {
+  task: Task;
+  auditOpen: boolean;
+  onToggleAudit: () => void;
+  onStop: () => void;
+  onOpenReview: () => void;
+  onOpenNote: (notePath: string) => void;
+}) {
+  const t = task;
+  const running = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(t.status);
+  const isReview = t.status === 'review';
+  const cls = isReview ? ' ready' : t.status === 'done' ? ' done' : t.status === 'cancelled' || t.status === 'failed' ? ' drop' : '';
+  const pct =
+    t.status === 'queued' ? 6
+    : t.status === 'fetching' || t.status === 'waiting-rest' ? 22
+    : t.status === 'transcribing' ? 55
+    : t.status === 'tagging' ? 80
+    : t.status === 'writing' ? 95
+    : 100;
+  const icon = t.status === 'done' ? '✓' : t.status === 'cancelled' || t.status === 'failed' ? '✕' : t.kind === 'chat' ? '⧉' : '▶';
+  // 运行中卡片的「计划」行：按任务数据推导剩余阶段（chat 任务无抓取/转写两步）
+  const plan: string[] = [];
+  if (running && t.status !== 'writing') {
+    if (t.kind !== 'chat') {
+      if (!t.subtitle?.length) plan.push('抓字幕');
+      if (!t.noteBody) plan.push('转写');
+    }
+    plan.push('打标');
+  }
+  return (
+    <div
+      class={`task-card${cls}`}
+      data-testid="task-card"
+      data-task-id={t.id}
+      data-status={t.status}
+      {...(isReview ? { onClick: onOpenReview, title: '查看与编辑笔记草稿' } : {})}
+    >
+      <div class="tc-head">
+        <div class="tc-icon">{icon}</div>
+        <div class="tc-title" title={t.title}>{t.title}</div>
+        <span class="tc-chip">{TASK_STATUS_LABEL[t.status]}</span>
+        {running && (
+          <button
+            class="tc-stop"
+            data-testid="btn-task-stop"
+            title="停止该任务（已生成的部分会保留）"
+            onClick={(e) => {
+              e.stopPropagation();
+              onStop();
+            }}
+          >
+            停止
+          </button>
+        )}
+      </div>
+      <div class="tc-bar"><i style={`width:${pct}%`} /></div>
+      <div class="tc-stage">
+        {isReview ? (
+          <span>草稿就绪——<b>点击本卡片查看与编辑 ›</b></span>
+        ) : t.status === 'done' ? (
+          <span>✓ 已存入 Obsidian{t.notePath ? ` · ${t.notePath}` : ''}</span>
+        ) : t.status === 'cancelled' ? (
+          <span>已放弃，未写入 Obsidian</span>
+        ) : t.status === 'failed' ? (
+          <span>失败：{t.error ?? '未知原因'}</span>
+        ) : t.status === 'waiting-rest' ? (
+          <span><b>等待 Obsidian 连接</b> · 恢复后自动继续</span>
+        ) : (
+          <span><b>{TASK_STATUS_LABEL[t.status]}</b> · {STAGE_DESC[t.status]}</span>
+        )}
+      </div>
+      {t.status === 'done' && t.notePath && (
+        <div class="tc-row">
+          <button
+            class="savebtn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenNote(t.notePath!);
+            }}
+            data-testid="btn-card-open-note"
+          >
+            打开笔记
+          </button>
+        </div>
+      )}
+      <button
+        class={`tc-toggle${auditOpen ? ' open' : ''}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleAudit();
+        }}
+      >
+        <span class="chev">▾</span>轨迹
+      </button>
+      {auditOpen && (
+        <div class="tc-audit open">
+          {(t.steps ?? []).map((s, i) => (
+            <div class="step" key={i}>
+              <span class="st">{localDateTime(s.at).slice(11)}</span>
+              <b>{s.event}</b>
+              {s.detail ? ` · ${s.detail}` : ''}
+            </div>
+          ))}
+          {(t.steps ?? []).length === 0 && !running && <div class="step plan">（无轨迹记录）</div>}
+          {plan.length > 0 && (
+            <div class="step plan">
+              <span class="st">计划</span>
+              <b>接下来：{plan.join(' → ')} → 待你确认 → 写入</b>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 任务卡片阶段行说明（运行中状态的下一句人话） */
+const STAGE_DESC: Partial<Record<TaskStatus, string>> = {
+  queued: '已入队，等待执行（页面可以关）',
+  fetching: '正在抓取 CC 字幕',
+  transcribing: 'AI 转写中，通常需要 1~3 分钟',
+  tagging: '对照库里已有笔记打标、建双链',
+  writing: '正在写入 Obsidian',
+};

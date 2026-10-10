@@ -597,6 +597,84 @@ textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px r
 }
 .bili-convert:hover { background: #ff9a88; }
 
+/* B2 任务卡片（对话流内的系统卡片；样式源自 docs/ui-preview/muse-chat-prototype.html） */
+.task-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-self: stretch;
+}
+.task-card {
+  align-self: stretch; background: #fff; border: 1px solid var(--ps-line);
+  border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px;
+  position: relative;
+}
+.task-card.ready { border-color: var(--ps-coral); box-shadow: 0 4px 16px rgba(255,121,99,.18); cursor: pointer; }
+.task-card.done { border-color: #a7e3c5; }
+.task-card.drop { opacity: 0.82; }
+.tc-head { display: flex; align-items: center; gap: 8px; }
+.tc-icon {
+  width: 26px; height: 26px; border-radius: 8px; background: var(--ps-coral-soft);
+  color: var(--ps-coral-deep); display: flex; align-items: center; justify-content: center;
+  font-size: 12px; flex: 0 0 auto;
+}
+.task-card.done .tc-icon { background: #ecfdf5; color: #047857; }
+.task-card.drop .tc-icon { background: var(--ps-canvas); color: var(--ps-muted); }
+.tc-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-chip { font-size: 11px; border-radius: 999px; padding: 1px 9px; flex: 0 0 auto;
+  background: var(--ps-canvas); color: var(--ps-muted); }
+.task-card.ready .tc-chip { background: var(--ps-coral); color: var(--ps-ink); font-weight: 700; }
+.task-card.done .tc-chip { background: #ecfdf5; color: #047857; }
+.tc-stop {
+  border: 1px solid var(--ps-line); background: #fff; color: var(--ps-muted);
+  font: inherit; font-size: 11px; border-radius: 999px; padding: 1px 9px;
+  cursor: pointer; flex: 0 0 auto;
+}
+.tc-stop:hover { border-color: var(--ps-coral-deep); color: var(--ps-coral-deep); background: var(--ps-coral-soft); }
+.tc-bar { height: 3px; border-radius: 2px; background: var(--ps-canvas); overflow: hidden; }
+.tc-bar > i { display: block; height: 100%; width: 0%; background: var(--ps-coral); transition: width .6s ease; }
+.tc-stage { font-size: 12px; color: var(--ps-muted); word-break: break-all; }
+.tc-stage b { color: var(--ps-coral-deep); }
+.task-card.ready .tc-stage { color: var(--ps-coral-deep); font-weight: 600; }
+.tc-row { display: flex; align-items: center; gap: 8px; }
+/* 审计轨迹（做过什么 + 计划做什么），「轨迹 ▾」展开 */
+.tc-toggle {
+  align-self: flex-start; border: none; background: none; color: #7d8b8f;
+  font: inherit; font-size: 11.5px; cursor: pointer; padding: 0;
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.tc-toggle:hover { color: var(--ps-coral-deep); }
+.tc-toggle .chev { transition: transform .15s; font-size: 10px; }
+.tc-toggle.open .chev { transform: rotate(180deg); }
+.tc-audit { border-left: 2px solid var(--ps-line); margin-left: 4px;
+  padding: 2px 0 2px 10px; display: flex; flex-direction: column; gap: 5px; }
+.step { font-size: 11.5px; color: var(--ps-ink); line-height: 1.5; position: relative; }
+.step .st { color: #9aa7aa; font-size: 10.5px; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.step b { font-weight: 600; }
+.step.plan { color: #9aa7aa; }
+.step.plan b { color: #7d8b8f; font-weight: 500; }
+
+/* B2 悬浮球提醒点：面板收起期间有任务到达待确认 */
+.ball { position: relative; }
+.ball-dot {
+  position: absolute; top: -2px; right: -2px;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #ef4444; border: 2px solid #fff8f0;
+  pointer-events: none;
+}
+
+/* B3 画布提示行（写入/放弃回到对话完成） */
+.rev-hint {
+  font-size: 12px;
+  color: var(--ps-coral-deep);
+  background: var(--ps-coral-soft);
+  border-radius: 8px;
+  padding: 6px 10px;
+  line-height: 1.55;
+}
+.rev-hint.err { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; }
+
 button:focus-visible, input:focus-visible {
   outline: 2px solid var(--ps-coral);
   outline-offset: 2px;

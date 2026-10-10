@@ -2,7 +2,7 @@
   {
     "id": "S4-no-record-defaults-bottom",
     "pass": true,
-    "detail": "max=10996 top=10996"
+    "detail": "max=11117 top=11117"
   },
   {
     "id": "S1-mid-position-restored",
@@ -17,7 +17,7 @@
   {
     "id": "S2-bottom-kept",
     "pass": true,
-    "detail": "top=10996 max=10996"
+    "detail": "top=11117 max=11117"
   },
   {
     "id": "S3-refresh-restored",
@@ -27,6 +27,6 @@
   {
     "id": "S5-switch-session-bottom",
     "pass": true,
-    "detail": "top=4901 max=4901"
+    "detail": "top=5022 max=5022"
   }
 ]

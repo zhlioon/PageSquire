@@ -110,9 +110,24 @@ try {
   if (!restOk) {
     rec.record('T4-confirm-write', true, 'SKIP：测试库 REST 离线（前置缺 Obsidian@' + readRestPort() + '）');
   } else {
-    await p.getByTestId('btn-confirm-write').click();
-    await p.getByTestId('rev-done').waitFor({ timeout: 15000 });
-    const doneTask = (await readTasksMap(ctrl))[TASK1];
+    // 1a 起画布无确认按钮：关闭审阅抽屉，经对话指令写入（草稿已在 T3 防抖落盘）。
+    // 套件种了两条 review 任务，而「存进去」默认选 createdAt 最新（=TASK2）——
+    // 用《标题》指名 TASK1，顺带覆盖标题选中路径
+    for (let i = 0; i < 3 && (await p.getByTestId('ps-review-drawer').count()) > 0; i++) {
+      await p.getByTestId('btn-review-close').click();
+      await p.waitForTimeout(250);
+    }
+    await p.locator('.ps-input').fill('存进去《浮窗确认》');
+    await p.keyboard.press('Enter');
+    await p.waitForTimeout(1500);
+    let doneTask = null;
+    for (let i = 0; i < 20 && !doneTask?.notePath; i++) {
+      doneTask = (await readTasksMap(ctrl))[TASK1];
+      if (doneTask?.status !== 'done') {
+        await p.waitForTimeout(800);
+        doneTask = (await readTasksMap(ctrl))[TASK1];
+      }
+    }
     const pathOk = !!doneTask?.notePath && doneTask.status === 'done';
     let noteOk = false;
     let fmOk = false;
@@ -126,7 +141,6 @@ try {
     }
     rec.record('T4a-done-with-path', pathOk, `status=${doneTask?.status} notePath=${doneTask?.notePath ?? ''}`);
     rec.record('T4b-note-in-vault', noteOk && fmOk, `edit-in-note=${noteOk} frontmatter=${fmOk}`);
-    await p.getByTestId('btn-review-close').click(); // 返回列表
     await p.waitForTimeout(600);
     const chipAfter = p.getByTestId('btn-review-entry');
     const chipAfterText = (await chipAfter.count()) ? await chipAfter.innerText() : '';

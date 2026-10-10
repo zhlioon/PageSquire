@@ -6,6 +6,22 @@ export interface LlmChatMessage {
   content: string;
 }
 
+/** OpenAI function 格式工具定义（请求体 tools 字段） */
+export interface LlmToolDef {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+/** 流中累积完成的工具调用（SSE 按 index 分片增量拼合后的完整形态） */
+export interface LlmToolCall {
+  id?: string;
+  function: { name: string; arguments: string };
+}
+
 /** 流式完成元信息 */
 export interface StreamDoneMeta {
   /** SSE finish_reason：'stop'=完整完成；'length'=输出被 max_tokens 截断；null=流自然结束且未携带（按完成对待） */
@@ -19,6 +35,8 @@ export interface StreamHandlers {
   onError: (message: string) => void;
   /** 外部中止（AbortSignal 触发），partial 为已生成部分。中止不是完成，不得伪装成 onDone */
   onAbort?: (partial: string) => void;
+  /** 流式 tools：累积出完整 tool_calls 时触发（onDone 仍会随后触发，调用方自行取舍） */
+  onToolCalls?: (calls: LlmToolCall[]) => void;
 }
 
 export class LlmConfigError extends Error {}
@@ -106,12 +124,15 @@ export async function testLlm(
 
 /**
  * 流式对话。思考型模型返回 reasoning_content，本函数只上抛 content。
+ * tools（可选）：OpenAI function 工具定义；模型走工具路径时增量 tool_calls 片段被
+ * 按 index 累积，流结束经 onToolCalls 上抛完整调用列表——同流的 delta.content 路径不受影响。
  */
 export async function streamChat(
   settings: Settings,
   messages: LlmChatMessage[],
   handlers: StreamHandlers,
   signal?: AbortSignal,
+  tools?: LlmToolDef[],
 ): Promise<void> {
   if (!settings.llmApiKey) throw new LlmConfigError('尚未配置 LLM API Key，请到设置页填写');
   if (!settings.llmModel) throw new LlmConfigError('尚未配置模型名，请到设置页填写');
@@ -128,6 +149,7 @@ export async function streamChat(
         stream: true,
       };
       if (cap !== undefined) body.max_tokens = cap;
+      if (tools && tools.length > 0) body.tools = tools;
       res = await fetch(url, {
         method: 'POST',
         headers: {
@@ -176,6 +198,8 @@ export async function streamChat(
   let buf = '';
   let full = '';
   let finishReason: 'stop' | 'length' | null = null;
+  // 流式 tools：按 index 累积的增量片段（name/arguments 均为字符串拼接）
+  const toolAcc = new Map<number, LlmToolCall>();
 
   try {
     for (;;) {
@@ -193,7 +217,15 @@ export async function streamChat(
           try {
             const j = JSON.parse(data) as {
               choices?: {
-                delta?: { content?: string; reasoning_content?: string };
+                delta?: {
+                  content?: string;
+                  reasoning_content?: string;
+                  tool_calls?: Array<{
+                    index?: number;
+                    id?: string;
+                    function?: { name?: string; arguments?: string };
+                  }>;
+                };
                 finish_reason?: string | null;
               }[];
             };
@@ -203,6 +235,15 @@ export async function streamChat(
               full += choice.delta.content;
               handlers.onDelta(choice.delta.content);
             }
+            // 工具调用增量：同 index 的 name/arguments 分片逐段拼接成完整调用
+            for (const tc of choice?.delta?.tool_calls ?? []) {
+              const idx = tc.index ?? 0;
+              const cur = toolAcc.get(idx) ?? { function: { name: '', arguments: '' } };
+              if (tc.id) cur.id = tc.id;
+              if (tc.function?.name) cur.function.name += tc.function.name;
+              if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+              toolAcc.set(idx, cur);
+            }
             if (choice?.finish_reason === 'length') finishReason = 'length';
             else if (choice?.finish_reason === 'stop' && finishReason === null) finishReason = 'stop';
           } catch {
@@ -210,6 +251,10 @@ export async function streamChat(
           }
         }
       }
+    }
+    if (toolAcc.size > 0) {
+      const calls = [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c);
+      if (calls.some((c) => c.function.name)) handlers.onToolCalls?.(calls);
     }
     handlers.onDone(full, { finishReason });
   } catch (e) {

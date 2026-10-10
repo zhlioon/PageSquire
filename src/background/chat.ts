@@ -1,11 +1,15 @@
 // SW 端：浮窗对话流式转发（content script ⇄ Port ⇄ LLM SSE）
 // 含 SW 存活心跳：流式期间定期调用扩展 API 重置 idle 计时
+// 模型通道：请求携带 tools；模型走工具路径时执行工具并把回执作为该轮回复落盘
 import type { ChatMessage, Session } from '../shared/types';
-import { getSettings } from '../shared/storage';
-import { streamChat, LlmConfigError, type LlmChatMessage } from '../lib/llm';
+import { getSettings, getSessionRecord } from '../shared/storage';
+import { SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
+import { streamChat, LlmConfigError, type LlmChatMessage, type LlmToolDef, type LlmToolCall } from '../lib/llm';
 import { llmOrigin } from '../lib/origin';
 import { collectSources, normalizeSourceUrl, sourceRefLabel } from '../lib/context';
-import { replaceMessageByMid } from '../lib/sessions';
+import { replaceMessageByMid, setSessionSubtitle, markMessageArchived } from '../lib/sessions';
+import { enqueueTask, enqueueChatTask } from '../lib/pipeline';
+import { getVideoInfo, fetchSubtitle, formatSubtitleText } from '../lib/bilibili';
 
 const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。
 用户浏览过的页面正文以【引用N｜标题｜URL】引用块的形式集中在系统提示末尾（每页一份，多轮追问不重复）；
@@ -15,6 +19,131 @@ const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览�
 回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。`;
 
 export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource'>;
+
+/** chat.start 载荷里的页面上下文：content 发送时从当前页状态取，供 SW 侧执行工具 */
+export interface ChatPageCtx {
+  isBili: boolean;
+  bili?: { bvid?: string; aid?: number; epId?: number; seasonId?: number };
+  title: string;
+  url: string;
+}
+
+/** 模型通道工具定义（首批三个，均无参数——绑定当前标签页/会话上下文） */
+const CHAT_TOOLS: LlmToolDef[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'convert_video_to_note',
+      description: '把用户当前观看的B站视频转写成笔记并存入Obsidian（长任务，后台运行）',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'archive_last_reply',
+      description: '把对话中最近一条AI回复归档存入Obsidian',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'import_subtitle',
+      description: '把当前B站视频的CC字幕引入为对话上下文',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+];
+
+/** SW 侧执行模型通道工具（复用任务管线/字幕抓取/会话写入的现成函数，不绕消息路由）。
+ *  返回回执文字（结果语言），作为该 mid 的最终回复落盘。 */
+async function executeChatTool(
+  name: string,
+  ctx: { session?: ChatStartSession; sessionId?: string; pageCtx?: ChatPageCtx },
+): Promise<string> {
+  const pc = ctx.pageCtx;
+  if (name === 'convert_video_to_note') {
+    if (!pc?.isBili || !pc.bili) return '当前页面不是 B 站视频页，无法转笔记';
+    const title = pc.title || pc.bili.bvid || '';
+    try {
+      await enqueueTask({ ...pc.bili, page: 1, title, pageUrl: pc.url });
+      return `已开始转写《${title}》，完成后这里会出现提醒卡片；页面可以关了`;
+    } catch (e) {
+      return `转写任务未能开始：${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  if (name === 'archive_last_reply') {
+    // 最近一条有内容且无错误的 assistant 回复（与浮窗「存入 Obsidian」按钮同口径）
+    const msgs = ctx.session?.messages ?? [];
+    let idx = -1;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.role === 'assistant' && m.content && !m.error) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return '还没有可归档的回复';
+    const target = msgs[idx];
+    // 来源 = 该轮用户消息的页面邮戳（与 saveToObsidian 同口径）
+    let stamp: ChatMessage['stamp'] = undefined;
+    for (let i = idx - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user') {
+        stamp = msgs[i].stamp;
+        break;
+      }
+    }
+    const sessionTitle = ctx.sessionId
+      ? ((await getSessionRecord(ctx.sessionId).catch(() => null))?.title ?? '')
+      : '';
+    const title = stamp?.title || sessionTitle || '书童对话';
+    try {
+      const task = await enqueueChatTask({
+        title,
+        url: stamp?.url ?? pc?.url ?? '',
+        content: target.content,
+        sessionId: ctx.sessionId,
+        mid: target.mid,
+      });
+      if (ctx.sessionId && target.mid) {
+        await markMessageArchived(ctx.sessionId, target.mid, { taskId: task.id }).catch(() => undefined);
+      }
+      return '已把上一条回复加入归档任务，草稿就绪后这里会提醒';
+    } catch (e) {
+      return `归档任务未能开始：${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  if (name === 'import_subtitle') {
+    if (!pc?.isBili || !pc.bili) return '当前页面不是 B 站视频页，无法引入字幕';
+    if (!ctx.sessionId) return '字幕引入失败：缺少会话定位';
+    try {
+      const info = await getVideoInfo(pc.bili, 1);
+      if (!info.bvid) return '未能解析出该视频的 BV 号，无法引入字幕';
+      const sub = await fetchSubtitle(info.bvid, info.cid, pc.bili.epId);
+      if (!sub.lines || sub.lines.length === 0) return '该视频没有可用的 CC 字幕';
+      const full = formatSubtitleText(sub.lines);
+      const capped = full.length > SUBTITLE_CONTEXT_LIMIT;
+      const text = capped ? full.slice(0, SUBTITLE_CONTEXT_LIMIT) : full;
+      const updated = await setSessionSubtitle(ctx.sessionId, {
+        url: pc.url,
+        bvid: info.bvid,
+        title: pc.title || info.title,
+        lang: sub.lang ?? '',
+        text,
+        lines: sub.lines.length,
+        chars: full.length,
+        truncated: capped,
+        fetchedAt: Date.now(),
+      });
+      if (!updated) return '字幕引入失败：会话已变化';
+      return `字幕已引入（${sub.lines.length} 条${capped ? '，超长已截断' : ''}），直接提问即可`;
+    } catch (e) {
+      return `字幕引入失败：${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  return `未知工具：${name}`;
+}
 
 /** 组装 LLM messages（C1 引用块结构）：
  *  system = 提示词 + 按预算选出的引用块（字幕与固定页必进，其余按最近使用优先）；
@@ -113,10 +242,11 @@ export function registerChatPort(): void {
         return;
       }
       if (msg?.type !== 'chat.start') return;
-      const { session, sessionId, mid } = msg as {
+      const { session, sessionId, mid, pageCtx } = msg as {
         session?: ChatStartSession;
         sessionId?: string;
         mid?: string;
+        pageCtx?: ChatPageCtx;
       };
       const messages = buildLlmMessages(session ?? { messages: [] });
 
@@ -126,6 +256,8 @@ export function registerChatPort(): void {
       detached = false;
       finalized = false;
       acc = '';
+      // 模型通道：流中累积出的完整工具调用（非空则丢弃文字增量、执行工具、回执落盘）
+      let toolCalls: LlmToolCall[] | null = null;
 
       abort?.abort(); // 同端口重复 start：先中止旧流
       const gen = ++generation;
@@ -142,6 +274,16 @@ export function registerChatPort(): void {
         if (!sid || !streamMid) return;
         void replaceMessageByMid(sid, streamMid, aiMsg).catch(() => undefined);
       };
+      /** 工具路径收尾：回执即最终回复（页面在世→经端口 done；断开→SW 回写会话记录） */
+      const finishWithReceipt = (receipt: string): void => {
+        finalized = true;
+        stop();
+        if (detached) {
+          persist({ role: 'assistant', content: receipt, ts: Date.now(), mid: streamMid ?? undefined });
+        } else {
+          send({ type: 'done', full: receipt });
+        }
+      };
 
       (async () => {
         try {
@@ -156,8 +298,12 @@ export function registerChatPort(): void {
                 acc += t;
                 if (!detached) send({ type: 'delta', text: t });
               },
+              onToolCalls: (calls) => {
+                toolCalls = calls;
+              },
               onDone: (full, meta) => {
                 if (gen !== generation) return;
+                if (toolCalls && toolCalls.length > 0) return; // 工具路径：外层执行完再收尾
                 finalized = true;
                 stop();
                 // 截断（finish_reason=length）明确告知，页面侧标记 incomplete 徽标（R3）
@@ -192,7 +338,23 @@ export function registerChatPort(): void {
               },
             },
             abort.signal,
+            CHAT_TOOLS,
           );
+          // 模型走了工具路径：丢弃同流文字增量，执行工具并把回执作为最终回复。
+          // （toolCalls 在 onToolCalls 回调里赋值，TS 的控制流不跨回调追踪，显式还原类型）
+          const calls = toolCalls as LlmToolCall[] | null;
+          if (calls && calls.length > 0 && gen === generation) {
+            try {
+              const receipt = await executeChatTool(calls[0]!.function.name, {
+                session,
+                sessionId,
+                pageCtx,
+              });
+              finishWithReceipt(receipt);
+            } catch (e) {
+              finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
         } catch (e) {
           stop();
           if (gen !== generation) return;

@@ -172,6 +172,44 @@ export class LlmTimeoutError extends Error {
   }
 }
 
+/** 用户停止（task.stopRunning）：在途 LLM 请求被外部 signal 中止，任务按 cancelled 收尾 */
+export class LlmStoppedError extends Error {
+  readonly partial: string;
+  constructor(partial: string) {
+    super('已停止');
+    this.name = 'LlmStoppedError';
+    this.partial = partial;
+  }
+}
+
+/** 审计轨迹：往任务记录追加一步（读-改-写该任务自己的键，旧任务无 steps 字段容错） */
+async function addStep(taskId: string, event: string, detail?: string): Promise<void> {
+  const t = await getTaskRecord(taskId);
+  if (!t) return;
+  const steps = [...(t.steps ?? []), { at: Date.now(), event, ...(detail ? { detail } : {}) }];
+  await updateTask(taskId, { steps });
+}
+
+// ---- 运行中任务的停止控制（task.stopRunning → AbortController 中止在途 LLM 请求） ----
+const stopControllers = new Map<string, AbortController>();
+
+/** 停止一个运行中任务：在途 LLM 调用被中止后由 processTask 收尾为 cancelled；
+ *  尚未被串行执行器接手（queued/waiting-rest，无控制器）的任务直接置 cancelled。
+ *  返回 false = 任务不存在或已不在运行态。 */
+export async function stopRunningTask(taskId: string): Promise<boolean> {
+  const t = await getTaskRecord(taskId);
+  if (!t || !['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(t.status)) {
+    return false;
+  }
+  const ac = stopControllers.get(taskId);
+  if (ac) {
+    ac.abort(); // 中止信号；cancelled 收尾由 processTask 捕获 LlmStoppedError 后写入
+    return true;
+  }
+  await updateTask(taskId, { status: 'cancelled', error: undefined });
+  return true;
+}
+
 /** 单次 LLM 请求超时取值：settings.llmTimeoutOverrideMs > 0 时覆盖默认（仅供测试注入） */
 function llmTimeoutMs(settings: Settings, defaultMs: number): number {
   const v = Number(settings.llmTimeoutOverrideMs ?? 0);
@@ -186,23 +224,30 @@ export interface LlmOnceResult {
 /** 带超时的 LLM 调用（管线用，防挂起卡死队列；存档等场景复用）。
  *  四终态（R1/R2）：完整完成 → 正常返回；截断（finish_reason=length）→ 正常返回但带标志；
  *  超时中止 → 抛 LlmTimeoutError（partial 为已生成部分，不作为成功返回）；流错误 → 抛错。
- *  429 限流指数退避重试（0/30/90/180s）保持；非限流错误不重试保持。 */
+ *  429 限流指数退避重试（0/30/90/180s）保持；非限流错误不重试保持。
+ *  stopSignal（可选）：外部停止（task.stopRunning）时中止在途请求并抛 LlmStoppedError。 */
 async function llmOnceEx(
   settings: Parameters<typeof streamChat>[0],
   prompt: string,
   timeoutMs: number,
+  stopSignal?: AbortSignal,
 ): Promise<LlmOnceResult> {
+  if (stopSignal?.aborted) throw new LlmStoppedError('');
   const delays = [0, 30000, 90000, 180000];
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < delays.length; attempt++) {
     if (delays[attempt] > 0) {
       await new Promise((r) => setTimeout(r, delays[attempt]));
     }
+    if (stopSignal?.aborted) throw new LlmStoppedError('');
     const ac = new AbortController();
+    const onExtAbort = () => ac.abort();
+    stopSignal?.addEventListener('abort', onExtAbort, { once: true });
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     let acc = '';
     let err: string | null = null;
     let timedOut = false;
+    let extStopped = false;
     let result: LlmOnceResult | null = null;
     try {
       await streamChat(
@@ -219,8 +264,9 @@ async function llmOnceEx(
             err = m;
           },
           onAbort: (partial) => {
-            timedOut = true; // 中止 ≠ 完成（R1）；当前唯一中止源是本函数的超时 abort
             acc = partial || acc;
+            if (stopSignal?.aborted) extStopped = true; // 中止源判定：外部停止优先于超时
+            else timedOut = true; // 中止 ≠ 完成（R1）；默认中止源是本函数的超时 abort
           },
         },
         ac.signal,
@@ -229,6 +275,10 @@ async function llmOnceEx(
       err = e instanceof Error ? e.message : String(e);
     } finally {
       clearTimeout(timer);
+      stopSignal?.removeEventListener('abort', onExtAbort);
+    }
+    if (extStopped) {
+      throw new LlmStoppedError(acc);
     }
     if (timedOut) {
       // 超时不是成功：明确报错，部分文本挂在错误对象上（调用方保留到任务）
@@ -247,11 +297,16 @@ export async function llmOnce(
   settings: Parameters<typeof streamChat>[0],
   prompt: string,
   timeoutMs: number,
+  stopSignal?: AbortSignal,
 ): Promise<string> {
-  return (await llmOnceEx(settings, prompt, timeoutMs)).text;
+  return (await llmOnceEx(settings, prompt, timeoutMs, stopSignal)).text;
 }
 
 async function processTask(task: Task): Promise<void> {
+  // 停止控制：整个处理期注册 AbortController（task.stopRunning 中止在途 LLM 请求）
+  const stopAc = new AbortController();
+  stopControllers.set(task.id, stopAc);
+  const stopped = () => stopAc.signal.aborted;
   try {
     const settings = await getSettings();
     const conn = restConnFromSettings(settings);
@@ -284,10 +339,12 @@ async function processTask(task: Task): Promise<void> {
         }
         if (info.title) title = info.title;
         const sub = await fetchSubtitle(bvid, info.cid, task.epId);
+        if (stopped()) throw new LlmStoppedError('');
         await updateTask(task.id, { subtitle: sub.lines, subtitleLang: sub.lang, title });
         task.subtitle = sub.lines;
         task.subtitleLang = sub.lang;
         task.title = title;
+        await addStep(task.id, '字幕抓取完成', `${sub.lines.length} 条 · ${sub.lang ?? '未知语言'} · ${formatSubtitleText(sub.lines).length} 字`);
       }
 
       // ---- 2. LLM 转写（已有正文则跳过）----
@@ -297,7 +354,7 @@ async function processTask(task: Task): Promise<void> {
         const prompt = `${settings.transcribePromptOverride.trim() || DEFAULT_TRANSCRIBE_PROMPT}\n\n【视频标题】\n${task.title}\n\n【字幕全文】\n${subtitleText}`;
         let r: LlmOnceResult;
         try {
-          r = await llmOnceEx(settings, prompt, llmTimeoutMs(settings, 10 * 60_000));
+          r = await llmOnceEx(settings, prompt, llmTimeoutMs(settings, 10 * 60_000), stopAc.signal);
         } catch (e) {
           // 超时：部分结果保留到任务但不当作成功产物（R2）
           if (e instanceof LlmTimeoutError) {
@@ -318,6 +375,7 @@ async function processTask(task: Task): Promise<void> {
             : { noteBody: body, incomplete: undefined },
         );
         task.noteBody = body;
+        await addStep(task.id, '转写完成', `${body.length} 字${r.finishReason === 'length' ? ' · 已截断' : ''}`);
       }
     }
 
@@ -331,6 +389,7 @@ async function processTask(task: Task): Promise<void> {
       );
       return;
     }
+    if (stopped()) throw new LlmStoppedError('');
 
     await updateTask(task.id, { status: 'tagging' });
     let tags: string[] = [];
@@ -338,7 +397,7 @@ async function processTask(task: Task): Promise<void> {
     let tagWarn: string | null = null;
     try {
       const r = await runTagging(settings, conn, task.title, task.noteBody!, (p) =>
-        llmOnce(settings, p, llmTimeoutMs(settings, 5 * 60_000)),
+        llmOnce(settings, p, llmTimeoutMs(settings, 5 * 60_000), stopAc.signal),
       );
       tags = r.tags;
       links = r.links;
@@ -347,11 +406,18 @@ async function processTask(task: Task): Promise<void> {
       // 打标失败不丢笔记：降级存原文并提示（决策日志）
       tagWarn = e instanceof Error ? e.message : String(e);
     }
+    if (stopped()) throw new LlmStoppedError('');
     await updateTask(task.id, { draftTags: tags, draftLinks: links, tagWarn: tagWarn ?? undefined });
+    await addStep(
+      task.id,
+      '打标完成',
+      tagWarn ? `已跳过：${tagWarn}` : `标签 ${tags.length} 个 · 双链 ${links.length} 条`,
+    );
 
     // ---- 预览确认流（默认开）：停在待确认，用户在浮窗审阅抽屉/任务台编辑确认后继续写入 ----
     if (settings.previewBeforeWrite) {
       await updateTask(task.id, { status: 'review', error: undefined });
+      await addStep(task.id, '草稿就绪', '等待审阅确认');
       notifySw(
         task.kind === 'chat' ? '书童：网页笔记待确认' : '书童：转写完成，待确认',
         `《${task.title.slice(0, 40)}》${task.kind === 'chat' ? '网页笔记草稿已就绪' : '笔记草稿已就绪'}。点此通知直接打开预览，修改并确认写入 Obsidian。`,
@@ -361,20 +427,33 @@ async function processTask(task: Task): Promise<void> {
     }
     await writeReviewedNote(task.id);
   } catch (e) {
+    if (e instanceof LlmStoppedError) {
+      // 用户停止：cancelled 收尾（保留已生成部分，非失败态）
+      await updateTask(task.id, {
+        status: 'cancelled',
+        ...(e.partial ? { partialBody: e.partial } : {}),
+        error: undefined,
+      });
+      await addStep(task.id, '已停止', e.partial ? `已生成 ${e.partial.length} 字后停止` : undefined);
+      return;
+    }
     const message = e instanceof Error ? e.message : String(e);
     await updateTask(task.id, { status: 'failed', error: message });
     notifySw('书童：转笔记失败', `《${task.title.slice(0, 40)}》${message.slice(0, 120)}`, `ps-task-fail-${task.id}`);
+  } finally {
+    stopControllers.delete(task.id);
   }
 }
 
 /** review → 用户确认（可选携带编辑后的正文/标签/双链）→ 写入 Obsidian → done。
  *  previewBeforeWrite 关闭时由 processTask 直呼（编辑为 undefined 即用管线产物）。
  *  写入失败向上抛出（R4）：任务置 failed 后 rethrow，调用方（task.confirm）回 ok:false。
- *  失败后允许从 failed 直接重确认（编辑内容在首次尝试时已持久化到任务记录，重试原样沿用）。 */
+ *  失败后允许从 failed 直接重确认（编辑内容在首次尝试时已持久化到任务记录，重试原样沿用）。
+ *  成功返回最终落盘的 notePath（对话指令写入的回执与任务卡片要用）。 */
 export async function writeReviewedNote(
   taskId: string,
   edits?: { body?: string; tags?: string[]; links?: string[] },
-): Promise<void> {
+): Promise<string> {
   const task = await getTaskRecord(taskId);
   // 'failed' 仅指上次写入失败（noteBody 已在册）的重试入口；其余失败态由 task.retry 走完整管线
   if (!task || !['review', 'tagging', 'failed'].includes(task.status)) {
@@ -429,6 +508,7 @@ export async function writeReviewedNote(
     }
 
     await updateTask(task.id, { status: 'done', notePath, error: undefined, incomplete: undefined });
+    await addStep(task.id, '已写入', notePath);
     // chat 任务：归档标识持久化回会话消息（浮窗据此显示"已归档/打开笔记"）
     if (task.kind === 'chat' && task.sessionId && task.mid) {
       await markMessageArchived(task.sessionId, task.mid, { taskId: task.id, notePath }).catch(
@@ -439,6 +519,7 @@ export async function writeReviewedNote(
       '书童：笔记已写入 Obsidian',
       `《${task.title.slice(0, 40)}》已保存到 ${notePath}${task.tagWarn ? `（打标失败已跳过：${task.tagWarn.slice(0, 60)}）` : ''}${links.length ? `，双链 ${links.length} 条` : ''}`,
     );
+    return notePath;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await updateTask(task.id, { status: 'failed', error: message });
@@ -500,6 +581,7 @@ export async function enqueueTask(input: {
     throw new Error('缺少视频定位（bvid/aid/epId/seasonId）');
   }
   await putTaskRecord(task);
+  await addStep(task.id, '入队', `B站视频 · ${task.title}`);
   return task;
 }
 
@@ -531,5 +613,6 @@ export async function enqueueChatTask(input: {
   };
   if (!task.noteBody?.trim()) throw new Error('归档内容为空');
   await putTaskRecord(task);
+  await addStep(task.id, '入队', `对话回复归档 · ${input.url}`);
   return task;
 }
