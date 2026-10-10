@@ -17,12 +17,12 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261011-020727.md file=true doneCard=1"
+    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261011-024029.md file=true doneCard=1"
   },
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mv2piincekap2tu6 reply=ok 请求带tools=true"
+    "detail": "task=t_mv2qozfomd19r2r2 reply=ok 请求带tools=true"
   },
   {
     "id": "F6-stop-running",

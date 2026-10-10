@@ -385,7 +385,7 @@ async function processTask(task: Task): Promise<void> {
       await updateTask(task.id, { status: 'waiting-rest', error: probe.message });
       notifySw(
         '书童：等待 Obsidian 连接',
-        'Local REST API 未连接，任务已挂起。请在 Obsidian 中启用 Local REST API 插件（并保持 Obsidian 打开），恢复后会自动继续。',
+        '笔记还没写入——Local REST API 未连接，任务已在后台挂起。请在 Obsidian 中启用 Local REST API 插件（并保持 Obsidian 打开），恢复后自动继续，无需重试。',
       );
       return;
     }
@@ -414,13 +414,13 @@ async function processTask(task: Task): Promise<void> {
       tagWarn ? `已跳过：${tagWarn}` : `标签 ${tags.length} 个 · 双链 ${links.length} 条`,
     );
 
-    // ---- 预览确认流（默认开）：停在待确认，用户在浮窗审阅抽屉/任务台编辑确认后继续写入 ----
+    // ---- 预览确认流（默认开）：停在待确认，用户在浮窗审阅画布/任务台编辑后经对话指令或确认按钮写入 ----
     if (settings.previewBeforeWrite) {
       await updateTask(task.id, { status: 'review', error: undefined });
       await addStep(task.id, '草稿就绪', '等待审阅确认');
       notifySw(
-        task.kind === 'chat' ? '书童：网页笔记待确认' : '书童：转写完成，待确认',
-        `《${task.title.slice(0, 40)}》${task.kind === 'chat' ? '网页笔记草稿已就绪' : '笔记草稿已就绪'}。点此通知直接打开预览，修改并确认写入 Obsidian。`,
+        '书童：笔记草稿已就绪',
+        `《${task.title.slice(0, 40)}》草稿已就绪。点此通知直接打开预览，说“存进去”即可写入 Obsidian。`,
         `ps-task-review-${task.id}`,
       );
       return;
@@ -439,7 +439,7 @@ async function processTask(task: Task): Promise<void> {
     }
     const message = e instanceof Error ? e.message : String(e);
     await updateTask(task.id, { status: 'failed', error: message });
-    notifySw('书童：转笔记失败', `《${task.title.slice(0, 40)}》${message.slice(0, 120)}`, `ps-task-fail-${task.id}`);
+    notifySw('书童：笔记未能生成', `《${task.title.slice(0, 40)}》未能生成笔记：${message.slice(0, 120)}`, `ps-task-fail-${task.id}`);
   } finally {
     stopControllers.delete(task.id);
   }
@@ -523,7 +523,7 @@ export async function writeReviewedNote(
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await updateTask(task.id, { status: 'failed', error: message });
-    notifySw('书童：写入失败', `《${task.title.slice(0, 40)}》${message.slice(0, 120)}`, `ps-task-fail-${task.id}`);
+    notifySw('书童：写入 Obsidian 失败', `《${task.title.slice(0, 40)}》未写入：${message.slice(0, 120)}（草稿已保留，可重试）`, `ps-task-fail-${task.id}`);
     throw e; // 失败必须向上传递：不得让调用方误报成功（R4）
   }
 }

@@ -32,11 +32,13 @@ export const FLOAT_CSS = `
   line-height: 1.6;
 }
 
+/* 1b 顶栏 = logo + Tab（对话/任务/历史）+ 新对话 + 收起；高度定值供 .drawer 顶部让位 */
 .header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 14px;
+  height: 50px;
+  padding: 0 12px;
   background: var(--ps-ink);
   color: #fff;
   flex: 0 0 auto;
@@ -46,8 +48,39 @@ export const FLOAT_CSS = `
   -webkit-user-select: none;
   touch-action: none;
 }
-.header .logo { width: 25px; height: 25px; border-radius: 7px; }
-.header .title { font-weight: 700; font-size: 15px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: .1px; }
+.header .logo { width: 25px; height: 25px; border-radius: 7px; flex: 0 0 auto; }
+.tabs { display: flex; gap: 4px; flex: 1; justify-content: center; min-width: 0; }
+.tab {
+  position: relative;
+  border: none;
+  background: rgba(255,255,255,0.10);
+  color: rgba(255,255,255,0.78);
+  border-radius: 9px;
+  padding: 5px 14px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.tab:hover { background: rgba(255,255,255,0.2); color: #fff; }
+.tab.on { background: var(--ps-coral); color: var(--ps-ink); }
+/* 任务 Tab 徽标：运行中+待确认数（绿底白字小圆；为 0 不渲染） */
+.tab .badge {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  min-width: 16px;
+  height: 16px;
+  background: #10b981;
+  color: #fff;
+  border-radius: 8px;
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  font-weight: 700;
+}
 .iconbtn {
   border: none;
   background: rgba(255,255,255,0.14);
@@ -57,54 +90,80 @@ export const FLOAT_CSS = `
   cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center;
   transition: background .15s;
+  flex: 0 0 auto;
 }
 .iconbtn:hover { background: rgba(255,255,255,0.28); }
 .iconbtn svg { width: 15px; height: 15px; }
 .iconbtn.accent { background: var(--ps-coral); color: var(--ps-ink); }
 .iconbtn.accent:hover { background: #ff9a88; }
 
-.session-bar {
-  display: flex; align-items: center; gap: 6px;
-  padding: 7px 12px;
+/* Tab 页容器与页头（任务/历史页共用） */
+.panes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane { flex: 1; min-height: 0; display: none; flex-direction: column; }
+.pane.on { display: flex; }
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--ps-line);
-  font-size: 12.5px;
-  color: var(--ps-muted);
+  font-weight: 700;
+  font-size: 13.5px;
   flex: 0 0 auto;
-  min-width: 0;
 }
-.session-bar .name {
-  flex: 1; min-width: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  cursor: pointer;
+.pane-head .sp { flex: 1; }
+
+/* 任务页列表（行样式参照原型 .task-row/.status-chip；规则对齐 popup 任务台） */
+.task-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-.session-bar .name:hover { color: var(--ps-coral-deep); }
-/* 标题与右侧操作按钮组的分隔（引入字幕/引用 等不再被连读成标题的注解） */
-.session-bar .bar-sep {
-  flex: 0 0 auto;
-  width: 1px;
-  height: 12px;
-  background: var(--ps-line);
-}
-/* C3 引用入口（session-bar 内） */
-.srcbtn {
-  border: 1px solid var(--ps-line);
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
   background: #fff;
-  color: var(--ps-coral-deep);
+  border: 1px solid var(--ps-line);
+}
+.task-row.clickable { cursor: pointer; }
+.task-row.clickable:hover { background: var(--ps-canvas); }
+.task-row .info { flex: 1; min-width: 0; }
+.task-row .t {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-row .d { font-size: 11px; color: #78898d; }
+.status-chip {
+  font-size: 11px;
   border-radius: 999px;
-  padding: 2px 10px;
-  font-size: 11.5px;
-  cursor: pointer;
+  padding: 2px 9px;
   flex: 0 0 auto;
+  background: var(--ps-canvas);
+  color: var(--ps-muted);
 }
-.srcbtn:hover { border-color: var(--ps-coral-deep); background: var(--ps-coral-soft); }
-/* A 方案：session-bar 待确认入口（有草稿待审时高亮常驻） */
-.srcbtn.review-chip {
-  background: var(--ps-coral-soft);
-  border-color: #ffc5b9;
-  color: var(--ps-coral-deep);
-  font-weight: 600;
+.status-chip.run { background: var(--ps-coral-soft); color: var(--ps-coral-deep); }
+.status-chip.review { background: #fff7ed; color: #b45309; font-weight: 600; }
+.status-chip.ok { background: #ecfdf5; color: #047857; }
+.empty-pane {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #78898d;
+  font-size: 12.5px;
+  text-align: center;
+  padding: 30px;
+  line-height: 1.8;
 }
-.srcbtn.review-chip:hover { background: #ffe4dc; }
 
 /* C3 引用面板 */
 .source-item {
@@ -240,11 +299,14 @@ export const FLOAT_CSS = `
 }
 .empty-icon { width: 48px; height: 48px; margin-bottom: 4px; border-radius: 13px; }
 
+/* 抽屉（引用面板/审阅画布）：从 Tab 栏下方展开（top 让位 header，Tab 在画布打开时仍可点） */
 .drawer {
-  position: absolute; inset: 0;
+  position: absolute;
+  left: 0; right: 0; bottom: 0; top: 50px;
   background: var(--ps-paper);
   display: flex; flex-direction: column;
   z-index: 5;
+  border-top: 1px solid var(--ps-line);
 }
 .drawer .drawer-head {
   display: flex; align-items: center; gap: 8px; padding: 12px 14px;
@@ -351,7 +413,8 @@ export const FLOAT_CSS = `
   padding: 8px 10px 10px;
   background: var(--ps-paper);
 }
-.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+/* ＋ 弹出层（原 chips 行收纳于此；样式参照原型 .chips-pop） */
+.chips-pop { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .chip {
   border: 1px solid var(--ps-line); background: #fff; color: var(--ps-muted);
   border-radius: 999px; padding: 3px 11px; font-size: 12px; cursor: pointer;
@@ -362,7 +425,21 @@ export const FLOAT_CSS = `
 .chip .x { display: none; color: #d1d5db; margin-left: 4px; }
 .chip .x:hover { color: #dc2626; }
 
+/* 输入行：左侧「＋」弹出层按钮 + 输入框 + 发送 */
 .inputrow { display: flex; gap: 8px; align-items: flex-end; }
+.plusbtn {
+  border: 1px solid var(--ps-line);
+  background: #fff;
+  color: var(--ps-muted);
+  border-radius: 12px;
+  width: 38px;
+  height: 38px;
+  font: inherit;
+  font-size: 17px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.plusbtn:hover, .plusbtn.on { border-color: var(--ps-coral-deep); color: var(--ps-coral-deep); }
 textarea.ps-input {
   flex: 1;
   resize: none;
@@ -520,29 +597,6 @@ textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px r
 }
 .resize-handle:hover { background: rgba(255, 121, 99, 0.22); }
 
-/* U2：「⋯」更多菜单（历史/任务/设置收纳于此） */
-.menu-backdrop {
-  position: fixed; inset: 0; z-index: 9;
-}
-.header-menu {
-  position: absolute;
-  top: 46px; right: 10px;
-  z-index: 10;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 10px 32px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.06);
-  padding: 5px;
-  display: flex;
-  flex-direction: column;
-  min-width: 132px;
-}
-.header-menu button {
-  border: none; background: none; text-align: left;
-  font: inherit; font-size: 13px; color: var(--ps-ink);
-  border-radius: 8px; padding: 8px 10px; cursor: pointer;
-}
-.header-menu button:hover { background: var(--ps-canvas); color: var(--ps-coral-deep); }
-
 /* U5：GFM 表格（气泡内） */
 .bubble.md table { border-collapse: collapse; margin: 6px 0; width: 100%; font-size: 12.5px; }
 .bubble.md th, .bubble.md td { border: 1px solid #e5e7eb; padding: 4px 8px; }
@@ -581,21 +635,6 @@ textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px r
 .ball:hover { transform: scale(1.1); }
 .ball:active { transform: scale(0.95); }
 .ball img { width: 46px; height: 46px; border-radius: 14px; pointer-events: none; }
-
-/* B 站视频页浮窗内的转笔记按钮 */
-.bili-convert {
-  border: none;
-  background: var(--ps-coral);
-  color: var(--ps-ink);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  border-radius: 999px;
-  padding: 4px 11px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.bili-convert:hover { background: #ff9a88; }
 
 /* B2 任务卡片（对话流内的系统卡片；样式源自 docs/ui-preview/muse-chat-prototype.html） */
 .task-cards {

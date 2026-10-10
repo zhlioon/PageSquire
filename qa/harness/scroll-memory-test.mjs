@@ -103,8 +103,10 @@ try {
   await shot(p, 'scroll-memory-01-restored.png');
 
   // ---------- S5. 切换会话：不误恢复，落新会话底部 ----------
-  await p.getByTestId('btn-menu').click();
-  await p.getByTestId('btn-history').click();
+  // 1b：历史抽屉已平移为「历史」Tab（btn-menu/btn-history 已删），入口改走 tab-history；
+  // 选中会话后自动回到对话 Tab（原抽屉关闭语义）
+  await p.getByTestId('tab-history').click();
+  await p.getByTestId('pane-history').waitFor({ timeout: 3000 });
   // 历史列表按 updatedAt 倒序，不能用位置选择；按标题定位会话 B
   await p.locator('.session-item', { hasText: '滚动测试 14 条' }).click();
   await p.waitForTimeout(500);

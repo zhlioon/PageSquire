@@ -177,7 +177,7 @@ chrome.commands.onCommand.addListener(async (command) => {
       await enqueueTask({ ...ref, title: title || ref.bvid || '', pageUrl: tab.url });
       await refreshBadge();
       await kickOffscreen();
-      await notify('书童', `已加入转写队列：${title || ref.bvid || '当前视频'}（页面可以关了）`);
+      await notify('书童', `已开始转写《${title || ref.bvid || '当前视频'}》，完成后会通知你（页面可以关了）`);
     } catch (e) {
       await notify('书童', `入队失败：${e instanceof Error ? e.message : String(e)}`);
     }

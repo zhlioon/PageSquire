@@ -80,8 +80,8 @@ try {
   const p = await newPage();
   await openPanel(p);
   const p0 = await hostPos(p); // 默认锚点 ≈ (860,260)
-  // header 拖拽点：面板左上角向右 120px、向下 20px（logo/标题区，避开右侧按钮与左缘调宽手柄）
-  await dragBy(p, { x: p0.x + 120, y: p0.y + 20 }, -420, -300);
+  // header 拖拽点：logo 中心（1b 顶栏中段是 Tab 按钮组，按钮不参与拖拽；logo 是安全空白）
+  await dragBy(p, { x: p0.x + 24, y: p0.y + 25 }, -420, -300);
   const p1 = await hostPos(p);
   rec.record('S3a-header-drag-moves-panel', p1.x < p0.x - 300 && p1.y < p0.y - 150,
     `p0(${p0.x},${p0.y}) → p1(${p1.x},${p1.y})`);

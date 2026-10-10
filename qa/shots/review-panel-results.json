@@ -1,18 +1,18 @@
 [
   {
-    "id": "T1a-chip-hidden-when-collapsed",
+    "id": "T1a-collapsed-ball-dot",
     "pass": true,
-    "detail": "collapsed chip=0（收起态球上不显示，入口在面板内）"
+    "detail": "collapsed dot=1 panel=0（收起态由悬浮球红点承担提醒）"
   },
   {
-    "id": "T1b-entry-chip",
+    "id": "T1b-task-tab-badge",
     "pass": true,
-    "detail": "chip text=\"待确认 2\""
+    "detail": "badge=\"2\""
   },
   {
-    "id": "T1c-drawer-list",
+    "id": "T1c-task-rows",
     "pass": true,
-    "detail": "review-item=2"
+    "detail": "review rows=2"
   },
   {
     "id": "T2-editor-filled",
@@ -27,7 +27,7 @@
   {
     "id": "T4a-done-with-path",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261011-020740.md"
+    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261011-024115.md"
   },
   {
     "id": "T4b-note-in-vault",
@@ -37,7 +37,7 @@
   {
     "id": "T4c-count-falls-back",
     "pass": true,
-    "detail": "chip text=\"待确认 1\""
+    "detail": "badge=\"1\""
   },
   {
     "id": "T5-openReview-direct",

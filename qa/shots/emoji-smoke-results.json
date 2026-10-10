@@ -1,11 +1,11 @@
 [
   {
-    "id": "menu-texts-no-emoji",
+    "id": "plus-pop-texts-no-emoji",
     "pass": true,
-    "detail": "texts=[\"历史会话\",\"任务队列\",\"设置\"]"
+    "detail": "texts=[\"页面总结\",\"＋ 自定义指令\",\"引用管理\",\"设置\"]"
   },
   {
-    "id": "drawer-del-svg",
+    "id": "history-del-svg",
     "pass": true,
     "detail": "svg count=2"
   },

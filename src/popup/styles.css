@@ -142,6 +142,15 @@ button.primary:hover { background: #ff9a88; }
 }
 .review-btn:hover { background: #ff9a88; }
 .review-editor { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+/* 1b：编辑器顶部小字——浮窗内也可用对话指令写入 */
+.chat-cmd-tip {
+  font-size: 11.5px;
+  color: var(--ps-muted);
+  background: var(--ps-canvas);
+  border-radius: 8px;
+  padding: 5px 9px;
+  margin-bottom: 2px;
+}
 .rev-label {
   font-size: 11.5px; color: var(--ps-muted); font-weight: 600; margin-top: 4px;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;

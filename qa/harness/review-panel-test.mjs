@@ -1,10 +1,10 @@
-// A 方案验证：浮窗内审阅待确认笔记 + 通知直达链路
-//  T1. 有 review 任务 → session-bar「待确认 N」入口常驻，点击打开抽屉列表
-//  T2. 列表点开 → 编辑器正文/标签就位
+// A 方案验证：浮窗内审阅待确认笔记 + 通知直达链路（1b 适配：入口改走「任务」Tab）
+//  T1. 有 review 任务 → 任务 Tab 徽标计数；收起态由悬浮球红点承担提醒
+//  T2. 任务 Tab 行点开 → 编辑器正文/标签就位
 //  T3. 编辑草稿防抖落盘到任务记录（跨入口接力）
-//  T4. 确认写入 → done 结果页 + 测试库真实落盘（frontmatter/tags/编辑正文）+ 入口计数回落
+//  T4. 确认写入 → done 结果页 + 测试库真实落盘（frontmatter/tags/编辑正文）+ 徽标计数回落
 //  T5. ui.openReview 直达（通知点击后 SW 发出的同款消息）：收起态唤起浮窗并展开指定任务
-//  T6. Escape 逐层关闭：关抽屉不关面板
+//  T6. Escape 逐层关闭：关画布不关面板
 //  T7. 回落深链 popup.html?task=<id>：任务台自动展开该任务编辑器
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,27 +70,29 @@ try {
     noteBody: 'QA-CHAT-ARCHIVE 归档正文，供直达用。', draftTags: ['归档'], draftLinks: [],
   });
 
-  // ---------- T1. 待确认入口 + 抽屉列表 ----------
+  // ---------- T1. 任务 Tab 徽标 + 待确认行（1b：原 session-bar「待确认 N」chip 已删） ----------
   const p = await ctx.newPage();
   await p.bringToFront();
   await p.goto('https://example.com/', { waitUntil: 'load' });
   await p.waitForTimeout(1200);
-  const chip0 = await p.getByTestId('btn-review-entry').count();
-  rec.record('T1a-chip-hidden-when-collapsed', chip0 === 0, `collapsed chip=${chip0}（收起态球上不显示，入口在面板内）`);
+  const dot0 = await p.getByTestId('ball-dot').count();
+  const panel0 = await p.getByTestId('ps-panel').count();
+  rec.record('T1a-collapsed-ball-dot', dot0 === 1 && panel0 === 0,
+    `collapsed dot=${dot0} panel=${panel0}（收起态由悬浮球红点承担提醒）`);
   await p.getByTestId('ps-ball').click();
   await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
-  const chip = p.getByTestId('btn-review-entry');
-  await chip.waitFor({ timeout: 5000 });
-  const chipText = await chip.innerText();
-  rec.record('T1b-entry-chip', /待确认\s*2/.test(chipText), `chip text="${chipText}"`);
-  await chip.click();
-  await p.getByTestId('ps-review-drawer').waitFor({ timeout: 5000 });
-  const items = await p.getByTestId('review-item').count();
-  rec.record('T1c-drawer-list', items === 2, `review-item=${items}`);
-  await shot(p, 'review-panel-01-drawer-list.png');
+  const badge = p.getByTestId('tab-tasks-badge');
+  await badge.waitFor({ timeout: 5000 });
+  const badgeText = await badge.innerText();
+  rec.record('T1b-task-tab-badge', badgeText.trim() === '2', `badge="${badgeText}"`);
+  await p.getByTestId('tab-tasks').click();
+  await p.getByTestId('pane-tasks').waitFor({ timeout: 5000 });
+  const rows = await p.locator('[data-testid="panel-task-row"][data-status="review"]').count();
+  rec.record('T1c-task-rows', rows === 2, `review rows=${rows}`);
+  await shot(p, 'review-panel-01-tasks-tab.png');
 
-  // ---------- T2. 编辑器就位 ----------
-  await p.getByTestId('review-item').first().click();
+  // ---------- T2. 待确认行点开 → 编辑器就位 ----------
+  await p.locator('[data-testid="panel-task-row"][data-status="review"]').first().click();
   const body = p.getByTestId('review-body');
   await body.waitFor({ timeout: 5000 });
   const v2 = await body.inputValue();
@@ -110,13 +112,14 @@ try {
   if (!restOk) {
     rec.record('T4-confirm-write', true, 'SKIP：测试库 REST 离线（前置缺 Obsidian@' + readRestPort() + '）');
   } else {
-    // 1a 起画布无确认按钮：关闭审阅抽屉，经对话指令写入（草稿已在 T3 防抖落盘）。
+    // 1a 起画布无确认按钮：关闭审阅画布，经对话指令写入（草稿已在 T3 防抖落盘）。
     // 套件种了两条 review 任务，而「存进去」默认选 createdAt 最新（=TASK2）——
     // 用《标题》指名 TASK1，顺带覆盖标题选中路径
     for (let i = 0; i < 3 && (await p.getByTestId('ps-review-drawer').count()) > 0; i++) {
       await p.getByTestId('btn-review-close').click();
       await p.waitForTimeout(250);
     }
+    await p.getByTestId('tab-chat').click(); // 对话指令在对话页输入框
     await p.locator('.ps-input').fill('存进去《浮窗确认》');
     await p.keyboard.press('Enter');
     await p.waitForTimeout(1500);
@@ -142,14 +145,15 @@ try {
     rec.record('T4a-done-with-path', pathOk, `status=${doneTask?.status} notePath=${doneTask?.notePath ?? ''}`);
     rec.record('T4b-note-in-vault', noteOk && fmOk, `edit-in-note=${noteOk} frontmatter=${fmOk}`);
     await p.waitForTimeout(600);
-    const chipAfter = p.getByTestId('btn-review-entry');
-    const chipAfterText = (await chipAfter.count()) ? await chipAfter.innerText() : '';
-    rec.record('T4c-count-falls-back', /待确认\s*1/.test(chipAfterText), `chip text="${chipAfterText}"`);
+    // 1b：入口计数回落断言迁移到任务 Tab 徽标（badge 常驻 header，任何 Tab 下都可读）
+    const badgeAfter = p.getByTestId('tab-tasks-badge');
+    const badgeAfterText = (await badgeAfter.count()) ? await badgeAfter.innerText() : '';
+    rec.record('T4c-count-falls-back', badgeAfterText.trim() === '1', `badge="${badgeAfterText}"`);
     await shot(p, 'review-panel-03-after-confirm.png');
   }
 
   // ---------- T5. ui.openReview 直达（通知点击后的同款消息路径） ----------
-  // 先逐层关抽屉（编辑器→列表→关；抽屉覆盖 header，必须先收才能点收起）
+  // 逐层关画布（编辑器→列表→关；1b 起画布让位 header，但仍先收干净再收起面板）
   for (let i = 0; i < 3 && (await p.getByTestId('ps-review-drawer').count()) > 0; i++) {
     await p.getByTestId('btn-review-close').click();
     await p.waitForTimeout(250);

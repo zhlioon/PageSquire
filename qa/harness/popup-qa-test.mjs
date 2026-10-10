@@ -1,7 +1,7 @@
 // 任务台「页面问答」死按钮修复验证：
 //  S1. popup.html 直接以标签页打开（无来源参数，如快捷键 open-tasks）→ 按钮隐藏
-//  S2. 面板「⋯→任务队列」打开（带 ?summon=来源页）→ 按钮可见 → 点击唤回来源页浮窗
-//      + 激活来源标签页 + 任务台标签页自动关闭
+//  S2. 面板「任务 Tab→全屏打开」（带 ?summon=来源页）→ 按钮可见 → 点击唤回来源页浮窗
+//      + 激活来源标签页 + 任务台标签页自动关闭（1b：原「⋯→任务队列」入口已删，open.page 语义不变）
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot } from './lib.mjs';
 
 const rec = makeRecorder('popup-qa');
@@ -24,7 +24,7 @@ try {
   rec.record('S1-no-param-hidden', qaCount1 === 0, `popup-qa count=${qaCount1}`);
   await p1.close();
 
-  // ---------- S2. 面板菜单打开 → 唤回来源页 ----------
+  // ---------- S2. 任务 Tab「全屏打开」→ 唤回来源页 ----------
   const p = await ctx.newPage();
   await p.bringToFront();
   await p.goto('https://example.com/', { waitUntil: 'load' });
@@ -34,8 +34,8 @@ try {
   await p.waitForTimeout(300);
 
   const popPromise = ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null);
-  await p.getByTestId('btn-menu').click();
-  await p.getByTestId('btn-tasks').click();
+  await p.getByTestId('tab-tasks').click();
+  await p.getByTestId('btn-tasks-fullscreen').click();
   const pop = await popPromise;
   const popUrl = pop ? pop.url() : '';
   rec.record('S2a-opened-with-summon-param', !!pop && popUrl.includes('popup.html?summon='),

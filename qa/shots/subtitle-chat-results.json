@@ -1,10 +1,5 @@
 [
   {
-    "id": "S0-bar-separator",
-    "pass": true,
-    "detail": "bar-sep count=1"
-  },
-  {
     "id": "S1-drawer-shows-subtitle",
     "pass": true,
     "detail": "items=[\"【引用1】测试视频（视频字幕）https://www.bilibili.com/video/BV1GJ411x7h7字幕（中文（自动生成））· 40 条 · 1250 字符 · 进入上下文字幕\"]"
@@ -37,11 +32,11 @@
   {
     "id": "S3-real-pull",
     "pass": true,
-    "detail": "subtitle=40条/中文（自动生成） btn=获取中…"
+    "detail": "subtitle=40条/中文（自动生成） receipt=字幕已引入（47 条），直接提问即可"
   },
   {
     "id": "S3b-empty-session-renamed",
     "pass": true,
-    "detail": "before=Example Domain · 10-11 01:45 after=【官方 MV】Never Gonna Give You Up - Rick Astley · 10-11 01:45"
+    "detail": "before=Example Domain · 10-11 02:41 after=【官方 MV】Never Gonna Give You Up - Rick Astley · 10-11 02:41"
   }
 ]

@@ -1,8 +1,9 @@
 // C5 聊天引入 B 站字幕验证：
 //  S1. 种子字幕源会话 → 引用面板显示字幕条目（语言/条数/始终进入上下文）
 //  S2. mock LLM 全链路：面板提问 → SW 组装的 system 提示含字幕引用块（离线可重复）
-//  S3. 真实 B 站视频点「引入字幕」→ 会话落盘 subtitleSource、按钮变「字幕已引入」（网络依赖）
+//  S3. 真实 B 站视频对话指令「把这个视频的字幕引入进来」→ 会话落盘 subtitleSource（网络依赖）
 //  S4. 仅含字幕的空会话不被「新对话」清理（守卫 messages=0 && !subtitleSource）
+//  1b：引入字幕按钮已删（唯一入口=对话指令，走 A1 快速通道）；S0 bar-separator 断言随 session-bar 删除而移除
 import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder, shot } from './lib.mjs';
 import http from 'node:http';
 
@@ -105,11 +106,10 @@ try {
   await p.getByTestId('ps-ball').click();
   await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
   await p.waitForTimeout(500);
-  // 标题与按钮组分隔线存在（歧义修复②）
-  const sep = await p.locator('.session-bar .bar-sep').count();
-  rec.record('S0-bar-separator', sep === 1, `bar-sep count=${sep}`);
 
-  // ---------- S1. 引用面板显示字幕条目 ----------
+  // ---------- S1. 引用面板显示字幕条目（1b：入口在「＋」弹出层内） ----------
+  await p.getByTestId('btn-plus').click();
+  await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
   await p.getByTestId('btn-sources').click();
   await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
   const srcTexts = await p.locator('.source-item').allTextContents();
@@ -151,7 +151,7 @@ try {
   rec.record('S4-subtitle-only-session-kept', alive, '新对话后 ps.s.subchat-only 仍在');
   await p.close();
 
-  // ---------- S3. 真实 B 站视频「引入字幕」（网络依赖；失败如实记录） ----------
+  // ---------- S3. 真实 B 站视频：对话指令引入字幕（网络依赖；失败如实记录） ----------
   try {
     // S2 发过消息 → 面板开着 → floatingVisible=true 遗留，新标签页会自动展开面板（无球可点）；先归一化
     await ctrl.evaluate(async () => {
@@ -164,10 +164,10 @@ try {
     await p3.getByTestId('ps-ball').click();
     await p3.getByTestId('ps-panel').waitFor({ timeout: 5000 });
     await p3.waitForTimeout(500);
-    const btn = p3.getByTestId('btn-pull-subtitle');
-    const btnThere = await btn.count();
-    if (!btnThere) {
-      rec.record('S3-real-pull', false, '按钮未出现（isBiliVideo 判定失败）');
+    const input3 = p3.locator('.ps-input');
+    const inputThere = await input3.count();
+    if (!inputThere) {
+      rec.record('S3-real-pull', false, '输入框未出现（面板未展开）');
     } else {
       // 记录引入前的活动会话（S4 新建的空会话，标题=Example Domain 页面命名）——用于断言自动改名
       const beforePull = await ctrl.evaluate(async () => {
@@ -175,7 +175,9 @@ try {
         const s = id ? (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id] : null;
         return { id: id ?? '', title: s?.title ?? '' };
       });
-      await btn.click();
+      // 1b：引入字幕按钮已删，唯一入口=对话指令（A1 快速通道命中「字幕引入」）
+      await input3.fill('把这个视频的字幕引入进来');
+      await p3.keyboard.press('Enter');
       // 轮询会话落盘（网络往返，最长 25s）
       let stored = null;
       for (let i = 0; i < 50 && !stored; i++) {
@@ -190,10 +192,13 @@ try {
           return null;
         }, SUB_URL);
       }
-      const label = await btn.textContent().catch(() => '');
-      rec.record('S3-real-pull', !!stored, `subtitle=${stored ? `${stored.lines}条/${stored.lang}` : '未落盘'} btn=${label}`);
+      const receipt = stored
+        ? await p3.locator('.msg.ai .bubble').last().textContent().catch(() => '')
+        : '';
+      rec.record('S3-real-pull', !!stored,
+        `subtitle=${stored ? `${stored.lines}条/${stored.lang}` : '未落盘'} receipt=${receipt?.slice(0, 30) ?? ''}`);
       if (stored) await shot(p3, 'subtitle-chat-02-real-pulled.png');
-      // 空会话自动改名（歧义修复①）：标题从 Example Domain 命名变为视频标题
+      // 空会话自动改名（歧义修复①，指令路径）：会话尚无 assistant 消息 → 标题从 Example Domain 命名变为视频标题
       const afterTitle = await ctrl.evaluate(async (id) => {
         const s = (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id];
         return s?.title ?? '';

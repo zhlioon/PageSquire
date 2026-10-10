@@ -1,21 +1,16 @@
-// popup：任务控制台（B站转笔记 + 网页归档统一队列 + 预览确认 + 重试 + 页面问答入口）
-// T1：预览编辑草稿防抖落盘到任务记录（重开恢复，与浮窗审阅抽屉共用 useNoteDraft）；
+// popup：任务控制台（队列/重试/深链/预览确认编辑器 + 页面问答入口）
+// 1b：B 站「字幕转笔记」按钮已删（转笔记走浮窗对话指令）；任务台仍是状态视图完整版——
+// 编辑器保留确认按钮，并提示浮窗内也可用对话指令写入。
+// T1：预览编辑草稿防抖落盘到任务记录（重开恢复，与浮窗审阅画布共用 useNoteDraft）；
 // T2：待办置顶不受 30 条截断；T3：chat/bili 任务统一预览确认流 + 打开笔记（obsidian://）/返回来源。
 // 通知回落深链：popup.html?task=<id> 自动展开该任务的编辑器。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { BiliRef, Task } from '../shared/types';
+import type { Task } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
 import { getTasks, getTaskIndex, getSettings, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
 import { useNoteDraft } from '../shared/review-draft';
-import { parseBiliUrl } from '../lib/bili-url';
 import { renderMarkdown } from '../lib/md';
 import './styles.css';
-
-interface BiliTarget extends BiliRef {
-  page: number;
-  title: string;
-  pageUrl: string;
-}
 
 /** 标签页形态打开时的来源标签页 id（SW open.page 写入 ?summon=；工具栏弹窗形态为 null）。
  *  「页面问答」据此唤回来源页面的浮窗——任务台自己是扩展页，唤自身必失败。 */
@@ -27,10 +22,9 @@ const deepTaskId = new URLSearchParams(location.search).get('task');
 const PENDING_STATUSES = ['queued', 'fetching', 'transcribing', 'tagging', 'review', 'writing', 'waiting-rest', 'failed'];
 
 export function App() {
-  const [bili, setBili] = useState<BiliTarget | null>(null);
-  const [checked, setChecked] = useState(false);
   /** 活动标签页是扩展自身（任务台标签页形态） */
   const [selfTab, setSelfTab] = useState(false);
+  const [checked, setChecked] = useState(false);
   const [hint, setHint] = useState('');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [doneCapped, setDoneCapped] = useState(false);
@@ -49,19 +43,12 @@ export function App() {
     });
   }, []);
 
-  // 当前 tab 是否 B站观看页（bilibili 域在 host_permissions 内，tab.url 可见）；
-  // 顺带判定活动页是否扩展自身（任务台标签页形态——此时无来源参数则隐藏「页面问答」）
+  // 判定活动页是否扩展自身（任务台标签页形态——此时无来源参数则隐藏「页面问答」）
   useEffect(() => {
     (async () => {
       try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        const url = tab?.url ?? '';
-        setSelfTab(url.startsWith(location.origin));
-        const ref = parseBiliUrl(url);
-        if (ref) {
-          const title = (tab.title ?? '').replace(/_哔哩哔哩.*$/, '').replace(/ - Safari.*$/, '').trim();
-          setBili({ ...ref, title: title || ref.bvid || '', pageUrl: url });
-        }
+        setSelfTab((tab?.url ?? '').startsWith(location.origin));
       } catch { /* ignore */ }
       setChecked(true);
     })();
@@ -79,27 +66,6 @@ export function App() {
       .sort((a, b) => b.updatedAt - a.updatedAt);
     setDoneCapped(finished.length > 30);
     setTasks([...pending, ...finished.slice(0, 30)]);
-  }
-
-  async function enqueue() {
-    if (!bili) return;
-    setHint('');
-    const r = (await chrome.runtime.sendMessage({
-      type: 'task.enqueue',
-      bvid: bili.bvid,
-      aid: bili.aid,
-      epId: bili.epId,
-      seasonId: bili.seasonId,
-      page: bili.page,
-      title: bili.title,
-      pageUrl: bili.pageUrl,
-    })) as { ok: boolean; message?: string };
-    if (r?.ok) {
-      setHint('已加入队列，页面可以关了');
-      void refresh();
-    } else {
-      setHint(r?.message ?? '入队失败');
-    }
   }
 
   async function summon() {
@@ -143,13 +109,7 @@ export function App() {
         </button>
       </div>
 
-      {checked && bili && (
-        <button class="primary" onClick={enqueue} data-testid="popup-bili-convert">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
-          字幕转笔记{bili.page > 1 ? `（P${bili.page}）` : ''}
-        </button>
-      )}
-      {checked && !bili && (summonFrom !== null || !selfTab) && (
+      {checked && (summonFrom !== null || !selfTab) && (
         <button class="primary" onClick={summon} data-testid="popup-qa">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2  2 0 0 1 2 2z"/></svg>
           页面问答
@@ -313,6 +273,8 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
         // 写入失败后保留编辑器（R4）：编辑内容已持久化到任务，就地重试不丢弃
         (task.status === 'failed' && editing)) && (
         <div class="review-editor" data-testid="review-editor">
+          {/* 1b：任务台是状态视图完整版（保留确认按钮）；提示浮窗内的对话指令路径 */}
+          <div class="chat-cmd-tip">浮窗内也可用对话指令写入：对书童说「存进去」即可。</div>
           <div class="rev-label">
             笔记正文（Markdown{previewing ? ' · 预览' : '，可编辑；草稿自动保存'}）
             <button

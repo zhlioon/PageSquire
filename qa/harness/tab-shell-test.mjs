@@ -1,0 +1,346 @@
+// 1b Tab 壳验证（浮窗顶栏 = logo + 对话/任务(徽标)/历史 + 新对话 + 收起）：
+//  TS1. 三个 Tab 切换与内容正确（对话=消息+输入、任务=列表、历史=会话）
+//  TS2. 任务 Tab 徽标：种 1 条 review 任务 → badge=1；对话「存进去」确认后归零
+//  TS3. 「＋」弹出层四项可用（页面总结发送 / 引用面板打开 / 设置按钮存在 / 自定义表单展开）
+//  TS4. 删除项不存在：btn-bili-convert / btn-menu / btn-pull-subtitle / session-bar 等旧入口计数=0
+//  TS5. 历史 Tab 切换会话生效（复用 scroll-memory 的多会话种子法）
+//  TS6. 画布从 Tab 栏下方展开且 Tab 仍可点（画布开着切任务/对话 Tab）
+//  TS7. 浏览器级快捷键 Alt+Shift+S（toggle-squire）呼出/收起仍工作
+// LLM 走本地 mock（页面总结发送断言离线可重复）；写入断言依赖测试库 REST（离线则按 failed 降级断言，徽标同样归零）。
+import http from 'node:http';
+import {
+  launchEdge,
+  getExtId,
+  openExtPage,
+  makeRecorder,
+  shot,
+  clearTaskStorage,
+  writeTaskRecord,
+  writeSessionRecord,
+  readTasksMap,
+  VAULT,
+  QA_DIR,
+  readRestPort,
+  readRestApiKey,
+} from './lib.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const rec = makeRecorder('tab-shell');
+
+// ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
+const mock = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+  res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'TS3总结回复：页面核心内容已分点。' } }] })}\n\n`);
+  res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+  res.write('data: [DONE]\n\n');
+  res.end();
+});
+await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+const mockPort = mock.address().port;
+
+// 测试库 REST 在线预检（TS2 在线分支依赖）
+let restOk = false;
+try {
+  const res = await fetch(`http://127.0.0.1:${readRestPort()}/`, {
+    headers: { Authorization: `Bearer ${readRestApiKey()}` },
+  });
+  restOk = res.ok;
+} catch { /* offline */ }
+console.log(`vault REST ${readRestPort()}: ${restOk ? 'online' : 'OFFLINE（TS2 按降级断言）'}`);
+
+const SESS_A = 'tabshell-a';
+const SESS_B = 'tabshell-b';
+const TASK_DONE = 't_qa_tab_done';
+const TASK_REV = 't_qa_tab_review';
+const REV_BODY = 'TS2 写入正文：Tab 壳徽标回落验证。';
+
+const mkMsgs = (tag, n) =>
+  Array.from({ length: n }, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user',
+    content: `${tag}-第${i + 1}条：` + 'Tab 壳测试内容。'.repeat(10),
+    ts: Date.now() - (n - i) * 60e3,
+  }));
+
+const ctx = await launchEdge();
+try {
+  const extId = await getExtId(ctx);
+  const ctrl = await openExtPage(ctx, extId, 'options.html');
+
+  // ---- 前置：归一化 UI/LLM/REST，清库，种 2 会话 + 1 条 done 任务 ----
+  const orig = await ctrl.evaluate(async ({ port, key, dir, llmPort }) => {
+    const cur = (await chrome.storage.local.get(['ps.settings', 'ps.ui'])) ?? {};
+    const s = cur['ps.settings'] ?? {};
+    return { llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel };
+  }, { key: readRestApiKey(), dir: QA_DIR, llmPort: mockPort });
+  await ctrl.evaluate(async ({ llmPort, key, dir, port }) => {
+    const cur = (await chrome.storage.local.get(['ps.settings', 'ps.ui'])) ?? {};
+    await chrome.storage.local.set({
+      'ps.ui': { floatingVisible: false },
+      'ps.settings': {
+        ...cur['ps.settings'],
+        llmBaseUrl: `http://127.0.0.1:${llmPort}`,
+        llmApiKey: 'mock-key',
+        llmModel: 'mock-model',
+        restPort: port,
+        restApiKey: key,
+        noteDir: dir,
+        autoExpand: false,
+        previewBeforeWrite: true,
+      },
+    });
+  }, { llmPort: mockPort, key: readRestApiKey(), dir: QA_DIR, port: readRestPort() });
+  await clearTaskStorage(ctrl);
+  await ctrl.evaluate(async () => {
+    const all = await chrome.storage.local.get(null);
+    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
+    rm.push('ps.sessions', 'ps.activeSessionId');
+    await chrome.storage.local.remove(rm);
+  });
+  await writeSessionRecord(ctrl, {
+    id: SESS_A, title: 'Tab壳会话A', createdAt: Date.now() - 7200e3, updatedAt: Date.now() - 60e3,
+    messages: mkMsgs('TS1-A', 3),
+  });
+  await writeSessionRecord(ctrl, {
+    id: SESS_B, title: 'Tab壳会话B', createdAt: Date.now() - 7000e3, updatedAt: Date.now(),
+    messages: mkMsgs('TS5-B', 2),
+  });
+  await ctrl.evaluate(async () => {
+    await chrome.storage.local.set({ 'ps.activeSessionId': 'tabshell-a' });
+  });
+  const now = Date.now();
+  await writeTaskRecord(ctrl, {
+    id: TASK_DONE, kind: 'bili', bvid: 'BV1QATABSHELL1', page: 1,
+    title: 'Tab壳已完成任务', status: 'done', notePath: '11_Generate/.ps-qa/Tab壳已完成任务.md',
+    createdAt: now - 9000, updatedAt: now - 1000, attempts: 1,
+    pageUrl: 'https://www.bilibili.com/video/BV1QATABSHELL1',
+    noteBody: 'done 正文', draftTags: [], draftLinks: [],
+  });
+
+  const p = await ctx.newPage();
+  await p.bringToFront();
+  await p.goto('https://example.com/', { waitUntil: 'load' });
+  await p.waitForTimeout(1200);
+  await p.getByTestId('ps-ball').click();
+  await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
+  await p.waitForTimeout(500);
+  const paneOn = (id) => p.getByTestId(id).evaluate((el) => el.classList.contains('on'));
+
+  // ---------- TS1. 三个 Tab 切换与内容 ----------
+  const chatOn0 = await paneOn('pane-chat');
+  const tasksOn0 = await paneOn('pane-tasks');
+  const histOn0 = await paneOn('pane-history');
+  const msgCount = await p.getByTestId('ps-messages').count();
+  const inputCount = await p.locator('.ps-input').count();
+  const badgeHidden0 = (await p.getByTestId('tab-tasks-badge').count()) === 0; // 无运行中/待确认 → 徽标隐藏
+  rec.record('TS1a-chat-tab-default', chatOn0 && !tasksOn0 && !histOn0 && msgCount === 1 && inputCount === 1 && badgeHidden0,
+    `chat=${chatOn0} tasks=${tasksOn0} history=${histOn0} messages=${msgCount} input=${inputCount} badgeHidden=${badgeHidden0}`);
+  await p.getByTestId('tab-tasks').click();
+  await p.waitForTimeout(200);
+  const tasksOn1 = await paneOn('pane-tasks');
+  const doneRows = await p.locator('[data-testid="panel-task-row"][data-status="done"]').count();
+  const openNoteBtn = await p.getByTestId('btn-row-open-note').count();
+  const rowText = await p.getByTestId('pane-tasks').textContent();
+  const fsBtn = await p.getByTestId('btn-tasks-fullscreen').count();
+  rec.record('TS1b-tasks-tab-list',
+    tasksOn1 && doneRows === 1 && openNoteBtn === 1 && fsBtn === 1 && rowText.includes('Tab壳已完成任务') && rowText.includes('.ps-qa'),
+    `tasksOn=${tasksOn1} doneRows=${doneRows} openNote=${openNoteBtn} fullscreenBtn=${fsBtn} notePathInRow=${rowText.includes('.ps-qa')}`);
+  await p.getByTestId('tab-history').click();
+  await p.getByTestId('pane-history').waitFor({ timeout: 3000 });
+  const histOn1 = await paneOn('pane-history');
+  const sessRows = await p.locator('[data-testid="pane-history"] .session-item').count();
+  const activeRows = await p.locator('[data-testid="pane-history"] .session-item.active').count();
+  const newChatBtn = await p.getByTestId('pane-history').locator('button.minibtn', { hasText: '新对话' }).count();
+  rec.record('TS1c-history-tab-sessions', histOn1 && sessRows === 2 && activeRows === 1 && newChatBtn === 1,
+    `historyOn=${histOn1} rows=${sessRows} active=${activeRows} newChatBtn=${newChatBtn}`);
+  await shot(p, 'tab-shell-01-history.png');
+  await p.getByTestId('tab-chat').click();
+  await p.waitForTimeout(200);
+
+  // ---------- TS4. 删除项不存在（旧按钮/旧容器类名计数=0） ----------
+  const gone = {
+    'btn-bili-convert': await p.getByTestId('btn-bili-convert').count(),
+    'btn-menu': await p.getByTestId('btn-menu').count(),
+    'btn-pull-subtitle': await p.getByTestId('btn-pull-subtitle').count(),
+    'btn-review-entry': await p.getByTestId('btn-review-entry').count(),
+  };
+  const goneCls = {
+    '.session-bar': await p.locator('.session-bar').count(),
+    '.header-menu': await p.locator('.header-menu').count(),
+    '.menu-backdrop': await p.locator('.menu-backdrop').count(),
+    '.bili-convert': await p.locator('.bili-convert').count(),
+  };
+  const allGone = Object.values(gone).every((n) => n === 0) && Object.values(goneCls).every((n) => n === 0);
+  rec.record('TS4-legacy-entries-gone', allGone, `testids=${JSON.stringify(gone)} classes=${JSON.stringify(goneCls)}`);
+
+  // ---------- TS3. 「＋」弹出层四项 ----------
+  await p.getByTestId('btn-plus').click();
+  await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
+  const settingBtn = await p.getByTestId('btn-open-settings').count();
+  const popButtons = await p.getByTestId('plus-pop').locator('button').allTextContents();
+  const fourItems = ['页面总结', '＋ 自定义指令', '引用管理', '设置'].every((t) => popButtons.includes(t));
+  rec.record('TS3a-plus-pop-items', fourItems && settingBtn === 1, `items=${JSON.stringify(popButtons)}`);
+  // 页面总结：点击即发送（mock LLM 回复；断言用户消息与回复落会话）
+  await p.getByTestId('plus-pop').getByText('页面总结', { exact: true }).click();
+  let sumUser = false;
+  for (let i = 0; i < 40 && !sumUser; i++) {
+    await p.waitForTimeout(300);
+    sumUser = await p.locator('.msg.user .bubble', { hasText: '请总结这个页面的核心内容' }).count() > 0;
+  }
+  let sumReply = null;
+  for (let i = 0; i < 40 && !sumReply; i++) {
+    await p.waitForTimeout(300);
+    sumReply = await p.locator('.msg.ai .bubble', { hasText: 'TS3总结回复' }).count().catch(() => 0);
+  }
+  const popClosed = (await p.getByTestId('plus-pop').count()) === 0; // 动作后弹出层收起
+  rec.record('TS3b-summarize-sends', sumUser && sumReply === 1 && popClosed,
+    `userMsg=${sumUser} reply=${sumReply} popClosed=${popClosed}`);
+  // 自定义指令：展开原 cmd-form 小表单
+  await p.getByTestId('btn-plus').click();
+  await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
+  await p.getByTestId('btn-custom-cmd').click();
+  await p.waitForTimeout(200);
+  const cmdForm = await p.locator('.cmd-form').count();
+  const cmdLabelInput = await p.locator('.cmd-form input').count();
+  rec.record('TS3c-custom-cmd-form', cmdForm === 1 && cmdLabelInput === 1, `form=${cmdForm} input=${cmdLabelInput}`);
+  await p.locator('.cmd-form .minibtn.ghost').click(); // 取消收起
+  // 引用管理：打开引用面板
+  await p.getByTestId('btn-plus').click();
+  await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
+  await p.getByTestId('btn-sources').click();
+  await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
+  const srcOpen = await p.getByTestId('ps-sources-drawer').count();
+  rec.record('TS3d-sources-panel-opens', srcOpen === 1, `drawer=${srcOpen}`);
+  await p.locator('[data-testid="ps-sources-drawer"] .iconbtn').first().click(); // 返回关闭
+  await p.waitForTimeout(200);
+
+  // ---------- TS5. 历史 Tab 切换会话生效 ----------
+  await p.getByTestId('tab-history').click();
+  await p.getByTestId('pane-history').waitFor({ timeout: 3000 });
+  await p.locator('[data-testid="pane-history"] .session-item', { hasText: 'Tab壳会话B' }).click();
+  await p.waitForTimeout(500);
+  const backOnChat = await paneOn('pane-chat');
+  const bMsg = await p.locator('.msg.user .bubble', { hasText: 'TS5-B-第1条' }).count();
+  const activeId = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId']);
+  rec.record('TS5-switch-session', backOnChat && bMsg >= 1 && activeId === SESS_B,
+    `backOnChat=${backOnChat} bMsg=${bMsg} activeId=${activeId}`);
+
+  // ---------- TS2a + TS6. 种 review 任务 → 徽标=1；画布从 Tab 下方展开、Tab 仍可点 ----------
+  await writeTaskRecord(ctrl, {
+    id: TASK_REV, kind: 'chat', bvid: '', page: 1,
+    title: 'Tab壳徽标任务', status: 'review',
+    createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+    sourceUrl: 'https://example.com/qa-tabshell',
+    noteBody: REV_BODY, draftTags: ['Tab壳'], draftLinks: [],
+  });
+  await p.waitForTimeout(600); // storage 事件驱动徽标/列表刷新
+  const badge1 = await p.getByTestId('tab-tasks-badge').innerText();
+  rec.record('TS2a-badge-counts-review', badge1.trim() === '1', `badge="${badge1}"`);
+  await p.getByTestId('tab-tasks').click();
+  await p.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
+  await p.locator('[data-testid="panel-task-row"][data-status="review"]').first().click();
+  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
+  const headerBox = await p.getByTestId('ps-header').boundingBox();
+  const drawerBox = await p.getByTestId('ps-review-drawer').boundingBox();
+  const below = !!headerBox && !!drawerBox && drawerBox.y >= headerBox.y + headerBox.height - 1;
+  // 画布开着切对话 Tab：Tab 仍可点，画布不关闭
+  await p.getByTestId('tab-chat').click();
+  await p.waitForTimeout(200);
+  const chatOnDuring = await paneOn('pane-chat');
+  const drawerAlive = (await p.getByTestId('ps-review-drawer').count()) === 1;
+  rec.record('TS6-drawer-below-tabs-clickable', below && chatOnDuring && drawerAlive,
+    `below=${below} chatOnDuring=${chatOnDuring} drawerAlive=${drawerAlive}`);
+  await shot(p, 'tab-shell-02-drawer-below-tabs.png');
+  await p.getByTestId('btn-review-close').click(); // 编辑器 → 列表
+  await p.getByTestId('btn-review-close').click(); // 列表 → 关闭画布
+  await p.waitForTimeout(300);
+
+  // ---------- TS2b. 对话「存进去」确认 → 任务终结 → 徽标归零 ----------
+  await p.getByTestId('tab-chat').click();
+  await p.locator('.ps-input').fill('存进去');
+  await p.keyboard.press('Enter');
+  let t2 = null;
+  for (let i = 0; i < 30; i++) {
+    await p.waitForTimeout(500);
+    t2 = (await readTasksMap(ctrl))[TASK_REV];
+    if (t2 && (t2.status === 'done' || t2.status === 'failed')) break;
+  }
+  const badgeAfter = (await p.getByTestId('tab-tasks-badge').count())
+    ? await p.getByTestId('tab-tasks-badge').innerText()
+    : '';
+  let vaultOk = false;
+  if (t2?.status === 'done' && t2.notePath) {
+    try {
+      vaultOk = fs.readFileSync(path.join(VAULT, t2.notePath), 'utf8').includes(REV_BODY.slice(0, 8));
+    } catch { /* 文件不存在 */ }
+  }
+  const termOk = t2?.status === 'done' || t2?.status === 'failed';
+  const pass = termOk && badgeAfter.trim() === '' && (restOk ? t2?.status === 'done' && vaultOk : true);
+  rec.record('TS2b-confirm-clears-badge', pass,
+    `status=${t2?.status} notePath=${t2?.notePath ?? ''} vault=${vaultOk} badge="${badgeAfter}" rest=${restOk ? 'online' : 'offline降级'}`);
+
+  // ---------- TS7. 快捷键 Alt+Shift+S（toggle-squire）链路 ----------
+  // 平台限制：CDP 合成键盘事件不进入浏览器加速键管道（实测 debug-kbd：真实注册的命令
+  // 对合成按键无响应），物理按键无法自动化。改为两段等价验证：
+  //  a) chrome.commands.getAll：toggle-squire 仍注册且绑定 Alt+Shift+S；
+  //  b) 命令处理器的同款下游消息（SW → tabs.sendMessage ui.toggle）：面板收起→再唤起。
+  const cmdInfo = await ctrl.evaluate(
+    () => chrome.commands.getAll().then((all) => all.find((c) => c.name === 'toggle-squire')),
+  );
+  const cmdBound = cmdInfo?.shortcut === 'Alt+Shift+S' && !!cmdInfo?.description;
+  let sw = ctx.serviceWorkers().find((w) => w.url().includes('background.js'));
+  if (!sw) {
+    await ctrl.evaluate(() => chrome.runtime.sendMessage({ type: 'sw.wake' }).catch(() => undefined));
+    await p.waitForTimeout(800);
+    sw = ctx.serviceWorkers().find((w) => w.url().includes('background.js'));
+  }
+  const sent = await sw.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab?.id) return false;
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: 'ui.toggle' });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  let collapsed = false;
+  for (let i = 0; i < 10 && !collapsed; i++) {
+    await p.waitForTimeout(200);
+    collapsed = (await p.getByTestId('ps-panel').count()) === 0;
+  }
+  const ballBack = (await p.getByTestId('ps-ball').count()) === 1;
+  const sent2 = await sw.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab?.id) return false;
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: 'ui.toggle' });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  let reopened = false;
+  for (let i = 0; i < 10 && !reopened; i++) {
+    await p.waitForTimeout(200);
+    reopened = (await p.getByTestId('ps-panel').count()) === 1;
+  }
+  rec.record('TS7-toggle-squire-shortcut', cmdBound && sent && collapsed && ballBack && sent2 && reopened,
+    `cmdBound=${cmdBound}(${cmdInfo?.shortcut ?? '未注册'}) sent=${sent}/${sent2} collapsed=${collapsed} ball=${ballBack} reopened=${reopened}`);
+  await shot(p, 'tab-shell-03-final.png');
+
+  // ---- 清理 ----
+  await clearTaskStorage(ctrl);
+  await ctrl.evaluate(async (o) => {
+    const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+    await chrome.storage.local.set({
+      'ps.settings': { ...cur, llmBaseUrl: o.llmBaseUrl, llmApiKey: o.llmApiKey, llmModel: o.llmModel },
+    });
+  }, orig);
+  await p.close();
+  await ctrl.close();
+} finally {
+  await ctx.close();
+  mock.close();
+}
+process.exit(rec.finish() ? 0 : 1);

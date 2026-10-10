@@ -323,7 +323,7 @@ export function App() {
           <img src="/icons/icon48.png" alt="" />
           书童 PageSquire · 设置
         </h1>
-        <p class="sub">网页 AI 问答 · B站字幕转笔记 · 一键存入 Obsidian</p>
+        <p class="sub">浏览器 AI 助手 · 答疑 · 笔记落入 Obsidian</p>
       </header>
 
       <section class="card">

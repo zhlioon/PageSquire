@@ -1,0 +1,67 @@
+[
+  {
+    "id": "TS1a-chat-tab-default",
+    "pass": true,
+    "detail": "chat=true tasks=false history=false messages=1 input=1 badgeHidden=true"
+  },
+  {
+    "id": "TS1b-tasks-tab-list",
+    "pass": true,
+    "detail": "tasksOn=true doneRows=1 openNote=1 fullscreenBtn=1 notePathInRow=true"
+  },
+  {
+    "id": "TS1c-history-tab-sessions",
+    "pass": true,
+    "detail": "historyOn=true rows=2 active=1 newChatBtn=1"
+  },
+  {
+    "id": "TS4-legacy-entries-gone",
+    "pass": true,
+    "detail": "testids={\"btn-bili-convert\":0,\"btn-menu\":0,\"btn-pull-subtitle\":0,\"btn-review-entry\":0} classes={\".session-bar\":0,\".header-menu\":0,\".menu-backdrop\":0,\".bili-convert\":0}"
+  },
+  {
+    "id": "TS3a-plus-pop-items",
+    "pass": true,
+    "detail": "items=[\"页面总结\",\"＋ 自定义指令\",\"引用管理\",\"设置\"]"
+  },
+  {
+    "id": "TS3b-summarize-sends",
+    "pass": true,
+    "detail": "userMsg=true reply=1 popClosed=true"
+  },
+  {
+    "id": "TS3c-custom-cmd-form",
+    "pass": true,
+    "detail": "form=1 input=1"
+  },
+  {
+    "id": "TS3d-sources-panel-opens",
+    "pass": true,
+    "detail": "drawer=1"
+  },
+  {
+    "id": "TS5-switch-session",
+    "pass": true,
+    "detail": "backOnChat=true bMsg=1 activeId=tabshell-b"
+  },
+  {
+    "id": "TS2a-badge-counts-review",
+    "pass": true,
+    "detail": "badge=\"1\""
+  },
+  {
+    "id": "TS6-drawer-below-tabs-clickable",
+    "pass": true,
+    "detail": "below=true chatOnDuring=true drawerAlive=true"
+  },
+  {
+    "id": "TS2b-confirm-clears-badge",
+    "pass": true,
+    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-025015.md vault=true badge=\"\" rest=online"
+  },
+  {
+    "id": "TS7-toggle-squire-shortcut",
+    "pass": true,
+    "detail": "cmdBound=true(Alt+Shift+S) sent=true/true collapsed=true ball=true reopened=true"
+  }
+]

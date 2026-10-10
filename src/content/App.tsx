@@ -1,4 +1,4 @@
-// 浮窗主组件：多会话 + 页面邮戳 + 流式对话
+// 浮窗主组件：Tab 壳（对话/任务/历史）+ 多会话 + 页面邮戳 + 流式对话（1b）
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ChatMessage, Session, SubtitleLine, Task, TaskStatus } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
@@ -30,7 +30,7 @@ import {
   renameSession,
   editUserMessageAndRegenerate,
 } from '../lib/sessions';
-import { collectSources, normalizeSourceUrl, type SourceEntry } from '../lib/context';
+import { collectSources, type SourceEntry } from '../lib/context';
 import { captureStamp, initSelectionTracker } from './stamp';
 import { renderMarkdown } from '../lib/md';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
@@ -72,11 +72,14 @@ export function App({ setHostPos, drainPending }: Props) {
   const [active, setActive] = useState<Session | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [streamText, setStreamText] = useState('');
-  const [drawer, setDrawer] = useState(false);
   const [input, setInput] = useState('');
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
   const [cmdForm, setCmdForm] = useState(false);
   const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
+  /** 1b Tab 壳：当前激活页（对话/任务/历史；历史 Tab 平移自原历史抽屉） */
+  const [tab, setTab] = useState<'chat' | 'tasks' | 'history'>('chat');
+  /** 输入框左侧「＋」弹出层（页面总结/自定义指令/引用管理/设置 收纳于此） */
+  const [plusOpen, setPlusOpen] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   /** 引用面板（C3）：当前会话实际进入上下文的页面列表 */
   const [sourcesOpen, setSourcesOpen] = useState(false);
@@ -115,8 +118,6 @@ export function App({ setHostPos, drainPending }: Props) {
   panelPosRef.current = panelPos;
   /** 位置类拖拽进行中（球/header/调宽）：屏蔽跨标签页 ui 同步，避免拖拽被外部更新打断 */
   const posBusyRef = useRef(false);
-  /** 「⋯」菜单（U2：历史/任务/设置收纳） */
-  const [menuOpen, setMenuOpen] = useState(false);
   /** 浮窗内快捷键（设置页可自定义；随 ps.settings 变更热更新） */
   const [shortcuts, setShortcuts] = useState<PanelShortcutMap>(() =>
     resolvePanelShortcuts(null),
@@ -225,7 +226,7 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** C5：把当前 B 站视频的 CC 字幕引入会话上下文（与转笔记同源抓取链路，一次性拉取）。
-   *  抽成可复用函数：按钮（toast）与对话指令「引入字幕」（回执消息）共用。
+   *  1b 起唯一入口是对话指令「引入字幕」（快速通道/模型工具），回执作为消息落盘。
    *  无会话时先建会话（以当前页面为邮戳）；换视频重新引入即覆盖旧字幕源。 */
   async function pullSubtitle(): Promise<{ ok: boolean; lines?: number; truncated?: boolean; message?: string }> {
     const ref = parseBiliUrl(pageUrlRef.current);
@@ -266,14 +267,15 @@ export function App({ setHostPos, drainPending }: Props) {
         fetchedAt: Date.now(),
       });
       if (!updated) return { ok: false, message: '字幕引入失败：会话已变化' };
-      // 会话还没有对话时标题随引入的视频走（createSession 同款命名），
-      // 消除"引入字幕按钮旁挂着旧页面标题"的歧义；已有对话的会话不改名（标题=对话身份）
+      // 会话还没有过实质对话（无 assistant 消息——按钮时代是空会话，指令时代只有本轮
+      // 指令这一条用户消息）时标题随引入的视频走，消除"旧页面标题挂在字幕会话上"的歧义；
+      // 已有对话的会话不改名（标题=对话身份）
       let view = updated;
-      if (updated.messages.length === 0) {
+      if (!updated.messages.some((m) => m.role === 'assistant')) {
         const title = `${videoTitle} · ${localDateTime(Date.now()).slice(5)}`;
         await renameSession(updated.id, title).catch(() => undefined);
         view = { ...updated, title };
-        void refreshSessions(false); // 历史抽屉列表同步新标题
+        void refreshSessions(false); // 历史 Tab 列表同步新标题
       }
       setActive(view); // 立即刷新（引用面板/字幕入口状态不等 storage 事件）
       return { ok: true, lines: r.lines.length, truncated: capped };
@@ -281,16 +283,6 @@ export function App({ setHostPos, drainPending }: Props) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) };
     } finally {
       setSubLoading(false);
-    }
-  }
-
-  /** 「引入字幕」按钮入口：核心链路 + toast 反馈 */
-  async function onPullSubtitle() {
-    const r = await pullSubtitle();
-    if (r.ok) {
-      showToast('ok', `字幕已引入（${r.lines} 条${r.truncated ? '，超长已截断' : ''}），直接提问即可`);
-    } else {
-      showToast('err', r.message ?? '字幕获取失败');
     }
   }
 
@@ -362,7 +354,7 @@ export function App({ setHostPos, drainPending }: Props) {
     })();
   }, []);
 
-  // SPA 站内跳转：轮询 URL 变化触发重渲染（B 站视频页按钮据此显隐）
+  // SPA 站内跳转：轮询 URL 变化触发重渲染（对话指令按当前页判定是否 B 站视频——转笔记/引入字幕）
   useEffect(() => {
     const timer = setInterval(() => {
       if (location.href !== pageUrlRef.current) {
@@ -546,7 +538,7 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     const away = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (nearBottomRef.current && away <= 48) el.scrollTop = el.scrollHeight;
-  }, [active?.messages.length, streamText, drawer, tasks]);
+  }, [active?.messages.length, streamText, tasks]);
 
   // U5b：阅读位置恢复——面板展开（收起重开 / 刷新后加载完会话）时回到上次读到的地方；
   // 无记录但有历史消息 → 默认定位到底部（最新回复）。须在 U4 之后声明，恢复值优先。
@@ -909,10 +901,12 @@ export function App({ setHostPos, drainPending }: Props) {
     settlePendingStream();
     setStreaming(false);
     resetTaskCards(); // B2：切会话 → 任务卡片消失
+    setPlusOpen(false);
+    setCmdForm(false);
     const s = await createSession(captureStamp());
     await refreshSessions(false);
     setActive(s);
-    setDrawer(false);
+    setTab('chat'); // 新对话回到对话页
     setTimeout(() => inputRef.current?.focus(), 50);
   }
 
@@ -925,17 +919,15 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   async function onSwitch(id: string) {
-    if (id === active?.id) {
-      setDrawer(false);
-      return;
+    if (id !== active?.id) {
+      settlePendingStream();
+      setStreaming(false);
+      resetTaskCards(); // B2：切会话 → 任务卡片消失
+      await setActiveSessionId(id);
+      const s = sessions.find((x) => x.id === id) ?? null;
+      setActive(s);
     }
-    settlePendingStream();
-    setStreaming(false);
-    resetTaskCards(); // B2：切会话 → 任务卡片消失
-    await setActiveSessionId(id);
-    const s = sessions.find((x) => x.id === id) ?? null;
-    setActive(s);
-    setDrawer(false);
+    setTab('chat'); // 历史页选中会话 → 回对话页查看
   }
 
   async function onDeleteSession(id: string) {
@@ -1006,8 +998,8 @@ export function App({ setHostPos, drainPending }: Props) {
   /** U5：按住 header 空白区拖动面板；拖过阈值才生效，松手持久化 panelPos（收起重开回到此处） */
   function onHeaderPointerDown(e: preact.JSX.TargetedEvent<HTMLElement, PointerEvent>) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    // 按钮与「⋯」菜单/遮罩上按下不拖拽（保留点击语义）
-    if ((e.target as HTMLElement).closest?.('button, .header-menu, .menu-backdrop')) return;
+    // Tab 与＋/—按钮不参与拖拽（保留点击语义；Tab 间隙仍可拖动）
+    if ((e.target as HTMLElement).closest?.('button')) return;
     const el = e.currentTarget;
     const startX = e.clientX;
     const startY = e.clientY;
@@ -1058,14 +1050,8 @@ export function App({ setHostPos, drainPending }: Props) {
     void chrome.runtime.sendMessage({ type: 'open.page', url: 'popup.html' }).catch(() => undefined);
   }
 
-  // B 站观看页（普通视频/av 链接/番剧/活动页/列表播放页）：浮窗 header 提供一键转笔记（入队 1 秒内返回，页面可关）
-  // 页面级入口在工具栏图标（B 站观看页弹出任务台，内含同款按钮）——fix6 移除页面胶囊（用户反馈累赘）
-  const isBiliVideo = isBiliWatchUrl(pageUrl) && !!parseBiliUrl(pageUrl);
+  // B 站观看页判定已不驱动任何按钮（1b 起全部走对话指令）；仅保留标题清洗供指令链路复用
   const biliRef = parseBiliUrl(pageUrl);
-  /** C5：当前视频的字幕是否已引入本会话（换视频后重新显示「引入字幕」） */
-  const activeSubtitleForPage =
-    !!active?.subtitleSource &&
-    normalizeSourceUrl(active.subtitleSource.url) === normalizeSourceUrl(pageUrl);
   /** B 站当前页 → 干净视频标题（去掉站点后缀；与 SW 快捷键命令同口径） */
   function biliPageTitle(): string {
     return (document.title || biliRef?.bvid || '')
@@ -1073,7 +1059,7 @@ export function App({ setHostPos, drainPending }: Props) {
       .replace(/ - bilibili.*$/i, '')
       .trim();
   }
-  /** 当前 B 站视频入队转写任务（按钮 toast 与对话指令「转笔记」回执共用链路） */
+  /** 当前 B 站视频入队转写任务（对话指令「转笔记」回执与模型工具共用链路） */
   async function enqueueBiliNote(): Promise<{ ok: boolean; message?: string; title: string }> {
     const ref = parseBiliUrl(pageUrlRef.current);
     if (!ref) return { ok: false, message: '当前页面不是 B 站视频页', title: '' };
@@ -1094,11 +1080,6 @@ export function App({ setHostPos, drainPending }: Props) {
         title,
       };
     }
-  }
-  async function onBiliConvert() {
-    const r = await enqueueBiliNote();
-    if (r.ok) showToast('ok', '已加入转写队列，页面可以关了');
-    else showToast('err', r.message ?? '入队失败');
   }
 
   // ---- A1 快速通道：固定说法 → 直接执行动作（零模型延迟），回执作为普通 assistant 消息落盘 ----
@@ -1225,14 +1206,13 @@ export function App({ setHostPos, drainPending }: Props) {
   }, [visible]);
 
   /** 浮窗内快捷键动作（键位可在设置页自定义；见 shared/shortcuts.ts）。
-   *  Escape 为"逐层关闭"：菜单 → 历史抽屉 → 引用面板 → 停止生成 → 收起浮窗。 */
+   *  Escape 为"逐层关闭"（1b 起菜单/历史抽屉已不存在）：引用面板 → 审阅画布 → 停止生成 → 收起浮窗。 */
   function runPanelAction(id: PanelShortcutAction) {
     switch (id) {
       case 'stopOrCollapse':
-        if (menuOpen) setMenuOpen(false);
-        else if (drawer) setDrawer(false);
-        else if (reviewOpen) setReviewOpen(false);
+        if (plusOpen) setPlusOpen(false);
         else if (sourcesOpen) setSourcesOpen(false);
+        else if (reviewOpen) setReviewOpen(false);
         else if (streamingRef.current) onStopStreaming();
         else toggle();
         return;
@@ -1264,7 +1244,7 @@ export function App({ setHostPos, drainPending }: Props) {
         return;
       }
       case 'historyDrawer':
-        setDrawer(true);
+        setTab('history');
         return;
       case 'sourcesPanel':
         setSourcesOpen(true);
@@ -1294,7 +1274,7 @@ export function App({ setHostPos, drainPending }: Props) {
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [visible, menuOpen, drawer, reviewOpen, sourcesOpen]);
+  }, [visible, plusOpen, reviewOpen, sourcesOpen]);
 
   if (!visible) {
     return (
@@ -1355,6 +1335,21 @@ export function App({ setHostPos, drainPending }: Props) {
     .filter((t) => !['done', 'cancelled'].includes(t.status) || seenTerm.has(t.id))
     .sort((a, b) => a.createdAt - b.createdAt);
 
+  // ---- 任务 Tab（1b）：列表规则对齐 popup 任务台 ----
+  const RUNNING_STAGES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
+  /** Tab 徽标 = 运行中 + 待确认任务数 */
+  const taskBadge = tasks.filter((t) => RUNNING_STAGES.includes(t.status) || t.status === 'review').length;
+  /** 未完结（含 failed，可操作）置顶 createdAt 正序 + 终态最近 30 条 updatedAt 倒序 */
+  const taskPaneList = [
+    ...tasks
+      .filter((t) => !['done', 'cancelled'].includes(t.status))
+      .sort((a, b) => a.createdAt - b.createdAt),
+    ...tasks
+      .filter((t) => t.status === 'done' || t.status === 'cancelled')
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 30),
+  ];
+
   /** 卡片「轨迹 ▾」展开/收起 */
   function toggleAudit(id: string): void {
     setAuditOpen((s) => {
@@ -1385,6 +1380,7 @@ export function App({ setHostPos, drainPending }: Props) {
         title="拖动调整面板宽度"
         onPointerDown={onResizePointerDown}
       />
+      {/* 1b 顶栏 = logo + Tab（对话/任务(徽标)/历史）+ 新对话 + 收起；Tab 与按钮不参与拖拽 */}
       <div
         class="header"
         data-testid="ps-header"
@@ -1392,50 +1388,35 @@ export function App({ setHostPos, drainPending }: Props) {
         onPointerDown={onHeaderPointerDown}
       >
         <img class="logo" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
-        <span class="title">书童</span>
-        {isBiliVideo && (
-          <button class="bili-convert" title="字幕转笔记：抓取本视频 CC 字幕，转写为书面笔记并写入 Obsidian" onClick={onBiliConvert} data-testid="btn-bili-convert">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" style="vertical-align:-2px"><path d="M8 5.14v14l11-7-11-7z"/></svg>
-            字幕转笔记
+        <div class="tabs">
+          <button
+            class={`tab${tab === 'chat' ? ' on' : ''}`}
+            data-testid="tab-chat"
+            onClick={() => setTab('chat')}
+          >
+            对话
           </button>
-        )}
-        <button class="iconbtn" title="更多（历史会话 · 任务队列 · 设置）" onClick={() => setMenuOpen((v) => !v)} data-testid="btn-menu">
-          <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
-        </button>
-        {menuOpen && (
-          <>
-            <div class="menu-backdrop" onClick={() => setMenuOpen(false)} />
-            <div class="header-menu" data-testid="ps-menu">
-              <button
-                data-testid="btn-history"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setDrawer(true);
-                }}
-              >
-                历史会话
-              </button>
-              <button
-                data-testid="btn-tasks"
-                onClick={() => {
-                  setMenuOpen(false);
-                  openTaskConsole();
-                }}
-              >
-                任务队列
-              </button>
-              <button
-                data-testid="btn-settings"
-                onClick={() => {
-                  setMenuOpen(false);
-                  openSettings();
-                }}
-              >
-                设置
-              </button>
-            </div>
-          </>
-        )}
+          <button
+            class={`tab${tab === 'tasks' ? ' on' : ''}`}
+            data-testid="tab-tasks"
+            onClick={() => setTab('tasks')}
+          >
+            任务
+            {/* 徽标：运行中 + 待确认任务数（绿底白字；为 0 隐藏；面板收起期间由悬浮球红点承担） */}
+            {taskBadge > 0 && (
+              <span class="badge" data-testid="tab-tasks-badge">
+                {taskBadge}
+              </span>
+            )}
+          </button>
+          <button
+            class={`tab${tab === 'history' ? ' on' : ''}`}
+            data-testid="tab-history"
+            onClick={() => setTab('history')}
+          >
+            历史
+          </button>
+        </div>
         <button class="iconbtn accent" title="新对话" onClick={onNewChat} data-testid="btn-new-chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
@@ -1444,77 +1425,36 @@ export function App({ setHostPos, drainPending }: Props) {
         </button>
       </div>
 
-      <div class="session-bar">
-        <span class="name" title={active?.title ?? ''} onClick={() => setDrawer(true)}>
-          {active?.title ?? '新对话'}
-        </span>
-        <span class="bar-sep" />
-        {reviewList.length > 0 && (
-          <button
-            class="srcbtn review-chip"
-            title="有笔记草稿待预览确认，点击在浮窗内审阅"
-            onClick={() => {
-              setReviewId(null);
-              setReviewOpen(true);
-              void refreshTasks();
+      {/* Tab 页容器：对话（消息+输入）/ 任务 / 历史 */}
+      <div class="panes">
+        {/* 对话页 = 消息区（含 1a 任务卡片区）+ 输入区 */}
+        <div class={`pane${tab === 'chat' ? ' on' : ''}`} data-testid="pane-chat">
+          <div
+            class="messages"
+            ref={scrollRef}
+            data-testid="ps-messages"
+            data-nb={nearBottomRef.current ? '1' : '0'}
+            onScroll={(e) => {
+              const el = e.target as HTMLDivElement;
+              const away = el.scrollHeight - el.scrollTop - el.clientHeight;
+              const down = el.scrollTop > lastScrollTopRef.current + 1; // 向下滚动（内容收缩导致的夹紧不算）
+              lastScrollTopRef.current = el.scrollTop;
+              if (away > 48) nearBottomRef.current = false; // 上滚离开底部 → 停止跟随
+              else if (down) nearBottomRef.current = true; // 主动向下贴近底部 → 恢复跟随
+              const sid = activeRef.current?.id;
+              if (sid) {
+                scrollMemoRef.current = { sid, top: el.scrollTop, bottom: away <= 48 }; // U5b：随手记录阅读位置
+                scheduleScrollMirror();
+              }
             }}
-            data-testid="btn-review-entry"
           >
-            待确认 {reviewList.length}
-          </button>
-        )}
-        {isBiliVideo && (
-          <button
-            class="srcbtn"
-            title={
-              activeSubtitleForPage
-                ? `字幕已引入（${active.subtitleSource!.lines} 条），再次点击重新拉取`
-                : '引入本视频 CC 字幕作为对话上下文（在引用面板查看与管理）'
-            }
-            disabled={subLoading || streaming}
-            onClick={() => void onPullSubtitle()}
-            data-testid="btn-pull-subtitle"
-          >
-            {subLoading ? '获取中…' : activeSubtitleForPage ? '字幕已引入' : '引入字幕'}
-          </button>
-        )}
-        <button
-          class="srcbtn"
-          title="引用页面：查看实际进入上下文的页面正文/字符数/截断与固定状态"
-          onClick={() => setSourcesOpen(true)}
-          data-testid="btn-sources"
-        >
-          引用 {sourceRows.filter((r) => r.s.included).length}
-        </button>
-        <span>{msgs.length ? `${msgs.length} 条` : ''}</span>
-      </div>
-
-      <div
-        class="messages"
-        ref={scrollRef}
-        data-testid="ps-messages"
-        data-nb={nearBottomRef.current ? '1' : '0'}
-        onScroll={(e) => {
-          const el = e.target as HTMLDivElement;
-          const away = el.scrollHeight - el.scrollTop - el.clientHeight;
-          const down = el.scrollTop > lastScrollTopRef.current + 1; // 向下滚动（内容收缩导致的夹紧不算）
-          lastScrollTopRef.current = el.scrollTop;
-          if (away > 48) nearBottomRef.current = false; // 上滚离开底部 → 停止跟随
-          else if (down) nearBottomRef.current = true; // 主动向下贴近底部 → 恢复跟随
-          const sid = activeRef.current?.id;
-          if (sid) {
-            scrollMemoRef.current = { sid, top: el.scrollTop, bottom: away <= 48 }; // U5b：随手记录阅读位置
-            scheduleScrollMirror();
-          }
-        }}
-      >
-        {msgs.length === 0 && !streaming && (
-          <div class="empty">
-            <img class="empty-icon" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
-            <div>我是书童，已读懂你眼前的页面</div>
-            <div style="font-size:12px;color:#5f7074">试试「页面总结」，或直接提问</div>
-          </div>
-        )}
+            {msgs.length === 0 && !streaming && (
+              <div class="empty">
+                <img class="empty-icon" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
+                <div>我是书童，已读懂你眼前的页面</div>
+                <div style="font-size:12px;color:#5f7074">试试「把这个视频转成笔记」，或直接提问</div>
+              </div>
+            )}
         {msgs.map((m, i) =>
           m.role === 'user' ? (
             <div class="msg user" key={i}>
@@ -1631,91 +1571,254 @@ export function App({ setHostPos, drainPending }: Props) {
         )}
       </div>
 
-      <div class="foot">
-        {cmdForm && (
-          <div class="cmd-form">
-            <input
-              placeholder="指令名称（如：提取要点）"
-              value={cmdDraft.label}
-              onInput={(e) => setCmdDraft({ ...cmdDraft, label: (e.target as HTMLInputElement).value })}
-            />
-            <textarea
-              placeholder="发送给 AI 的提示词"
-              value={cmdDraft.prompt}
-              onInput={(e) => setCmdDraft({ ...cmdDraft, prompt: (e.target as HTMLTextAreaElement).value })}
-            />
-            <div class="row">
-              <button class="minibtn ghost" onClick={() => setCmdForm(false)}>取消</button>
-              <button class="minibtn" onClick={saveCustomCmd}>保存</button>
+          <div class="foot">
+            {/* ＋ 弹出层：页面总结 / 自定义指令 / 引用管理 / 设置（1b 起收纳于此；原 chips 行与引用按钮已删） */}
+            {plusOpen && (
+              <div class="chips-pop" data-testid="plus-pop">
+                {QUICK_COMMANDS.map((c) => (
+                  <button
+                    class="chip"
+                    key={c.id}
+                    disabled={streaming}
+                    onClick={() => {
+                      setPlusOpen(false);
+                      send(c.prompt);
+                    }}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+                {customs.map((c) => (
+                  <button
+                    class="chip custom"
+                    key={c.id}
+                    disabled={streaming}
+                    title={c.prompt}
+                    onClick={() => {
+                      setPlusOpen(false);
+                      send(c.prompt);
+                    }}
+                  >
+                    {c.label}
+                    <span
+                      class="x"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeCustomCmd(c.id);
+                      }}
+                    >
+                      ✕
+                    </span>
+                  </button>
+                ))}
+                <button
+                  class="chip add"
+                  title="自定义追加快捷指令"
+                  onClick={() => {
+                    setPlusOpen(false);
+                    setCmdForm((v) => !v);
+                  }}
+                  data-testid="btn-custom-cmd"
+                >
+                  ＋ 自定义指令
+                </button>
+                <button
+                  class="chip"
+                  title="查看实际进入上下文的页面正文/字符数/截断与固定状态"
+                  onClick={() => {
+                    setPlusOpen(false);
+                    setSourcesOpen(true);
+                  }}
+                  data-testid="btn-sources"
+                >
+                  引用管理
+                </button>
+                <button
+                  class="chip"
+                  title="打开扩展设置页"
+                  onClick={() => {
+                    setPlusOpen(false);
+                    openSettings();
+                  }}
+                  data-testid="btn-open-settings"
+                >
+                  设置
+                </button>
+              </div>
+            )}
+            {cmdForm && (
+              <div class="cmd-form">
+                <input
+                  placeholder="指令名称（如：提取要点）"
+                  value={cmdDraft.label}
+                  onInput={(e) => setCmdDraft({ ...cmdDraft, label: (e.target as HTMLInputElement).value })}
+                />
+                <textarea
+                  placeholder="发送给 AI 的提示词"
+                  value={cmdDraft.prompt}
+                  onInput={(e) => setCmdDraft({ ...cmdDraft, prompt: (e.target as HTMLTextAreaElement).value })}
+                />
+                <div class="row">
+                  <button class="minibtn ghost" onClick={() => setCmdForm(false)}>取消</button>
+                  <button class="minibtn" onClick={saveCustomCmd}>保存</button>
+                </div>
+              </div>
+            )}
+            <div class="inputrow">
+              <button
+                class={`plusbtn${plusOpen ? ' on' : ''}`}
+                title="页面总结 · 自定义指令 · 引用管理 · 设置"
+                onClick={() => setPlusOpen((v) => !v)}
+                data-testid="btn-plus"
+              >
+                ＋
+              </button>
+              <textarea
+                ref={inputRef}
+                class="ps-input"
+                rows={1}
+                placeholder="让我做什么？试试「把这个视频转成笔记」，或直接提问"
+                value={input}
+                onInput={(e) => {
+                  const el = e.target as HTMLTextAreaElement;
+                  setInput(el.value);
+                  el.style.height = 'auto';
+                  el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                    e.preventDefault();
+                    send(input);
+                  }
+                }}
+              />
+              {streaming && (
+                <button
+                  class="stopbtn"
+                  title="停止生成（保留已生成部分）"
+                  onClick={onStopStreaming}
+                  data-testid="btn-stop"
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                  停止
+                </button>
+              )}
+              <button
+                class="sendbtn"
+                title="发送"
+                disabled={streaming || !input.trim()}
+                onClick={() => send(input)}
+                data-testid="btn-send"
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a.99.99 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg>
+              </button>
             </div>
           </div>
-        )}
-        <div class="chips">
-          {QUICK_COMMANDS.map((c) => (
-            <button class="chip" key={c.id} disabled={streaming} onClick={() => send(c.prompt)}>{c.label}</button>
-          ))}
-          {customs.map((c) => (
-            <button
-              class="chip custom"
-              key={c.id}
-              disabled={streaming}
-              onClick={() => send(c.prompt)}
-              title={c.prompt}
-            >
-              {c.label}
-              <span
-                class="x"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  removeCustomCmd(c.id);
-                }}
-              >
-                ✕
-              </span>
-            </button>
-          ))}
-          <button class="chip add" disabled={streaming} title="自定义追加快捷指令" onClick={() => setCmdForm((v) => !v)}>＋ 自定义</button>
         </div>
-        <div class="inputrow">
-          <textarea
-            ref={inputRef}
-            class="ps-input"
-            rows={1}
-            placeholder="问问这个页面…（Enter 发送 / Shift+Enter 换行）"
-            value={input}
-            onInput={(e) => {
-              const el = e.target as HTMLTextAreaElement;
-              setInput(el.value);
-              el.style.height = 'auto';
-              el.style.height = Math.min(el.scrollHeight, 120) + 'px';
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-                e.preventDefault();
-                send(input);
-              }
-            }}
-          />
-          {streaming && (
-            <button
-              class="stopbtn"
-              title="停止生成（保留已生成部分）"
-              onClick={onStopStreaming}
-              data-testid="btn-stop"
-            >
-              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-              停止
+
+        {/* 任务页：列表规则对齐 popup 任务台（未完结置顶 createdAt 正序 + 终态最近 30 条 updatedAt 倒序）。
+            review/failed 行点开画布；done 行显示落盘路径与「打开笔记」；头部可全屏打开任务台标签页 */}
+        <div class={`pane${tab === 'tasks' ? ' on' : ''}`} data-testid="pane-tasks">
+          <div class="pane-head">
+            <span>任务（后台运行，页面可关）</span>
+            <span class="sp" />
+            <button class="minibtn" onClick={openTaskConsole} data-testid="btn-tasks-fullscreen">
+              全屏打开
             </button>
-          )}
-          <button
-            class="sendbtn"
-            title="发送"
-            disabled={streaming || !input.trim()}
-            onClick={() => send(input)}
-            data-testid="btn-send"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a.99.99 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg>
-          </button>
+          </div>
+          <div class="task-scroll">
+            {taskPaneList.length === 0 && (
+              <div class="empty-pane">
+                没有任务。<br />回到对话，试试「把这个视频转成笔记」。
+              </div>
+            )}
+            {taskPaneList.map((t) => {
+              const clickable = t.status === 'review' || t.status === 'failed';
+              const chipCls =
+                t.status === 'review'
+                  ? ' review'
+                  : t.status === 'done'
+                    ? ' ok'
+                    : RUNNING_STAGES.includes(t.status)
+                      ? ' run'
+                      : '';
+              const detail =
+                t.status === 'done' && t.notePath
+                  ? t.notePath
+                  : t.status === 'review'
+                    ? '草稿就绪，点本行查看与编辑'
+                    : t.status === 'failed'
+                      ? (t.error ?? '失败')
+                      : t.status === 'waiting-rest'
+                        ? '等待 Obsidian 连接，恢复后自动继续'
+                        : STAGE_DESC[t.status] ?? localDateTime(t.updatedAt);
+              return (
+                <div
+                  class={`task-row${clickable ? ' clickable' : ''}`}
+                  key={t.id}
+                  data-testid="panel-task-row"
+                  data-status={t.status}
+                  data-task-id={t.id}
+                  title={clickable ? '查看与编辑笔记草稿' : t.title}
+                  {...(clickable ? { onClick: () => openReviewDrawer(t.id) } : {})}
+                >
+                  <div class="info">
+                    <div class="t">{t.title}</div>
+                    <div class="d">
+                      {t.kind === 'chat' ? '回复归档' : '视频笔记'} · {detail}
+                    </div>
+                  </div>
+                  {t.status === 'done' && t.notePath && (
+                    <button
+                      class="savebtn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void openNote(t.notePath!);
+                      }}
+                      data-testid="btn-row-open-note"
+                    >
+                      打开笔记
+                    </button>
+                  )}
+                  <span class={`status-chip${chipCls}`}>{TASK_STATUS_LABEL[t.status]}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 历史页：原历史抽屉平移（会话标题在 session-bar 删除后的唯一所在）；当前会话高亮 */}
+        <div class={`pane${tab === 'history' ? ' on' : ''}`} data-testid="pane-history">
+          <div class="pane-head">
+            <span>历史会话</span>
+            <span class="sp" />
+            <button class="minibtn" onClick={onNewChat}>＋ 新对话</button>
+          </div>
+          <div class="session-list">
+            {sessions.length === 0 && <div style="text-align:center;color:#9ca3af;padding:30px">暂无会话</div>}
+            {sessions.map((s) => (
+              <div
+                class={`session-item${s.id === active?.id ? ' active' : ''}`}
+                key={s.id}
+                onClick={() => onSwitch(s.id)}
+              >
+                <div class="info">
+                  <div class="t">{s.title}</div>
+                  <div class="d">{localDateTime(s.updatedAt)} · {s.messages.length} 条</div>
+                </div>
+                <button
+                  class="del"
+                  title="删除会话"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (confirm(`删除会话「${s.title}」？`)) onDeleteSession(s.id);
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -1756,44 +1859,6 @@ export function App({ setHostPos, drainPending }: Props) {
                 丢弃并重生成
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {drawer && (
-        <div class="drawer" data-testid="ps-drawer">
-          <div class="drawer-head">
-            <button class="iconbtn" style="background:#f2f5f3;color:#18303a" title="返回" onClick={() => setDrawer(false)}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
-            </button>
-            <span>历史会话</span>
-            <span class="sp" />
-            <button class="minibtn" onClick={onNewChat}>＋ 新对话</button>
-          </div>
-          <div class="session-list">
-            {sessions.length === 0 && <div style="text-align:center;color:#9ca3af;padding:30px">暂无会话</div>}
-            {sessions.map((s) => (
-              <div
-                class={`session-item${s.id === active?.id ? ' active' : ''}`}
-                key={s.id}
-                onClick={() => onSwitch(s.id)}
-              >
-                <div class="info">
-                  <div class="t">{s.title}</div>
-                  <div class="d">{localDateTime(s.updatedAt)} · {s.messages.length} 条</div>
-                </div>
-                <button
-                  class="del"
-                  title="删除会话"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (confirm(`删除会话「${s.title}」？`)) onDeleteSession(s.id);
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                </button>
-              </div>
-            ))}
           </div>
         </div>
       )}

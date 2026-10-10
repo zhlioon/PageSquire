@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "书童 PageSquire",
   "version": "0.1.0",
-  "description": "网页 AI 问答、B站字幕转笔记、一键存入 Obsidian 的书童。",
+  "description": "浏览器中的 AI 助手：答疑、把有价值的内容存入 Obsidian、按你的知识库习惯归档与双链。",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon16.png",
@@ -53,7 +53,7 @@
     },
     "bili-convert": {
       "suggested_key": { "default": "Alt+Shift+N" },
-      "description": "B站字幕转笔记（当前页一键入队）"
+      "description": "把当前视频转成笔记（对话式指令的快捷入口）"
     },
     "open-tasks": {
       "suggested_key": { "default": "Alt+Shift+T" },
