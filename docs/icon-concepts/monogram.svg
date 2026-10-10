@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PageSquire P-shaped turning page icon">
+  <g id="icon">
+    <rect x="24" y="24" width="464" height="464" rx="108" fill="#18303A"/>
+    <path d="M136 106h90v300h-90z" fill="#FFFFFF"/>
+    <path fill="#FF7963" fill-rule="evenodd" d="M208 106h66c94 0 149 47 149 121 0 76-55 121-149 121h-66V106Zm18 78v87h47c40 0 61-15 61-43 0-29-21-44-61-44h-47Z"/>
+  </g>
+</svg>

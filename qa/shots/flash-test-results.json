@@ -1,0 +1,32 @@
+[
+  {
+    "id": "A-no-mirror-collapsed",
+    "pass": true,
+    "detail": "panelSeen=false ballSeen=true frames=101"
+  },
+  {
+    "id": "B-refresh-expanded",
+    "pass": true,
+    "detail": "panelSeen=true ballSeen=false panelFirst=1 ballFirst=null"
+  },
+  {
+    "id": "C-refresh-collapsed-noflash",
+    "pass": true,
+    "detail": "panelSeen=false ballSeen=true mirror=0 frames=94"
+  },
+  {
+    "id": "D-cross-origin-collapsed",
+    "pass": true,
+    "detail": "panelSeen=false ballSeen=true"
+  },
+  {
+    "id": "E1-auto-expand-opens",
+    "pass": true,
+    "detail": "panelSeen=true panelNow=1"
+  },
+  {
+    "id": "E2-auto-expand-refresh-instant",
+    "pass": true,
+    "detail": "panelSeen=true ballSeen=false panelFirst=1 ballFirst=null"
+  }
+]

@@ -1,0 +1,57 @@
+[
+  {
+    "id": "T1a-chip-hidden-when-collapsed",
+    "pass": true,
+    "detail": "collapsed chip=0（收起态球上不显示，入口在面板内）"
+  },
+  {
+    "id": "T1b-entry-chip",
+    "pass": true,
+    "detail": "chip text=\"待确认 2\""
+  },
+  {
+    "id": "T1c-drawer-list",
+    "pass": true,
+    "detail": "review-item=2"
+  },
+  {
+    "id": "T2-editor-filled",
+    "pass": true,
+    "detail": "body=QA-REVIEW-BODY 首段要点。\n\n##… tags=\"测试标签A, 浮窗审阅\""
+  },
+  {
+    "id": "T3-draft-persisted",
+    "pass": true,
+    "detail": "record noteBody contains EDIT1=true"
+  },
+  {
+    "id": "T4a-done-with-path",
+    "pass": true,
+    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261010-210552.md"
+  },
+  {
+    "id": "T4b-note-in-vault",
+    "pass": true,
+    "detail": "edit-in-note=true frontmatter=true"
+  },
+  {
+    "id": "T4c-count-falls-back",
+    "pass": true,
+    "detail": "chip text=\"待确认 1\""
+  },
+  {
+    "id": "T5-openReview-direct",
+    "pass": true,
+    "detail": "collapsed=true sent=true body=QA-CHAT-ARCHIVE 归档正文…"
+  },
+  {
+    "id": "T6-escape-closes-drawer-only",
+    "pass": true,
+    "detail": "drawerGone=true panelAlive=true"
+  },
+  {
+    "id": "T7-deeplink-popup",
+    "pass": true,
+    "detail": "popup body=QA-CHAT-ARCHIVE 归档正文…"
+  }
+]

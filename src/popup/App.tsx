@@ -1,10 +1,12 @@
 // popup：任务控制台（B站转笔记 + 网页归档统一队列 + 预览确认 + 重试 + 页面问答入口）
-// T1：预览编辑草稿防抖落盘到任务记录（重开恢复）；T2：待办置顶不受 30 条截断；
-// T3：chat/bili 任务统一预览确认流 + 打开笔记（obsidian://）/返回来源。
+// T1：预览编辑草稿防抖落盘到任务记录（重开恢复，与浮窗审阅抽屉共用 useNoteDraft）；
+// T2：待办置顶不受 30 条截断；T3：chat/bili 任务统一预览确认流 + 打开笔记（obsidian://）/返回来源。
+// 通知回落深链：popup.html?task=<id> 自动展开该任务的编辑器。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { BiliRef, Task } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
-import { getTasks, getTaskIndex, updateTask, getSettings, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
+import { getTasks, getTaskIndex, getSettings, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
+import { useNoteDraft } from '../shared/review-draft';
 import { parseBiliUrl } from '../lib/bili-url';
 import { renderMarkdown } from '../lib/md';
 import './styles.css';
@@ -15,12 +17,20 @@ interface BiliTarget extends BiliRef {
   pageUrl: string;
 }
 
+/** 标签页形态打开时的来源标签页 id（SW open.page 写入 ?summon=；工具栏弹窗形态为 null）。
+ *  「页面问答」据此唤回来源页面的浮窗——任务台自己是扩展页，唤自身必失败。 */
+const summonFrom = Number(new URLSearchParams(location.search).get('summon')) || null;
+/** 深链任务 id（通知点击时活动页承载不了浮窗的回落路径）：review 态自动展开编辑器 */
+const deepTaskId = new URLSearchParams(location.search).get('task');
+
 /** 未完结状态（T2：全部置顶，时间正序） */
 const PENDING_STATUSES = ['queued', 'fetching', 'transcribing', 'tagging', 'review', 'writing', 'waiting-rest', 'failed'];
 
 export function App() {
   const [bili, setBili] = useState<BiliTarget | null>(null);
   const [checked, setChecked] = useState(false);
+  /** 活动标签页是扩展自身（任务台标签页形态） */
+  const [selfTab, setSelfTab] = useState(false);
   const [hint, setHint] = useState('');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [doneCapped, setDoneCapped] = useState(false);
@@ -39,12 +49,14 @@ export function App() {
     });
   }, []);
 
-  // 当前 tab 是否 B站观看页（bilibili 域在 host_permissions 内，tab.url 可见）
+  // 当前 tab 是否 B站观看页（bilibili 域在 host_permissions 内，tab.url 可见）；
+  // 顺带判定活动页是否扩展自身（任务台标签页形态——此时无来源参数则隐藏「页面问答」）
   useEffect(() => {
     (async () => {
       try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         const url = tab?.url ?? '';
+        setSelfTab(url.startsWith(location.origin));
         const ref = parseBiliUrl(url);
         if (ref) {
           const title = (tab.title ?? '').replace(/_哔哩哔哩.*$/, '').replace(/ - Safari.*$/, '').trim();
@@ -92,14 +104,26 @@ export function App() {
 
   async function summon() {
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) throw new Error('no tab');
+      // 标签页形态（面板菜单打开）优先唤回来源页面；工具栏弹窗形态唤起当前活动页
+      let target = summonFrom ?? undefined;
+      if (!target) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        target = tab?.id;
+      }
+      if (!target) throw new Error('no tab');
       // 统一走 SW：content script 缺失时动态注入兜底
-      const r = (await chrome.runtime.sendMessage({ type: 'ui.summon', tabId: tab.id })) as {
+      const r = (await chrome.runtime.sendMessage({ type: 'ui.summon', tabId: target })) as {
         ok: boolean;
         message?: string;
       };
       if (r?.ok) {
+        if (summonFrom !== null) {
+          await chrome.tabs.update(summonFrom, { active: true }).catch(() => undefined);
+        }
+        // 标签页形态下 window.close() 不一定生效，用 tabs.remove 兜底；弹窗形态 getCurrent 为空则仅 window.close()
+        chrome.tabs.getCurrent((t) => {
+          if (t?.id) void chrome.tabs.remove(t.id);
+        });
         window.close();
       } else {
         setHint(r?.message ?? '当前页面不支持浮窗');
@@ -114,7 +138,9 @@ export function App() {
       <div class="head">
         <img src="/icons/icon48.png" width={20} height={20} alt="" />
         <span class="title">书童 PageSquire</span>
-        <button class="gear" title="设置" onClick={() => chrome.runtime.openOptionsPage()} data-testid="popup-settings">⚙</button>
+        <button class="gear" title="设置" onClick={() => chrome.runtime.openOptionsPage()} data-testid="popup-settings">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
       </div>
 
       {checked && bili && (
@@ -123,7 +149,7 @@ export function App() {
           字幕转笔记{bili.page > 1 ? `（P${bili.page}）` : ''}
         </button>
       )}
-      {checked && !bili && (
+      {checked && !bili && (summonFrom !== null || !selfTab) && (
         <button class="primary" onClick={summon} data-testid="popup-qa">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2  2 0 0 1 2 2z"/></svg>
           页面问答
@@ -144,7 +170,7 @@ export function App() {
       <div class="queue" data-testid="popup-queue">
         {tasks.length === 0 && <div class="empty-queue">暂无任务</div>}
         {tasks.map((t) => (
-          <TaskRow key={t.id} task={t} />
+          <TaskRow key={t.id} task={t} autoOpen={!!deepTaskId && t.id === deepTaskId} />
         ))}
         {doneCapped && <div class="done-capped">已完成任务较多，仅显示最近 30 条；未完结任务始终全部展示</div>}
       </div>
@@ -158,26 +184,23 @@ function sourceUrlOf(task: Task): string | undefined {
   return task.pageUrl || (task.bvid ? `https://www.bilibili.com/video/${task.bvid}` : undefined);
 }
 
-function TaskRow({ task }: { task: Task }) {
+function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
   const [busy, setBusy] = useState(false);
-  // 预览编辑态（review/写入失败任务）：正文 Markdown + 标签 + 双链
+  // 预览编辑态（review/写入失败任务）：正文 Markdown + 标签 + 双链（草稿逻辑与浮窗审阅抽屉共用）
   const [editing, setEditing] = useState(false);
-  const [draftBody, setDraftBody] = useState('');
-  const [draftTags, setDraftTags] = useState('');
-  const [draftLinks, setDraftLinks] = useState('');
-  // 写入失败信息（R4：失败不丢弃编辑态，就地提示可重试）
-  const [writeError, setWriteError] = useState('');
+  const d = useNoteDraft(task);
   // 打开笔记的提示（未配置 vault 名时显示路径）
   const [noteHint, setNoteHint] = useState('');
   // U5：编辑/预览切换（预览用与浮窗同一 Markdown renderer，含表格）
   const [previewing, setPreviewing] = useState(false);
-  // T1 草稿防抖落盘
-  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 深链（popup.html?task=<id>，通知回落路径）：review 态自动展开编辑器
+  const autoOpenedRef = useRef(false);
   useEffect(() => {
-    return () => {
-      if (draftTimer.current) clearTimeout(draftTimer.current);
-    };
-  }, []);
+    if (autoOpen && !autoOpenedRef.current && task.status === 'review') {
+      autoOpenedRef.current = true;
+      startEdit();
+    }
+  }, [autoOpen, task.status]);
 
   async function retry() {
     setBusy(true);
@@ -186,63 +209,16 @@ function TaskRow({ task }: { task: Task }) {
   }
 
   function startEdit() {
-    setDraftBody(task.noteBody ?? '');
-    setDraftTags((task.draftTags ?? []).join(', '));
-    setDraftLinks((task.draftLinks ?? []).join(', '));
-    setWriteError('');
+    d.resetFromTask(); // 每次进入重读任务记录（沿用已落盘的编辑，跨入口接力）
     setEditing(true);
   }
 
-  const splitList = (s: string) =>
-    s
-      .split(/[,，\n]/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-
-  /** T1：编辑内容防抖 400ms 落盘到任务记录（记录级写，安全）；重开任务台从记录恢复 */
-  function persistDraft(body: string, tags: string, links: string) {
-    if (draftTimer.current) clearTimeout(draftTimer.current);
-    draftTimer.current = setTimeout(() => {
-      void updateTask(task.id, {
-        noteBody: body.trim() || task.noteBody,
-        draftTags: splitList(tags),
-        draftLinks: splitList(links),
-      }).catch(() => undefined);
-    }, 400);
-  }
-
   async function confirmWrite() {
-    if (draftTimer.current) clearTimeout(draftTimer.current); // 先停防抖，避免落盘与确认竞态
-    setBusy(true);
-    let r: { ok: boolean; message?: string } | null = null;
-    try {
-      r = (await chrome.runtime.sendMessage({
-        type: 'task.confirm',
-        taskId: task.id,
-        body: draftBody.trim() || task.noteBody,
-        tags: splitList(draftTags),
-        links: splitList(draftLinks),
-      })) as { ok: boolean; message?: string };
-    } catch (e) {
-      // SW 中途被回收等导致消息端口关闭：视为失败但保留编辑态（自愈 alarm 会复位任务为可重试）
-      r = { ok: false, message: `连接扩展服务中断（${e instanceof Error ? e.message.slice(0, 60) : String(e).slice(0, 60)}），请重试` };
-    }
-    setBusy(false);
-    if (!r?.ok) {
-      // 写入失败（R4）：保留编辑态与编辑内容，就地展示原因，可直接重试
-      setWriteError(r?.message ?? '未知错误');
-      return;
-    }
-    setWriteError('');
-    setEditing(false);
+    if (await d.confirmWrite()) setEditing(false); // 失败保留编辑态与原因（R4），就地重试
   }
 
   async function discard() {
-    if (!confirm(`放弃《${task.title}》的笔记？放弃后不会写入 Obsidian。`)) return;
-    setBusy(true);
-    await chrome.runtime.sendMessage({ type: 'task.cancel', taskId: task.id });
-    setBusy(false);
-    setEditing(false);
+    if (await d.discard()) setEditing(false);
   }
 
   /** T3 打开笔记：配置 vault 名 → obsidian:// 直达；未配置 → 复制路径并提示 */
@@ -298,15 +274,15 @@ function TaskRow({ task }: { task: Task }) {
           {task.error}
         </div>
       )}
-      {task.status === 'done' && task.notePath && <div class="tpath">📄 {task.notePath}</div>}
+      {task.status === 'done' && task.notePath && <div class="tpath">{task.notePath}</div>}
       {task.status === 'review' && !editing && (
         <div class="review-hint">草稿就绪，请预览确认后写入</div>
       )}
       {task.incomplete === 'truncated' && (task.status === 'review' || (task.status === 'failed' && editing)) && (
-        <div class="rev-warn">⚠ 内容已截断：模型输出达到长度上限，正文可能不完整，可编辑补全后写入</div>
+        <div class="rev-warn">内容已截断：模型输出达到长度上限，正文可能不完整，可编辑补全后写入</div>
       )}
       {task.incomplete === 'timeout' && task.partialBody && (
-        <div class="rev-warn">⏱ 上次生成超时，已保留部分结果（任务详情见编辑器外"重试"）</div>
+        <div class="rev-warn">上次生成超时，已保留部分结果（任务详情见编辑器外"重试"）</div>
       )}
       <div class="t2">
         {(task.status === 'failed' && !editing) || task.status === 'waiting-rest' ? (
@@ -316,7 +292,7 @@ function TaskRow({ task }: { task: Task }) {
         ) : null}
         {task.status === 'review' && !editing && (
           <button class="review-btn" disabled={busy} onClick={startEdit} data-testid="btn-review">
-            👁 预览并确认
+            预览并确认
           </button>
         )}
         {srcUrl && ['review', 'failed', 'done', 'writing'].includes(task.status) && (
@@ -326,7 +302,7 @@ function TaskRow({ task }: { task: Task }) {
         )}
         {task.status === 'done' && task.notePath && (
           <button class="review-btn" disabled={busy} onClick={openNote} data-testid="btn-open-note">
-            📂 打开笔记
+            打开笔记
           </button>
         )}
       </div>
@@ -341,65 +317,53 @@ function TaskRow({ task }: { task: Task }) {
             笔记正文（Markdown{previewing ? ' · 预览' : '，可编辑；草稿自动保存'}）
             <button
               class="prev-toggle"
-              disabled={busy}
+              disabled={d.busy}
               onClick={() => setPreviewing((v) => !v)}
               data-testid="btn-preview-toggle"
             >
-              {previewing ? '✎ 编辑' : '👁 预览'}
+              {previewing ? '编辑' : '预览'}
             </button>
           </div>
           {previewing ? (
             <div
               class="rev-preview"
               data-testid="rev-preview"
-              dangerouslySetInnerHTML={{ __html: renderMarkdown(draftBody || '（空）') }}
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(d.draftBody || '（空）') }}
             />
           ) : (
             <textarea
               class="rev-body"
               rows={14}
-              value={draftBody}
-              onInput={(e) => {
-                const v = (e.target as HTMLTextAreaElement).value;
-                setDraftBody(v);
-                persistDraft(v, draftTags, draftLinks);
-              }}
+              value={d.draftBody}
+              onInput={(e) => d.setBody((e.target as HTMLTextAreaElement).value)}
               data-testid="review-body"
             />
           )}
           <div class="rev-label">标签（逗号分隔）</div>
           <input
             class="rev-tags"
-            value={draftTags}
-            onInput={(e) => {
-              const v = (e.target as HTMLInputElement).value;
-              setDraftTags(v);
-              persistDraft(draftBody, v, draftLinks);
-            }}
+            value={d.draftTags}
+            onInput={(e) => d.setTags((e.target as HTMLInputElement).value)}
             data-testid="review-tags"
           />
           <div class="rev-label">双链（逗号分隔，[[页面名]]）</div>
           <input
             class="rev-links"
-            value={draftLinks}
-            onInput={(e) => {
-              const v = (e.target as HTMLInputElement).value;
-              setDraftLinks(v);
-              persistDraft(draftBody, draftTags, v);
-            }}
+            value={d.draftLinks}
+            onInput={(e) => d.setLinks((e.target as HTMLInputElement).value)}
             data-testid="review-links"
           />
           {task.tagWarn && <div class="rev-warn">打标提示：{task.tagWarn}</div>}
-          {writeError && (
+          {d.writeError && (
             <div class="rev-warn" data-testid="write-error">
-              ⚠ 写入失败：{writeError}（编辑内容已保留，可直接重试）
+              写入失败：{d.writeError}（编辑内容已保留，可直接重试）
             </div>
           )}
           <div class="rev-actions">
-            <button class="rev-ok" disabled={busy || !draftBody.trim()} onClick={confirmWrite} data-testid="btn-confirm-write">
-              {busy ? '写入中…' : '✓ 确认写入 Obsidian'}
+            <button class="rev-ok" disabled={d.busy || !d.draftBody.trim()} onClick={confirmWrite} data-testid="btn-confirm-write">
+              {d.busy ? '写入中…' : '✓ 确认写入 Obsidian'}
             </button>
-            <button class="rev-no" disabled={busy} onClick={discard} data-testid="btn-discard">
+            <button class="rev-no" disabled={d.busy} onClick={discard} data-testid="btn-discard">
               ✕ 放弃
             </button>
           </div>

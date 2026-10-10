@@ -2,15 +2,21 @@
 import { render } from 'preact';
 import { App } from './App';
 import { FLOAT_CSS } from './styles';
+import { hostPosFromMirror } from './ui-layout';
 
 const HOST_ID = '__pagesquire_host__';
 
 // 模块级消息监听：脚本一执行即可收消息。
 // 若放在组件 useEffect 里，动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态。
-const pendingCommands: Array<'ui.show' | 'ui.toggle'> = [];
+type UiCommand = { type: 'ui.show' | 'ui.toggle' | 'ui.newChat' } | { type: 'ui.openReview'; taskId?: string };
+const pendingCommands: UiCommand[] = [];
 chrome.runtime.onMessage.addListener((msg) => {
-  const t = (msg as { type?: string })?.type;
-  if (t === 'ui.show' || t === 'ui.toggle') pendingCommands.push(t);
+  const m = msg as { type?: string; taskId?: string };
+  if (m?.type === 'ui.show' || m?.type === 'ui.toggle' || m?.type === 'ui.newChat') {
+    pendingCommands.push({ type: m.type });
+  } else if (m?.type === 'ui.openReview') {
+    pendingCommands.push({ type: 'ui.openReview', taskId: m.taskId });
+  }
 });
 
 function mount() {
@@ -19,10 +25,12 @@ function mount() {
 
   const host = document.createElement('div');
   host.id = HOST_ID;
-  // 定位由 App 驱动（悬浮球位置可拖拽记忆）；初始占位右下角
+  // 定位由 App 驱动（悬浮球/面板位置可拖拽记忆）；首帧从标签页镜像同步恢复，
+  // 面板展开态刷新时直接落在上次位置，不经"右下角占位→跳转"
+  const initPos = hostPosFromMirror();
   host.style.setProperty('position', 'fixed', 'important');
-  host.style.setProperty('left', `${Math.max(8, window.innerWidth - 66)}px`, 'important');
-  host.style.setProperty('top', `${Math.max(8, window.innerHeight - 66)}px`, 'important');
+  host.style.setProperty('left', `${Math.round(initPos.x)}px`, 'important');
+  host.style.setProperty('top', `${Math.round(initPos.y)}px`, 'important');
   host.style.setProperty('z-index', '2147483647', 'important');
   (document.documentElement || document.body).appendChild(host);
 

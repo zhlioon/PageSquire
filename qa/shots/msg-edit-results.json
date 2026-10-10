@@ -1,0 +1,47 @@
+[
+  {
+    "id": "S1-actions-present",
+    "pass": true,
+    "detail": "editBtns=3 copyBtns=3"
+  },
+  {
+    "id": "S1b-copy-toast",
+    "pass": true,
+    "detail": "复制提示出现"
+  },
+  {
+    "id": "S2a-confirm-shows-counts",
+    "pass": true,
+    "detail": "text=此消息之后还有 3 条内容（含 1 条已归档回复——Obsidian 笔记不会被删，但面板将失去关联），保存后将全部丢弃，并按修改后的问题重新生成回答。不再提醒取消丢弃并重生成"
+  },
+  {
+    "id": "S2b-regenerated-and-truncated",
+    "pass": true,
+    "detail": "regen=true thirdGone=true userBubbles=2"
+  },
+  {
+    "id": "S3a-noask-persisted",
+    "pass": true,
+    "detail": "regen=true editNoConfirm=true"
+  },
+  {
+    "id": "S3b-no-confirm-second-time",
+    "pass": true,
+    "detail": "confirm=0 regen=true"
+  },
+  {
+    "id": "S4-edit-hidden-while-streaming",
+    "pass": true,
+    "detail": "edit=0 copy=2"
+  },
+  {
+    "id": "S4b-stop-works",
+    "pass": true,
+    "detail": "badge=1"
+  },
+  {
+    "id": "S5-edit-regen-survives-tabclose",
+    "pass": true,
+    "detail": "页B自动出现按改后问题的完整回复"
+  }
+]

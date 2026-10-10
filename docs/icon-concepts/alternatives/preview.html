@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>书童 PageSquire · 非字母 ICON 草案</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f3f1ec; color: #18303a; font: 16px/1.5 system-ui, "Microsoft YaHei", sans-serif; }
+    main { max-width: 1120px; margin: auto; padding: 44px 32px 64px; }
+    h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -.03em; }
+    .intro { margin: 0 0 30px; color: #627077; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .card { background: #fff; border: 1px solid #e0e3e2; border-radius: 18px; overflow: hidden; box-shadow: 0 8px 24px #18303a0d; }
+    .stage { height: 232px; display: grid; place-items: center; background: #e8edee; }
+    .stage img { width: 152px; height: 152px; }
+    .body { padding: 20px 22px 24px; }
+    .number { color: #748188; font-size: 12px; font-weight: 700; letter-spacing: .13em; }
+    h2 { margin: 5px 0 7px; font-size: 21px; }
+    p { margin: 0; color: #59676d; font-size: 14px; min-height: 64px; }
+    .sizes { display: flex; align-items: center; gap: 17px; margin-top: 18px; padding-top: 18px; border-top: 1px solid #e9ecec; }
+    .sizes span { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 10px; background: #f1f3f3; }
+    .sizes span.dark { background: #27343a; }
+    .sizes img.s48 { width: 48px; height: 48px; }
+    .sizes img.s16 { width: 16px; height: 16px; }
+    .sizes small { color: #68757b; font-size: 12px; }
+    @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } main { padding: 28px 18px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>书童 PageSquire · 非字母草案</h1>
+    <p class="intro">统一采用深墨色、珊瑚橙与暖白；下方展示 48px、16px 的实际尺寸。</p>
+    <section class="grid">
+      <article class="card">
+        <div class="stage"><img src="page-chat.svg" alt="页面问答图标"></div>
+        <div class="body"><div class="number">A / PAGE + CHAT</div><h2>页面问答</h2>
+          <p>暖白网页卡片承载珊瑚橙对话气泡，直接表达“在网页里提问”。</p>
+          <div class="sizes"><span><img class="s48" src="page-chat.svg" alt="48px"></span><span><img class="s16" src="page-chat.svg" alt="16px"></span><span class="dark"><img class="s16" src="page-chat.svg" alt="深色背景 16px"></span><small>48 / 16 px</small></div>
+        </div>
+      </article>
+      <article class="card">
+        <div class="stage"><img src="reading.svg" alt="翻阅双页图标"></div>
+        <div class="body"><div class="number">B / READING</div><h2>翻阅双页</h2>
+          <p>两片不对称书页向中心汇合，以橙色折转轮廓表现阅读的动势。</p>
+          <div class="sizes"><span><img class="s48" src="reading.svg" alt="48px"></span><span><img class="s16" src="reading.svg" alt="16px"></span><span class="dark"><img class="s16" src="reading.svg" alt="深色背景 16px"></span><small>48 / 16 px</small></div>
+        </div>
+      </article>
+      <article class="card">
+        <div class="stage"><img src="bookmark-flow.svg" alt="书签流转图标"></div>
+        <div class="body"><div class="number">C / SAVE + FLOW</div><h2>书签流转</h2>
+          <p>暖白内容带流入珊瑚橙书签，强调从网页整理并保存为笔记。</p>
+          <div class="sizes"><span><img class="s48" src="bookmark-flow.svg" alt="48px"></span><span><img class="s16" src="bookmark-flow.svg" alt="16px"></span><span class="dark"><img class="s16" src="bookmark-flow.svg" alt="深色背景 16px"></span><small>48 / 16 px</small></div>
+        </div>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

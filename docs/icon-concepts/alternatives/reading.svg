@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Two pages opening in motion">
+  <g id="icon">
+    <rect x="24" y="24" width="464" height="464" rx="108" fill="#18303A"/>
+    <path d="M80 160c68-17 129 6 163 54v170c-49-42-102-60-163-54V160Z" fill="#FFF9F0"/>
+    <path d="M272 205c48-77 103-98 165-84l-25 67 25 136c-75-14-129 5-165 60V205Z" fill="#FF7963"/>
+  </g>
+</svg>

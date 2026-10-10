@@ -349,12 +349,12 @@ async function processTask(task: Task): Promise<void> {
     }
     await updateTask(task.id, { draftTags: tags, draftLinks: links, tagWarn: tagWarn ?? undefined });
 
-    // ---- 预览确认流（默认开）：停在待确认，用户在任务台编辑/确认后继续写入 ----
+    // ---- 预览确认流（默认开）：停在待确认，用户在浮窗审阅抽屉/任务台编辑确认后继续写入 ----
     if (settings.previewBeforeWrite) {
       await updateTask(task.id, { status: 'review', error: undefined });
       notifySw(
         task.kind === 'chat' ? '书童：网页笔记待确认' : '书童：转写完成，待确认',
-        `《${task.title.slice(0, 40)}》${task.kind === 'chat' ? '网页笔记草稿已就绪' : '笔记草稿已就绪'}。点工具栏书童图标打开任务台预览、修改并确认写入 Obsidian。`,
+        `《${task.title.slice(0, 40)}》${task.kind === 'chat' ? '网页笔记草稿已就绪' : '笔记草稿已就绪'}。点此通知直接打开预览，修改并确认写入 Obsidian。`,
         `ps-task-review-${task.id}`,
       );
       return;

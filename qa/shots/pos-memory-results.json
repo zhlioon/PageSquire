@@ -1,0 +1,52 @@
+[
+  {
+    "id": "S1-legacy-ball-anchor",
+    "pass": true,
+    "detail": "expect(646,126) got(646,126)"
+  },
+  {
+    "id": "S2-storage-panelpos-restore",
+    "pass": true,
+    "detail": "expect(60,40) got(60,40)"
+  },
+  {
+    "id": "S3a-header-drag-moves-panel",
+    "pass": true,
+    "detail": "p0(860,260) → p1(440,8)"
+  },
+  {
+    "id": "S3b-panelpos-persisted",
+    "pass": true,
+    "detail": "storage={\"x\":440,\"y\":8} mirror={\"v\":1,\"ball\":{\"x\":1214,\"y\":834},\"w\":400,\"scroll\":{\"sid\":\"scrolltest-b\",\"top\":4719.33349609375,\"bottom\":true},\"panel\":{\"x\":440,\"y\":8}} p1(440,8)"
+  },
+  {
+    "id": "S3c-reopen-at-remembered-pos",
+    "pass": true,
+    "detail": "p1(440,8) reopen(440,8)"
+  },
+  {
+    "id": "S4a-ball-move-persisted",
+    "pass": true,
+    "detail": "ballPos={\"x\":1014,\"y\":684}"
+  },
+  {
+    "id": "S4b-panel-not-reattached-to-ball",
+    "pass": true,
+    "detail": "p1(440,8) reopen(440,8)"
+  },
+  {
+    "id": "S5a-resize-keeps-pos",
+    "pass": true,
+    "detail": "pos(440,8)→(440,8) w=480 storageW=480"
+  },
+  {
+    "id": "S5b-reopen-after-resize-same-pos",
+    "pass": true,
+    "detail": "(440,8) reopen(440,8)"
+  },
+  {
+    "id": "S6-refresh-first-frame-at-remembered",
+    "pass": true,
+    "detail": "first(440,8) expect(440,8) outlier=false frames=93"
+  }
+]

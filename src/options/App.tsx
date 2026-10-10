@@ -15,6 +15,13 @@ import {
 import { probeRest, restConnFromSettings } from '../lib/localRest';
 import { keyFingerprint } from '../lib/fingerprint';
 import { llmOrigin } from '../lib/origin';
+import {
+  PANEL_SHORTCUT_META,
+  DEFAULT_PANEL_SHORTCUTS,
+  formatKeyCombo,
+  validateCombo,
+  type PanelShortcutAction,
+} from '../shared/shortcuts';
 import './styles.css';
 
 type TestState =
@@ -236,10 +243,13 @@ export function App() {
     const steps = ['连接 AI', '连接 Obsidian', '完成'];
     return (
       <div class="page" data-testid="opt-wizard">
-        <h1>
-          <img src="/icons/icon48.png" alt="" />
-          书童 PageSquire · 首次配置
-        </h1>
+        <header class="page-head">
+          <h1>
+            <img src="/icons/icon48.png" alt="" />
+            书童 PageSquire · 首次配置
+          </h1>
+          <p class="sub">连接模型与笔记库，开始在网页中阅读和记录。</p>
+        </header>
         <div class="wiz-steps">
           {steps.map((label, i) => (
             <span key={i} class={`wiz-step${wizardStep === i + 1 ? ' cur' : wizardStep > i + 1 ? ' done' : ''}`}>
@@ -296,7 +306,7 @@ export function App() {
             <DataScope />
             <div class="wiz-actions">
               <button class="btn" data-testid="btn-wizard-finish" onClick={finishWizard}>
-                🚀 开始使用
+                开始使用
               </button>
             </div>
           </section>
@@ -308,11 +318,13 @@ export function App() {
   // ============================ 常规设置页（F2/F3/F4） ============================
   return (
     <div class="page">
-      <h1>
-        <img src="/icons/icon48.png" alt="" />
-        书童 PageSquire · 设置
-      </h1>
-      <p class="sub">网页 AI 问答 · B站字幕转笔记 · 一键存入 Obsidian</p>
+      <header class="page-head">
+        <h1>
+          <img src="/icons/icon48.png" alt="" />
+          书童 PageSquire · 设置
+        </h1>
+        <p class="sub">网页 AI 问答 · B站字幕转笔记 · 一键存入 Obsidian</p>
+      </header>
 
       <section class="card">
         <h2><span class="no">1</span> AI 模型（LLM）</h2>
@@ -333,6 +345,15 @@ export function App() {
             {restVerified.text}
           </div>
         )}
+      </section>
+
+      <section class="card">
+        <h2><span class="no">3</span> 快捷键</h2>
+        <p class="sub" style="margin-bottom:8px">
+          浮窗内快捷键仅在浮窗展开、且按键发生在浮窗内时生效（不劫持页面与 B 站播放器按键）；
+          浏览器级快捷键在任何页面生效。修改后需点底部「保存设置」。
+        </p>
+        <ShortcutsCard s={s} patch={patch} />
       </section>
 
       {/* F2：高级设置折叠区（默认收起；内部 testid 不变） */}
@@ -439,6 +460,157 @@ export function App() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** 浮窗内快捷键：动作 id → 生效键位。未配置用默认；'' = 已禁用 */
+function effectiveCombo(s: Settings, id: PanelShortcutAction): string | null {
+  const v = s.panelShortcuts?.[id];
+  return v === undefined ? DEFAULT_PANEL_SHORTCUTS[id] : v || null;
+}
+
+/** 快捷键卡片：浮窗内键位录制（校验 + 冲突检测）与浏览器级命令展示 */
+function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>) => void }) {
+  const [recording, setRecording] = useState<PanelShortcutAction | null>(null);
+  const [err, setErr] = useState<{ id: PanelShortcutAction; msg: string } | null>(null);
+  const [browserCommands, setBrowserCommands] = useState<chrome.commands.Command[]>([]);
+
+  useEffect(() => {
+    // 展示浏览器级命令的实际绑定（用户可能在浏览器快捷键页改过）
+    void chrome.commands
+      .getAll()
+      .then((cmds) => setBrowserCommands(cmds.filter((c) => !!c.name)))
+      .catch(() => setBrowserCommands([]));
+  }, []);
+
+  // 录制：Esc 取消（Esc 本身用「↺」恢复默认即可绑回），其余组合校验后写入待保存设置
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecording(null);
+        return;
+      }
+      const combo = formatKeyCombo(e);
+      if (!combo) return; // 纯修饰键：继续等待主键
+      let msg = validateCombo(combo);
+      if (!msg) {
+        const other = PANEL_SHORTCUT_META.find((m) => m.id !== recording && effectiveCombo(s, m.id) === combo);
+        if (other) msg = `与「${other.label}」冲突`;
+      }
+      if (!msg) {
+        const bc = browserCommands.find((c) => c.shortcut && c.shortcut === combo);
+        if (bc) msg = `与浏览器级命令「${bc.description}」冲突（浏览器先消费该键，浮窗收不到）`;
+      }
+      if (msg) {
+        setErr({ id: recording, msg });
+        return; // 保持录制态，可继续尝试其他组合
+      }
+      setErr(null);
+      patch({ panelShortcuts: { ...s.panelShortcuts, [recording]: combo } });
+      setRecording(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [recording, s, browserCommands]);
+
+  function openBrowserShortcuts(): void {
+    // Edge/Chrome 的扩展快捷键管理页；个别版本不允许扩展打开 WebUI 页，提示文案兜底
+    const url = navigator.userAgent.includes('Edg/')
+      ? 'edge://extensions/shortcuts'
+      : 'chrome://extensions/shortcuts';
+    void chrome.tabs.create({ url }).catch(() => undefined);
+  }
+
+  return (
+    <>
+      <div class="hk-list" data-testid="shortcut-list">
+        {PANEL_SHORTCUT_META.map((meta) => {
+          const cur = effectiveCombo(s, meta.id);
+          const rec = recording === meta.id;
+          return (
+            <div class="hk-row" key={meta.id} data-testid={`hk-row-${meta.id}`}>
+              <div class="hk-info">
+                <b>{meta.label}</b>
+                <div class="desc">{meta.desc}</div>
+                {err?.id === meta.id && (
+                  <div class="hk-err" data-testid="hk-err">
+                    ✗ {err.msg}
+                  </div>
+                )}
+              </div>
+              <button
+                class={`hk-key${rec ? ' rec' : ''}${cur ? '' : ' off'}`}
+                data-testid={`hk-key-${meta.id}`}
+                title="点击后按下新组合键（Esc 取消；Blur 也会取消）"
+                onClick={() => {
+                  setErr(null);
+                  setRecording(rec ? null : meta.id);
+                }}
+                onBlur={() => {
+                  if (rec) setRecording(null);
+                }}
+              >
+                {rec ? '按下新组合键…' : (cur ?? '未设置')}
+              </button>
+              <button
+                class="mini"
+                title="恢复默认键位"
+                onClick={() => {
+                  setErr(null);
+                  const next = { ...s.panelShortcuts };
+                  delete next[meta.id];
+                  patch({ panelShortcuts: next });
+                }}
+              >
+                ↺
+              </button>
+              <button
+                class="mini"
+                title="禁用该动作的快捷键"
+                onClick={() => {
+                  setErr(null);
+                  patch({ panelShortcuts: { ...s.panelShortcuts, [meta.id]: '' } });
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div class="hk-actions">
+        <button
+          class="btn ghost small"
+          onClick={() => {
+            setErr(null);
+            patch({ panelShortcuts: {} });
+          }}
+        >
+          全部恢复默认
+        </button>
+        <span class="hk-tip">✕ = 禁用；↺ = 恢复默认；要绑 Esc 请用 ↺（录制时 Esc 用于取消）</span>
+      </div>
+      <div class="hk-browser" data-testid="browser-commands">
+        <b>浏览器级快捷键</b>（任何页面生效；由浏览器统一管理，扩展无法代改）
+        <ul>
+          {browserCommands.map((c) => (
+            <li key={c.name}>
+              {c.description ?? c.name} — <kbd>{c.shortcut || '未设置'}</kbd>
+            </li>
+          ))}
+          {browserCommands.length === 0 && <li>读取命令列表失败，请到浏览器快捷键页查看</li>}
+        </ul>
+        <button class="btn ghost small" data-testid="btn-open-browser-shortcuts" onClick={openBrowserShortcuts}>
+          打开浏览器快捷键设置
+        </button>
+        <span class="hk-tip">
+          若未自动打开：Edge 访问 edge://extensions/shortcuts，Chrome 访问 chrome://extensions/shortcuts
+        </span>
+      </div>
+    </>
   );
 }
 
@@ -567,7 +739,7 @@ function RestFields({
                 <li>进入该插件设置，确认端口为 {s.restPort || 27123}，复制 API Key 填到上方输入框</li>
                 <li>保持 Obsidian 打开（插件随 Obsidian 运行）</li>
               </ol>
-              <div class="polling">⏳ 正在自动检测连接，装好后本页会自动提示恢复…</div>
+              <div class="polling">正在自动检测连接，装好后本页会自动提示恢复…</div>
             </div>
           )}
         </div>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">书童 PageSquire 图标候选：盾牌中的开放书页与星光</title>
+  <g id="icon">
+    <path fill="#702746" d="M256 42c56 29 113 38 179 51v159c0 105-70 179-179 224C147 431 77 357 77 252V93c66-13 123-22 179-51Z"/>
+    <path fill="#F3B84D" d="m256 105 10 26 26 10-26 10-10 26-10-26-26-10 26-10Z"/>
+    <path fill="#FFFFFF" d="M244 223c-34-23-75-34-123-28v131c48-2 89 9 123 34V223Z"/>
+    <path fill="#FFFFFF" d="M268 223c34-23 75-34 123-28v131c-48-2-89 9-123 34V223Z"/>
+  </g>
+</svg>

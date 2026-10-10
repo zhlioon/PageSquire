@@ -46,6 +46,18 @@
     "toggle-squire": {
       "suggested_key": { "default": "Alt+Shift+S" },
       "description": "呼出/收起书童浮窗"
+    },
+    "summon-new-chat": {
+      "suggested_key": { "default": "Alt+Shift+Q" },
+      "description": "呼出浮窗并开新对话"
+    },
+    "bili-convert": {
+      "suggested_key": { "default": "Alt+Shift+N" },
+      "description": "B站字幕转笔记（当前页一键入队）"
+    },
+    "open-tasks": {
+      "suggested_key": { "default": "Alt+Shift+T" },
+      "description": "打开任务中心"
     }
   }
 }

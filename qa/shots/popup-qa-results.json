@@ -1,0 +1,27 @@
+[
+  {
+    "id": "S1-no-param-hidden",
+    "pass": true,
+    "detail": "popup-qa count=0"
+  },
+  {
+    "id": "S2a-opened-with-summon-param",
+    "pass": true,
+    "detail": "url=chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/popup.html?summon=272610114"
+  },
+  {
+    "id": "S2b-button-visible",
+    "pass": true,
+    "detail": "popup-qa 可见（有来源参数）"
+  },
+  {
+    "id": "S2c-console-tab-closed",
+    "pass": true,
+    "detail": "任务台标签页已自动关闭"
+  },
+  {
+    "id": "S2d-source-tab-activated-panel-visible",
+    "pass": true,
+    "detail": "visibility=visible panel=1"
+  }
+]

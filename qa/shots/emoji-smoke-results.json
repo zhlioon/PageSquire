@@ -1,0 +1,17 @@
+[
+  {
+    "id": "menu-texts-no-emoji",
+    "pass": true,
+    "detail": "texts=[\"历史会话\",\"任务队列\",\"设置\"]"
+  },
+  {
+    "id": "drawer-del-svg",
+    "pass": true,
+    "detail": "svg count=2"
+  },
+  {
+    "id": "popup-gear-svg",
+    "pass": true,
+    "detail": "svg count=1"
+  }
+]

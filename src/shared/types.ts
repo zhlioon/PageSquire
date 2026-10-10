@@ -1,4 +1,5 @@
 // 全扩展共享类型定义
+import type { PanelShortcutAction } from './shortcuts';
 
 export interface Settings {
   /** LLM API Base URL，如 https://open.bigmodel.cn/api/paas/v4 */
@@ -27,6 +28,8 @@ export interface Settings {
   /** 单次 LLM 请求超时覆盖（ms，>0 生效）。缺省按用途取默认（转写 10 分钟 / 打标 5 分钟）。
    *  仅供自动化测试注入故障，不在设置页暴露。 */
   llmTimeoutOverrideMs?: number;
+  /** 浮窗内快捷键覆盖（动作 id → 组合键串）：未配置的动作用默认键，空串 = 禁用该动作快捷键 */
+  panelShortcuts?: Partial<Record<PanelShortcutAction, string>>;
 }
 
 /** 页面邮戳提取方式 */
@@ -70,6 +73,27 @@ export interface Session {
   messages: ChatMessage[];
   /** 固定来源（C2）：归一化 URL 列表，固定页正文始终进入上下文（不被预算与轮次挤出） */
   pinnedSources?: string[];
+  /** 引入的视频字幕源（C5）：用户在 B 站观看页点「引入字幕」拉取，随会话持久化 */
+  subtitleSource?: SessionSubtitleSource;
+}
+
+/** 会话的 B 站 CC 字幕源（C5）：text 为带时间戳全文（超长截断），始终进入上下文 */
+export interface SessionSubtitleSource {
+  /** 视频页原始 URL */
+  url: string;
+  bvid: string;
+  /** 视频标题 */
+  title: string;
+  /** 字幕语言显示名（lan_doc，如"中文（自动生成）"） */
+  lang: string;
+  /** 带时间戳字幕全文（[mm:ss] 内容，已截断到 SUBTITLE_CONTEXT_LIMIT） */
+  text: string;
+  /** 字幕行数 */
+  lines: number;
+  /** 截断前原始字符数 */
+  chars: number;
+  truncated: boolean;
+  fetchedAt: number;
 }
 
 export type TaskStatus =

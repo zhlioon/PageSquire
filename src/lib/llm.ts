@@ -29,6 +29,23 @@ function chatUrl(baseUrl: string): string {
   return `${base}/chat/completions`;
 }
 
+/** streamChat 的 max_tokens 降级阶梯：32768 → 8192 → 省略参数。
+ *  思考模型（glm-5.3 系等）的推理与正文共享输出预算，8192 会截断长笔记；但部分模型/
+ *  网关的上限更低，且超限时智谱等服务端直接 400（code 1210）而非钳制，故 400 且错误
+ *  指名 max_tokens 时逐档降级，末档省略参数交服务端默认兜底。
+ *  max_tokens 只是上限、按实际生成量计费，取大不产生额外成本。 */
+const MAX_TOKENS_LADDER: (number | undefined)[] = [32768, 8192, undefined];
+
+/** 从错误响应提取可读信息（error.message 优先，原文截断兜底） */
+async function errDetail(res: Response): Promise<string> {
+  const body = await res.text().catch(() => '');
+  try {
+    const j = JSON.parse(body) as { error?: { message?: string } };
+    if (j.error?.message) return j.error.message.slice(0, 120);
+  } catch { /* 保留原文 */ }
+  return body.slice(0, 120);
+}
+
 /** 连接测试（设置页按钮）：非流式小请求，区分鉴权/限流/网络失败 */
 export async function testLlm(
   settings: Settings,
@@ -100,22 +117,32 @@ export async function streamChat(
   if (!settings.llmModel) throw new LlmConfigError('尚未配置模型名，请到设置页填写');
   const url = chatUrl(settings.llmBaseUrl); // 配置错误在 fetch 前显式抛出
 
-  let res: Response;
+  let res: Response | null = null;
+  let httpStatus = 0;
+  let httpDetail = '';
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${settings.llmApiKey}`,
-      },
-      body: JSON.stringify({
+    for (const cap of MAX_TOKENS_LADDER) {
+      const body: Record<string, unknown> = {
         model: settings.llmModel,
         messages,
         stream: true,
-        max_tokens: 8192,
-      }),
-      signal,
-    });
+      };
+      if (cap !== undefined) body.max_tokens = cap;
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${settings.llmApiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (res.ok) break;
+      httpStatus = res.status;
+      httpDetail = await errDetail(res);
+      // 仅当 400 且错误指名 max_tokens 时降档重试；其他错误（401/429/400 其他原因）按原路径抛出
+      if (httpStatus !== 400 || !/max_tokens/i.test(httpDetail)) break;
+    }
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
       handlers.onAbort?.(''); // 请求尚未发出即被中止
@@ -124,17 +151,12 @@ export async function streamChat(
     throw new Error(`无法连接 LLM 服务：${e instanceof Error ? e.message : String(e)}`);
   }
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    let detail = body.slice(0, 120);
-    try {
-      const j = JSON.parse(body) as { error?: { message?: string } };
-      if (j.error?.message) detail = j.error.message.slice(0, 120);
-    } catch { /* 保留原文 */ }
-    if (res.status === 429 && /余额|资源包|1113/.test(detail)) {
+  if (!res || !res.ok) {
+    let detail = httpDetail;
+    if (httpStatus === 429 && /余额|资源包|1113/.test(detail)) {
       detail += `（当前模型「${settings.llmModel}」的资源包不可用：请到设置页更换模型名后重试）`;
     }
-    throw new Error(`LLM 返回 HTTP ${res.status}${detail ? `：${detail}` : ''}`);
+    throw new Error(`LLM 返回 HTTP ${httpStatus}${detail ? `：${detail}` : ''}`);
   }
 
   if (!res.body) {

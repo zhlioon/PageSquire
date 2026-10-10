@@ -1,0 +1,173 @@
+// 用户消息复制 + 原位编辑重生成（方案b）验证：
+//  S1. 用户消息带 复制/编辑 按钮；复制出"已复制"提示
+//  S2. 编辑中间轮：确认弹层（丢弃条数+已归档提醒）→ 确认 → 后续消息被丢弃、按改后问题重生成
+//  S3. "不再提醒"勾选后落 ps.ui.editNoConfirm；再次编辑不再弹确认
+//  S4. 流式生成中编辑入口隐藏（复制仍在）；停止语义正常
+//  S5. 编辑重生成流式中关页 → SW 续答落盘 → 页B自动出现按改后问题的回复（与方案C兼容）
+import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder } from './lib.mjs';
+import http from 'node:http';
+
+const rec = makeRecorder('msg-edit');
+const ctx = await launchEdge();
+
+// ---------- mock LLM：回复=回显最后一条用户消息（含编辑后文本，断言精确） ----------
+let mode = { kind: 'finish', after: 300 };
+const mock = http.createServer((req, res) => {
+  let bodyStr = '';
+  req.on('data', (c) => (bodyStr += c));
+  req.on('end', () => {
+    let lastUser = '';
+    try {
+      const body = JSON.parse(bodyStr);
+      for (let i = body.messages.length - 1; i >= 0; i--) {
+        if (body.messages[i].role === 'user') { lastUser = body.messages[i].content; break; }
+      }
+    } catch { /* ignore */ }
+    const reply = `回答[${lastUser}]`;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: reply } }] })}\n\n`);
+    if (mode.kind === 'finish') {
+      setTimeout(() => {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+      }, mode.after);
+    }
+  });
+});
+await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+const port = mock.address().port;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitText = async (page, sel, text, timeoutMs = 12000) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const n = await page.locator(sel, { hasText: text }).count().catch(() => 0);
+    if (n > 0) return true;
+    await sleep(250);
+  }
+  return false;
+};
+
+try {
+  const extId = await getExtId(ctx);
+  const ctrl = await openExtPage(ctx, extId, 'options.html');
+  await ctrl.evaluate(async (p) => {
+    const all = await chrome.storage.local.get(null);
+    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
+    rm.push('ps.sessions', 'ps.activeSessionId');
+    await chrome.storage.local.remove(rm);
+    const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+    const ui = (await chrome.storage.local.get('ps.ui'))['ps.ui'] ?? {};
+    await chrome.storage.local.set({
+      'ps.settings': { ...s, autoExpand: false, llmBaseUrl: `http://127.0.0.1:${p}`, llmApiKey: 'k', llmModel: 'm' },
+      'ps.ui': { ...ui, floatingVisible: false, editNoConfirm: false },
+    });
+  }, port);
+
+  const stamp = { title: '测试页', url: 'https://example.com/', text: '页面正文内容', mode: 'page', chars: 6 };
+  const U = (content, i) => ({ role: 'user', content, ts: 1700000000000 + i * 60000, stamp });
+  const A = (content, i, extra = {}) => ({ role: 'assistant', content, ts: 1700000000000 + i * 60000 + 30000, ...extra });
+  await writeSessionRecord(ctrl, {
+    id: 'msgedit-seed',
+    title: '编辑测试会话',
+    createdAt: Date.now() - 3600e3,
+    updatedAt: Date.now(),
+    messages: [
+      U('第一问', 0), A('回答[第一问]', 1),
+      U('第二问', 2), A('回答[第二问]', 3),
+      U('第三问', 4), A('回答[第三问]', 5, { archived: { taskId: 't_archived' } }),
+    ],
+  });
+  await ctrl.evaluate(async () => {
+    await chrome.storage.local.set({ 'ps.activeSessionId': 'msgedit-seed' });
+  });
+
+  const pA = await ctx.newPage();
+  await pA.bringToFront();
+  await pA.goto('https://example.com/', { waitUntil: 'load' });
+  await pA.waitForTimeout(1200);
+  await pA.getByTestId('ps-ball').click();
+  await pA.getByTestId('ps-panel').waitFor({ timeout: 5000 });
+  await pA.waitForTimeout(400);
+
+  // ---------- S1. 按钮存在 + 复制 ----------
+  const editBtns = await pA.locator('[data-testid^="btn-edit-user-"]').count();
+  const copyBtns = await pA.locator('[data-testid^="btn-copy-user-"]').count();
+  rec.record('S1-actions-present', editBtns === 3 && copyBtns === 3,
+    `editBtns=${editBtns} copyBtns=${copyBtns}`);
+  await pA.getByTestId('btn-copy-user-0').click();
+  const toastOk = await waitText(pA, '.toast', '复制', 3000);
+  rec.record('S1b-copy-toast', toastOk, '复制提示出现');
+
+  // ---------- S2. 编辑中间轮：确认弹层 → 丢弃重生成 ----------
+  await pA.getByTestId('btn-edit-user-2').click();
+  await pA.getByTestId('msg-edit-box').waitFor({ timeout: 3000 });
+  await pA.getByTestId('msg-edit-input').fill('第二问（改）');
+  await pA.getByTestId('msg-edit-save').click();
+  const conf = pA.getByTestId('edit-confirm');
+  await conf.waitFor({ timeout: 3000 });
+  const confText = await conf.textContent();
+  rec.record('S2a-confirm-shows-counts',
+    confText.includes('3') && confText.includes('已归档') && confText.includes('1'),
+    `text=${confText}`);
+  await pA.getByTestId('edit-confirm-ok').click();
+  const regen = await waitText(pA, '.msg.ai .bubble', '第二问（改）');
+  const gone = (await pA.locator('.msg.user .bubble', { hasText: '第三问' }).count()) === 0;
+  const users = await pA.locator('.msg.user .bubble').count();
+  rec.record('S2b-regenerated-and-truncated', regen && gone && users === 2,
+    `regen=${regen} thirdGone=${gone} userBubbles=${users}`);
+
+  // ---------- S3. 不再提醒 ----------
+  await pA.getByTestId('btn-edit-user-0').click();
+  await pA.getByTestId('msg-edit-input').fill('第一问（改）');
+  await pA.getByTestId('msg-edit-save').click();
+  await pA.getByTestId('edit-confirm').waitFor({ timeout: 3000 });
+  await pA.getByTestId('edit-confirm-noask').check();
+  await pA.getByTestId('edit-confirm-ok').click();
+  const r1 = await waitText(pA, '.msg.ai .bubble', '第一问（改）');
+  const flag = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.ui'))['ps.ui']?.editNoConfirm === true);
+  rec.record('S3a-noask-persisted', r1 && flag, `regen=${r1} editNoConfirm=${flag}`);
+  // 再次编辑：不再弹确认，直接重生成
+  await pA.getByTestId('btn-edit-user-0').click();
+  await pA.getByTestId('msg-edit-input').fill('第一问（再改）');
+  await pA.getByTestId('msg-edit-save').click();
+  await sleep(1200);
+  const confAgain = await pA.getByTestId('edit-confirm').count();
+  const r2 = await waitText(pA, '.msg.ai .bubble', '第一问（再改）');
+  rec.record('S3b-no-confirm-second-time', confAgain === 0 && r2, `confirm=${confAgain} regen=${r2}`);
+
+  // ---------- S4. 流式中禁编辑 ----------
+  mode = { kind: 'hang' };
+  await pA.locator('.ps-input').fill('流式禁编辑测试');
+  await pA.getByTestId('btn-send').click();
+  await pA.getByTestId('btn-stop').waitFor({ timeout: 5000 });
+  const editDuring = await pA.locator('[data-testid^="btn-edit-user-"]').count();
+  const copyDuring = await pA.locator('[data-testid^="btn-copy-user-"]').count();
+  rec.record('S4-edit-hidden-while-streaming', editDuring === 0 && copyDuring >= 1,
+    `edit=${editDuring} copy=${copyDuring}`);
+  await pA.getByTestId('btn-stop').click();
+  const stopped = await pA.getByTestId('badge-incomplete-stopped').count();
+  rec.record('S4b-stop-works', stopped === 1, `badge=${stopped}`);
+  mode = { kind: 'finish', after: 2500 };
+
+  // ---------- S5. 编辑重生成流式中关页 → 续答（与方案C兼容） ----------
+  // 当前列表：[u第一问（再改）, a, u流式禁编辑测试, a(stopped)]；编辑最后一条用户消息（其后仅 1 条，noAsk 直通）
+  await pA.getByTestId('btn-edit-user-2').click();
+  await pA.getByTestId('msg-edit-input').fill('流式禁编辑测试（改）');
+  await pA.getByTestId('msg-edit-save').click();
+  await sleep(800); // 重生成流式中（mock 2.5s 后收尾）
+  await pA.close();
+  const pB = await ctx.newPage();
+  await pB.bringToFront();
+  await pB.goto('https://example.org/', { waitUntil: 'load', timeout: 45000 });
+  const recovered = await waitText(pB, '.msg.ai .bubble', '流式禁编辑测试（改）', 15000);
+  rec.record('S5-edit-regen-survives-tabclose', recovered,
+    recovered ? '页B自动出现按改后问题的完整回复' : '未恢复');
+
+  await pB.close();
+  await ctrl.close();
+} finally {
+  await ctx.close();
+  mock.close();
+}
+process.exit(rec.finish() ? 0 : 1);

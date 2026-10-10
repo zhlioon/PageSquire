@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>书童 · 对话式交互原型 v2（MUSE 风格，未改扩展）</title>
+<style>
+  :root {
+    --ps-ink: #18303a;
+    --ps-coral: #ff7963;
+    --ps-coral-deep: #ae473a;
+    --ps-coral-soft: #fff0eb;
+    --ps-paper: #fff8f0;
+    --ps-canvas: #f2f5f3;
+    --ps-line: #dbe4e1;
+    --ps-muted: #5f7074;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    background: #f6f7f8; min-height: 100vh;
+  }
+
+  /* ===== 假视频页背景 ===== */
+  .fake-nav {
+    height: 48px; background: #fff; border-bottom: 1px solid #eee;
+    display: flex; align-items: center; padding: 0 24px; gap: 18px;
+    font-size: 14px; color: #505050;
+  }
+  .fake-nav .brand { color: #fb7299; font-weight: 800; font-size: 17px; letter-spacing: 1px; }
+  .fake-wrap { max-width: 1080px; margin: 0 auto; padding: 20px 24px 120px; }
+  .fake-player {
+    width: 100%; aspect-ratio: 16/9; background: #101014; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center; color: #6b6b78;
+    font-size: 14px; letter-spacing: 2px; position: relative;
+  }
+  .fake-player .play {
+    width: 64px; height: 64px; border-radius: 50%; background: rgba(255,255,255,.12);
+    display: flex; align-items: center; justify-content: center; color: #fff; font-size: 22px;
+  }
+  .fake-player .cc {
+    position: absolute; right: 14px; bottom: 12px; font-size: 11px;
+    border: 1px solid #4a4a58; border-radius: 4px; padding: 1px 6px; color: #9a9aac;
+  }
+  .fake-title { font-size: 19px; font-weight: 700; color: #18181c; margin: 16px 0 6px; }
+  .fake-meta { font-size: 13px; color: #9499a0; }
+
+  /* ===== 演示控件：仅在有任务运行时出现的快进按钮（非产品 UI） ===== */
+  .demo-pill {
+    position: fixed; left: 16px; bottom: 16px; z-index: 50; display: none;
+    border: 1.5px dashed #b8bfc4; background: rgba(255,255,255,.95); color: #6b7780;
+    border-radius: 999px; padding: 6px 14px; font-size: 12px; cursor: pointer;
+    align-items: center; gap: 4px;
+  }
+  .demo-pill:hover { border-color: var(--ps-coral); color: var(--ps-coral-deep); }
+
+  /* ===== 悬浮球 ===== */
+  #ball {
+    all: unset; cursor: pointer; position: fixed; right: 24px; bottom: 24px; z-index: 60;
+    width: 46px; height: 46px; border-radius: 14px; display: none;
+    align-items: center; justify-content: center;
+    box-shadow: 0 8px 22px rgba(24,48,58,.28), 0 0 0 2px rgba(255,248,240,.82);
+  }
+  #ball .blogo {
+    width: 46px; height: 46px; border-radius: 14px; background: var(--ps-coral);
+    display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800; color: var(--ps-ink);
+  }
+  #ball .dot {
+    position: absolute; right: -2px; top: -2px; width: 12px; height: 12px;
+    background: var(--ps-coral); border-radius: 50%; border: 2px solid #fff8f0; display: none;
+  }
+  #ball.ready .dot { display: block; }
+
+  /* ===== 面板 ===== */
+  #panel {
+    position: fixed; right: 24px; bottom: 24px; z-index: 70;
+    width: 410px; height: min(660px, calc(100vh - 40px));
+    background: var(--ps-paper); border-radius: 18px; overflow: hidden;
+    box-shadow: 0 16px 44px rgba(24,48,58,.22), 0 0 0 1px rgba(24,48,58,.10);
+    display: flex; flex-direction: column; color: var(--ps-ink); font-size: 14px; line-height: 1.6;
+  }
+
+  /* 顶栏 = logo + Tab + 动作，取代 会话栏/菜单/抽屉入口 */
+  .p-header {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: var(--ps-ink); color: #fff; flex: 0 0 auto;
+  }
+  .p-header .logo {
+    width: 25px; height: 25px; border-radius: 7px; background: var(--ps-coral);
+    display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; color: var(--ps-ink);
+  }
+  .tabs { display: flex; gap: 4px; flex: 1; justify-content: center; }
+  .tab {
+    position: relative; border: none; background: rgba(255,255,255,.10); color: rgba(255,255,255,.78);
+    border-radius: 9px; padding: 5px 14px; font-size: 13px; cursor: pointer; font-weight: 600;
+  }
+  .tab:hover { background: rgba(255,255,255,.2); color: #fff; }
+  .tab.on { background: var(--ps-coral); color: var(--ps-ink); }
+  .tab .badge {
+    position: absolute; right: -3px; top: -3px; min-width: 16px; height: 16px;
+    background: #10b981; color: #fff; border-radius: 8px; font-size: 10px;
+    display: none; align-items: center; justify-content: center; padding: 0 4px; font-weight: 700;
+  }
+  .tab.hasbadge .badge { display: flex; }
+  .iconbtn {
+    border: none; background: rgba(255,255,255,.14); color: #fff; border-radius: 8px;
+    width: 28px; height: 28px; cursor: pointer; font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .iconbtn:hover { background: rgba(255,255,255,.28); }
+
+  /* Tab 页容器 */
+  .panes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .pane { flex: 1; min-height: 0; display: none; flex-direction: column; }
+  .pane.on { display: flex; }
+
+  /* 对话页 */
+  .messages {
+    flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px;
+    background: var(--ps-canvas);
+  }
+  .msg { max-width: 88%; display: flex; flex-direction: column; gap: 4px; }
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg.ai { align-self: flex-start; align-items: flex-start; }
+  .bubble { padding: 9px 12px; border-radius: 14px; white-space: normal; word-break: break-word; font-size: 13.5px; }
+  .msg.user .bubble { background: var(--ps-ink); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.ai .bubble { background: #fff; border: 1px solid var(--ps-line); border-bottom-left-radius: 4px; }
+  .bubble .ex-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .bubble .ex-chip {
+    border: 1px solid #ffc5b9; background: var(--ps-coral-soft); color: var(--ps-coral-deep);
+    border-radius: 999px; padding: 3px 11px; font-size: 12px; cursor: pointer;
+  }
+  .bubble .ex-chip:hover { background: #ffe4dc; }
+  .typing { color: #5f7074; font-size: 13px; padding: 4px 2px; }
+
+  /* 系统任务卡片（对话流里的异步任务呈现） */
+  .task-card {
+    align-self: stretch; background: #fff; border: 1px solid var(--ps-line);
+    border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px;
+    position: relative;
+  }
+  .task-card.ready { border-color: var(--ps-coral); box-shadow: 0 4px 16px rgba(255,121,99,.18); cursor: pointer; }
+  .task-card.done { border-color: #a7e3c5; }
+  .tc-head { display: flex; align-items: center; gap: 8px; }
+  .tc-icon {
+    width: 26px; height: 26px; border-radius: 8px; background: var(--ps-coral-soft);
+    color: var(--ps-coral-deep); display: flex; align-items: center; justify-content: center;
+    font-size: 12px; flex: 0 0 auto;
+  }
+  .task-card.done .tc-icon { background: #ecfdf5; color: #047857; }
+  .tc-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tc-chip { font-size: 11px; border-radius: 999px; padding: 1px 9px; flex: 0 0 auto;
+    background: var(--ps-canvas); color: var(--ps-muted); }
+  .task-card.ready .tc-chip { background: var(--ps-coral); color: var(--ps-ink); font-weight: 700; }
+  .task-card.done .tc-chip { background: #ecfdf5; color: #047857; }
+  .tc-bar { height: 3px; border-radius: 2px; background: var(--ps-canvas); overflow: hidden; }
+  .tc-bar > i { display: block; height: 100%; width: 0%; background: var(--ps-coral); transition: width .6s ease; }
+  .tc-stage { font-size: 12px; color: var(--ps-muted); }
+  .tc-stage b { color: var(--ps-coral-deep); }
+  .task-card.ready .tc-stage { color: var(--ps-coral-deep); font-weight: 600; }
+  .tc-sys { position: absolute; left: 12px; top: -8px; background: var(--ps-canvas); border: 1px solid var(--ps-line);
+    border-radius: 999px; font-size: 10px; color: var(--ps-muted); padding: 0 7px; }
+
+  /* 审计轨迹（借鉴 Muse audit trail）：卡片可展开"做过什么+计划做什么" */
+  .tc-toggle {
+    align-self: flex-start; border: none; background: none; color: #7d8b8f;
+    font-size: 11.5px; cursor: pointer; padding: 0; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .tc-toggle:hover { color: var(--ps-coral-deep); }
+  .tc-toggle .chev { transition: transform .15s; font-size: 10px; }
+  .tc-toggle.open .chev { transform: rotate(180deg); }
+  .tc-audit { display: none; border-left: 2px solid var(--ps-line); margin-left: 4px;
+    padding: 2px 0 2px 10px; display: none; flex-direction: column; gap: 5px; }
+  .tc-audit.open { display: flex; }
+  .step { font-size: 11.5px; color: var(--ps-ink); line-height: 1.5; position: relative; }
+  .step .st { color: #9aa7aa; font-size: 10.5px; margin-right: 6px; font-variant-numeric: tabular-nums; }
+  .step b { font-weight: 600; }
+  .step.plan { color: #9aa7aa; }
+  .step.plan b { color: #7d8b8f; font-weight: 500; }
+
+  /* 输入区 */
+  .foot { flex: 0 0 auto; border-top: 1px solid var(--ps-line); padding: 9px 10px 10px; background: var(--ps-paper); }
+  .inputrow { display: flex; gap: 8px; align-items: flex-end; }
+  textarea.ps-input {
+    flex: 1; resize: none; border: 1px solid var(--ps-line); border-radius: 12px;
+    padding: 9px 12px; font: inherit; font-size: 13.5px; line-height: 1.5; max-height: 110px;
+    outline: none; background: #fff; color: var(--ps-ink);
+  }
+  textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px rgba(255,121,99,.15); }
+  .sendbtn {
+    border: none; border-radius: 12px; width: 38px; height: 38px; background: var(--ps-coral);
+    color: var(--ps-ink); cursor: pointer; font-size: 15px; flex: 0 0 auto;
+  }
+  .sendbtn:disabled { background: #e4e6e2; color: #8e9b9d; cursor: default; }
+
+  /* 任务页 */
+  .pane-head { padding: 10px 14px; border-bottom: 1px solid var(--ps-line); font-weight: 700; font-size: 13.5px; }
+  .task-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .task-row {
+    display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 10px; cursor: pointer;
+    background: #fff; border: 1px solid var(--ps-line);
+  }
+  .task-row:hover { background: var(--ps-canvas); }
+  .task-row .info { flex: 1; min-width: 0; }
+  .task-row .t { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task-row .d { font-size: 11px; color: #78898d; }
+  .status-chip { font-size: 11px; border-radius: 999px; padding: 2px 9px; flex: 0 0 auto;
+    background: var(--ps-canvas); color: var(--ps-muted); }
+  .status-chip.run { background: var(--ps-coral-soft); color: var(--ps-coral-deep); }
+  .status-chip.review { background: #fff7ed; color: #b45309; font-weight: 600; }
+  .status-chip.ok { background: #ecfdf5; color: #047857; }
+  .empty-pane { flex: 1; display: flex; align-items: center; justify-content: center;
+    color: #78898d; font-size: 12.5px; text-align: center; padding: 30px; }
+
+  /* 历史页 */
+  .session-row {
+    display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 10px; cursor: pointer;
+  }
+  .session-row:hover { background: var(--ps-canvas); }
+  .session-row.active { background: var(--ps-coral-soft); }
+  .session-row .info { flex: 1; min-width: 0; }
+  .session-row .t { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .session-row .d { font-size: 11px; color: #78898d; }
+
+  /* 审阅抽屉：从 Tab 栏下方展开，顶部 Tab 永远可达 */
+  .drawer {
+    position: absolute; left: 0; right: 0; bottom: 0; top: 47px;
+    background: var(--ps-paper);
+    display: flex; flex-direction: column; z-index: 5;
+    border-top: 1px solid var(--ps-line);
+  }
+  .drawer-head {
+    display: flex; align-items: center; gap: 8px; padding: 12px 14px;
+    border-bottom: 1px solid var(--ps-line); font-weight: 700;
+  }
+  .drawer-head .back {
+    border: none; background: #f2f5f3; color: #18303a; border-radius: 8px;
+    width: 28px; height: 28px; cursor: pointer; font-size: 14px;
+  }
+  .rev-editor { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 7px; }
+  .rev-title { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rev-label { font-size: 11.5px; color: var(--ps-muted); display: flex; justify-content: space-between; align-items: center; }
+  .prev-toggle { border: 1px solid var(--ps-line); background: #fff; color: var(--ps-coral-deep);
+    border-radius: 999px; font-size: 11px; padding: 1px 9px; cursor: pointer; }
+  .rev-body, .rev-tags, .rev-links {
+    border: 1px solid var(--ps-line); border-radius: 10px; padding: 8px 10px;
+    font: inherit; font-size: 12.5px; background: #fff; color: var(--ps-ink); outline: none; width: 100%;
+  }
+  .rev-body { resize: vertical; min-height: 200px; line-height: 1.6; }
+  .rev-preview {
+    border: 1px dashed var(--ps-line); border-radius: 10px; padding: 10px 12px; background: #fff;
+    font-size: 12.5px; max-height: 330px; overflow-y: auto;
+  }
+  .rev-preview h2 { margin: 8px 0 4px; font-size: 1.05em; }
+  .rev-preview p { margin: 0 0 6px; }
+  .rev-preview ul { margin: 4px 0 6px; padding-left: 20px; }
+  .rev-actions { display: flex; gap: 8px; padding-top: 3px; }
+  .minibtn { border: none; border-radius: 8px; padding: 6px 14px; font-size: 12.5px; cursor: pointer;
+    background: var(--ps-coral); color: var(--ps-ink); font-weight: 600; }
+  .minibtn.ghost { background: var(--ps-canvas); color: var(--ps-muted); }
+  .minibtn:disabled { opacity: .5; cursor: default; }
+  .rev-done {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; padding: 20px; text-align: center;
+  }
+  .rev-done .ok { color: #047857; font-weight: 700; font-size: 15px; }
+  .rev-done .path { font-size: 12px; color: var(--ps-muted); word-break: break-all; }
+  .rev-done .row { display: flex; gap: 8px; }
+
+  #toast {
+    position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%);
+    background: #ecfdf5; color: #047857; border: 1.5px solid #6ee7b7;
+    border-radius: 12px; padding: 14px 22px; font-size: 14px; font-weight: 600;
+    box-shadow: 0 10px 36px rgba(15,23,42,.26); z-index: 90;
+    opacity: 0; pointer-events: none; transition: opacity .25s; max-width: 76%;
+  }
+  #toast.err { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+  <div class="fake-nav">
+    <span class="brand">哔哩哔哩</span><span>首页</span><span>番剧</span><span>直播</span>
+  </div>
+  <div class="fake-wrap">
+    <div class="fake-player">
+      <div class="play">▶</div>
+      <span class="cc">CC 字幕 · 中文（自动生成）</span>
+    </div>
+    <div class="fake-title">【科普】你的第二大脑为什么总是漏电——笔记系统的三个陷阱</div>
+    <div class="fake-meta">42 万播放 · 8642 弹幕 · 2026-09-30</div>
+  </div>
+
+  <!-- 演示控件：仅在有任务运行时出现，模拟"后台耗时"，非产品 UI -->
+  <button class="demo-pill" id="ffBtn" title="跳过模拟等待">演示：任务立即就绪 ⏩</button>
+
+  <button id="ball" title="书童">
+    <div class="blogo">书</div>
+    <span class="dot"></span>
+  </button>
+
+  <div id="panel">
+    <div class="p-header">
+      <div class="logo">书</div>
+      <div class="tabs">
+        <button class="tab on" data-pane="chat">对话</button>
+        <button class="tab" data-pane="tasks" id="taskTab">任务<span class="badge" id="taskBadge">1</span></button>
+        <button class="tab" data-pane="history">历史</button>
+      </div>
+      <button class="iconbtn" id="collapseBtn" title="收起">—</button>
+    </div>
+
+    <div class="panes">
+      <!-- 对话 -->
+      <div class="pane on" id="pane-chat">
+        <div class="messages" id="messages">
+          <div class="msg ai">
+            <div class="bubble">我是书童，已经读懂你眼前的页面。直接用一句话使唤我，比如：
+              <div class="ex-chips">
+                <button class="ex-chip" data-cmd="帮我把这个视频转成笔记">帮我把这个视频转成笔记</button>
+                <button class="ex-chip" data-cmd="这个视频讲了什么？">这个视频讲了什么？</button>
+                <button class="ex-chip" data-cmd="把上一条回复存进 Obsidian">把上一条回复存进 Obsidian</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="foot">
+          <div class="inputrow">
+            <textarea class="ps-input" id="input" rows="1" placeholder="让我做什么？试试「把这个视频转成笔记」，或直接提问"></textarea>
+            <button class="sendbtn" id="sendBtn" title="发送">➤</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 任务 -->
+      <div class="pane" id="pane-tasks">
+        <div class="pane-head">任务（后台运行，页面可关）</div>
+        <div class="task-list" id="taskList"></div>
+      </div>
+
+      <!-- 历史 -->
+      <div class="pane" id="pane-history">
+        <div class="pane-head">历史会话</div>
+        <div class="task-list">
+          <div class="session-row active"><div class="info"><div class="t">笔记系统的三个陷阱 · 10-10</div><div class="d">今天 · 6 条</div></div></div>
+          <div class="session-row"><div class="info"><div class="t">Rust 异步运行时对比 · 10-09</div><div class="d">昨天 · 12 条</div></div></div>
+          <div class="session-row"><div class="info"><div class="t">Obsidian 双链整理思路 · 10-08</div><div class="d">10-08 · 9 条</div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 审阅抽屉 -->
+    <div class="drawer" id="reviewDrawer" style="display:none">
+      <div class="drawer-head">
+        <button class="back" id="drawerBack" title="返回">‹</button>
+        <span>预览确认</span>
+      </div>
+      <div class="rev-editor" id="revEditor">
+        <div class="rev-title" id="revTitle">【科普】你的第二大脑为什么总是漏电</div>
+        <div class="rev-label">笔记正文（Markdown · 编辑，草稿自动保存）<button class="prev-toggle" id="prevToggle">预览</button></div>
+        <textarea class="rev-body" id="revBody">全片主旨：多数人的笔记系统失败不是因为懒，而是把"存起来"当成了"学会"。视频拆解了三个常见陷阱，并给出对应的系统化解法。
+
+## 陷阱一：只收集不加工
+
+- 收藏夹成了"数字坟墓"：90% 的收藏内容再未被打开
+- 原因：收集的动作产生了"已完成"的错觉，大脑提前泄压
+- 解法：入库前强制一句话回答"这改变了我什么"，答不出就不收
+
+## 陷阱二：分类先于数量
+
+- 笔记少于 500 条就急着搭目录体系，分类粒度远超内容密度
+- 解法：初期只用一个大池子 + 打标签，等某类标签超过 20 条再独立成目录
+
+## 陷阱三：从不回访
+
+- 写完即终点，提取率趋近于零
+- 数据点：主讲人统计自己 5 年笔记，被二次打开的仅 7.3%
+- 解法：每周固定 20 分钟"随机回访"，配合双链把旧笔记挂进新上下文
+
+## 结论
+
+笔记系统的目标不是"存得多"，而是"取得出"。</textarea>
+        <div class="rev-label">标签（逗号分隔）</div>
+        <input class="rev-tags" id="revTags" value="科普, 笔记系统, B站, 知识管理">
+        <div class="rev-label">双链（逗号分隔，[[页面名]]）</div>
+        <input class="rev-links" id="revLinks" value="[[Obsidian 双链整理思路]]">
+        <div class="rev-actions">
+          <button class="minibtn" id="confirmBtn">✓ 确认写入 Obsidian</button>
+          <button class="minibtn ghost" id="discardBtn">✕ 放弃</button>
+        </div>
+      </div>
+      <div class="rev-done" id="revDone" style="display:none">
+        <div class="ok">✓ 已写入 Obsidian</div>
+        <div class="path">11_Generate/【科普】你的第二大脑为什么总是漏电——笔记系统的三个陷阱.md</div>
+        <div class="row">
+          <button class="minibtn" id="openNoteBtn">打开笔记</button>
+          <button class="minibtn ghost" id="backBtn">返回对话</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var panel = $('panel'), ball = $('ball'), messages = $('messages'), input = $('input');
+  var toastTimer = null;
+
+  function toast(text, err) {
+    var t = $('toast');
+    t.textContent = text;
+    t.className = err ? 'err show' : 'show';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = ''; }, 3200);
+  }
+  function scrollBottom() { messages.scrollTop = messages.scrollHeight; }
+
+  // ---- 面板开合 ----
+  $('collapseBtn').onclick = function () { panel.style.display = 'none'; ball.style.display = 'flex'; };
+  ball.onclick = function () {
+    panel.style.display = 'flex'; ball.style.display = 'none'; ball.classList.remove('ready');
+  };
+
+  // ---- Tab 切换 ----
+  var tabs = document.querySelectorAll('.tab');
+  tabs.forEach(function (t) {
+    t.onclick = function () {
+      tabs.forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.pane').forEach(function (p) { p.classList.remove('on'); });
+      t.classList.add('on');
+      $('pane-' + t.dataset.pane).classList.add('on');
+    };
+  });
+  function gotoChat() {
+    tabs.forEach(function (x) { x.classList.toggle('on', x.dataset.pane === 'chat'); });
+    document.querySelectorAll('.pane').forEach(function (p) { p.classList.remove('on'); });
+    $('pane-chat').classList.add('on');
+  }
+
+  // ---- 消息 ----
+  function addUser(text) {
+    var d = document.createElement('div');
+    d.className = 'msg user';
+    d.innerHTML = '<div class="bubble"></div>';
+    d.querySelector('.bubble').textContent = text;
+    messages.appendChild(d); scrollBottom();
+  }
+  function addAI(text, instant) {
+    var typing = document.createElement('div');
+    typing.className = 'msg ai';
+    typing.innerHTML = '<div class="bubble"><span class="typing">…</span></div>';
+    messages.appendChild(typing); scrollBottom();
+    setTimeout(function () {
+      typing.querySelector('.bubble').textContent = text;
+      scrollBottom();
+    }, instant ? 150 : 700);
+  }
+
+  // ---- 任务系统 ----
+  var tasks = [];   // { id, kind:'note'|'archive', title, state:'run'|'ready'|'done'|'drop', stageIdx, cardEl }
+  var tid = 0;
+  var STAGES = [
+    { pct: 10, label: '排队中',   desc: '等待空闲槽位…' },
+    { pct: 22, label: '抓取字幕', desc: '正在从 B 站拉取 CC 字幕（47 条）…' },
+    { pct: 64, label: '转写中',   desc: 'AI 正在整理书面笔记（真实耗时 1~3 分钟）…' },
+    { pct: 92, label: '打标中',   desc: '检索库内相关笔记，生成标签与双链…' },
+  ];
+
+  function badge() {
+    var n = tasks.filter(function (t) { return t.state === 'run' || t.state === 'ready'; }).length;
+    var tb = $('taskTab');
+    tb.classList.toggle('hasbadge', n > 0);
+    $('taskBadge').textContent = n;
+    // 演示控件：仅在有运行中任务时出现
+    $('ffBtn').style.display = tasks.some(function (t) { return t.state === 'run'; }) ? 'flex' : 'none';
+  }
+
+  function renderTaskRow() {
+    var list = $('taskList');
+    list.innerHTML = '';
+    if (!tasks.length) {
+      list.innerHTML = '<div class="empty-pane">没有任务。<br>回到对话，试试「帮我把这个视频转成笔记」。</div>';
+      return;
+    }
+    tasks.slice().reverse().forEach(function (t) {
+      var row = document.createElement('div');
+      row.className = 'task-row';
+      var chip = t.state === 'run' ? '<span class="status-chip run">' + STAGES[t.stageIdx].label + '</span>'
+        : t.state === 'ready' ? '<span class="status-chip review">待确认</span>'
+        : t.state === 'done' ? '<span class="status-chip ok">已写入</span>'
+        : '<span class="status-chip">已放弃</span>';
+      row.innerHTML = '<div class="info"><div class="t">' + t.title + '</div>' +
+        '<div class="d">' + (t.kind === 'note' ? '视频转笔记' : '回复归档') + ' · 后台任务</div></div>' + chip;
+      if (t.state === 'ready') row.onclick = function () { openDrawer(t); };
+      list.appendChild(row);
+    });
+  }
+
+  function renderCard(t) {
+    var c = t.cardEl;
+    c.className = 'task-card';
+    var icon = c.querySelector('.tc-icon'), chip = c.querySelector('.tc-chip');
+    var bar = c.querySelector('.tc-bar > i'), stage = c.querySelector('.tc-stage');
+    if (t.state === 'run') {
+      var s = STAGES[t.stageIdx];
+      chip.textContent = s.label;
+      stage.innerHTML = '<b>' + s.label + '</b> · ' + s.desc;
+      bar.style.width = s.pct + '%';
+    } else if (t.state === 'ready') {
+      c.classList.add('ready');
+      icon.textContent = '✓'; chip.textContent = '草稿就绪';
+      stage.innerHTML = '任务完成 —— <b>点击本卡片审阅、编辑并确认写入 ›</b>';
+      bar.style.width = '100%';
+      if (panel.style.display === 'none') ball.classList.add('ready');
+    } else if (t.state === 'done') {
+      c.classList.add('done');
+      icon.textContent = '✓'; chip.textContent = '已写入';
+      stage.innerHTML = '✓ 已写入 Obsidian · <span style="color:#047857">11_Generate/' + t.title.slice(0, 14) + '….md</span>';
+      bar.style.width = '100%';
+    } else {
+      c.classList.add('drop'); icon.textContent = '✕'; chip.textContent = '已放弃';
+      stage.textContent = '已放弃，未写入 Obsidian';
+      bar.style.width = '100%';
+    }
+    // 审计轨迹：已完成步骤 + 运行中显示"计划做什么"（Muse：做过什么/计划做什么）
+    var audit = c.querySelector('.tc-audit');
+    var html = t.steps.map(function (s) {
+      return '<div class="step"><span class="st">' + s.st + '</span>' + s.text + '</div>';
+    }).join('');
+    if (t.state === 'run') {
+      var rest = STAGES.slice(t.stageIdx + 1).map(function (s) { return s.label; });
+      html += '<div class="step plan"><span class="st">计划</span><b>接下来：' +
+        (rest.length ? rest.join(' → ') + ' → ' : '') + '待你确认 → 写入</b></div>';
+    }
+    audit.innerHTML = html;
+    badge(); renderTaskRow();
+  }
+
+  function newTask(kind, title) {
+    var t = { id: ++tid, kind: kind, title: title, state: 'run', stageIdx: 0, steps: [], auditOpen: false };
+    t.steps.push(kind === 'note'
+      ? { st: '00:00', text: '<b>已入队</b> · 识别到 B 站视频，任务进入后台队列（页面可关）' }
+      : { st: '00:00', text: '<b>已入队</b> · 来自对话回复归档' });
+    var c = document.createElement('div');
+    c.className = 'task-card';
+    c.innerHTML =
+      '<span class="tc-sys">后台任务 · 可继续聊天</span>' +
+      '<div class="tc-head"><div class="tc-icon">' + (kind === 'note' ? '▶' : '⧉') + '</div>' +
+      '<div class="tc-title">' + title + '</div><span class="tc-chip">排队中</span></div>' +
+      '<div class="tc-bar"><i></i></div><div class="tc-stage"></div>' +
+      '<button class="tc-toggle"><span class="chev">▾</span>轨迹</button>' +
+      '<div class="tc-audit"></div>';
+    c.onclick = function () { if (t.state === 'ready') openDrawer(t); };
+    var toggle = c.querySelector('.tc-toggle');
+    toggle.onclick = function (e) {
+      e.stopPropagation();
+      t.auditOpen = !t.auditOpen;
+      toggle.classList.toggle('open', t.auditOpen);
+      c.querySelector('.tc-audit').classList.toggle('open', t.auditOpen);
+    };
+    t.cardEl = c;
+    messages.appendChild(c);
+    tasks.push(t);
+    renderCard(t);
+    return t;
+  }
+
+  function advance(t) {
+    var step = function () {
+      if (t.state !== 'run') return;
+      // 离开某阶段时在轨迹里落一条"做了什么"（Muse 式审计：结果+关键数字）
+      if (t.stageIdx === 1) t.steps.push({ st: '00:06', text: '<b>抓取完成</b> · CC 字幕 47 条 · 中文（自动生成） · 812 字' });
+      if (t.stageIdx === 2) t.steps.push({ st: '02:41', text: '<b>转写完成</b> · AI 生成书面笔记 2130 字 · 未截断' });
+      if (t.stageIdx >= STAGES.length - 1) {
+        t.steps.push({ st: '02:58', text: '<b>打标完成</b> · 检索库内笔记命中 3 篇（《Obsidian 双链整理思路》等）→ 双链 1 条 · 标签 4 个（对齐库内已有写法）' });
+        t.steps.push({ st: '02:58', text: '<b>草稿就绪</b> · 等待你审阅确认' });
+        t.state = 'ready'; renderCard(t);
+        toast('「' + t.title.slice(0, 16) + '…」草稿就绪，点击对话流中的卡片审阅');
+        return;
+      }
+      t.stageIdx++; renderCard(t);
+      t.timer = setTimeout(step, 2400);
+    };
+    t.timer = setTimeout(step, 2000);
+  }
+
+  function startNoteTask() {
+    var dup = tasks.some(function (t) { return t.kind === 'note' && t.state !== 'drop'; });
+    if (dup) { addAI('这篇视频的笔记任务已经在后台跑了，完成后我会在这里提醒你。', true); return; }
+    var title = '【科普】你的第二大脑为什么总是漏电';
+    addAI('好的，已开始转写《' + title + '》。抓字幕 → AI 转写 → 检索库里相关笔记打标，预计 1~3 分钟。你可以继续和我聊，不受影响；完成后对话里会弹出提醒卡片。');
+    newTask('note', title);
+    var t = tasks[tasks.length - 1];
+    advance(t);
+  }
+
+  function startArchiveTask() {
+    if (!lastAiReply) { addAI('还没有可以归档的回复——先问我点什么，再说"把上一条存进 Obsidian"。', true); return; }
+    addAI('好的，已把上一条回复加入归档任务，稍后在这里提醒你确认写入。');
+    var t = newTask('archive', '对话回复归档 · ' + lastAiReply.slice(0, 14) + '…');
+    // 归档没有转写阶段，两步即就绪
+    t.stageIdx = 2;
+    setTimeout(function () {
+      if (t.state === 'run') {
+        t.steps.push({ st: '00:04', text: '<b>打标完成</b> · 检索库内笔记命中 1 篇 → 双链 0 条 · 标签 2 个' });
+        t.steps.push({ st: '00:04', text: '<b>草稿就绪</b> · 等待你审阅确认' });
+        t.state = 'ready'; renderCard(t); toast('归档草稿就绪，点击卡片确认写入');
+      }
+    }, 2600);
+  }
+
+  $('ffBtn').onclick = function () {
+    var running = tasks.filter(function (t) { return t.state === 'run'; });
+    if (!running.length) { toast('先发起一个任务（点示例指令或自己打字）', true); return; }
+    running.forEach(function (t) {
+      clearTimeout(t.timer);
+      if (t.kind === 'note') {
+        t.steps.push({ st: '00:06', text: '<b>抓取完成</b> · CC 字幕 47 条 · 中文（自动生成） · 812 字' });
+        t.steps.push({ st: '02:41', text: '<b>转写完成</b> · AI 生成书面笔记 2130 字 · 未截断' });
+      }
+      t.steps.push({ st: '02:58', text: '<b>打标完成</b> · 检索库内笔记命中 ' + (t.kind === 'note' ? '3' : '1') +
+        ' 篇 → 双链 ' + (t.kind === 'note' ? '1' : '0') + ' 条 · 标签 ' + (t.kind === 'note' ? '4' : '2') + ' 个（对齐库内已有写法）' });
+      t.steps.push({ st: '02:58', text: '<b>草稿就绪</b> · 等待你审阅确认' });
+      t.state = 'ready'; renderCard(t);
+    });
+  };
+
+  // ---- 简易意图识别（原型演示用；正式版走 LLM 工具调用） ----
+  var lastAiReply = null;
+  function route(text) {
+    if (/转成笔记|转笔记|总结(这个|一下)?(视频)|视频.*(笔记|总结)/.test(text)) return startNoteTask();
+    if (/(存|保存|归档).*(obsidian|库里|笔记)/i.test(text)) return startArchiveTask();
+    if (/(讲了|讲什么|内容|总结)/.test(text)) {
+      lastAiReply = '这个视频讲笔记系统的三个陷阱：①只收集不加工——收藏产生"已完成"错觉，要加入库门槛；②分类先于数量——初期只打标签，某类超 20 条再建目录；③从不回访——主讲人 5 年笔记仅 7.3% 被二次打开，需要每周固定回访。核心结论：笔记系统的目标是"取得出"，不是"存得多"。';
+      addAI(lastAiReply);
+      return;
+    }
+    lastAiReply = '（原型演示回复）我读过了这个页面：它是一个关于笔记系统三陷阱的科普视频页。你可以让我把它转成笔记存进 Obsidian，也可以继续追问细节——后台任务不会打断我们的对话。';
+    addAI(lastAiReply);
+  }
+
+  function send() {
+    var text = input.value.trim();
+    if (!text) return;
+    input.value = ''; input.style.height = 'auto';
+    addUser(text);
+    route(text);
+  }
+  $('sendBtn').onclick = send;
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+  input.addEventListener('input', function () {
+    this.style.height = 'auto';
+    this.style.height = Math.min(this.scrollHeight, 110) + 'px';
+  });
+  document.querySelectorAll('.ex-chip').forEach(function (b) {
+    b.onclick = function () { addUser(b.dataset.cmd); route(b.dataset.cmd); };
+  });
+
+  // ---- 审阅抽屉 ----
+  var current = null;
+  var drawer = $('reviewDrawer');
+  function openDrawer(t) {
+    current = t;
+    $('revTitle').textContent = t.kind === 'note'
+      ? '【科普】你的第二大脑为什么总是漏电——笔记系统的三个陷阱'
+      : '对话回复归档（' + t.title.slice(8) + '）';
+    drawer.style.display = 'flex';
+    $('revEditor').style.display = 'flex';
+    $('revDone').style.display = 'none';
+  }
+  function closeDrawer() { drawer.style.display = 'none'; }
+  $('drawerBack').onclick = closeDrawer;
+
+  var previewing = false;
+  var previewHtml =
+    '<p>全片主旨：多数人的笔记系统失败不是因为懒，而是把"存起来"当成了"学会"。</p>' +
+    '<h2>陷阱一：只收集不加工</h2><ul><li>收藏夹成了"数字坟墓"：90% 的收藏内容再未被打开</li><li>解法：入库前强制一句话回答"这改变了我什么"</li></ul>' +
+    '<h2>陷阱二：分类先于数量</h2><ul><li>初期只用一个大池子 + 打标签，某类超 20 条再独立成目录</li></ul>' +
+    '<h2>陷阱三：从不回访</h2><ul><li>5 年笔记仅 7.3% 被二次打开；每周固定 20 分钟随机回访</li></ul>';
+  $('prevToggle').onclick = function () {
+    previewing = !previewing;
+    var body = $('revBody');
+    if (previewing) {
+      var pv = document.createElement('div');
+      pv.className = 'rev-preview'; pv.innerHTML = previewHtml;
+      body.style.display = 'none'; body.parentNode.insertBefore(pv, body);
+      this.textContent = '编辑';
+    } else {
+      var old = document.querySelector('.rev-preview');
+      if (old) old.remove();
+      body.style.display = 'block'; this.textContent = '预览';
+    }
+  };
+
+  $('confirmBtn').onclick = function () {
+    this.disabled = true; this.textContent = '写入中…';
+    var btn = this;
+    setTimeout(function () {
+      current.state = 'done';
+      current.steps.push({ st: '03:05', text: '<b>已写入</b> · 11_Generate/' + current.title.slice(0, 12) + '….md（含 frontmatter：title/source/source_type/date/tags）' });
+      renderCard(current);
+      $('revEditor').style.display = 'none';
+      $('revDone').style.display = 'flex';
+      toast('已写入 Obsidian（原型模拟）');
+      btn.disabled = false; btn.textContent = '✓ 确认写入 Obsidian';
+    }, 900);
+  };
+  $('discardBtn').onclick = function () {
+    if (!confirm('放弃这条笔记？放弃后不会写入 Obsidian。')) return;
+    current.state = 'drop'; renderCard(current); closeDrawer();
+  };
+  $('openNoteBtn').onclick = function () { toast('真实产品中会经 obsidian:// 打开', true); };
+  $('backBtn').onclick = function () { closeDrawer(); gotoChat(); };
+
+  renderTaskRow();
+})();
+</script>
+</body>
+</html>

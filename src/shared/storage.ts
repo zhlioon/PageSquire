@@ -13,6 +13,10 @@ export interface UiState {
   ballPos?: { x: number; y: number };
   /** 面板宽度（U1：拖拽左缘调整后记忆，重开恢复并夹紧视口） */
   panelWidth?: number;
+  /** 面板位置（U5：拖拽 header 后记忆，收起重开回到此处；无则按球位锚定展开） */
+  panelPos?: { x: number; y: number };
+  /** 原位编辑：丢弃确认勾选"不再提醒"后置位（ps.ui 随手记偏好，不进设置页） */
+  editNoConfirm?: boolean;
 }
 
 /** F3：连接验证状态。

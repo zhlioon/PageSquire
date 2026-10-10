@@ -1,0 +1,32 @@
+[
+  {
+    "id": "S4-no-record-defaults-bottom",
+    "pass": true,
+    "detail": "max=10996 top=10996"
+  },
+  {
+    "id": "S1-mid-position-restored",
+    "pass": true,
+    "detail": "expect 300 got 300"
+  },
+  {
+    "id": "S1b-mirror-has-scroll",
+    "pass": true,
+    "detail": "mirror={\"v\":0,\"ball\":{\"x\":1214,\"y\":834},\"w\":400,\"scroll\":{\"sid\":\"scrolltest-a\",\"top\":300,\"bottom\":false}}"
+  },
+  {
+    "id": "S2-bottom-kept",
+    "pass": true,
+    "detail": "top=10996 max=10996"
+  },
+  {
+    "id": "S3-refresh-restored",
+    "pass": true,
+    "detail": "expect 200 got 200"
+  },
+  {
+    "id": "S5-switch-session-bottom",
+    "pass": true,
+    "detail": "top=4901 max=4901"
+  }
+]

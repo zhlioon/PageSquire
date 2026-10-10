@@ -7,7 +7,7 @@
   {
     "id": "pointerdown-collapse-instant",
     "pass": true,
-    "detail": "26ms"
+    "detail": "24ms"
   },
   {
     "id": "right-click-keeps-open",
@@ -66,7 +66,7 @@
   },
   {
     "id": "av-task-normalized",
-    "pass": true,
-    "detail": "{\"aid\":1709,\"bvid\":\"BV1xx411c7qE\",\"status\":\"failed\",\"error\":\"该视频没有可用的字幕（接口未返回 CC/AI 字幕）。若视频确有字幕，请先在本浏览器登录 B 站后重\"}"
+    "pass": false,
+    "detail": "{\"aid\":1709,\"bvid\":\"\",\"status\":\"queued\",\"error\":\"\"}"
   }
 ]

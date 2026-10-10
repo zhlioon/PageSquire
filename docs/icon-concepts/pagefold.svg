@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PageSquire 折页对话图标">
+  <g id="icon">
+    <rect x="24" y="24" width="464" height="464" rx="112" fill="#103F50"/>
+    <path d="M124 94h192l92 92v148c0 24-18 42-42 42H217l-75 56v-56h-18c-24 0-42-18-42-42V136c0-24 18-42 42-42Z" fill="#FFFFFF"/>
+    <path d="M316 94v66c0 14 12 26 26 26h66Z" fill="#36C9B7"/>
+    <rect x="154" y="236" width="204" height="34" rx="17" fill="#103F50"/>
+    <rect x="154" y="294" width="142" height="34" rx="17" fill="#103F50"/>
+  </g>
+</svg>

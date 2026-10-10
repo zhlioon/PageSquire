@@ -1,0 +1,216 @@
+// C5 聊天引入 B 站字幕验证：
+//  S1. 种子字幕源会话 → 引用面板显示字幕条目（语言/条数/始终进入上下文）
+//  S2. mock LLM 全链路：面板提问 → SW 组装的 system 提示含字幕引用块（离线可重复）
+//  S3. 真实 B 站视频点「引入字幕」→ 会话落盘 subtitleSource、按钮变「字幕已引入」（网络依赖）
+//  S4. 仅含字幕的空会话不被「新对话」清理（守卫 messages=0 && !subtitleSource）
+import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder, shot } from './lib.mjs';
+import http from 'node:http';
+
+const rec = makeRecorder('subtitle-chat');
+const ctx = await launchEdge();
+
+// ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
+const captured = [];
+const mock = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    try {
+      captured.push(JSON.parse(body));
+    } catch { /* ignore */ }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    chunk({ choices: [{ delta: { content: '已阅读字幕：' } }] });
+    chunk({ choices: [{ delta: { content: '第3分钟提到了Coucou。' } }] });
+    chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+});
+await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+const mockPort = mock.address().port;
+
+// 种子字幕文本：40 行带时间戳，含可断言的专有名词
+const SUB_TEXT = Array.from({ length: 40 }, (_, i) =>
+  `[00:${String(i * 5).padStart(2, '0')}] 字幕第${i + 1}行：讲解 Coucou 工具的用法`,
+).join('\n');
+const SUB_URL = 'https://www.bilibili.com/video/BV1GJ411x7h7';
+
+try {
+  const extId = await getExtId(ctx);
+  const ctrl = await openExtPage(ctx, extId, 'options.html');
+  const orig = await ctrl.evaluate(async (port) => {
+    const cur = (await chrome.storage.local.get(['ps.settings', 'ps.ui'])) ?? {};
+    const s = cur['ps.settings'] ?? {};
+    // 清会话 + 归一化 UI 状态 + 指向 mock LLM
+    const all = await chrome.storage.local.get(null);
+    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
+    rm.push('ps.sessions', 'ps.activeSessionId');
+    await chrome.storage.local.remove(rm);
+    await chrome.storage.local.set({
+      'ps.settings': {
+        ...s,
+        autoExpand: false,
+        llmBaseUrl: `http://127.0.0.1:${port}`,
+        llmApiKey: 'mock-key',
+        llmModel: 'mock-model',
+      },
+      'ps.ui': { floatingVisible: false },
+    });
+    return { llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel };
+  }, mockPort);
+  const restoreSettings = () =>
+    ctrl.evaluate(async (o) => {
+      const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      await chrome.storage.local.set({
+        'ps.settings': { ...cur, llmBaseUrl: o.llmBaseUrl, llmApiKey: o.llmApiKey, llmModel: o.llmModel },
+      });
+    }, orig);
+
+  const seedSub = {
+    url: SUB_URL,
+    bvid: 'BV1GJ411x7h7',
+    title: '测试视频',
+    lang: '中文（自动生成）',
+    text: SUB_TEXT,
+    lines: 40,
+    chars: SUB_TEXT.length,
+    truncated: false,
+    fetchedAt: Date.now(),
+  };
+  await writeSessionRecord(ctrl, {
+    id: 'subchat-seed',
+    title: '字幕会话测试',
+    createdAt: Date.now() - 3600e3,
+    updatedAt: Date.now() - 60e3,
+    messages: [],
+    subtitleSource: seedSub,
+  });
+  await writeSessionRecord(ctrl, {
+    id: 'subchat-only',
+    title: '仅字幕无消息',
+    createdAt: Date.now() - 3500e3,
+    updatedAt: Date.now() - 50e3,
+    messages: [],
+    subtitleSource: { ...seedSub, title: '仅字幕会话' },
+  });
+  await ctrl.evaluate(async () => {
+    await chrome.storage.local.set({ 'ps.activeSessionId': 'subchat-seed' });
+  });
+
+  const p = await ctx.newPage();
+  await p.bringToFront();
+  await p.goto('https://example.com/', { waitUntil: 'load' });
+  await p.waitForTimeout(1200);
+  await p.getByTestId('ps-ball').click();
+  await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
+  await p.waitForTimeout(500);
+  // 标题与按钮组分隔线存在（歧义修复②）
+  const sep = await p.locator('.session-bar .bar-sep').count();
+  rec.record('S0-bar-separator', sep === 1, `bar-sep count=${sep}`);
+
+  // ---------- S1. 引用面板显示字幕条目 ----------
+  await p.getByTestId('btn-sources').click();
+  await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
+  const srcTexts = await p.locator('.source-item').allTextContents();
+  const ok1 = srcTexts.some((t) => t.includes('测试视频（视频字幕）') && t.includes('40 条') && t.includes('进入上下文'));
+  rec.record('S1-drawer-shows-subtitle', ok1, `items=${JSON.stringify(srcTexts)}`);
+  const headCount = await p.locator('[data-testid="ps-sources-drawer"] .drawer-head span').last().textContent();
+  rec.record('S1b-count-included', !!headCount && headCount.includes('1/1'), `head=${headCount}`);
+  await shot(p, 'subtitle-chat-01-drawer.png');
+  // 返回按钮关抽屉（比 Escape 稳：不依赖焦点路径）
+  await p.locator('[data-testid="ps-sources-drawer"] .iconbtn').first().click();
+  await p.waitForTimeout(200);
+
+  // ---------- S2. mock LLM 全链路：system 含字幕引用块 ----------
+  await p.locator('.ps-input').fill('视频第三分钟讲了什么？');
+  await p.getByTestId('btn-send').click();
+  await p.waitForTimeout(2500); // SW → mock → SSE 回流
+  const lastReq = captured[captured.length - 1];
+  const sys = lastReq?.messages?.[0];
+  const ok2 =
+    sys?.role === 'system' &&
+    sys?.content?.includes('【引用1｜测试视频（视频字幕）｜') &&
+    sys?.content?.includes('[00:00] 字幕第1行') &&
+    sys?.content?.includes('视频字幕');
+  rec.record('S2-system-has-subtitle-block', ok2,
+    `systemHead=${sys?.content?.slice(0, 120)}… blocks=${(sys?.content?.match(/【引用/g) ?? []).length}`);
+  const lastUser = lastReq?.messages?.[lastReq.messages.length - 1];
+  rec.record('S2b-user-question-passed', lastUser?.content?.includes('视频第三分钟讲了什么'),
+    `user=${lastUser?.content}`);
+  const reply = await p.locator('.msg.ai .bubble').last().textContent();
+  rec.record('S2c-reply-rendered', !!reply && reply.includes('Coucou'), `reply=${reply?.slice(0, 60)}`);
+
+  // ---------- S4. 仅字幕空会话不被「新对话」清理 ----------
+  await p.getByTestId('btn-new-chat').click();
+  await p.waitForTimeout(600);
+  const alive = await ctrl.evaluate(async () => {
+    const s = (await chrome.storage.local.get('ps.s.subchat-only'))['ps.s.subchat-only'];
+    return !!s?.subtitleSource;
+  });
+  rec.record('S4-subtitle-only-session-kept', alive, '新对话后 ps.s.subchat-only 仍在');
+  await p.close();
+
+  // ---------- S3. 真实 B 站视频「引入字幕」（网络依赖；失败如实记录） ----------
+  try {
+    // S2 发过消息 → 面板开着 → floatingVisible=true 遗留，新标签页会自动展开面板（无球可点）；先归一化
+    await ctrl.evaluate(async () => {
+      await chrome.storage.local.set({ 'ps.ui': { floatingVisible: false } });
+    });
+    const p3 = await ctx.newPage();
+    await p3.bringToFront();
+    await p3.goto('https://www.bilibili.com/video/BV1GJ411x7h7', { waitUntil: 'load', timeout: 45000 });
+    await p3.waitForTimeout(1500);
+    await p3.getByTestId('ps-ball').click();
+    await p3.getByTestId('ps-panel').waitFor({ timeout: 5000 });
+    await p3.waitForTimeout(500);
+    const btn = p3.getByTestId('btn-pull-subtitle');
+    const btnThere = await btn.count();
+    if (!btnThere) {
+      rec.record('S3-real-pull', false, '按钮未出现（isBiliVideo 判定失败）');
+    } else {
+      // 记录引入前的活动会话（S4 新建的空会话，标题=Example Domain 页面命名）——用于断言自动改名
+      const beforePull = await ctrl.evaluate(async () => {
+        const id = (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'];
+        const s = id ? (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id] : null;
+        return { id: id ?? '', title: s?.title ?? '' };
+      });
+      await btn.click();
+      // 轮询会话落盘（网络往返，最长 25s）
+      let stored = null;
+      for (let i = 0; i < 50 && !stored; i++) {
+        await p3.waitForTimeout(500);
+        stored = await ctrl.evaluate(async (url) => {
+          const all = await chrome.storage.local.get(null);
+          for (const k of Object.keys(all)) {
+            if (!k.startsWith('ps.s.')) continue;
+            const sub = all[k]?.subtitleSource;
+            if (sub?.url?.includes('BV1GJ411x7h7') && sub.fetchedAt > Date.now() - 60_000 && sub.lines > 0) return sub;
+          }
+          return null;
+        }, SUB_URL);
+      }
+      const label = await btn.textContent().catch(() => '');
+      rec.record('S3-real-pull', !!stored, `subtitle=${stored ? `${stored.lines}条/${stored.lang}` : '未落盘'} btn=${label}`);
+      if (stored) await shot(p3, 'subtitle-chat-02-real-pulled.png');
+      // 空会话自动改名（歧义修复①）：标题从 Example Domain 命名变为视频标题
+      const afterTitle = await ctrl.evaluate(async (id) => {
+        const s = (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id];
+        return s?.title ?? '';
+      }, beforePull.id);
+      rec.record('S3b-empty-session-renamed',
+        afterTitle !== beforePull.title && !afterTitle.includes('Example'),
+        `before=${beforePull.title} after=${afterTitle}`);
+    }
+    await p3.close();
+  } catch (e) {
+    rec.record('S3-real-pull', false, `SKIP/ERR: ${String(e).slice(0, 120)}`);
+  }
+
+  await restoreSettings();
+  await ctrl.close();
+} finally {
+  await ctx.close();
+  mock.close();
+}
+process.exit(rec.finish() ? 0 : 1);

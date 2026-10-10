@@ -1,6 +1,6 @@
 // 上下文引用集计算（C1/C2/C3 共用纯函数）：
 // SW 组装 LLM messages 与浮窗「引用」面板同源调用本模块，杜绝两处逻辑漂移。
-import type { ChatMessage } from '../shared/types';
+import type { ChatMessage, SessionSubtitleSource } from '../shared/types';
 import { SOURCE_CONTEXT_BUDGET } from '../shared/constants';
 
 /** 来源 URL 归一化（作为页面身份键）：去 hash、host 小写、去尾部斜杠；
@@ -21,14 +21,14 @@ export function normalizeSourceUrl(url: string): string {
 export type SourceExcludeReason = 'over-budget' | 'failed';
 
 export interface SourceEntry {
-  /** 归一化 URL（pin 的存储键） */
+  /** 归一化 URL（pin 的存储键；字幕源加 #subtitle 后缀与同页正文区分） */
   key: string;
   title: string;
   /** 原始 URL */
   url: string;
   /** 最新一份正文（failed 为空字符串） */
   text: string;
-  mode: 'page' | 'selection' | 'failed';
+  mode: 'page' | 'selection' | 'failed' | 'subtitle';
   /** 实际提取字符数（截断前） */
   chars: number;
   truncated: boolean;
@@ -39,6 +39,9 @@ export interface SourceEntry {
   included: boolean;
   /** 未进入上下文的原因 */
   excludeReason?: SourceExcludeReason;
+  /** mode=subtitle：字幕语言显示名与行数（引用面板展示用） */
+  subtitleLang?: string;
+  subtitleLines?: number;
 }
 
 interface Collected {
@@ -75,12 +78,14 @@ function collectStampMap(messages: ChatMessage[]): Map<string, Collected> {
 }
 
 /** 计算当前会话进入上下文的引用集。
- *  排序：固定页优先（固定页内部按最近使用倒序）→ 非固定页按最近使用倒序。
- *  预算：固定页始终进入（不受预算限制）；非固定页按排序累加正文，超出 SOURCE_CONTEXT_BUDGET 的整页不进。
+ *  排序：字幕源（C5，用户显式引入，始终进入）→ 固定页（内部按最近使用倒序）→ 非固定页按最近使用倒序。
+ *  预算：字幕源与固定页始终进入（不受预算限制，但其字符计入已用预算，挤压非固定页）；
+ *  非固定页按排序累加正文，超出 SOURCE_CONTEXT_BUDGET 的整页不进。
  *  提取失败（mode=failed，无正文）不进入上下文，但保留在列表中供引用面板如实展示。 */
 export function collectSources(
   messages: ChatMessage[],
   pinnedKeys: string[] = [],
+  subtitle?: SessionSubtitleSource,
   budget: number = SOURCE_CONTEXT_BUDGET,
 ): SourceEntry[] {
   const map = collectStampMap(messages);
@@ -122,8 +127,27 @@ export function collectSources(
       ...(excludeReason ? { excludeReason } : {}),
     };
   };
-  // 固定页先占位（其字符计入已用预算，挤压非固定页；固定页自身不因预算被排除）
-  const entries = [...pinnedList.map(toEntry), ...normalList.map(toEntry)];
+  // 占位顺序 = 上下文优先级：字幕与固定页先占预算，非固定页随后
+  const entries: SourceEntry[] = [];
+  if (subtitle?.text) {
+    const pageKey = normalizeSourceUrl(subtitle.url);
+    entries.push({
+      key: `${pageKey}#subtitle`,
+      title: `${subtitle.title}（视频字幕）`,
+      url: subtitle.url,
+      text: subtitle.text,
+      mode: 'subtitle',
+      chars: subtitle.chars,
+      truncated: subtitle.truncated,
+      lastUsedAt: subtitle.fetchedAt,
+      pinned: false, // 字幕本身始终进入，无需固定语义
+      included: true,
+      subtitleLang: subtitle.lang,
+      subtitleLines: subtitle.lines,
+    });
+    used += subtitle.text.length;
+  }
+  entries.push(...pinnedList.map(toEntry), ...normalList.map(toEntry));
   return entries;
 }
 

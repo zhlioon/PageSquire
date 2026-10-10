@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>书童 PageSquire · ICON 草案</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f4f2ee; color: #1f2528; font: 16px/1.5 system-ui, "Microsoft YaHei", sans-serif; }
+    main { max-width: 1120px; margin: 0 auto; padding: 48px 32px 60px; }
+    h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -.03em; }
+    .intro { margin: 0 0 30px; color: #647078; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .card { overflow: hidden; background: white; border: 1px solid #e1e3e2; border-radius: 18px; box-shadow: 0 8px 24px #1d29330d; }
+    .stage { height: 232px; display: grid; place-items: center; background: #e9eef0; }
+    .stage img { width: 152px; height: 152px; }
+    .body { padding: 20px 22px 24px; }
+    .number { color: #69777d; font-size: 12px; font-weight: 700; letter-spacing: .13em; }
+    h2 { margin: 5px 0 7px; font-size: 21px; }
+    p { margin: 0; color: #59666b; font-size: 14px; }
+    .sizes { display: flex; align-items: center; gap: 17px; margin-top: 22px; padding-top: 18px; border-top: 1px solid #e9ecec; }
+    .sizes span { display: flex; align-items: center; justify-content: center; width: 68px; height: 68px; border-radius: 10px; background: #f1f3f3; }
+    .sizes span.dark { background: #27343a; }
+    .sizes img.s48 { width: 48px; height: 48px; }
+    .sizes img.s16 { width: 16px; height: 16px; }
+    .sizes small { color: #68757b; font-size: 12px; }
+    @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } main { padding: 28px 18px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>书童 PageSquire · ICON 草案</h1>
+    <p class="intro">三种构图与配色方向。下方保留 48px 和 16px 的真实显示尺寸，供浏览器工具栏场景比较。</p>
+    <section class="grid">
+      <article class="card">
+        <div class="stage"><img src="pagefold.svg" alt="折页对话图标"></div>
+        <div class="body"><div class="number">01 / PAGE + CHAT</div><h2>折页对话</h2>
+          <p>把纸张折角和对话气泡合成一个图形，深海蓝与青绿对应阅读和即时回答。</p>
+          <div class="sizes"><span><img class="s48" src="pagefold.svg" alt="48px"></span><span><img class="s16" src="pagefold.svg" alt="16px"></span><span class="dark"><img class="s16" src="pagefold.svg" alt="深色背景 16px"></span><small>48 / 16 px</small></div>
+        </div>
+      </article>
+      <article class="card">
+        <div class="stage"><img src="monogram.svg" alt="翻页字母 P 图标"></div>
+        <div class="body"><div class="number">02 / MONOGRAM</div><h2>翻页字母 P</h2>
+          <p>以 P 作为品牌首字母，白色书脊与珊瑚橙弧形书页组成醒目的识别符号。</p>
+          <div class="sizes"><span><img class="s48" src="monogram.svg" alt="48px"></span><span><img class="s16" src="monogram.svg" alt="16px"></span><span class="dark"><img class="s16" src="monogram.svg" alt="深色背景 16px"></span><small>48 / 16 px</small></div>
+        </div>
+      </article>
+      <article class="card">
+        <div class="stage"><img src="squire.svg" alt="书页徽记图标"></div>
+        <div class="body"><div class="number">03 / SQUIRE</div><h2>书页徽记</h2>
+          <p>盾形轮廓回应“Squire”，中央打开的书与金色星芒表达可靠的阅读助手。</p>
+          <div class="sizes"><span><img class="s48" src="squire.svg" alt="48px"></span><span><img class="s16" src="squire.svg" alt="16px"></span><span class="dark"><img class="s16" src="squire.svg" alt="深色背景 16px"></span><small>48 / 16 px</small></div>
+        </div>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

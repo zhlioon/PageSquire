@@ -27,7 +27,8 @@ import {
 import { pruneExpiredSessions, markMessageArchived } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
-import { isBiliWatchUrl } from '../lib/bili-url';
+import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
+import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
 
 setPipelineOwner('sw');
 
@@ -107,20 +108,83 @@ export async function notify(title: string, message: string, id?: string): Promi
   else await chrome.notifications.create(options);
 }
 
-/** 点通知直达任务台（预览确认/失败详情等） */
+/** 点通知直达笔记确认：待确认→唤起当前页浮窗的审阅抽屉（页面承载不了时回落任务台深链）；
+ *  失败→任务台深链（失败详情/重试仍以任务台为准）。 */
 chrome.notifications.onClicked.addListener((notifId) => {
-  if (notifId.startsWith('ps-task-')) {
-    void chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') });
+  const m = /^ps-task-(review|fail)-(.+)$/.exec(notifId);
+  if (!m) return;
+  const [, kind, taskId] = m;
+  if (kind === 'review') {
+    void openTaskReview(taskId);
+  } else {
+    void chrome.tabs
+      .create({ url: chrome.runtime.getURL(`popup.html?task=${encodeURIComponent(taskId)}`) })
+      .catch(() => undefined);
   }
 });
 
-/** 快捷键呼出/收起浮窗 */
+/** 通知直达审阅：优先唤起活动标签页的浮窗并展开该任务编辑器；
+ *  活动页承载不了浮窗（新标签页/浏览器内部页/扩展页等）→ 静默回落任务台深链，绝不"点了没反应"。 */
+async function openTaskReview(taskId: string): Promise<void> {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id && (await summonFloating(tab.id, 'ui.show')).ok) {
+      await chrome.tabs
+        .sendMessage(tab.id, { type: 'ui.openReview', taskId })
+        .catch(() => undefined);
+      return;
+    }
+  } catch { /* 回落深链 */ }
+  await chrome.tabs
+    .create({ url: chrome.runtime.getURL(`popup.html?task=${encodeURIComponent(taskId)}`) })
+    .catch(() => undefined);
+}
+
+/** 浏览器级快捷键（manifest commands；改键只能去浏览器"扩展快捷键"页，扩展无法代改） */
 chrome.commands.onCommand.addListener(async (command) => {
-  if (command !== 'toggle-squire') return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id) return;
-  const r = await summonFloating(tab.id, 'ui.toggle');
-  if (!r.ok) await notify('书童', r.message ?? '当前页面不支持浮窗');
+  if (command === 'toggle-squire') {
+    if (!tab?.id) return;
+    const r = await summonFloating(tab.id, 'ui.toggle');
+    if (!r.ok) await notify('书童', r.message ?? '当前页面不支持浮窗');
+    return;
+  }
+  if (command === 'summon-new-chat') {
+    if (!tab?.id) return;
+    const r = await summonFloating(tab.id, 'ui.show');
+    if (!r.ok) {
+      await notify('书童', r.message ?? '当前页面不支持浮窗');
+      return;
+    }
+    // 新对话命令：App 已挂载则直达；刚动态注入则由模块级 pending 队列兜底
+    await chrome.tabs.sendMessage(tab.id, { type: 'ui.newChat' }).catch(() => undefined);
+    return;
+  }
+  if (command === 'bili-convert') {
+    // 一键转笔记：不依赖浮窗，直接按当前页 URL 入队（与任务台「字幕转笔记」按钮同链路）
+    if (!tab?.id || !tab.url) return;
+    const ref = parseBiliUrl(tab.url);
+    if (!ref) {
+      await notify('书童', '当前页面不是 B 站视频观看页，无法转笔记');
+      return;
+    }
+    const title = (tab.title ?? '')
+      .replace(/_哔哩哔哩.*$/, '')
+      .replace(/ - bilibili.*$/i, '')
+      .trim();
+    try {
+      await enqueueTask({ ...ref, title: title || ref.bvid || '', pageUrl: tab.url });
+      await refreshBadge();
+      await kickOffscreen();
+      await notify('书童', `已加入转写队列：${title || ref.bvid || '当前视频'}（页面可以关了）`);
+    } catch (e) {
+      await notify('书童', `入队失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+    return;
+  }
+  if (command === 'open-tasks') {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') }).catch(() => undefined);
+  }
 });
 
 /** 点击工具栏图标：普通页面直接呼出/收起浮窗（B 站视频页为 popup 控制台，见动态 setPopup） */
@@ -249,7 +313,7 @@ async function kickOffscreen(): Promise<void> {
 }
 
 // ---- 角标 ----
-/** 图标角标状态化：失败(红!) > 进行中(蓝数字) > 待确认(绿数字) > 新完成(绿✓，以最近查看任务台时间为界) */
+/** 图标角标状态化：失败(红!) > 进行中(珊瑚色数字) > 待确认(绿数字) > 新完成(绿✓，以最近查看任务台时间为界) */
 async function refreshBadge(): Promise<void> {
   const tasks = await getTasks();
   const all = Object.values(tasks);
@@ -261,13 +325,13 @@ async function refreshBadge(): Promise<void> {
   const ackAt = ((await chrome.storage.local.get(KEYS.taskAckAt))[KEYS.taskAckAt] as number) ?? 0;
   const newDone = all.filter((t) => t.status === 'done' && t.updatedAt > ackAt);
   let text = '';
-  let color = '#4f46e5';
+  let color = '#ae473a';
   if (failed.length > 0) {
     text = '!';
     color = '#ef4444';
   } else if (running.length > 0) {
     text = String(running.length);
-    color = '#4f46e5';
+    color = '#ae473a';
   } else if (review.length > 0) {
     text = String(review.length);
     color = '#10b981';
@@ -319,7 +383,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // 白名单：仅允许打开扩展自身页面（浮窗里的 任务队列/设置 等入口）
         const { url } = msg as { url?: string };
         const safe = url === 'popup.html' || url === 'options.html' ? url : 'popup.html';
-        await chrome.tabs.create({ url: chrome.runtime.getURL(safe) }).catch(() => undefined);
+        // 任务队列以标签页打开时携带来源标签页（popup「页面问答」据此唤回原页面的浮窗）
+        const summon =
+          safe === 'popup.html' && _sender?.tab?.id ? `?summon=${_sender.tab.id}` : '';
+        await chrome.tabs.create({ url: chrome.runtime.getURL(safe) + summon });
         sendResponse({ ok: true });
         return;
       }
@@ -334,6 +401,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const { title, message, notifId } = msg as { title: string; message: string; notifId?: string };
         await notify(title, message, notifId);
         sendResponse({ ok: true });
+        return;
+      }
+      case 'bili.subtitleForChat': {
+        // C5 聊天引入字幕：与转笔记同源抓取链路（视频定位→CC 字幕），一次性返回给浮窗
+        const { ref, page } = msg as {
+          ref: { bvid?: string; aid?: number; epId?: number; seasonId?: number };
+          page?: number;
+        };
+        try {
+          const info = await getVideoInfo(ref, page || 1);
+          if (!info.bvid) {
+            sendResponse({ ok: false, message: '未能解析出该视频的 BV 号（av/番剧入口归一化失败）' });
+            return;
+          }
+          const sub = await fetchSubtitle(info.bvid, info.cid, ref.epId);
+          sendResponse({
+            ok: true,
+            bvid: info.bvid,
+            title: info.title,
+            lines: sub.lines,
+            lang: sub.lang,
+          });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
         return;
       }
       case 'task.enqueue': {

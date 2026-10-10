@@ -1,0 +1,47 @@
+[
+  {
+    "id": "S0-bar-separator",
+    "pass": true,
+    "detail": "bar-sep count=1"
+  },
+  {
+    "id": "S1-drawer-shows-subtitle",
+    "pass": true,
+    "detail": "items=[\"【引用1】测试视频（视频字幕）https://www.bilibili.com/video/BV1GJ411x7h7字幕（中文（自动生成））· 40 条 · 1250 字符 · 进入上下文字幕\"]"
+  },
+  {
+    "id": "S1b-count-included",
+    "pass": true,
+    "detail": "head=引用页面（1/1 进入上下文）"
+  },
+  {
+    "id": "S2-system-has-subtitle-block",
+    "pass": true,
+    "detail": "systemHead=你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。\n用户浏览过的页面正文以【引用N｜标题｜URL】引用块的形式集中在系统提示末尾（每页一份，多轮追问不重复）；\n其中可能包含用户主动引入的 B 站视频字幕（标题带「视… blocks=4"
+  },
+  {
+    "id": "S2b-user-question-passed",
+    "pass": true,
+    "detail": "user=视频第三分钟讲了什么？\n（本条提问时页面：引用2）"
+  },
+  {
+    "id": "S2c-reply-rendered",
+    "pass": true,
+    "detail": "reply=已阅读字幕：第3分钟提到了Coucou。"
+  },
+  {
+    "id": "S4-subtitle-only-session-kept",
+    "pass": true,
+    "detail": "新对话后 ps.s.subchat-only 仍在"
+  },
+  {
+    "id": "S3-real-pull",
+    "pass": true,
+    "detail": "subtitle=47条/中文（中国） btn=字幕已引入"
+  },
+  {
+    "id": "S3b-empty-session-renamed",
+    "pass": true,
+    "detail": "before=Example Domain · 10-10 21:09 after=【官方 MV】Never Gonna Give You Up - Rick Astley · 10-10 21:09"
+  }
+]

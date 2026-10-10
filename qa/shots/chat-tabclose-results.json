@@ -1,0 +1,27 @@
+[
+  {
+    "id": "S1-reply-recovered-on-B",
+    "pass": true,
+    "detail": "req={\"normalEnd\":true,\"aborted\":false} replyBubbles=1"
+  },
+  {
+    "id": "S1b-llm-not-aborted",
+    "pass": true,
+    "detail": "req={\"normalEnd\":true,\"aborted\":false}"
+  },
+  {
+    "id": "S2-stop-still-aborts",
+    "pass": true,
+    "detail": "badge=1 req={\"normalEnd\":false,\"aborted\":true}"
+  },
+  {
+    "id": "S2b-stopped-not-overwritten",
+    "pass": true,
+    "detail": "badge=1 full=1"
+  },
+  {
+    "id": "S3-error-persisted-after-kill",
+    "pass": true,
+    "detail": "errBubble=1 storage={\"error\":\"流式传输中断：network error\",\"content\":\"开头一段。\"}"
+  }
+]
