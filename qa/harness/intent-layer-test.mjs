@@ -11,7 +11,14 @@
 //  F12. 疑问句零工具（D4 新增）：「这个视频的字幕说了什么？」→ 正常聊天回复、零工具调用、任务数不变
 //  F13. 工具结果回喂（1e E5 agent loop）：mock 第一轮返回 import_subtitle toolcall、第二轮（请求含 tool 消息）
 //      返回文字总结 → 断言最终 assistant 消息是总结文字（非回执）、第二轮 system 含字幕块、会话落盘 subtitleSource
-//  F5. 模型通道-转写工具注册：mock 请求 tools 含 convert_video_to_note 与 save_note_draft、不含 archive_last_reply（已删）
+//  F14. 模型通道-回复直接存笔记（1f F3 新工具 save_note_from_reply）：mock toolcall → 任务记录 done+notePath、
+//      vault 落盘含回复正文与 frontmatter、消息 archived.notePath 回填、回执含「已存入」、done 定格卡出现
+//  F15. 剥重复 H1（1f F8）：种 review 任务正文首行「# 标题（全半角差异）」与任务标题归一化相等 →
+//      写入后 vault 内只保留 composeNote 生成的唯一一条 H1
+//  F2b. 空草稿守卫（1f F2）：种 review 任务但 noteBody 为空 → save_note_draft 回执「当前没有内容就绪的
+//      笔记草稿」且任务不被置 failed
+//  F5. 模型通道-转写工具注册：mock 请求 tools 含四件套（convert/save_draft/import_subtitle/save_from_reply）、
+//      不含 archive_last_reply（已删）；system 提示词含「不使用任何 emoji」约束（1f F1）
 //  F6. 停止：种子任务带字幕直入转写（mock LLM 慢流不结束）→ 任务 Tab 行内「停止」→ cancelled、无残留 writing
 // 全程 mock LLM（本地 SSE）+ mock B站 API（context 级 route，已验证可拦截扩展 SW fetch），不读取真实 key。
 import fs from 'node:fs';
@@ -449,7 +456,127 @@ try {
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
 
-  // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话；工具注册三件套 ----------
+  // ---------- F14. 模型通道-回复直接存笔记（1f F3 新工具 save_note_from_reply） ----------
+  // 当前会话（F13 新建）已有一条带正文的 assistant 回复（F13总结…MRK13）——即目标回复。
+  // mock toolcall → SW 定位最近回复 → 直接写库 + 落 done 任务记录 + 回填消息 archived.notePath
+  if (!restOk) {
+    rec.record('F14-save-note-from-reply', true, 'SKIP：测试库 REST 离线（写入断言依赖真实落盘）');
+  } else {
+    const f14Sid = await ctrl.evaluate(async () =>
+      (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'],
+    );
+    const f14Cap0 = captured.length;
+    mode = 'toolcall';
+    toolName = 'save_note_from_reply';
+    await ask('把这份总结存到笔记里');
+    const f14Reply = await waitLastAi(p, '已存入 Obsidian：', 30000);
+    await p.waitForTimeout(800); // 等任务记录/会话回填经 storage 事件回流
+    const f14Tasks = await readTasksMap(ctrl);
+    const f14Task = Object.values(f14Tasks).find((t) => t.kind === 'chat' && t.status === 'done');
+    const f14TaskOk =
+      !!f14Task &&
+      !!f14Task.notePath &&
+      !!f14Task.noteBody?.includes('MRK13') &&
+      f14Task.sessionId === f14Sid &&
+      !!f14Task.mid &&
+      f14Task.steps?.some((s) => s.event === '入队' && s.detail === '由对话指令直接存入') &&
+      f14Task.steps?.some((s) => s.event === '已写入');
+    let f14FileOk = false;
+    let f14FmOk = false;
+    if (f14Task?.notePath) {
+      try {
+        const md = fs.readFileSync(path.join(VAULT, f14Task.notePath), 'utf8');
+        // 回复原文 + frontmatter（web 来源、无 tags 字段）
+        f14FileOk = md.includes('MRK13') && md.includes('F13总结');
+        f14FmOk =
+          md.startsWith('---') &&
+          md.includes('title: "意图层测试视频"') &&
+          md.includes('source: https://www.bilibili.com/video/' + BVID) &&
+          md.includes('source_type: web') &&
+          !md.includes('tags:');
+      } catch { /* 文件不存在 */ }
+    }
+    // 消息 archived.notePath 回填（复用 markMessageArchived 链路）
+    const f14Sess = f14Sid ? (await readSessionsMap(ctrl))[f14Sid] : null;
+    const f14Msg = f14Sess?.messages?.find((m) => m.mid === f14Task?.mid);
+    const f14ArchOk = f14Msg?.archived?.notePath === f14Task?.notePath;
+    // 对话流出现 done 定格卡（F3 任务记录 + F7 全状态可点）
+    const f14DoneCard = await p.locator('[data-testid="task-card"][data-status="done"]').count();
+    // 回执如实说明未打标
+    const f14NoTagNote = (f14Reply ?? '').includes('未打标');
+    rec.record('F14-save-note-from-reply',
+      !!f14Reply && f14TaskOk && f14FileOk && f14FmOk && f14ArchOk && f14DoneCard >= 1 && f14NoTagNote,
+      `reply=${f14Reply?.slice(0, 44) ?? '缺失'} task=${f14TaskOk} file=${f14FileOk} fm=${f14FmOk} archived=${f14ArchOk} doneCard=${f14DoneCard} noTagNote=${f14NoTagNote}`);
+    await shot(p, 'intent-layer-08-save-from-reply.png');
+    mode = 'chat';
+    await clearTaskStorage(ctrl);
+    await p.waitForTimeout(400);
+  }
+
+  // ---------- F15. 剥重复 H1（1f F8）：正文首行「# 标题」与任务标题归一化相等 → 写入只留一条 H1 ----------
+  if (!restOk) {
+    rec.record('F15-strip-dup-h1', true, 'SKIP：测试库 REST 离线');
+  } else {
+    const TASK_F15 = 't_qa_intent_f15';
+    await writeTaskRecord(ctrl, {
+      id: TASK_F15, kind: 'chat', bvid: '', page: 1,
+      title: 'F8剥重复标题测试', status: 'review',
+      createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+      sourceUrl: 'https://example.com/qa-intent-f15',
+      // 首行 H1 与标题仅差空格与全角叹号（归一化后相等）→ 应被剥掉
+      noteBody: '# F8 剥重复标题测试！\n\nF15 正文要点。', draftTags: [], draftLinks: [],
+    });
+    await p.waitForTimeout(600);
+    mode = 'chat';
+    await ask('存进去');
+    let t15 = null;
+    for (let i = 0; i < 30; i++) {
+      await p.waitForTimeout(500);
+      t15 = (await readTasksMap(ctrl))[TASK_F15];
+      if (t15 && (t15.status === 'done' || t15.status === 'failed')) break;
+    }
+    let f15H1Count = -1;
+    let f15BodyKept = false;
+    if (t15?.status === 'done' && t15.notePath) {
+      try {
+        const md = fs.readFileSync(path.join(VAULT, t15.notePath), 'utf8');
+        f15H1Count = (md.match(/^# /gm) ?? []).length;
+        f15BodyKept = md.includes('F15 正文要点。') && !md.includes('# F8 剥重复标题测试！');
+      } catch { /* 文件不存在 */ }
+    }
+    rec.record('F15-strip-dup-h1',
+      t15?.status === 'done' && f15H1Count === 1 && f15BodyKept,
+      `status=${t15?.status} h1Count=${f15H1Count} bodyKept=${f15BodyKept}`);
+    await clearTaskStorage(ctrl);
+    await p.waitForTimeout(400);
+  }
+
+  // ---------- F2b. 空草稿守卫（1f F2）：noteBody 为空的 review 任务不算就绪，回执不撞"正文为空" ----------
+  {
+    const TASK_F2B = 't_qa_intent_f2b';
+    await writeTaskRecord(ctrl, {
+      id: TASK_F2B, kind: 'chat', bvid: '', page: 1,
+      title: '意图层空草稿测试', status: 'review',
+      createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+      sourceUrl: 'https://example.com/qa-intent-f2b',
+      noteBody: '', draftTags: [], draftLinks: [],
+    });
+    await p.waitForTimeout(600);
+    mode = 'toolcall';
+    toolName = 'save_note_draft';
+    await ask('将笔记存入到笔记库里');
+    const f2bReply = await waitLastAi(p, '当前没有内容就绪的笔记草稿', 20000);
+    await p.waitForTimeout(500);
+    const t2b = (await readTasksMap(ctrl))[TASK_F2B];
+    rec.record('F2b-empty-draft-guard',
+      !!f2bReply && t2b?.status === 'review' && !t2b?.error,
+      `reply=${f2bReply ? 'ok' : '缺失'} status=${t2b?.status} error=${t2b?.error ?? '无'}`);
+    mode = 'chat';
+    await clearTaskStorage(ctrl);
+    await p.waitForTimeout(400);
+  }
+
+  // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话；工具注册四件套（1f F3 起） ----------
   mode = 'toolcall';
   toolName = 'convert_video_to_note';
   await ask('帮我把当前视频做成笔记可以吗');
@@ -465,9 +592,13 @@ try {
     toolNames.includes('convert_video_to_note') &&
     toolNames.includes('save_note_draft') &&
     toolNames.includes('import_subtitle') &&
+    toolNames.includes('save_note_from_reply') && // 1f F3 新工具
     !toolNames.includes('archive_last_reply'); // D4/D7：归档工具已删
-  rec.record('F5-model-tool-call', !!f5Task && !!f5Reply && f5ToolsOk,
-    `task=${f5Task ? f5Task.id : '未入队'} reply=${f5Reply ? 'ok' : '缺失'} tools=${JSON.stringify(toolNames)}`);
+  // 1f F1：system 提示词带「不使用任何 emoji」风格约束（全局默认）
+  const f5Sys = f5Req?.messages?.[0]?.content ?? '';
+  const f5EmojiOk = f5Sys.includes('不使用任何 emoji');
+  rec.record('F5-model-tool-call', !!f5Task && !!f5Reply && f5ToolsOk && f5EmojiOk,
+    `task=${f5Task ? f5Task.id : '未入队'} reply=${f5Reply ? 'ok' : '缺失'} tools=${JSON.stringify(toolNames)} emojiRule=${f5EmojiOk}`);
   await shot(p, 'intent-layer-05-toolcall.png');
   // F5 的任务已进入串行执行器（mock view API 返回 -404 → 快速失败），清库前等执行器排空
   const RUNNING = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];

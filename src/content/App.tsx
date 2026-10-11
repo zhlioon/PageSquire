@@ -518,11 +518,20 @@ export function App({ setHostPos, drainPending }: Props) {
     const msgCount = activeRef.current?.messages.length ?? 0;
     const newlyVisible = list.filter(
       (t) =>
-        (t.status === 'review' || t.status === 'failed') &&
-        (reseed || !prev.has(t.id) || (prev.get(t.id) !== 'review' && prev.get(t.id) !== 'failed')),
+        ((t.status === 'review' || t.status === 'failed') &&
+          (reseed || !prev.has(t.id) || (prev.get(t.id) !== 'review' && prev.get(t.id) !== 'failed'))) ||
+        // 1f F3：对话指令直接存入的回复笔记以 done 终态出生（无 review 前态）——出生会话即
+        // 当前会话时入集（done 定格卡，F7 后可点开结果视图）；reseed 不重播（与其它终态定格卡同口径）
+        (!reseed &&
+          t.kind === 'chat' &&
+          t.status === 'done' &&
+          !prev.has(t.id) &&
+          !!t.sessionId &&
+          t.sessionId === sid),
     );
     // D2/D3：出生会话与锚点记录。首次出现（无出生记录）→ 记 birth=当前会话、anchor=当前消息数；
-    // 重播（reseed）→ 仅同会话出生者重新入集且锚点更新到当前底部；异会话出生者跳过（不窜卡）。
+    // 重播（reseed）→ 仅同会话出生者重新入集，锚点沿用出生时的原值（1f F6：收起重开后卡片
+    // 钉在原时间线位置，不再贴到当前底部）；异会话出生者跳过（不窜卡）。
     const admitted: Task[] = [];
     for (const t of newlyVisible) {
       const birth = cardBirthRef.current.get(t.id);
@@ -532,8 +541,7 @@ export function App({ setHostPos, drainPending }: Props) {
         admitted.push(t);
       } else if (birth === sid) {
         if (reseed) {
-          cardAnchorRef.current.set(t.id, msgCount); // 重播贴到当前底部
-          admitted.push(t);
+          admitted.push(t); // 1f F6：重播沿用原锚点（cardAnchorRef 不再覆盖），卡片钉在出生时的时间线位置
         }
         // 非 reseed 的重复通报（如 writing→failed 转折）时卡片已在集内，无需处理
       }
@@ -615,6 +623,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
   /** R5/D5 打开审阅画布（画布按任务状态呈现：编辑器/运行详情/结果/已取消）。
    *  E2：origin 记录进入来源，返回/Escape/存入成功后按来源回上一页（任务行→任务 Tab，其余→对话）。
+   *  1f F5：同时把 Tab 切到画布来源页（画布只在来源 Tab 上显示，切 Tab 保留不关）。
    *  不聚焦聊天输入——直达画布时按键应落在正文/标签输入框，而非画布后面的聊天框。 */
   function openReviewDrawer(taskId?: string, origin: 'task-row' | 'chat-card' | 'message' = 'message') {
     void refreshTasks();
@@ -622,6 +631,7 @@ export function App({ setHostPos, drainPending }: Props) {
       setReviewId(taskId);
       setReviewOpen(true);
       setReviewOrigin(origin);
+      setTab(origin === 'task-row' ? 'tasks' : 'chat');
     } else {
       setReviewOpen(false);
       setReviewId(null);
@@ -637,12 +647,9 @@ export function App({ setHostPos, drainPending }: Props) {
     setTab(reviewOrigin === 'task-row' ? 'tasks' : 'chat');
   }
 
-  /** D9 顶栏 Tab 切换：画布打开时点任一 Tab = 关闭画布并切换（修"点 Tab 无反应"） */
+  /** D9→1f F5 演进：切 Tab 不再关闭画布——仅 setTab；画布渲染按「当前 tab === 来源 tab」
+   *  判定（切走时隐藏、组件卸载即落盘草稿，切回自动重现）。真关闭仍走返回按钮/Escape。 */
   function onTabClick(next: 'chat' | 'tasks' | 'history'): void {
-    if (reviewOpen) {
-      setReviewOpen(false);
-      setReviewId(null);
-    }
     setTab(next);
   }
 
@@ -1387,16 +1394,9 @@ export function App({ setHostPos, drainPending }: Props) {
   // ---- 任务 Tab（1b）：列表规则对齐 popup 任务台 ----
   /** Tab 徽标 = 运行中 + 待确认任务数 */
   const taskBadge = tasks.filter((t) => RUNNING_STAGES.includes(t.status) || t.status === 'review').length;
-  /** 未完结（含 failed，可操作）置顶 createdAt 正序 + 终态最近 30 条 updatedAt 倒序 */
-  const taskPaneList = [
-    ...tasks
-      .filter((t) => !['done', 'cancelled'].includes(t.status))
-      .sort((a, b) => a.createdAt - b.createdAt),
-    ...tasks
-      .filter((t) => t.status === 'done' || t.status === 'cancelled')
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, 30),
-  ];
+  /** 1f F4：任务列表纯 createdAt 倒序（最新在最上，不分状态分组——用户首先关心刚发生的）；
+   *  截断保留最近 30 条（更早的历史去全屏任务台/popup 看） */
+  const taskPaneList = [...tasks].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
 
   /** 卡片「轨迹 ▾」展开/收起 */
   function toggleAudit(id: string): void {
@@ -1688,7 +1688,7 @@ export function App({ setHostPos, drainPending }: Props) {
           </div>
         </div>
 
-        {/* 任务页：列表规则对齐 popup 任务台（未完结置顶 createdAt 正序 + 终态最近 30 条 updatedAt 倒序）。
+        {/* 任务页：1f F4 列表纯 createdAt 倒序（最近 30 条，不分状态分组）。
             D5：所有行可点——点击打开画布，画布按任务状态呈现（编辑器/运行详情/结果/已取消）；
             done 行另有「打开笔记」；头部可全屏打开任务台标签页 */}
         <div class={`pane${tab === 'tasks' ? ' on' : ''}`} data-testid="pane-tasks">
@@ -1928,8 +1928,10 @@ export function App({ setHostPos, drainPending }: Props) {
       )}
 
       {/* R5/D5 审阅画布 = 唯一形态，按任务状态呈现：review/failed=编辑器、running=任务详情、
-          done=写入结果、cancelled=已取消说明；返回按钮关闭画布直达对话 */}
-      {reviewOpen && editorTask && (
+          done=写入结果、cancelled=已取消说明；返回按钮关闭画布直达对话。
+          1f F5：画布只在「来源 Tab」上显示（task-row→tasks，chat-card/message→chat）——切走时
+          隐藏（组件卸载，useNoteDraft 卸载即落盘最后 400ms 编辑），切回自动重现 */}
+      {reviewOpen && editorTask && tab === (reviewOrigin === 'task-row' ? 'tasks' : 'chat') && (
         <div class="drawer" data-testid="ps-review-drawer">
           <div class="drawer-head">
             <button
@@ -2202,8 +2204,9 @@ function ReviewEditor({
   );
 }
 
-/** R4 任务卡片（对话流内按 D2 锚点插进时间线的系统卡片，Muse 式）：就绪/失败提醒（整卡可点
- *  开画布，高亮）→ 终态定格（已存入/已放弃）；右上角删除任务（R7，confirm 后彻底删除）。
+/** R4 任务卡片（对话流内按 D2 锚点插进时间线的系统卡片，Muse 式）：就绪/失败提醒 → 终态定格
+ *  （已存入/已放弃）；1f F7 起全状态整卡可点开画布（画布按状态分派编辑器/详情/结果/说明视图）。
+ *  右上角删除任务（R7，confirm 后彻底删除）。
  *  运行中任务不渲染卡片——执行期间感知走任务 Tab 徽标 + AI 回执，停止按钮在任务 Tab 行内。
  *  左侧图形框按任务类型呈现（▶=视频笔记 / ⧉=对话归档；D10 状态符号已去）。 */
 function TaskCard({
@@ -2222,8 +2225,11 @@ function TaskCard({
   onClose: () => void;
 }) {
   const t = task;
-  /** review/failed 整卡可点开画布（failed=写入失败就地重试） */
-  const openable = t.status === 'review' || t.status === 'failed';
+  /** 1f F7：全状态整卡可点——点击行为与任务 Tab 行一致（review/failed=编辑器、running=详情+停止、
+   *  done=结果、cancelled=说明），与 onOpenReview 同一入口（openReviewDrawer(t.id, 'chat-card')），
+   *  画布内部按状态分派视图 */
+  const openTitle =
+    t.status === 'review' || t.status === 'failed' ? '查看与编辑笔记草稿' : '查看任务详情';
   const cls = t.status === 'review' ? ' ready' : t.status === 'done' ? ' done' : ' drop';
   const icon = t.kind === 'chat' ? '⧉' : '▶';
   return (
@@ -2232,7 +2238,8 @@ function TaskCard({
       data-testid="task-card"
       data-task-id={t.id}
       data-status={t.status}
-      {...(openable ? { onClick: onOpenReview, title: '查看与编辑笔记草稿' } : {})}
+      onClick={onOpenReview}
+      title={openTitle}
     >
       <div class="tc-head">
         <div class="tc-icon">{icon}</div>

@@ -1,5 +1,6 @@
 // 预览确认编辑器共用逻辑（任务台 TaskRow 与浮窗审阅抽屉同源，防两处漂移）：
-// 草稿初始化/重置、400ms 防抖落盘到任务记录（记录级写，跨入口接力）、确认写入、放弃。
+// 草稿初始化/重置、400ms 防抖落盘到任务记录（记录级写，跨入口接力；1f F5 卸载时先落盘再清）、
+// 确认写入、放弃。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Task } from './types';
 import { updateTask } from './storage';
@@ -28,7 +29,19 @@ export function useNoteDraft(task: Task) {
 
   useEffect(() => {
     return () => {
-      if (draftTimer.current) clearTimeout(draftTimer.current);
+      // 1f F5：卸载时若有未到期的防抖落盘，立即执行（先落盘再清）——切 Tab/关画布不再丢最后
+      // 400ms 的编辑内容；重开画布从任务记录恢复时内容完整
+      if (draftTimer.current) {
+        clearTimeout(draftTimer.current);
+        draftTimer.current = null;
+        const t = taskRef.current;
+        const { body, tags, links } = cur.current;
+        void updateTask(t.id, {
+          noteBody: body.trim() || t.noteBody,
+          draftTags: splitList(tags),
+          draftLinks: splitList(links),
+        }).catch(() => undefined);
+      }
     };
   }, []);
 

@@ -8,8 +8,8 @@ import { SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
 import { streamChat, LlmConfigError, type LlmChatMessage, type LlmToolDef, type LlmToolCall } from '../lib/llm';
 import { llmOrigin } from '../lib/origin';
 import { collectSources, normalizeSourceUrl, sourceRefLabel } from '../lib/context';
-import { replaceMessageByMid, setSessionSubtitle, renameSession } from '../lib/sessions';
-import { enqueueTask, writeReviewedNote } from '../lib/pipeline';
+import { replaceMessageByMid, setSessionSubtitle, renameSession, getSession } from '../lib/sessions';
+import { enqueueTask, writeReviewedNote, saveReplyNoteDirect } from '../lib/pipeline';
 import { getVideoInfo, fetchSubtitle, formatSubtitleText } from '../lib/bilibili';
 import { cleanBiliTitle, localDateTime } from '../shared/util';
 
@@ -19,7 +19,8 @@ const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览�
 回答时请优先依据相关引用块的内容，并可自然地提及来源（如「根据引用2」）；引用块未覆盖或与问题无关时按通用知识回答并说明。
 用户消息末尾可能标注「（本条提问时页面：引用N）」表示提问时所看的页面；用户可能跨页面提问、要求对比不同页面，此时请综合多条引用作答。
 回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。
-用户想执行动作（视频转笔记、把就绪草稿存入、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。
+输出使用纯文字，不使用任何 emoji/图标符号（如 📋🎉 等）。
+用户想执行动作（视频转笔记、把就绪草稿存入、把对话中的回复内容存成笔记、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。
 用户要求总结/分析视频内容时，若上下文中尚无该视频字幕且当前页面是B站视频，先调用 import_subtitle 引入字幕，再基于引入结果作答。`;
 
 export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource'>;
@@ -58,6 +59,15 @@ const CHAT_TOOLS: LlmToolDef[] = [
     function: {
       name: 'import_subtitle',
       description: '用户明确要求把当前视频的CC字幕引入为对话上下文时调用',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_note_from_reply',
+      description:
+        '把对话中已有的回复内容（如用户刚才让做的总结）直接写入Obsidian成为笔记——用户说"把这份总结/刚才的回复存到笔记/存入Obsidian"且指的是对话内容时调用',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -105,8 +115,12 @@ async function executeChatTool(
       }
     }
     const map = await getTasks();
-    const cand = Object.values(map).filter((t) => t.status === 'review' || t.status === 'failed');
-    if (cand.length === 0) return { receipt: '当前没有待写入的笔记草稿' };
+    // 1f F2：空草稿守卫——noteBody 为空（或纯空白）的记录不算"内容就绪"，过滤后再判有无候选，
+    // 不再让"笔记正文为空"错误漏到用户面前
+    const cand = Object.values(map).filter(
+      (t) => (t.status === 'review' || t.status === 'failed') && !!t.noteBody?.trim(),
+    );
+    if (cand.length === 0) return { receipt: '当前没有内容就绪的笔记草稿' };
     const m = /《([^》]+)》/.exec(lastUser);
     const picked =
       (m && cand.find((t) => t.title.includes(m[1]!))) ?? cand.sort((a, b) => b.createdAt - a.createdAt)[0]!;
@@ -158,6 +172,48 @@ async function executeChatTool(
       };
     } catch (e) {
       return { receipt: `字幕引入失败：${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+  if (name === 'save_note_from_reply') {
+    // 1f F3：把对话中已有的回复直接写入 Obsidian（不经 review 确认）。
+    // 1. 定位目标回复：最近一条有内容且无错误的 assistant 消息（最小实现取最近，不做《标题》弱匹配）
+    const msgs = ctx.session?.messages ?? [];
+    let target: { content: string; mid?: string; stampUrl: string } | null = null;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.role !== 'assistant' || m.error || !m.content.trim()) continue;
+      // 该回复关联邮戳：回复本身无邮戳，向前取最近一条带邮戳的用户消息
+      let stampUrl = '';
+      for (let j = i - 1; j >= 0; j--) {
+        const prevMsg = msgs[j]!;
+        if (prevMsg.role === 'user' && prevMsg.stamp?.url) {
+          stampUrl = prevMsg.stamp.url;
+          break;
+        }
+      }
+      target = { content: m.content, mid: m.mid, stampUrl };
+      break;
+    }
+    if (!target) return { receipt: '当前没有可保存的对话回复' };
+    // 2. 标题：回复首行 H1 > 会话标题（剥自动命名的「 · MM-DD HH:mm」后缀）> 当前页标题
+    const firstLine = target.content.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+    let title = /^#\s+(.+?)\s*$/.exec(firstLine)?.[1]?.trim() ?? '';
+    if (!title && ctx.sessionId) {
+      const st = (await getSession(ctx.sessionId).catch(() => null))?.title ?? '';
+      title = st.replace(/\s*·\s*\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?\s*$/, '').trim();
+    }
+    if (!title) title = pc?.title || '对话笔记';
+    try {
+      const r = await saveReplyNoteDirect({
+        title,
+        url: target.stampUrl || pc?.url || '',
+        body: target.content,
+        ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+        ...(target.mid ? { mid: target.mid } : {}),
+      });
+      return { receipt: `已存入 Obsidian：${r.notePath}（未打标——检索式打标将在下期加入）` };
+    } catch (e) {
+      return { receipt: `写入失败：${e instanceof Error ? e.message : String(e)}` };
     }
   }
   return { receipt: `未知工具：${name}` };

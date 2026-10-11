@@ -13,7 +13,7 @@ import {
 import { restConnFromSettings, probeRest, putNote, getVaultFile, type RestConn } from './localRest';
 import { getVideoInfo, fetchSubtitle, formatSubtitleText } from './bilibili';
 import { streamChat, type StreamDoneMeta } from './llm';
-import { runTagging, composeNote, composeRawSubtitleArchive } from './tagging';
+import { runTagging, composeNote, composeRawSubtitleArchive, stripDuplicateH1 } from './tagging';
 import { markMessageArchived } from './sessions';
 import { sanitizeFileName, cleanBiliTitle, localDateTime, uid } from '../shared/util';
 
@@ -467,7 +467,8 @@ export async function writeReviewedNote(
   try {
     const settings = await getSettings();
     const conn = restConnFromSettings(settings);
-    const body = edits?.body?.trim() || task.noteBody || '';
+    // 1f F8：正文首个非空行若是与任务标题归一化相等的「# X」，剥掉该行（composeNote 会再写标题）
+    const body = stripDuplicateH1(edits?.body?.trim() || task.noteBody || '', task.title);
     if (!body) throw new Error('笔记正文为空');
     const tags = edits?.tags ?? task.draftTags ?? [];
     const links = edits?.links ?? task.draftLinks ?? [];
@@ -626,4 +627,70 @@ export async function enqueueChatTask(input: {
   await putTaskRecord(task);
   await addStep(task.id, '入队', `对话回复归档 · ${input.url}`);
   return task;
+}
+
+/** 1f F3：把对话回复直接写入 Obsidian（不经 review 确认流——用户明确说"把这份总结存到笔记"）。
+ *  写库段参照 writeReviewedNote：composeNote + uniquePath + putNote；tags/links 一律为空
+ *  （检索式打标下期加入，回执如实说明）。同时落一条 kind='chat' 的 done 任务记录——
+ *  复用任务数据结构使卡片/任务 Tab 自然呈现（F7 修复后 done 卡可点开结果视图）；
+ *  sessionId+mid 经 markMessageArchived 回填消息 archived.notePath（复用现有链路）。
+ *  写入失败向上抛（不落任务记录），调用方（chat.ts）包装失败回执。 */
+export async function saveReplyNoteDirect(input: {
+  title: string;
+  url: string;
+  body: string;
+  sessionId?: string;
+  mid?: string;
+}): Promise<{ taskId: string; notePath: string }> {
+  if (!input.body.trim()) throw new Error('回复内容为空');
+  const settings = await getSettings();
+  const conn = restConnFromSettings(settings);
+  const title = cleanBiliTitle(input.title) || input.title || '网页笔记';
+  // F8：回复自己写的「# 标题」若与最终标题归一化相等，剥掉（composeNote 统一写标题）
+  const body = stripDuplicateH1(input.body.trim(), title);
+  const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
+  const dirNorm = dir.endsWith('/') ? dir : dir + '/';
+  const notePath = await uniquePath(conn, dirNorm + sanitizeFileName(title) + '.md');
+  const content = composeNote({
+    title,
+    url: input.url,
+    date: localDateTime(),
+    body,
+    tags: [],
+    links: [],
+    sourceType: 'web',
+  });
+  await putNote(conn, notePath, content);
+
+  // 任务记录：直接以 done 终态落盘（轨迹呈现"由对话指令直接存入 → 已写入"两步）
+  const now = Date.now();
+  const task: Task = {
+    id: uid('t_'),
+    kind: 'chat',
+    bvid: '',
+    page: 1,
+    title,
+    status: 'done',
+    createdAt: now,
+    updatedAt: Date.now(),
+    attempts: 1,
+    noteBody: body,
+    sourceUrl: input.url,
+    notePath,
+    steps: [
+      { at: now, event: '入队', detail: '由对话指令直接存入' },
+      { at: Date.now(), event: '已写入', detail: notePath },
+    ],
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.mid ? { mid: input.mid } : {}),
+  };
+  await putTaskRecord(task);
+  // 消息回填 archived.notePath（浮窗"已归档/打开笔记"徽标走现有链路）
+  if (input.sessionId && input.mid) {
+    await markMessageArchived(input.sessionId, input.mid, { taskId: task.id, notePath }).catch(
+      () => undefined,
+    );
+  }
+  notifySw('书童：笔记已写入 Obsidian', `《${title.slice(0, 40)}》已保存到 ${notePath}`);
+  return { taskId: task.id, notePath };
 }

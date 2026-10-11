@@ -101,6 +101,32 @@ export async function runTagging(
   return { tags, links: uniqueLinks, skipped: false };
 }
 
+/** 标题归一化（F8 剥重复 H1 用）：去全部空白与非字母数字字符（全/半角标点一并忽略），
+ *  小写比较——「# 星舰策略 ：第一部分」与标题「星舰策略: 第一部分」视为相等 */
+function normalizeTitleForDup(s: string): string {
+  return s
+    .replace(/[\s\u3000]/g, '')
+    .replace(/[^\p{L}\p{N}]/gu, '')
+    .toLowerCase();
+}
+
+/** 1f F8：剥重复 H1 标题——若 body 首个非空行是「# X」且 X 与任务标题归一化相等，剥掉该行（仅剥一次）。
+ *  转写提示词虽已要求不重复标题，模型偶发不听话——这是写入前的最后防线，
+ *  writeReviewedNote 与 saveReplyNoteDirect（对话回复直接存）共用。 */
+export function stripDuplicateH1(body: string, title: string): string {
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trim()) continue; // 跳过前导空行，只看首个非空行
+    const m = /^#\s+(.+?)\s*$/.exec(line);
+    if (m && normalizeTitleForDup(m[1]!) === normalizeTitleForDup(title)) {
+      lines.splice(i, 1);
+    }
+    break; // 首个非空行无论是否命中都终止（仅剥一次）
+  }
+  return lines.join('\n');
+}
+
 /** 合成最终 markdown（frontmatter + 正文 + 双链区） */
 export function composeNote(input: {
   title: string;

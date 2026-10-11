@@ -94,7 +94,8 @@ try {
   await shot(p, 'review-panel-01-tasks-tab.png');
 
   // ---------- T2. 待确认行点开 → 编辑器就位 ----------
-  await p.locator('[data-testid="panel-task-row"][data-status="review"]').first().click();
+  // 1f F4：列表纯 createdAt 倒序——TASK2（较新）现在是首行，按 task-id 点 TASK1
+  await p.locator(`[data-testid="panel-task-row"][data-task-id="${TASK1}"]`).click();
   const body = p.getByTestId('review-body');
   await body.waitFor({ timeout: 5000 });
   const v2 = await body.inputValue();

@@ -11,6 +11,9 @@
 //  TS9. D5 全状态行可点：running 行 → 任务详情视图（阶段说明+停止+轨迹）；done 行 → 结果视图；
 //       球红点在仅有运行中任务时也亮（D6）
 //  TS10. E2 画布返回 = 上一页：任务 Tab 行进 → 返回 → 任务 Tab 激活；对话卡片进 → 返回 → 对话 Tab 激活
+//  TS11. 1f F5 画布切 Tab 保留：画布开着（正文已输入）切到任务 Tab 再切回 → 画布重现且编辑内容保留
+//        （切走即隐藏，卸载落盘最后 400ms 防抖编辑；Escape/返回仍真关闭）
+//  TS12. 1f F4 任务列表纯 createdAt 倒序：种不同 createdAt 任务验证行序（最新在最上，不分状态分组）
 // LLM 走本地 mock（页面总结发送断言离线可重复）；写入断言依赖测试库 REST（离线则按 failed 降级断言，徽标同样归零）。
 import http from 'node:http';
 import {
@@ -234,7 +237,7 @@ try {
   rec.record('TS5-switch-session', backOnChat && bMsg >= 1 && activeId === SESS_B,
     `backOnChat=${backOnChat} bMsg=${bMsg} activeId=${activeId}`);
 
-  // ---------- TS2a + TS6. 种 review 任务 → 徽标=1；画布从 Tab 下方展开；画布开着点 Tab=关画布并切换（1d D9） ----------
+  // ---------- TS2a + TS6. 种 review 任务 → 徽标=1；画布从 Tab 下方展开；画布开着点 Tab=画布隐藏并切换（1f F5） ----------
   await writeTaskRecord(ctrl, {
     id: TASK_REV, kind: 'chat', bvid: '', page: 1,
     title: 'Tab壳徽标任务', status: 'review',
@@ -262,27 +265,32 @@ try {
   const headerBox = await p.getByTestId('ps-header').boundingBox();
   const drawerBox = await p.getByTestId('ps-review-drawer').boundingBox();
   const below = !!headerBox && !!drawerBox && drawerBox.y >= headerBox.y + headerBox.height - 1;
-  // D9：画布开着点对话 Tab → 画布 DOM 消失 + 对话页激活（修"点 Tab 无反应"）
+  // 1f F5：画布开着点对话 Tab → 画布 DOM 消失（切走隐藏，切回重现）+ 对话页激活
   await p.getByTestId('tab-chat').click();
   await p.waitForTimeout(300);
   const chatOnDuring = await paneOn('pane-chat');
   const drawerGoneOnTab = (await p.getByTestId('ps-review-drawer').count()) === 0;
-  rec.record('TS6-tab-click-closes-drawer', below && chatOnDuring && drawerGoneOnTab,
-    `below=${below} chatOnDuring=${chatOnDuring} drawerGoneOnTab=${drawerGoneOnTab}`);
+  rec.record('TS6-tab-click-hides-drawer', below && chatOnDuring && drawerGoneOnTab,
+    `below=${below} chatOnDuring=${chatOnDuring} drawerHiddenOnTab=${drawerGoneOnTab}`);
   await shot(p, 'tab-shell-02-drawer-below-tabs.png');
-  // 画布已被 Tab 点击关闭（D9），无需再点返回按钮
+  // 画布被 Tab 点击隐藏（F5），无需再点返回按钮
 
   // ---------- TS10. E2 返回 = 上一页：任务 Tab 行进画布 → 返回 → 任务 Tab；对话卡片进 → 返回 → 对话 ----------
+  // 1f F5：TS6 切到对话 Tab 后画布只是隐藏（reviewOpen 仍真）——先切回任务 Tab 验证「切回自动重现」，
+  // 再用返回按钮真关闭，然后按原 TS10 流程从行进入验证返回语义
   await p.getByTestId('tab-tasks').click();
-  await p.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
+  await p.waitForTimeout(300);
+  const drawerReappear = (await p.getByTestId('ps-review-drawer').count()) === 1;
+  await p.getByTestId('btn-review-close').click(); // 真关闭（返回按钮语义不变）
+  await p.waitForTimeout(300);
   await p.locator('[data-testid="panel-task-row"][data-status="review"]').first().click();
   await p.getByTestId('review-body').waitFor({ timeout: 5000 });
   await p.getByTestId('btn-review-close').click();
   await p.waitForTimeout(300);
   const backOnTasks = await paneOn('pane-tasks');
   const drawerGoneA = (await p.getByTestId('ps-review-drawer').count()) === 0;
-  rec.record('TS10a-return-to-tasks-tab', backOnTasks && drawerGoneA,
-    `tasksOn=${backOnTasks} drawerGone=${drawerGoneA}`);
+  rec.record('TS10a-return-to-tasks-tab', backOnTasks && drawerGoneA && drawerReappear,
+    `tasksOn=${backOnTasks} drawerGone=${drawerGoneA} reappearAfterTabBack=${drawerReappear}`);
   // 对话卡片（就绪卡）进画布 → 返回 → 对话 Tab
   await p.getByTestId('tab-chat').click();
   await p.waitForTimeout(300);
@@ -295,6 +303,26 @@ try {
   rec.record('TS10b-return-to-chat-tab', backOnChat10 && drawerGoneB,
     `chatOn=${backOnChat10} drawerGone=${drawerGoneB}`);
   await shot(p, 'tab-shell-07-return-origin.png');
+
+  // ---------- TS11. 1f F5 画布切 Tab 保留：输入后切走再切回，画布重现且编辑内容不丢 ----------
+  // TASK_REV 仍是 review；从对话卡片进画布 origin=chat-card → 画布在 chat Tab 上显示。
+  // 切走的瞬间画布卸载，useNoteDraft 把最后 400ms 防抖内的编辑立即落盘；切回重挂载从记录恢复。
+  await p.locator('[data-testid="task-card"][data-status="review"]').first().click();
+  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
+  await p.getByTestId('review-body').fill(REV_BODY + '\nTS11编辑增量');
+  await p.getByTestId('tab-tasks').click(); // 切走：画布隐藏
+  await p.waitForTimeout(300);
+  const drawerHidden11 = (await p.getByTestId('ps-review-drawer').count()) === 0;
+  await p.getByTestId('tab-chat').click(); // 切回：画布自动重现
+  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
+  const v11 = await p.getByTestId('review-body').inputValue();
+  const rec11 = (await readTasksMap(ctrl))[TASK_REV];
+  rec.record('TS11-canvas-keeps-edit-across-tabs',
+    drawerHidden11 && v11.includes('TS11编辑增量') && !!rec11?.noteBody?.includes('TS11编辑增量'),
+    `hidden=${drawerHidden11} bodyKept=${v11.includes('TS11编辑增量')} recordKept=${!!rec11?.noteBody?.includes('TS11编辑增量')}`);
+  await shot(p, 'tab-shell-08-canvas-keep.png');
+  await p.getByTestId('btn-review-close').click(); // 返回按钮仍真关闭（语义不变）
+  await p.waitForTimeout(300);
 
   // ---------- TS2b. 对话「存进去」确认 → 任务终结 → 徽标归零 ----------
   await p.getByTestId('tab-chat').click();
@@ -391,6 +419,34 @@ try {
   await p.waitForTimeout(300);
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
+
+  // ---------- TS12. 1f F4 任务列表纯 createdAt 倒序（最新在最上，不分状态分组） ----------
+  {
+    const now12 = Date.now();
+    const mk = (id, created) => ({
+      id, kind: 'chat', bvid: '', page: 1, title: `排序_${id}`, status: 'done',
+      createdAt: created, updatedAt: created, attempts: 1,
+      sourceUrl: 'https://example.com/qa-ts12', noteBody: 'x', notePath: '11_Generate/.ps-qa/x.md',
+    });
+    await writeTaskRecord(ctrl, mk('t_qa_ts12_old', now12 - 30000));
+    await writeTaskRecord(ctrl, mk('t_qa_ts12_mid', now12 - 20000));
+    await writeTaskRecord(ctrl, mk('t_qa_ts12_new', now12 - 5000));
+    await p.waitForTimeout(600); // storage 事件驱动列表刷新
+    await p.getByTestId('tab-tasks').click();
+    await p.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
+    const ids12 = await p
+      .locator('[data-testid="panel-task-row"]')
+      .evaluateAll((els) => els.map((e) => e.dataset.taskId));
+    const iNew = ids12.indexOf('t_qa_ts12_new');
+    const iMid = ids12.indexOf('t_qa_ts12_mid');
+    const iOld = ids12.indexOf('t_qa_ts12_old');
+    // 相对序断言（对串行执行器偶发复活 TS9 任务的容错）：new 在 mid 前、mid 在 old 前 = 倒序
+    rec.record('TS12-task-list-desc-order',
+      iNew > -1 && iMid > iNew && iOld > iMid,
+      `order=${JSON.stringify(ids12)}`);
+    await clearTaskStorage(ctrl);
+    await p.waitForTimeout(300);
+  }
 
   // ---------- TS7. 快捷键 Alt+Shift+S（toggle-squire）链路 ----------
   // 平台限制：CDP 合成键盘事件不进入浏览器加速键管道（实测 debug-kbd：真实注册的命令

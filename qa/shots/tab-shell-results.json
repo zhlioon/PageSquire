@@ -55,14 +55,14 @@
     "detail": "readyCard=1 runningCards=0"
   },
   {
-    "id": "TS6-tab-click-closes-drawer",
+    "id": "TS6-tab-click-hides-drawer",
     "pass": true,
-    "detail": "below=true chatOnDuring=true drawerGoneOnTab=true"
+    "detail": "below=true chatOnDuring=true drawerHiddenOnTab=true"
   },
   {
     "id": "TS10a-return-to-tasks-tab",
     "pass": true,
-    "detail": "tasksOn=true drawerGone=true"
+    "detail": "tasksOn=true drawerGone=true reappearAfterTabBack=true"
   },
   {
     "id": "TS10b-return-to-chat-tab",
@@ -70,9 +70,14 @@
     "detail": "chatOn=true drawerGone=true"
   },
   {
+    "id": "TS11-canvas-keeps-edit-across-tabs",
+    "pass": true,
+    "detail": "hidden=true bodyKept=true recordKept=true"
+  },
+  {
     "id": "TS2b-confirm-clears-badge",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-155931.md vault=true badge=\"\" frozenCard=1 rest=online"
+    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-172513.md vault=true badge=\"\" frozenCard=1 rest=online"
   },
   {
     "id": "TS8-task-row-delete",
@@ -88,6 +93,11 @@
     "id": "TS9b-done-row-result-view",
     "pass": true,
     "detail": "path=true openNote=1 dotWhileRunning=1"
+  },
+  {
+    "id": "TS12-task-list-desc-order",
+    "pass": true,
+    "detail": "order=[\"t_qa_ts12_new\",\"t_qa_ts12_mid\",\"t_qa_ts12_old\"]"
   },
   {
     "id": "TS7-toggle-squire-shortcut",
