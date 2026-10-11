@@ -27,7 +27,7 @@
   {
     "id": "T4a-done-with-path",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261011-024115.md"
+    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261011-105144.md"
   },
   {
     "id": "T4b-note-in-vault",
@@ -53,5 +53,10 @@
     "id": "T7-deeplink-popup",
     "pass": true,
     "detail": "popup body=QA-CHAT-ARCHIVE 归档正文…"
+  },
+  {
+    "id": "T8-canvas-confirm-write",
+    "pass": true,
+    "detail": "status=done path=11_Generate/.ps-qa/QA审阅链路-归档直达-20261011-105148.md drawerClosed=true backOnChat=true frozenCard=1"
   }
 ]

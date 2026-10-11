@@ -25,8 +25,10 @@ try {
   await p.getByTestId('btn-plus').click();
   await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
   const popTexts = await p.getByTestId('plus-pop').locator('button').allTextContents();
-  // 四个核心项（页面总结/＋自定义指令/引用管理/设置）齐备；库内可能存有自定义指令（追加项），断言包含而非全等
-  const coreOk = ['页面总结', '＋ 自定义指令', '引用管理', '设置'].every((t) => popTexts.includes(t));
+  // 三个核心项（页面总结/＋自定义指令/引用管理）齐备且不含「设置」（1c 起设置上移顶栏齿轮）；
+  // 库内可能存有自定义指令（追加项），断言包含而非全等
+  const coreOk =
+    ['页面总结', '＋ 自定义指令', '引用管理'].every((t) => popTexts.includes(t)) && !popTexts.includes('设置');
   rec.record('plus-pop-texts-no-emoji', coreOk, `texts=${JSON.stringify(popTexts)}`);
   await shot(p, 'emoji-smoke-01-plus-pop.png');
   await p.getByTestId('btn-plus').click(); // 收起弹出层

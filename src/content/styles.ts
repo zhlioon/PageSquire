@@ -142,6 +142,17 @@ export const FLOAT_CSS = `
   text-overflow: ellipsis;
 }
 .task-row .d { font-size: 11px; color: #78898d; }
+/* R3 任务行删除按钮：hover 显隐（参照历史 Tab 会话删除）；先停后删窗口期显示"停止中…" */
+.task-row .del {
+  border: none; background: none; color: #c2c7d1; cursor: pointer;
+  visibility: hidden; padding: 4px; flex: 0  0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  font: inherit; font-size: 11px;
+}
+.task-row:hover .del { visibility: visible; }
+.task-row .del:hover { color: #dc2626; }
+.task-row .del:disabled { cursor: default; color: #a8b4b8; }
+.task-row .del .stopping { white-space: nowrap; }
 .status-chip {
   font-size: 11px;
   border-radius: 999px;
@@ -333,8 +344,7 @@ export const FLOAT_CSS = `
 .session-item:hover .del { visibility: visible; }
 .session-item .del:hover { color: #dc2626; }
 
-/* A 方案：审阅抽屉（浮窗内预览确认笔记） */
-.session-item .rv-arrow { color: #c2c7d1; font-size: 17px; flex: 0 0 auto; }
+/* 审阅画布（浮窗内编辑笔记草稿；R5 起唯一形态，列表视图已删） */
 .rev-editor {
   flex: 1;
   overflow-y: auto;
@@ -393,6 +403,19 @@ export const FLOAT_CSS = `
   padding: 5px 9px;
 }
 .rev-actions { display: flex; gap: 8px; padding-top: 3px; }
+/* R6 画布底部按钮组：存入（主操作）/ 放弃（次要） */
+.rev-ok {
+  border: none; border-radius: 8px; padding: 6px 14px; font: inherit; font-size: 12.5px;
+  font-weight: 600; cursor: pointer; background: var(--ps-coral); color: var(--ps-ink);
+}
+.rev-ok:hover { background: #ff9a88; }
+.rev-ok:disabled { opacity: .55; cursor: default; }
+.rev-no {
+  border: none; border-radius: 8px; padding: 6px 14px; font: inherit; font-size: 12.5px;
+  cursor: pointer; background: var(--ps-canvas); color: var(--ps-muted);
+}
+.rev-no:hover { color: #b91c1c; }
+.rev-no:disabled { opacity: .55; cursor: default; }
 .rev-done {
   flex: 1;
   display: flex;
@@ -585,6 +608,16 @@ textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px r
 .savebtn:disabled { opacity: .5; cursor: default; }
 .saved { font-size: 11.5px; color: #059669; }
 
+/* R2 消息复制/编辑小图标按钮：无边框透明底、hover 浅底圆形（存入 Obsidian 保留文字按钮 .savebtn） */
+.icon-action {
+  border: none; background: transparent; color: #94a4a8;
+  width: 26px; height: 26px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; padding: 0; flex: 0 0 auto;
+}
+.icon-action:hover { background: rgba(24, 48, 58, 0.08); color: var(--ps-ink); }
+.icon-action svg { width: 14px; height: 14px; }
+
 /* U1：面板左缘拖拽调宽手柄 */
 .resize-handle {
   position: absolute;
@@ -671,6 +704,15 @@ textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px r
   cursor: pointer; flex: 0 0 auto;
 }
 .tc-stop:hover { border-color: var(--ps-coral-deep); color: var(--ps-coral-deep); background: var(--ps-coral-soft); }
+/* R7 卡片右上角删除按钮（✕） */
+.tc-close {
+  border: none; background: none; color: #b6c2c5; cursor: pointer;
+  width: 22px; height: 22px; border-radius: 6px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto;
+}
+.tc-close:hover { background: rgba(220, 38, 38, 0.09); color: #dc2626; }
+.tc-close svg { width: 13px; height: 13px; }
 .tc-bar { height: 3px; border-radius: 2px; background: var(--ps-canvas); overflow: hidden; }
 .tc-bar > i { display: block; height: 100%; width: 0%; background: var(--ps-coral); transition: width .6s ease; }
 .tc-stage { font-size: 12px; color: var(--ps-muted); word-break: break-all; }

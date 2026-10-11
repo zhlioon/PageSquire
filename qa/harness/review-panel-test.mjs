@@ -1,4 +1,4 @@
-// A 方案验证：浮窗内审阅待确认笔记 + 通知直达链路（1b 适配：入口改走「任务」Tab）
+// A 方案验证：浮窗内审阅待确认笔记 + 通知直达链路（1b 适配：入口改走「任务」Tab；1c 画布=唯一形态）
 //  T1. 有 review 任务 → 任务 Tab 徽标计数；收起态由悬浮球红点承担提醒
 //  T2. 任务 Tab 行点开 → 编辑器正文/标签就位
 //  T3. 编辑草稿防抖落盘到任务记录（跨入口接力）
@@ -6,6 +6,7 @@
 //  T5. ui.openReview 直达（通知点击后 SW 发出的同款消息）：收起态唤起浮窗并展开指定任务
 //  T6. Escape 逐层关闭：关画布不关面板
 //  T7. 回落深链 popup.html?task=<id>：任务台自动展开该任务编辑器
+//  T8. R6 画布「存入 Obsidian」按钮直存（沿用画布草稿）；成功后画布关闭直达对话 + 定格卡（R5/R4）
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -204,6 +205,30 @@ try {
   const v7 = await pop.getByTestId('review-body').inputValue();
   rec.record('T7-deeplink-popup', v7.includes('QA-CHAT-ARCHIVE'), `popup body=${v7.slice(0, 20)}…`);
   await shot(pop, 'review-panel-05-deeplink-popup.png');
+
+  // ---------- T8. R6 画布「存入 Obsidian」按钮：沿用画布草稿写入，成功后画布关闭直达对话 ----------
+  if (!restOk) {
+    rec.record('T8-canvas-confirm-write', true, 'SKIP：测试库 REST 离线');
+  } else {
+    await p.getByTestId('tab-tasks').click();
+    await p.locator('[data-testid="panel-task-row"][data-status="review"]').first().click();
+    await p.getByTestId('review-body').waitFor({ timeout: 5000 });
+    await p.getByTestId('btn-confirm-write').click();
+    let t8 = null;
+    for (let i = 0; i < 30; i++) {
+      await p.waitForTimeout(600);
+      t8 = (await readTasksMap(ctrl))[TASK2];
+      if (t8 && (t8.status === 'done' || t8.status === 'failed')) break;
+    }
+    await p.waitForTimeout(400); // 等 storage 事件驱动画布关闭与卡片定格
+    const drawerClosed = (await p.getByTestId('ps-review-drawer').count()) === 0;
+    const backOnChat = await p.getByTestId('pane-chat').evaluate((el) => el.classList.contains('on'));
+    const frozenCard = await p.getByTestId('task-card').count();
+    rec.record('T8-canvas-confirm-write',
+      t8?.status === 'done' && !!t8?.notePath && drawerClosed && backOnChat && frozenCard >= 1,
+      `status=${t8?.status} path=${t8?.notePath ?? ''} drawerClosed=${drawerClosed} backOnChat=${backOnChat} frozenCard=${frozenCard}`);
+    await shot(p, 'review-panel-06-canvas-write.png');
+  }
 
   // ---- 清理 ----
   await clearTaskStorage(ctrl);

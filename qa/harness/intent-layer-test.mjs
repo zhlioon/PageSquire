@@ -1,10 +1,11 @@
-// 意图层（Phase 1a）验证：快速通道命中/防误伤、对话指令写入、模型通道流式 tools、任务卡片与停止。
-//  F1. 快速通道-转笔记：B 站 mock 页输入「帮我把这个视频转成笔记」→ 回执 + 任务入队 + 任务卡片出现
+// 意图层（Phase 1a→1c）验证：快速通道命中/防误伤、对话指令写入、模型通道流式 tools、任务卡片与停止。
+//  F1. 快速通道-转笔记：B 站 mock 页输入「帮我把这个视频转成笔记」→ 回执 + 任务入队 + 任务 Tab 行存在、对话流无运行中卡片（R4）
 //  F2. 快速通道-防误伤：「视频第三分钟讲了什么？」走正常聊天（mock LLM 回复）且无新任务
 //  F3. 快速通道-引入字幕：mock bili.subtitleForChat（options 页消息监听抢占应答）→ 回执 + 会话 subtitleSource
 //  F4. 写入指令：种 review 任务 → 输入「存进去」→ 任务 done + notePath 落盘（REST 离线则断言 failed + 回执文字）
+//  F7. 放宽写入（R6）：种 review 任务 → 输入「存入笔记」→ 走写入（done/failed）且任务总数不变（无误建归档任务）
 //  F5. 模型通道：mock LLM SSE 返回 tool_calls 增量 → 工具被执行（任务入队）+ 回执落会话
-//  F6. 停止：种子任务带字幕直入转写（mock LLM 慢流不结束）→ 点卡片「停止」→ cancelled、无残留 writing
+//  F6. 停止：种子任务带字幕直入转写（mock LLM 慢流不结束）→ 任务 Tab 行内「停止」（R4 移位）→ cancelled、无残留 writing
 // 全程 mock LLM（本地 SSE），不读取 qa/harness/.env 的真实 key。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -158,13 +159,28 @@ try {
   mode = 'chat';
   await ask('帮我把这个视频转成笔记');
   const f1Reply = await waitLastAi(p, '已开始转写《意图层测试视频》');
-  await p.waitForTimeout(600); // 等任务记录/卡片经 storage 事件回流
+  await p.waitForTimeout(600); // 等任务记录经 storage 事件回流
   const f1Tasks = await readTasksMap(ctrl);
   const f1Bili = Object.values(f1Tasks).filter((t) => (t.kind ?? 'bili') === 'bili');
-  const f1Card = await p.getByTestId('task-card').count();
   const f1Steps = f1Bili[0]?.steps?.some((s) => s.event === '入队') ?? false;
-  rec.record('F1-quick-convert', !!f1Reply && f1Bili.length === 1 && f1Card >= 1,
-    `reply=${f1Reply ? 'ok' : '缺失'} tasks(bili)=${f1Bili.length} card=${f1Card} 入队step=${f1Steps}`);
+  // R4 Muse 式：运行中任务不在对话流渲染卡片（感知走任务 Tab 徽标/行 + AI 回执）；
+  // 若管线极快到达 review/failed 属就绪卡（data-status 非运行态），不算失败
+  const f1ChatRunningCards = await p.getByTestId('task-card').evaluateAll(
+    (els) =>
+      els.filter((el) =>
+        ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(el.dataset.status),
+      ).length,
+  );
+  await p.getByTestId('tab-tasks').click();
+  let f1Rows = 0;
+  for (let i = 0; i < 20 && f1Rows === 0; i++) {
+    await p.waitForTimeout(300);
+    f1Rows = await p.locator('[data-testid="panel-task-row"]').count();
+  }
+  await p.getByTestId('tab-chat').click();
+  rec.record('F1-quick-convert',
+    !!f1Reply && f1Bili.length === 1 && f1Rows >= 1 && f1ChatRunningCards === 0,
+    `reply=${f1Reply ? 'ok' : '缺失'} tasks(bili)=${f1Bili.length} taskRow=${f1Rows} chatRunningCard=${f1ChatRunningCards} 入队step=${f1Steps}`);
   await shot(p, 'intent-layer-01-convert.png');
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(500);
@@ -237,6 +253,56 @@ try {
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
 
+  // ---------- F7. 放宽写入正则（R6）：「存入笔记」指写入就绪草稿而非归档新回复 ----------
+  const TASK_F7 = 't_qa_intent_f7';
+  await writeTaskRecord(ctrl, {
+    id: TASK_F7, kind: 'chat', bvid: '', page: 1,
+    title: '意图层存入笔记测试', status: 'review',
+    createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+    sourceUrl: 'https://example.com/qa-intent-f7',
+    noteBody: 'QA-INTENT-F7 放宽写入测试正文。', draftTags: ['意图层'], draftLinks: [],
+    steps: [{ at: Date.now() - 3000, event: '入队', detail: '对话回复归档' }],
+  });
+  await p.waitForTimeout(600);
+  mode = 'chat';
+  const f7Count0 = Object.keys(await readTasksMap(ctrl)).length;
+  await ask('存入笔记'); // 旧逻辑被归档正则捕获 → 新建归档任务（bug）；新逻辑=写入就绪草稿
+  let t7 = null;
+  for (let i = 0; i < 30; i++) {
+    await p.waitForTimeout(500);
+    t7 = (await readTasksMap(ctrl))[TASK_F7];
+    if (t7 && (t7.status === 'done' || t7.status === 'failed')) break;
+  }
+  const f7Count1 = Object.keys(await readTasksMap(ctrl)).length;
+  const f7NoArchive = f7Count1 === f7Count0; // 任务总数不变 = 没有误建归档任务
+  const f7Wrote = restOk ? t7?.status === 'done' && !!t7?.notePath : t7?.status === 'failed';
+  rec.record('F7-relaxed-write-no-archive', f7NoArchive && f7Wrote,
+    `count=${f7Count0}→${f7Count1} status=${t7?.status ?? '未种入'} rest=${restOk ? 'online' : 'offline降级'}`);
+
+  // ---------- F8. 写入防误伤（审查补充）：有就绪任务时，无问号短问句不得触发写入 ----------
+  const TASK_F8 = 't_qa_intent_f8';
+  await writeTaskRecord(ctrl, {
+    id: TASK_F8, kind: 'chat', bvid: '', page: 1,
+    title: '意图层防误伤测试', status: 'review',
+    createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+    sourceUrl: 'https://example.com/qa-intent-f8',
+    noteBody: 'QA-INTENT-F8 防误伤测试正文。', draftTags: ['意图层'], draftLinks: [],
+    steps: [{ at: Date.now() - 3000, event: '入队', detail: '对话回复归档' }],
+  });
+  await p.waitForTimeout(600);
+  const f8Count0 = Object.keys(await readTasksMap(ctrl)).length;
+  await ask('怎么保存网页'); // 以疑问词开头的短句：不是写入指令，应走普通聊天
+  const f8Reply = await waitLastAi(p, '普通回复：', 15000); // mock chat 回复前缀
+  await p.waitForTimeout(500);
+  const f8Map = await readTasksMap(ctrl);
+  const f8Count1 = Object.keys(f8Map).length;
+  const f8Untouched = f8Map[TASK_F8]?.status === 'review'; // 就绪任务原封不动
+  rec.record('F8-write-guard-no-misfire', !!f8Reply && f8Count1 === f8Count0 && f8Untouched,
+    `reply=${f8Reply ? 'chat' : '缺失'} count=${f8Count0}→${f8Count1} f8=${f8Map[TASK_F8]?.status ?? '无'}`);
+
+  await clearTaskStorage(ctrl);
+  await p.waitForTimeout(400);
+
   // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话 ----------
   mode = 'toolcall';
   await ask('帮我把当前视频做成笔记可以吗'); // 不命中快速通道正则（无「转…笔记」）
@@ -265,7 +331,7 @@ try {
   await p.waitForTimeout(400);
 
 if (settled) {
-  // ---------- F6. 停止运行中任务（卡片「停止」→ task.stopRunning → cancelled） ----------
+  // ---------- F6. 停止运行中任务（R4：停止按钮在任务 Tab 运行中行内；对话流不渲染运行中卡片） ----------
   mode = 'slow';
   const TASK_F6 = 't_qa_intent_f6';
   await writeTaskRecord(ctrl, {
@@ -291,11 +357,15 @@ if (settled) {
     }
     f6Status = (await readTasksMap(ctrl))[TASK_F6]?.status ?? '';
   }
-  const cardSel = '[data-testid="task-card"]';
-  const stopBtn = p.locator(`${cardSel}`).getByTestId('btn-task-stop');
-  const stopVisible = (await stopBtn.count()) > 0;
+  // 运行中卡片不渲染（对话页 DOM 常驻，切 Tab 不影响 count）
+  const f6ChatCard = await p.getByTestId('task-card').count();
+  // 停止按钮在任务 Tab 的运行中行内（R4 从卡片移入）
+  await p.getByTestId('tab-tasks').click();
+  const rowSel = `[data-testid="panel-task-row"][data-task-id="${TASK_F6}"]`;
+  const stopBtn = p.locator(rowSel).getByTestId('btn-task-stop');
+  let stopVisible = (await stopBtn.count()) > 0;
   if (f6Status === 'transcribing' && stopVisible) {
-    await stopBtn.last().click();
+    await stopBtn.click();
     let t6 = null;
     for (let i = 0; i < 30; i++) {
       await p.waitForTimeout(400);
@@ -306,8 +376,8 @@ if (settled) {
     const noWriting = t6?.status !== 'writing';
     const partialKept = !!t6?.partialBody?.includes('F6部分正文');
     const stepStop = t6?.steps?.some((s) => s.event === '已停止') ?? false;
-    rec.record('F6-stop-running', stoppedOk && noWriting,
-      `status=${t6?.status} partial=${partialKept} 已停止step=${stepStop}`);
+    rec.record('F6-stop-running', stoppedOk && noWriting && f6ChatCard === 0,
+      `status=${t6?.status} partial=${partialKept} 已停止step=${stepStop} chatCard=${f6ChatCard}`);
     await shot(p, 'intent-layer-06-stopped.png');
   } else {
     rec.record('F6-stop-running', false, `前置不满足：status=${f6Status} stopBtn=${stopVisible}`);

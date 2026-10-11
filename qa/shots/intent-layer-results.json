@@ -2,7 +2,7 @@
   {
     "id": "F1-quick-convert",
     "pass": true,
-    "detail": "reply=ok tasks(bili)=1 card=1 入队step=true"
+    "detail": "reply=ok tasks(bili)=1 taskRow=1 chatRunningCard=0 入队step=true"
   },
   {
     "id": "F2-no-false-positive",
@@ -17,16 +17,26 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261011-024029.md file=true doneCard=1"
+    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261011-105116.md file=true doneCard=1"
+  },
+  {
+    "id": "F7-relaxed-write-no-archive",
+    "pass": true,
+    "detail": "count=1→1 status=done rest=online"
+  },
+  {
+    "id": "F8-write-guard-no-misfire",
+    "pass": true,
+    "detail": "reply=chat count=2→2 f8=review"
   },
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mv2qozfomd19r2r2 reply=ok 请求带tools=true"
+    "detail": "task=t_mv38876h8yny1phj reply=ok 请求带tools=true"
   },
   {
     "id": "F6-stop-running",
     "pass": true,
-    "detail": "status=cancelled partial=true 已停止step=true"
+    "detail": "status=cancelled partial=true 已停止step=true chatCard=0"
   }
 ]

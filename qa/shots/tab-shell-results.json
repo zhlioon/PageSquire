@@ -17,12 +17,12 @@
   {
     "id": "TS4-legacy-entries-gone",
     "pass": true,
-    "detail": "testids={\"btn-bili-convert\":0,\"btn-menu\":0,\"btn-pull-subtitle\":0,\"btn-review-entry\":0} classes={\".session-bar\":0,\".header-menu\":0,\".menu-backdrop\":0,\".bili-convert\":0}"
+    "detail": "testids={\"btn-bili-convert\":0,\"btn-menu\":0,\"btn-pull-subtitle\":0,\"btn-review-entry\":0,\"btn-open-settings\":0} classes={\".session-bar\":0,\".header-menu\":0,\".menu-backdrop\":0,\".bili-convert\":0} headerSettings=1"
   },
   {
     "id": "TS3a-plus-pop-items",
     "pass": true,
-    "detail": "items=[\"页面总结\",\"＋ 自定义指令\",\"引用管理\",\"设置\"]"
+    "detail": "items=[\"页面总结\",\"＋ 自定义指令\",\"引用管理\"]"
   },
   {
     "id": "TS3b-summarize-sends",
@@ -50,6 +50,11 @@
     "detail": "badge=\"1\""
   },
   {
+    "id": "TS2a2-ready-card-in-chat",
+    "pass": true,
+    "detail": "readyCard=1 runningCards=0"
+  },
+  {
     "id": "TS6-drawer-below-tabs-clickable",
     "pass": true,
     "detail": "below=true chatOnDuring=true drawerAlive=true"
@@ -57,7 +62,12 @@
   {
     "id": "TS2b-confirm-clears-badge",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-025015.md vault=true badge=\"\" rest=online"
+    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-105051.md vault=true badge=\"\" frozenCard=1 rest=online"
+  },
+  {
+    "id": "TS8-task-row-delete",
+    "pass": true,
+    "detail": "rows=2→1 recs=2→1 chatCards=0"
   },
   {
     "id": "TS7-toggle-squire-shortcut",

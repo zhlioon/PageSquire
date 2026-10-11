@@ -2,7 +2,7 @@
   {
     "id": "plus-pop-texts-no-emoji",
     "pass": true,
-    "detail": "texts=[\"页面总结\",\"＋ 自定义指令\",\"引用管理\",\"设置\"]"
+    "detail": "texts=[\"页面总结\",\"＋ 自定义指令\",\"引用管理\"]"
   },
   {
     "id": "history-del-svg",

@@ -282,6 +282,13 @@ export async function updateTask(id: string, patch: Partial<Task>): Promise<Task
   return next;
 }
 
+/** 删除单个任务（记录 + 出索引，与 deleteSessionRecord 同风格）。
+ *  注意：运行中任务的删除须先停到终态再调（防 processTask 在途读-改-写复活记录）。 */
+export async function deleteTask(id: string): Promise<void> {
+  await chrome.storage.local.remove(taskKey(id));
+  await removeFromIndex(KEYS.tasks, id);
+}
+
 // ===================== UI / 快捷指令 =====================
 
 export async function getUiState(): Promise<UiState> {

@@ -1,11 +1,13 @@
-// 1b Tab 壳验证（浮窗顶栏 = logo + 对话/任务(徽标)/历史 + 新对话 + 收起）：
+// 1c Tab 壳验证（浮窗顶栏 = logo + 对话/任务(徽标)/历史 + 新对话 + 设置 + 收起）：
 //  TS1. 三个 Tab 切换与内容正确（对话=消息+输入、任务=列表、历史=会话）
-//  TS2. 任务 Tab 徽标：种 1 条 review 任务 → badge=1；对话「存进去」确认后归零
-//  TS3. 「＋」弹出层四项可用（页面总结发送 / 引用面板打开 / 设置按钮存在 / 自定义表单展开）
-//  TS4. 删除项不存在：btn-bili-convert / btn-menu / btn-pull-subtitle / session-bar 等旧入口计数=0
+//  TS2. 任务 Tab 徽标：种 1 条 review 任务 → badge=1 + 对话流就绪提醒卡（R4）；对话「存进去」确认后归零、终态定格卡留存
+//  TS3. 「＋」弹出层三项可用（页面总结发送 / 引用面板打开 / 自定义表单展开；1c 起设置上移顶栏）
+//  TS4. 删除项不存在：btn-bili-convert / btn-menu / btn-pull-subtitle / session-bar 等旧入口计数=0；
+//       R1 设置齿轮 btn-settings 在顶栏（ps-header 内）
 //  TS5. 历史 Tab 切换会话生效（复用 scroll-memory 的多会话种子法）
-//  TS6. 画布从 Tab 栏下方展开且 Tab 仍可点（画布开着切任务/对话 Tab）
+//  TS6. 画布从 Tab 栏下方展开且 Tab 仍可点（画布开着切任务/对话 Tab）；返回直达对话（R5 单击关闭）
 //  TS7. 浏览器级快捷键 Alt+Shift+S（toggle-squire）呼出/收起仍工作
+//  TS8. 任务 Tab 行删除（R3）：终态任务直接删——记录/索引出清、对话流卡片随之消失
 // LLM 走本地 mock（页面总结发送断言离线可重复）；写入断言依赖测试库 REST（离线则按 failed 降级断言，徽标同样归零）。
 import http from 'node:http';
 import {
@@ -157,12 +159,13 @@ try {
   await p.getByTestId('tab-chat').click();
   await p.waitForTimeout(200);
 
-  // ---------- TS4. 删除项不存在（旧按钮/旧容器类名计数=0） ----------
+  // ---------- TS4. 删除项不存在（旧按钮/旧容器类名计数=0）+ R1 设置按钮在顶栏 ----------
   const gone = {
     'btn-bili-convert': await p.getByTestId('btn-bili-convert').count(),
     'btn-menu': await p.getByTestId('btn-menu').count(),
     'btn-pull-subtitle': await p.getByTestId('btn-pull-subtitle').count(),
     'btn-review-entry': await p.getByTestId('btn-review-entry').count(),
+    'btn-open-settings': await p.getByTestId('btn-open-settings').count(),
   };
   const goneCls = {
     '.session-bar': await p.locator('.session-bar').count(),
@@ -170,16 +173,19 @@ try {
     '.menu-backdrop': await p.locator('.menu-backdrop').count(),
     '.bili-convert': await p.locator('.bili-convert').count(),
   };
+  // R1：设置入口上移顶栏（齿轮 iconbtn，位于收起按钮旁）
+  const headerSettings = await p.getByTestId('ps-header').getByTestId('btn-settings').count();
   const allGone = Object.values(gone).every((n) => n === 0) && Object.values(goneCls).every((n) => n === 0);
-  rec.record('TS4-legacy-entries-gone', allGone, `testids=${JSON.stringify(gone)} classes=${JSON.stringify(goneCls)}`);
+  rec.record('TS4-legacy-entries-gone', allGone && headerSettings === 1,
+    `testids=${JSON.stringify(gone)} classes=${JSON.stringify(goneCls)} headerSettings=${headerSettings}`);
 
-  // ---------- TS3. 「＋」弹出层四项 ----------
+  // ---------- TS3. 「＋」弹出层三项（R1 起设置项上移顶栏） ----------
   await p.getByTestId('btn-plus').click();
   await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
-  const settingBtn = await p.getByTestId('btn-open-settings').count();
   const popButtons = await p.getByTestId('plus-pop').locator('button').allTextContents();
-  const fourItems = ['页面总结', '＋ 自定义指令', '引用管理', '设置'].every((t) => popButtons.includes(t));
-  rec.record('TS3a-plus-pop-items', fourItems && settingBtn === 1, `items=${JSON.stringify(popButtons)}`);
+  const threeItems =
+    ['页面总结', '＋ 自定义指令', '引用管理'].every((t) => popButtons.includes(t)) && !popButtons.includes('设置');
+  rec.record('TS3a-plus-pop-items', threeItems, `items=${JSON.stringify(popButtons)}`);
   // 页面总结：点击即发送（mock LLM 回复；断言用户消息与回复落会话）
   await p.getByTestId('plus-pop').getByText('页面总结', { exact: true }).click();
   let sumUser = false;
@@ -236,6 +242,16 @@ try {
   await p.waitForTimeout(600); // storage 事件驱动徽标/列表刷新
   const badge1 = await p.getByTestId('tab-tasks-badge').innerText();
   rec.record('TS2a-badge-counts-review', badge1.trim() === '1', `badge="${badge1}"`);
+  // R4：就绪任务在对话流出现提醒卡片；运行中任务不渲染（全程无运行中态卡片）
+  const readyCards = await p.locator('[data-testid="task-card"][data-status="review"]').count();
+  const runningCards = await p.getByTestId('task-card').evaluateAll(
+    (els) =>
+      els.filter((el) =>
+        ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(el.dataset.status),
+      ).length,
+  );
+  rec.record('TS2a2-ready-card-in-chat', readyCards === 1 && runningCards === 0,
+    `readyCard=${readyCards} runningCards=${runningCards}`);
   await p.getByTestId('tab-tasks').click();
   await p.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
   await p.locator('[data-testid="panel-task-row"][data-status="review"]').first().click();
@@ -251,8 +267,8 @@ try {
   rec.record('TS6-drawer-below-tabs-clickable', below && chatOnDuring && drawerAlive,
     `below=${below} chatOnDuring=${chatOnDuring} drawerAlive=${drawerAlive}`);
   await shot(p, 'tab-shell-02-drawer-below-tabs.png');
-  await p.getByTestId('btn-review-close').click(); // 编辑器 → 列表
-  await p.getByTestId('btn-review-close').click(); // 列表 → 关闭画布
+  // R5：画布返回直达对话（单次点击关闭，无中间列表视图）
+  await p.getByTestId('btn-review-close').click();
   await p.waitForTimeout(300);
 
   // ---------- TS2b. 对话「存进去」确认 → 任务终结 → 徽标归零 ----------
@@ -275,9 +291,33 @@ try {
     } catch { /* 文件不存在 */ }
   }
   const termOk = t2?.status === 'done' || t2?.status === 'failed';
-  const pass = termOk && badgeAfter.trim() === '' && (restOk ? t2?.status === 'done' && vaultOk : true);
+  await p.waitForTimeout(600); // 等 storage 事件驱动卡片定格渲染
+  // R4：确认写入后从可见态定格（done/failed 卡片留在对话流，无确认按钮也可感知结果）
+  const frozenCard = await p.getByTestId('task-card').count();
+  const pass = termOk && badgeAfter.trim() === '' && frozenCard >= 1 && (restOk ? t2?.status === 'done' && vaultOk : true);
   rec.record('TS2b-confirm-clears-badge', pass,
-    `status=${t2?.status} notePath=${t2?.notePath ?? ''} vault=${vaultOk} badge="${badgeAfter}" rest=${restOk ? 'online' : 'offline降级'}`);
+    `status=${t2?.status} notePath=${t2?.notePath ?? ''} vault=${vaultOk} badge="${badgeAfter}" frozenCard=${frozenCard} rest=${restOk ? 'online' : 'offline降级'}`);
+
+  // ---------- TS8. 任务 Tab 行删除（R3）：终态任务直接删（记录+索引出清，卡片随之消失） ----------
+  await p.getByTestId('tab-tasks').click();
+  await p.waitForTimeout(300);
+  const rowSel = '[data-testid="panel-task-row"]';
+  const rowsBefore = await p.locator(rowSel).count();
+  const recsBefore = Object.keys(await readTasksMap(ctrl)).length;
+  await p.locator(rowSel).first().hover(); // 删除按钮 hover 才可见（参照历史 Tab 会话删除）
+  await p.locator(rowSel).first().getByTestId('btn-task-delete').click();
+  let delOk = false;
+  let rowsAfter = rowsBefore;
+  for (let i = 0; i < 20 && !delOk; i++) {
+    await p.waitForTimeout(300);
+    rowsAfter = await p.locator(rowSel).count();
+    delOk =
+      rowsAfter === rowsBefore - 1 && Object.keys(await readTasksMap(ctrl)).length === recsBefore - 1;
+  }
+  const chatCardsAfterDel = await p.getByTestId('task-card').count();
+  rec.record('TS8-task-row-delete', delOk && chatCardsAfterDel === 0,
+    `rows=${rowsBefore}→${rowsAfter} recs=${recsBefore}→${Object.keys(await readTasksMap(ctrl)).length} chatCards=${chatCardsAfterDel}`);
+  await shot(p, 'tab-shell-04-task-delete.png');
 
   // ---------- TS7. 快捷键 Alt+Shift+S（toggle-squire）链路 ----------
   // 平台限制：CDP 合成键盘事件不进入浏览器加速键管道（实测 debug-kbd：真实注册的命令

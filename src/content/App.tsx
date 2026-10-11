@@ -13,6 +13,8 @@ import {
   setQuickCommands,
   getTasks,
   getTaskIndex,
+  getTaskRecord,
+  deleteTask,
   onStorageChanged,
   sweepOrphans,
   KEYS,
@@ -141,12 +143,15 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 审阅抽屉开合与其中展开编辑的任务 id（null = 列表视图） */
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewId, setReviewId] = useState<string | null>(null);
-  /** B2 任务卡片：本面板会话期间到达终态（done/cancelled）的任务定格可见；切会话/收起清空 */
-  const [seenTerm, setSeenTerm] = useState<Set<string>>(new Set());
+  /** R4 任务卡片可见集（Muse 式）：运行中任务不渲染；到达 review/failed 时入集（面板挂载时已就绪的
+   *  也入集，否则历史就绪任务无提醒）；从可见态转 done/cancelled 定格显示；切会话/收起清空 */
+  const [visibleCards, setVisibleCards] = useState<Set<string>>(new Set());
   /** 卡片「轨迹 ▾」展开集合（按任务 id） */
   const [auditOpen, setAuditOpen] = useState<Set<string>>(new Set());
-  /** 上一帧任务状态快照（判定「期间到达终态」：非终态 → 终态才入 seen） */
+  /** 上一帧任务状态快照（判定「转入 review/failed」：非就绪 → 就绪才入可见集） */
   const prevStatusRef = useRef<Map<string, TaskStatus>>(new Map());
+  /** R3 运行中任务「先停后删」窗口期（按钮显示"停止中…"并禁用） */
+  const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   function showToast(kind: 'ok' | 'err', text: string): void {
@@ -575,27 +580,28 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  /** 任务队列快照（待确认列表与审阅编辑器数据源）；顺带维护任务卡片的终态定格集合 */
-  async function refreshTasks() {
+  /** 任务队列快照（任务 Tab 与审阅画布数据源）；顺带维护 R4 卡片可见集。
+   *  reseed=true（面板重新展开）时无视上一帧快照，把当前 review/failed 全部入集——
+   *  与挂载首帧同口径：收起清空后重开，就绪任务仍要有提醒（悬浮球红点点开能看到卡片）。 */
+  async function refreshTasks(reseed = false) {
     const [map, order] = await Promise.all([getTasks(), getTaskIndex()]);
     const list = order.map((id) => map[id]).filter((t): t is Task => !!t);
     setTasks(list);
-    // B2：非终态 → 终态（done/cancelled）的任务加入 seen（继续显示定格卡）；
-    // 记录被删除的任务（清库等）从 seen 移除。挂载首帧 prev 为空 → 既有终态任务不显示。
+    // R4：非就绪（运行中或首帧）→ review/failed 的任务加入可见集（卡片出现在对话流末尾）；
+    // 挂载首帧 prev 为空 → 已处于 review/failed 的任务同样入集（历史就绪任务也要有提醒）。
+    // 已在集内的任务转 done/cancelled 时保持（从可见态转来的定格显示）；记录被删除的出集。
     const prev = prevStatusRef.current;
     prevStatusRef.current = new Map(list.map((t) => [t.id, t.status]));
-    const newlyTerm = list.filter(
+    const newlyVisible = list.filter(
       (t) =>
-        (t.status === 'done' || t.status === 'cancelled') &&
-        prev.has(t.id) &&
-        prev.get(t.id) !== 'done' &&
-        prev.get(t.id) !== 'cancelled',
+        (t.status === 'review' || t.status === 'failed') &&
+        (reseed || !prev.has(t.id) || (prev.get(t.id) !== 'review' && prev.get(t.id) !== 'failed')),
     );
-    setSeenTerm((s) => {
+    setVisibleCards((s) => {
       const live = new Set(list.map((t) => t.id));
       let next: Set<string> | null = null;
       const ensure = () => (next ??= new Set(s));
-      for (const t of newlyTerm) {
+      for (const t of newlyVisible) {
         if (!s.has(t.id)) ensure().add(t.id);
       }
       for (const id of s) {
@@ -605,9 +611,9 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }
 
-  /** B2：任务卡片生命周期——切会话/收起面板即消失（清空终态定格与轨迹展开态） */
+  /** R4：任务卡片生命周期——切会话/收起面板即消失（清空可见集与轨迹展开态） */
   function resetTaskCards(): void {
-    setSeenTerm(new Set());
+    setVisibleCards(new Set());
     setAuditOpen(new Set());
   }
 
@@ -652,16 +658,30 @@ export function App({ setHostPos, drainPending }: Props) {
     setVisible(true);
     updateUiMirror({ v: 1 });
     setUiState({ floatingVisible: true });
+    void refreshTasks(true); // R4：重开面板重播就绪提醒卡（收起时已清空可见集）
     if (focusInput) setTimeout(() => inputRef.current?.focus(), 50);
   }
 
-  /** A 方案：打开审阅抽屉（可带任务 id 直达编辑器）。不聚焦聊天输入——
-   *  直达编辑器时按键应落在正文/标签输入框，而非抽屉后面的聊天框。 */
+  /** R5 打开审阅画布（画布=唯一形态，必须带任务 id；无 id 的旧消息路径落到任务 Tab 让用户选）。
+   *  不聚焦聊天输入——直达画布时按键应落在正文/标签输入框，而非画布后面的聊天框。 */
   function openReviewDrawer(taskId?: string) {
     void refreshTasks();
-    setReviewId(taskId ?? null);
-    setReviewOpen(true);
+    if (taskId) {
+      setReviewId(taskId);
+      setReviewOpen(true);
+    } else {
+      setReviewOpen(false);
+      setReviewId(null);
+      setTab('tasks');
+    }
     show(false);
+  }
+
+  /** R5 关闭画布 = 直达对话（从任务 Tab 进入的也回对话 Tab） */
+  function closeReviewDrawer(): void {
+    setReviewOpen(false);
+    setReviewId(null);
+    setTab('chat');
   }
 
   function abortStream() {
@@ -688,10 +708,12 @@ export function App({ setHostPos, drainPending }: Props) {
     try {
       const session = await ensureSession();
       // A1 快速通道：固定说法命中 → 执行动作 + 回执落盘，不发起 LLM 请求。
-      // 写入/放弃仅在存在可写任务（review/failed）时拦截，其余情况照常走聊天流。
-      const intent = matchQuickIntent(q);
+      // R6 匹配顺序：存在可写任务（review/failed）时先试写入正则（放宽版）——
+      // 「存入笔记」这类短口吻此时指写入待确认草稿，而非归档新回复（真机反馈 bug 根因）。
+      const writable = await hasWritableTasks();
+      const intent = matchQuickIntent(q, writable);
       const gated = intent && (intent.kind === 'write' || intent.kind === 'discard');
-      if (intent && !(gated && !(await hasWritableTasks()))) {
+      if (intent && !(gated && !writable)) {
         const stamp = captureStamp();
         let updated = await appendMessage(session.id, { role: 'user', content: q, ts: Date.now(), stamp });
         if (!updated) {
@@ -1086,15 +1108,27 @@ export function App({ setHostPos, drainPending }: Props) {
 
   type QuickIntentKind = 'convert' | 'archive' | 'subtitle' | 'write' | 'discard';
 
-  /** 纯正则匹配（无副作用）。写入/放弃为整句固定说法；其余为包含式说法。
-   *  引入字幕兼顾两种语序（「引入字幕」/「字幕引入」——后者为规格测试样例的原话）。
+  /** R6 写入放宽版：整条消息 ≤14 字、以存入类口吻开头（可带请/帮我类前缀）、不带疑问词
+   *  （疑问句不是确认指令——"怎么保存网页"这类无问号短问句不得误触发）。
+   *  仅在存在可写任务时优先匹配——把「存入笔记」这类短口吻判给写入待确认草稿，而非归档新回复。 */
+  function isRelaxedWrite(q: string): boolean {
+    return (
+      q.length <= 14 &&
+      /^(?:请|麻烦|麻烦你|帮(?:我)?|给我)?(?:可以了|好了|搞定|存吧|存进去|存入|存进|存到|保存|写入)/.test(q) &&
+      !/[?？吗呢]/.test(q) &&
+      !/(怎么|如何|什么|哪些|为啥|为什么|几)/.test(q)
+    );
+  }
+
+  /** 纯正则匹配（无副作用）。writable=存在可写任务（review/failed）时写入放宽版优先（R6），
+   *  不命中再走常规包含式顺序；引入字幕兼顾两种语序（「引入字幕」/「字幕引入」——规格测试原话）。
+   *  写入口吻可带《标题》指名任务（多条就绪并存时；execQuickIntent 按《》子串选中）。
    *  回归套件的既有输入（「视频第三分钟讲了什么？」「第一问」等）不得命中——见注释逐条核对过。 */
-  function matchQuickIntent(q: string): { kind: QuickIntentKind } | null {
+  function matchQuickIntent(q: string, writable: boolean): { kind: QuickIntentKind } | null {
+    if (writable && isRelaxedWrite(q)) return { kind: 'write' };
     if (/转(成|为)?笔记/.test(q)) return { kind: 'convert' };
     if (/(存|保存|归档)[入进到]?.{0,6}(obsidian|库|笔记)/i.test(q)) return { kind: 'archive' };
     if (/(引入|加载|导入|拉取).{0,4}字幕|字幕.{0,2}(引入|加载)/.test(q)) return { kind: 'subtitle' };
-    // 写入/放弃允许紧跟《标题》指名任务（多条就绪并存时；execQuickIntent 按《》子串选中）
-    if (/^(可以了|好了|存进去|存入|写入吧?|保存吧?|存吧)(《[^》]+》)?[。！!?？，,\s]*$/.test(q)) return { kind: 'write' };
     if (/^(不要了?|放弃|算了吧)(《[^》]+》)?[。！!?？，,\s]*$/.test(q)) return { kind: 'discard' };
     return null;
   }
@@ -1212,7 +1246,7 @@ export function App({ setHostPos, drainPending }: Props) {
       case 'stopOrCollapse':
         if (plusOpen) setPlusOpen(false);
         else if (sourcesOpen) setSourcesOpen(false);
-        else if (reviewOpen) setReviewOpen(false);
+        else if (reviewOpen) closeReviewDrawer();
         else if (streamingRef.current) onStopStreaming();
         else toggle();
         return;
@@ -1320,23 +1354,22 @@ export function App({ setHostPos, drainPending }: Props) {
     </div>
   ) : null;
 
-  // A 方案：待确认任务列表（先到先办）与抽屉中展开编辑的任务
-  const reviewList = tasks
-    .filter((t) => t.status === 'review')
-    .sort((a, b) => a.createdAt - b.createdAt);
+  // R5 画布唯一形态：抽屉中展开编辑的任务（review/failed=编辑器，failed 为写入失败就地重试；
+  // writing=写入中保持挂载防闪空；done=写入成功结果页；其余（已放弃/记录消失）不渲染，抽屉自动关闭）
   const reviewTask = reviewId ? (tasks.find((t) => t.id === reviewId) ?? null) : null;
-  // 编辑器可见态：review=草稿编辑；failed=写入失败就地重试（R4）；done=写入成功结果页；
-  // 其余（已放弃/记录消失）自动回落列表视图
   const editorTask =
-    reviewTask && ['review', 'failed', 'done'].includes(reviewTask.status) ? reviewTask : null;
+    reviewTask && ['review', 'failed', 'writing', 'done'].includes(reviewTask.status) ? reviewTask : null;
 
-  // B2 任务卡片：所有非终态任务 + 本面板会话期间到达终态定格的任务（面板级，非会话消息）
+  // 任务运行态集合（R4：运行中任务不在对话流渲染卡片）
+  const RUNNING_STAGES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
+
+  // R4 Muse 式任务卡片：可见集内（review/failed 就绪提醒 + 从可见态转入 done/cancelled 的定格）
+  // 任务按创建序排在消息流末尾；运行中一律不渲染（感知走任务 Tab 徽标 + AI 回执）
   const cardTasks = tasks
-    .filter((t) => !['done', 'cancelled'].includes(t.status) || seenTerm.has(t.id))
+    .filter((t) => visibleCards.has(t.id) && !RUNNING_STAGES.includes(t.status))
     .sort((a, b) => a.createdAt - b.createdAt);
 
   // ---- 任务 Tab（1b）：列表规则对齐 popup 任务台 ----
-  const RUNNING_STAGES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
   /** Tab 徽标 = 运行中 + 待确认任务数 */
   const taskBadge = tasks.filter((t) => RUNNING_STAGES.includes(t.status) || t.status === 'review').length;
   /** 未完结（含 failed，可操作）置顶 createdAt 正序 + 终态最近 30 条 updatedAt 倒序 */
@@ -1360,7 +1393,7 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }
 
-  /** 卡片「停止」→ task.stopRunning（SW 中止在途 LLM 请求，任务转 cancelled） */
+  /** 任务行「停止」→ task.stopRunning（SW 中止在途 LLM 请求，任务转 cancelled） */
   async function stopTask(id: string): Promise<void> {
     try {
       const r = (await chrome.runtime.sendMessage({ type: 'task.stopRunning', taskId: id })) as {
@@ -1370,6 +1403,39 @@ export function App({ setHostPos, drainPending }: Props) {
     } catch (e) {
       showToast('err', e instanceof Error ? e.message : String(e));
     }
+  }
+
+  /** R3 任务行「删除」：终态/就绪任务直接删；运行中任务先停（task.stopRunning）并轮询到终态
+   *  （cancelled/failed/done）再删——防 processTask 在途读-改-写把已删记录复活（已知坑）。
+   *  期间该行按钮显示"停止中…"并禁用。 */
+  async function deleteTaskWithStop(t: Task): Promise<void> {
+    if (!RUNNING_STAGES.includes(t.status)) {
+      await deleteTask(t.id);
+      return;
+    }
+    setStoppingIds((s) => new Set(s).add(t.id));
+    try {
+      try {
+        await chrome.runtime.sendMessage({ type: 'task.stopRunning', taskId: t.id });
+      } catch { /* SW 不可达：仍走本地轮询+删除 */ }
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        const cur = await getTaskRecord(t.id).catch(() => null);
+        if (!cur || ['cancelled', 'failed', 'done'].includes(cur.status)) break;
+      }
+      await deleteTask(t.id);
+    } finally {
+      setStoppingIds((s) => {
+        const n = new Set(s);
+        n.delete(t.id);
+        return n;
+      });
+    }
+  }
+
+  /** R7 卡片右上角「✕」删除任务（window.confirm 二次确认，与画布放弃同风格；删除即彻底） */
+  function onCardClose(t: Task): void {
+    if (window.confirm(`删除任务「${t.title}」？删除后不可恢复。`)) void deleteTask(t.id);
   }
 
   return (
@@ -1419,6 +1485,10 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
         <button class="iconbtn accent" title="新对话" onClick={onNewChat} data-testid="btn-new-chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        {/* R1 设置入口上移顶栏（原「＋」弹出层内的「设置」项已删） */}
+        <button class="iconbtn" title="设置" onClick={openSettings} data-testid="btn-settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
         <button class="iconbtn" title="收起（Alt+Shift+S 呼出）" onClick={toggle} data-testid="btn-collapse">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg>
@@ -1490,17 +1560,24 @@ export function App({ setHostPos, drainPending }: Props) {
                   <div class="bubble">{m.content}</div>
                   <span class="meta">{localDateTime(m.ts).slice(11)}</span>
                   <div class="actions">
-                    <button class="savebtn" onClick={() => void onCopy(m.content)} data-testid={`btn-copy-user-${i}`}>
-                      复制
+                    {/* R2 图标化：复制/编辑为小图标按钮（title 保留中文说明） */}
+                    <button
+                      class="icon-action"
+                      title="复制"
+                      onClick={() => void onCopy(m.content)}
+                      data-testid={`btn-copy-user-${i}`}
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
                     </button>
                     {/* 流式中禁编辑：截断重生成与在途流并发写同一会话 */}
                     {!streaming && (
                       <button
-                        class="savebtn"
+                        class="icon-action"
+                        title="编辑（保存后按修改内容重新生成）"
                         onClick={() => setEditingMsg({ index: i, draft: m.content })}
                         data-testid={`btn-edit-user-${i}`}
                       >
-                        编辑
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
                       </button>
                     )}
                   </div>
@@ -1525,8 +1602,14 @@ export function App({ setHostPos, drainPending }: Props) {
               )}
               {!m.error && m.content && (
                 <div class="actions">
-                  <button class="savebtn" onClick={() => void onCopy(m.content)} data-testid="btn-copy">
-                    ⧉ 复制
+                  {/* R2 图标化：复制为小图标按钮；「存入 Obsidian」保留文字（重要低频动作） */}
+                  <button
+                    class="icon-action"
+                    title="复制"
+                    onClick={() => void onCopy(m.content)}
+                    data-testid="btn-copy"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
                   </button>
                   {m.archived?.notePath ? (
                     <>
@@ -1553,7 +1636,7 @@ export function App({ setHostPos, drainPending }: Props) {
           ),
         )}
         {streamingView}
-        {/* B2 任务卡片区：面板级系统卡片（不属于任何会话的消息），消息流末尾追加 */}
+        {/* R4 任务卡片区：面板级系统卡片（就绪提醒/终态定格；运行中不渲染），消息流末尾追加 */}
         {cardTasks.length > 0 && (
           <div class="task-cards" data-testid="task-cards">
             {cardTasks.map((t) => (
@@ -1562,9 +1645,9 @@ export function App({ setHostPos, drainPending }: Props) {
                 task={t}
                 auditOpen={auditOpen.has(t.id)}
                 onToggleAudit={() => toggleAudit(t.id)}
-                onStop={() => void stopTask(t.id)}
                 onOpenReview={() => openReviewDrawer(t.id)}
                 onOpenNote={(p) => void openNote(p)}
+                onClose={() => onCardClose(t)}
               />
             ))}
           </div>
@@ -1633,17 +1716,6 @@ export function App({ setHostPos, drainPending }: Props) {
                 >
                   引用管理
                 </button>
-                <button
-                  class="chip"
-                  title="打开扩展设置页"
-                  onClick={() => {
-                    setPlusOpen(false);
-                    openSettings();
-                  }}
-                  data-testid="btn-open-settings"
-                >
-                  设置
-                </button>
               </div>
             )}
             {cmdForm && (
@@ -1667,7 +1739,7 @@ export function App({ setHostPos, drainPending }: Props) {
             <div class="inputrow">
               <button
                 class={`plusbtn${plusOpen ? ' on' : ''}`}
-                title="页面总结 · 自定义指令 · 引用管理 · 设置"
+                title="页面总结 · 自定义指令 · 引用管理"
                 onClick={() => setPlusOpen((v) => !v)}
                 data-testid="btn-plus"
               >
@@ -1734,12 +1806,14 @@ export function App({ setHostPos, drainPending }: Props) {
             )}
             {taskPaneList.map((t) => {
               const clickable = t.status === 'review' || t.status === 'failed';
+              const running = RUNNING_STAGES.includes(t.status);
+              const stopping = stoppingIds.has(t.id);
               const chipCls =
                 t.status === 'review'
                   ? ' review'
                   : t.status === 'done'
                     ? ' ok'
-                    : RUNNING_STAGES.includes(t.status)
+                    : running
                       ? ' run'
                       : '';
               const detail =
@@ -1768,6 +1842,21 @@ export function App({ setHostPos, drainPending }: Props) {
                       {t.kind === 'chat' ? '回复归档' : '视频笔记'} · {detail}
                     </div>
                   </div>
+                  {/* R4 停止按钮随运行中卡片一起移到任务行（删除图标旁） */}
+                  {running && (
+                    <button
+                      class="tc-stop"
+                      title="停止该任务（已生成的部分会保留）"
+                      disabled={stopping}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void stopTask(t.id);
+                      }}
+                      data-testid="btn-task-stop"
+                    >
+                      停止
+                    </button>
+                  )}
                   {t.status === 'done' && t.notePath && (
                     <button
                       class="savebtn"
@@ -1781,6 +1870,23 @@ export function App({ setHostPos, drainPending }: Props) {
                     </button>
                   )}
                   <span class={`status-chip${chipCls}`}>{TASK_STATUS_LABEL[t.status]}</span>
+                  {/* R3 删除：终态/就绪直接删；运行中先停后删（按钮"停止中…"禁用）；hover 显隐参照历史 Tab */}
+                  <button
+                    class="del"
+                    title={running ? '停止并删除该任务' : '删除该任务'}
+                    disabled={stopping}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void deleteTaskWithStop(t);
+                    }}
+                    data-testid="btn-task-delete"
+                  >
+                    {stopping ? (
+                      <span class="stopping">停止中…</span>
+                    ) : (
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    )}
+                  </button>
                 </div>
               );
             })}
@@ -1923,58 +2029,37 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       )}
 
-      {reviewOpen && (
+      {/* R5 审阅画布 = 唯一形态（列表视图已删，与任务 Tab 重叠）：返回按钮关闭画布直达对话 */}
+      {reviewOpen && editorTask && (
         <div class="drawer" data-testid="ps-review-drawer">
           <div class="drawer-head">
             <button
               class="iconbtn"
               style="background:#f2f5f3;color:#18303a"
-              title={reviewId ? '返回待确认列表' : '返回对话'}
-              onClick={() => (reviewId ? setReviewId(null) : setReviewOpen(false))}
+              title="返回对话"
+              onClick={closeReviewDrawer}
               data-testid="btn-review-close"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
-            <span>{reviewId ? '预览确认' : `待确认笔记（${reviewList.length}）`}</span>
+            <span>预览确认</span>
           </div>
-          {reviewId && editorTask ? (
-            <ReviewEditor
-              key={editorTask.id}
-              task={editorTask}
-              onBack={() => setReviewId(null)}
-              openNote={openNote}
-            />
-          ) : (
-            <div class="session-list">
-              {reviewList.length === 0 && (
-                <div class="empty-src">暂无待确认的笔记。转写完成的草稿会出现在这里，确认后写入 Obsidian。</div>
-              )}
-              {reviewList.map((t) => (
-                <div
-                  class="session-item"
-                  key={t.id}
-                  onClick={() => setReviewId(t.id)}
-                  data-testid="review-item"
-                  title={t.title}
-                >
-                  <div class="info">
-                    <div class="t">{t.title}</div>
-                    <div class="d">{t.kind === 'chat' ? '网页' : 'B站'} · {localDateTime(t.createdAt)}</div>
-                  </div>
-                  <span class="rv-arrow">›</span>
-                </div>
-              ))}
-            </div>
-          )}
+          <ReviewEditor
+            key={editorTask.id}
+            task={editorTask}
+            onBack={closeReviewDrawer}
+            openNote={openNote}
+          />
         </div>
       )}
     </div>
   );
 }
 
-/** A 方案：浮窗内审阅编辑器（与任务台编辑器共用 useNoteDraft，草稿跨入口接力）。
- *  B3 画布化：无确认/放弃按钮——写入与放弃由对话指令（「存进去」「不要了」）触发。
- *  task 状态驱动视图：review/failed=编辑器（failed 为写入失败就地重试），done=写入结果页。 */
+/** R5/R6 浮窗审阅画布（与任务台编辑器共用 useNoteDraft，草稿跨入口接力）。
+ *  写入双入口：画布底部「存入 Obsidian」按钮，或回到对话说"存进去"（同一 task.confirm 链路，
+ *  均沿用画布当前草稿/任务记录中已持久化的编辑）。task 状态驱动视图：
+ *  review/failed=编辑器（failed 为写入失败就地重试），writing=写入中（按钮禁用），done=写入结果页。 */
 function ReviewEditor({
   task,
   onBack,
@@ -1986,6 +2071,17 @@ function ReviewEditor({
 }) {
   const d = useNoteDraft(task);
   const [previewing, setPreviewing] = useState(false);
+  /** 写入/放弃进行中（含他处发起写入致 status=writing 的窗口）禁用按钮 */
+  const busy = d.busy || task.status === 'writing';
+
+  /** R6 画布「存入」：沿用画布当前草稿写入；成功后画布关闭回对话（卡片定格为已存入） */
+  async function onConfirmWrite(): Promise<void> {
+    if (await d.confirmWrite()) onBack();
+  }
+  /** R6 画布「放弃」：内置 window.confirm 后 task.cancel；成功后画布关闭回对话（卡片定格为已放弃） */
+  async function onDiscard(): Promise<void> {
+    if (await d.discard()) onBack();
+  }
 
   if (task.status === 'done') {
     return (
@@ -1999,7 +2095,7 @@ function ReviewEditor({
             </button>
           )}
           <button class="minibtn ghost" onClick={onBack} data-testid="btn-review-back">
-            返回列表
+            返回
           </button>
         </div>
       </div>
@@ -2009,19 +2105,21 @@ function ReviewEditor({
   return (
     <div class="rev-editor" data-testid="review-editor">
       <div class="rev-title" title={task.title}>{task.title}</div>
-      {/* B3 画布提示行：写入/放弃回到对话，用一句话完成 */}
+      {/* R6 画布提示行：按钮直存，或回对话口令 */}
       {task.status === 'failed' ? (
         <div class="rev-hint err" data-testid="rev-hint">
-          写入失败过：{task.error ?? '未知原因'}。编辑后回对话说“存进去”重试
+          写入失败过：{task.error ?? '未知原因'}。编辑后点「存入」重试，或回到对话说“存进去”
         </div>
+      ) : task.status === 'writing' ? (
+        <div class="rev-hint" data-testid="rev-hint">正在写入 Obsidian…</div>
       ) : (
         <div class="rev-hint" data-testid="rev-hint">
-          编辑后回到对话，说“存进去”即可写入；说“不要了”放弃
+          编辑后点「存入」，或回到对话说“存进去”
         </div>
       )}
       <div class="rev-label">
         笔记正文（Markdown{previewing ? ' · 预览' : '，可编辑；草稿自动保存'}）
-        <button class="prev-toggle" onClick={() => setPreviewing((v) => !v)} data-testid="btn-preview-toggle">
+        <button class="prev-toggle" disabled={busy} onClick={() => setPreviewing((v) => !v)} data-testid="btn-preview-toggle">
           {previewing ? '编辑' : '预览'}
         </button>
       </div>
@@ -2063,89 +2161,84 @@ function ReviewEditor({
           写入失败：{d.writeError}（编辑内容已保留，可直接重试）
         </div>
       )}
+      {/* R6 画布底部按钮组：存入（=对话「存进去」同一链路）/ 放弃（confirm 后 task.cancel） */}
+      <div class="rev-actions">
+        <button
+          class="rev-ok"
+          disabled={busy || !d.draftBody.trim()}
+          onClick={() => void onConfirmWrite()}
+          data-testid="btn-confirm-write"
+        >
+          {busy ? '写入中…' : '✓ 存入 Obsidian'}
+        </button>
+        <button class="rev-no" disabled={busy} onClick={() => void onDiscard()} data-testid="btn-discard">
+          ✕ 放弃
+        </button>
+      </div>
     </div>
   );
 }
 
-/** B2 任务卡片（对话流内的系统卡片）：运行中（阶段/进度/停止/轨迹+计划）→
- *  就绪（整卡可点开画布）→ 定格（已存入/已放弃/失败摘要）。样式源自
- *  docs/ui-preview/muse-chat-prototype.html 的 .task-card 系列。 */
+/** R4 任务卡片（对话流末尾的系统卡片，Muse 式）：就绪/失败提醒（整卡可点开画布，高亮）→
+ *  终态定格（已存入/已放弃）；右上角 ✕ 删除任务（R7，confirm 后彻底删除）。
+ *  运行中任务不渲染卡片——执行期间感知走任务 Tab 徽标 + AI 回执，停止按钮在任务 Tab 行内。
+ *  样式源自 docs/ui-preview/muse-chat-prototype.html 的 .task-card 系列。 */
 function TaskCard({
   task,
   auditOpen,
   onToggleAudit,
-  onStop,
   onOpenReview,
   onOpenNote,
+  onClose,
 }: {
   task: Task;
   auditOpen: boolean;
   onToggleAudit: () => void;
-  onStop: () => void;
   onOpenReview: () => void;
   onOpenNote: (notePath: string) => void;
+  onClose: () => void;
 }) {
   const t = task;
-  const running = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(t.status);
-  const isReview = t.status === 'review';
-  const cls = isReview ? ' ready' : t.status === 'done' ? ' done' : t.status === 'cancelled' || t.status === 'failed' ? ' drop' : '';
-  const pct =
-    t.status === 'queued' ? 6
-    : t.status === 'fetching' || t.status === 'waiting-rest' ? 22
-    : t.status === 'transcribing' ? 55
-    : t.status === 'tagging' ? 80
-    : t.status === 'writing' ? 95
-    : 100;
-  const icon = t.status === 'done' ? '✓' : t.status === 'cancelled' || t.status === 'failed' ? '✕' : t.kind === 'chat' ? '⧉' : '▶';
-  // 运行中卡片的「计划」行：按任务数据推导剩余阶段（chat 任务无抓取/转写两步）
-  const plan: string[] = [];
-  if (running && t.status !== 'writing') {
-    if (t.kind !== 'chat') {
-      if (!t.subtitle?.length) plan.push('抓字幕');
-      if (!t.noteBody) plan.push('转写');
-    }
-    plan.push('打标');
-  }
+  /** review/failed 整卡可点开画布（failed=写入失败就地重试） */
+  const openable = t.status === 'review' || t.status === 'failed';
+  const cls = t.status === 'review' ? ' ready' : t.status === 'done' ? ' done' : ' drop';
+  const icon =
+    t.status === 'done' ? '✓' : t.status === 'cancelled' || t.status === 'failed' ? '✕' : t.kind === 'chat' ? '⧉' : '▶';
   return (
     <div
       class={`task-card${cls}`}
       data-testid="task-card"
       data-task-id={t.id}
       data-status={t.status}
-      {...(isReview ? { onClick: onOpenReview, title: '查看与编辑笔记草稿' } : {})}
+      {...(openable ? { onClick: onOpenReview, title: '查看与编辑笔记草稿' } : {})}
     >
       <div class="tc-head">
         <div class="tc-icon">{icon}</div>
         <div class="tc-title" title={t.title}>{t.title}</div>
         <span class="tc-chip">{TASK_STATUS_LABEL[t.status]}</span>
-        {running && (
-          <button
-            class="tc-stop"
-            data-testid="btn-task-stop"
-            title="停止该任务（已生成的部分会保留）"
-            onClick={(e) => {
-              e.stopPropagation();
-              onStop();
-            }}
-          >
-            停止
-          </button>
-        )}
+        {/* R7 删除任务（window.confirm 二次确认，与画布放弃同风格） */}
+        <button
+          class="tc-close"
+          title="删除该任务"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
+          data-testid="btn-card-close"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
       </div>
-      <div class="tc-bar"><i style={`width:${pct}%`} /></div>
+      <div class="tc-bar"><i style="width:100%" /></div>
       <div class="tc-stage">
-        {isReview ? (
+        {t.status === 'review' ? (
           <span>草稿就绪——<b>点击本卡片查看与编辑 ›</b></span>
         ) : t.status === 'done' ? (
           <span>✓ 已存入 Obsidian{t.notePath ? ` · ${t.notePath}` : ''}</span>
         ) : t.status === 'cancelled' ? (
           <span>已放弃，未写入 Obsidian</span>
-        ) : t.status === 'failed' ? (
-          <span>失败：{t.error ?? '未知原因'}</span>
-        ) : t.status === 'waiting-rest' ? (
-          <span><b>等待 Obsidian 连接</b> · 恢复后自动继续</span>
         ) : (
-          <span><b>{TASK_STATUS_LABEL[t.status]}</b> · {STAGE_DESC[t.status]}</span>
+          <span>失败：{t.error ?? '未知原因'}——<b>点击查看草稿与重试 ›</b></span>
         )}
       </div>
       {t.status === 'done' && t.notePath && (
@@ -2180,13 +2273,7 @@ function TaskCard({
               {s.detail ? ` · ${s.detail}` : ''}
             </div>
           ))}
-          {(t.steps ?? []).length === 0 && !running && <div class="step plan">（无轨迹记录）</div>}
-          {plan.length > 0 && (
-            <div class="step plan">
-              <span class="st">计划</span>
-              <b>接下来：{plan.join(' → ')} → 待你确认 → 写入</b>
-            </div>
-          )}
+          {(t.steps ?? []).length === 0 && <div class="step plan">（无轨迹记录）</div>}
         </div>
       )}
     </div>
