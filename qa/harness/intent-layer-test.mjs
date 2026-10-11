@@ -9,6 +9,8 @@
 //  F11. 模型通道-存草稿（D4 新增）：种 review 任务 → mock toolcall save_note_draft（输入「将笔记存入到笔记库里」）
 //      → 任务 done 且任务总数不变（在线）/ failed（离线降级）
 //  F12. 疑问句零工具（D4 新增）：「这个视频的字幕说了什么？」→ 正常聊天回复、零工具调用、任务数不变
+//  F13. 工具结果回喂（1e E5 agent loop）：mock 第一轮返回 import_subtitle toolcall、第二轮（请求含 tool 消息）
+//      返回文字总结 → 断言最终 assistant 消息是总结文字（非回执）、第二轮 system 含字幕块、会话落盘 subtitleSource
 //  F5. 模型通道-转写工具注册：mock 请求 tools 含 convert_video_to_note 与 save_note_draft、不含 archive_last_reply（已删）
 //  F6. 停止：种子任务带字幕直入转写（mock LLM 慢流不结束）→ 任务 Tab 行内「停止」→ cancelled、无残留 writing
 // 全程 mock LLM（本地 SSE）+ mock B站 API（context 级 route，已验证可拦截扩展 SW fetch），不读取真实 key。
@@ -35,7 +37,9 @@ import {
 const rec = makeRecorder('intent-layer');
 
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
-// 模式：chat=普通文字回复；toolcall=返回 tool_calls 增量片段（工具名可指定）；slow=转写慢流（保持连接不结束）
+// 模式：chat=普通文字回复；toolcall=返回 tool_calls 增量片段（工具名可指定）；
+//       agent-sub=E5 工具回喂两幕剧（首轮 toolcall import_subtitle，回喂轮文字总结）；
+//       slow=转写慢流（保持连接不结束）
 let mode = 'chat';
 let toolName = 'convert_video_to_note';
 const slowConns = [];
@@ -44,8 +48,10 @@ const mock = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
+    let parsed = null;
     try {
-      captured.push(JSON.parse(body));
+      parsed = JSON.parse(body);
+      captured.push(parsed);
     } catch { /* ignore */ }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
@@ -54,6 +60,17 @@ const mock = http.createServer((req, res) => {
       chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_qa', type: 'function', function: { name: toolName, arguments: '' } }] } }] });
       chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
       chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+    } else if (mode === 'agent-sub') {
+      // E5 两幕剧：请求里出现 role:'tool'（SW 回喂的工具结果）→ 文字总结；否则 → import_subtitle 工具调用
+      const hasToolMsg = (parsed?.messages ?? []).some((m) => m.role === 'tool');
+      if (hasToolMsg) {
+        chunk({ choices: [{ delta: { content: 'F13总结：视频围绕智能体循环讲了三个要点，字幕已通读。MRK13' } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+      } else {
+        chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_f13', type: 'function', function: { name: 'import_subtitle', arguments: '' } }] } }] });
+        chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+      }
     } else if (mode === 'slow') {
       chunk({ choices: [{ delta: { content: 'F6部分正文-' } }] });
       slowConns.push(res); // 不写 [DONE]、不 end：模拟长时间转写，直到测试停止或连接被 abort
@@ -398,6 +415,37 @@ try {
   rec.record('F12-question-no-tool', f12NoTool,
     `reply=${f12Reply ? 'chat' : '缺失'} count=${f12Count0}→${f12Count1} text=${(f12Reply ?? '').slice(0, 24)}`);
 
+  await clearTaskStorage(ctrl);
+  await p.waitForTimeout(400);
+
+  // ---------- F13. 工具结果回喂（1e E5 agent loop） ----------
+  // mock 两幕剧：第一轮 toolcall import_subtitle → SW 执行（mock B站 API）→ 把工具结果作为
+  // tool 消息回喂 → 第二轮（请求含 role:'tool'）返回文字总结。断言：
+  //  a) 最终 assistant 消息 = 总结文字（非「字幕已引入」回执）；
+  //  b) 请求序列中第二轮 system 含字幕引用块（重建的会话上下文）；
+  //  c) 当前会话落盘 subtitleSource（30 条）。
+  viewMock = true;
+  mode = 'agent-sub';
+  await p.getByTestId('btn-new-chat').click(); // 新会话：排除 F3 残留 subtitleSource 的干扰
+  await p.waitForTimeout(700);
+  const f13Cap0 = captured.length;
+  await ask('总结一下这个视频讲了什么');
+  const f13Reply = await waitLastAi(p, 'MRK13', 25000);
+  const f13Reqs = captured.slice(f13Cap0).filter((r) => Array.isArray(r?.messages));
+  const f13R2 = f13Reqs.find((r) => (r.messages ?? []).some((m) => m.role === 'tool'));
+  const f13Sys = f13R2?.messages?.[0]?.content ?? '';
+  const f13SysHasSub = f13Sys.includes('（视频字幕）') && f13Sys.includes('F3字幕第1行');
+  const f13FinalIsAnswer = !!f13Reply && !/字幕已引入|已开始转写|已存入/.test(f13Reply);
+  const f13Sid = await ctrl.evaluate(async () =>
+    (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'],
+  );
+  const f13Sub = f13Sid ? (await readSessionsMap(ctrl))[f13Sid]?.subtitleSource : undefined;
+  rec.record('F13-tool-result-feed',
+    f13FinalIsAnswer && !!f13R2 && f13SysHasSub && !!f13Sub && f13Sub.lines === 30,
+    `final=${f13Reply ? 'answer' : '缺失'} round2=${f13R2 ? '有tool轮' : '无'} sysHasSub=${f13SysHasSub} sub=${f13Sub ? `${f13Sub.lines}条` : '未落盘'}`);
+  await shot(p, 'intent-layer-07-agent-feed.png');
+  viewMock = false;
+  mode = 'chat';
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
 

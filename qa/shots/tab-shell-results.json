@@ -60,9 +60,19 @@
     "detail": "below=true chatOnDuring=true drawerGoneOnTab=true"
   },
   {
+    "id": "TS10a-return-to-tasks-tab",
+    "pass": true,
+    "detail": "tasksOn=true drawerGone=true"
+  },
+  {
+    "id": "TS10b-return-to-chat-tab",
+    "pass": true,
+    "detail": "chatOn=true drawerGone=true"
+  },
+  {
     "id": "TS2b-confirm-clears-badge",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-142749.md vault=true badge=\"\" frozenCard=1 rest=online"
+    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-155931.md vault=true badge=\"\" frozenCard=1 rest=online"
   },
   {
     "id": "TS8-task-row-delete",

@@ -2,8 +2,16 @@
 import type { Settings } from '../shared/types';
 
 export interface LlmChatMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  /** role='tool'：对应的工具调用 id（E5 工具结果回喂） */
+  tool_call_id?: string;
+  /** role='assistant'：模型本轮发起的工具调用（回喂轮原样带回，供模型衔接） */
+  tool_calls?: Array<{
+    id?: string;
+    type: 'function';
+    function: { name: string; arguments: string };
+  }>;
 }
 
 /** OpenAI function 格式工具定义（请求体 tools 字段） */

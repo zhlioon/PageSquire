@@ -572,7 +572,8 @@ export async function enqueueTask(input: {
     id: uid('t_'),
     bvid: input.bvid ?? '',
     page: input.page,
-    // D11 终局净化：所有 convert 入口（浮窗指令/模型工具/快捷键命令）的标题在此统一剥站点后缀
+    // D11 终局净化：所有 convert 入口（浮窗指令/模型工具/快捷键命令）的标题在此统一剥站点后缀；
+    // E1：分 P>1 追加「P{n}」标识（画布/卡片/文件名可辨识；入口已带后缀时不重复追加）
     title: cleanBiliTitle(input.title) || input.title || '',
     status: 'queued',
     createdAt: now,
@@ -583,6 +584,9 @@ export async function enqueueTask(input: {
     ...(input.seasonId ? { seasonId: input.seasonId } : {}),
     ...(input.pageUrl ? { pageUrl: input.pageUrl } : {}),
   };
+  if (input.page > 1 && !/ P\d+$/.test(task.title)) {
+    task.title = `${task.title} P${input.page}`;
+  }
   if (!task.bvid && !task.aid && !task.epId && !task.seasonId) {
     throw new Error('缺少视频定位（bvid/aid/epId/seasonId）');
   }

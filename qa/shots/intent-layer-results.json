@@ -17,7 +17,7 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261011-142642.md file=true doneCard=1"
+    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261011-155901.md file=true doneCard=1"
   },
   {
     "id": "F7-relaxed-write-no-archive",
@@ -40,9 +40,14 @@
     "detail": "reply=chat count=0→0 text=普通回复：视频第3分钟提到了Coucou。MRK"
   },
   {
+    "id": "F13-tool-result-feed",
+    "pass": true,
+    "detail": "final=answer round2=有tool轮 sysHasSub=true sub=30条"
+  },
+  {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mv3fxbwan6md3mki reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\"]"
+    "detail": "task=t_mv3j82hfuo5ut82z reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\"]"
   },
   {
     "id": "F6-stop-running",

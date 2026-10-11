@@ -1,6 +1,7 @@
 // SW 端：浮窗对话流式转发（content script ⇄ Port ⇄ LLM SSE）
 // 含 SW 存活心跳：流式期间定期调用扩展 API 重置 idle 计时
-// 模型通道：请求携带 tools；模型走工具路径时执行工具并把回执作为该轮回复落盘
+// 模型通道：请求携带 tools；模型走工具路径时执行工具——终态动作类（转笔记/存草稿）回执即
+// 本轮回复；取上下文类（引入字幕）把工具结果回喂模型续答（E5 agent loop，循环上限 2 轮）
 import type { ChatMessage, Session } from '../shared/types';
 import { getSettings, getTasks } from '../shared/storage';
 import { SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
@@ -18,14 +19,16 @@ const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览�
 回答时请优先依据相关引用块的内容，并可自然地提及来源（如「根据引用2」）；引用块未覆盖或与问题无关时按通用知识回答并说明。
 用户消息末尾可能标注「（本条提问时页面：引用N）」表示提问时所看的页面；用户可能跨页面提问、要求对比不同页面，此时请综合多条引用作答。
 回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。
-用户想执行动作（视频转笔记、把就绪草稿存入、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。`;
+用户想执行动作（视频转笔记、把就绪草稿存入、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。
+用户要求总结/分析视频内容时，若上下文中尚无该视频字幕且当前页面是B站视频，先调用 import_subtitle 引入字幕，再基于引入结果作答。`;
 
 export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource'>;
 
 /** chat.start 载荷里的页面上下文：content 发送时从当前页状态取，供 SW 侧执行工具 */
 export interface ChatPageCtx {
   isBili: boolean;
-  bili?: { bvid?: string; aid?: number; epId?: number; seasonId?: number };
+  /** page = 分 P 号（parseBiliUrl 已解析 ?p= 参数；缺省按 1 处理，E1） */
+  bili?: { bvid?: string; aid?: number; epId?: number; seasonId?: number; page?: number };
   title: string;
   url: string;
 }
@@ -60,22 +63,35 @@ const CHAT_TOOLS: LlmToolDef[] = [
   },
 ];
 
-/** SW 侧执行模型通道工具（复用任务管线/字幕抓取/会话写入的现成函数，不绕消息路由）。
- *  返回回执文字（结果语言），作为该 mid 的最终回复落盘。 */
+/** 工具执行结果（E5 两类工具）：
+ *  终态动作类（convert/save）→ 仅 receipt，回执即本轮最终回复；
+ *  取上下文类（import_subtitle）成功 → continue:true，receipt 作为 tool 消息回喂模型续答，
+ *  session 为执行后的最新会话快照（字幕已入 subtitleSource，重建 system 引用块用）。 */
+interface ToolOutcome {
+  receipt: string;
+  continue?: boolean;
+  session?: ChatStartSession;
+}
+
+/** SW 侧执行模型通道工具（复用任务管线/字幕抓取/会话写入的现成函数，不绕消息路由）。 */
 async function executeChatTool(
   name: string,
   ctx: { session?: ChatStartSession; sessionId?: string; pageCtx?: ChatPageCtx },
-): Promise<string> {
+): Promise<ToolOutcome> {
   const pc = ctx.pageCtx;
   if (name === 'convert_video_to_note') {
-    if (!pc?.isBili || !pc.bili) return '当前页面不是 B 站视频页，无法转笔记';
-    // D11：pageCtx.title 来自页面 document.title（带站点后缀），入队前统一净化
-    const title = cleanBiliTitle(pc.title) || pc.bili.bvid || '';
+    if (!pc?.isBili || !pc.bili) return { receipt: '当前页面不是 B 站视频页，无法转笔记' };
+    // E1：分 P 号随页面上下文带入（?p= 参数），不再写死 1
+    const page = pc.bili.page ?? 1;
+    // D11：pageCtx.title 来自页面 document.title（带站点后缀），入队前统一净化；
+    // E1：分 P>1 追加「P{n}」标识（画布/卡片/文件名可辨识；enqueueTask 内有防重复后缀）
+    const baseTitle = cleanBiliTitle(pc.title) || pc.bili.bvid || '';
+    const title = page > 1 ? `${baseTitle} P${page}` : baseTitle;
     try {
-      await enqueueTask({ ...pc.bili, page: 1, title, pageUrl: pc.url });
-      return `已开始转写《${title}》，完成后这里会出现提醒卡片；页面可以关了`;
+      await enqueueTask({ ...pc.bili, page, title, pageUrl: pc.url });
+      return { receipt: `已开始转写《${title}》，期间可以继续做其他事，完成后会在这里提醒` };
     } catch (e) {
-      return `转写任务未能开始：${e instanceof Error ? e.message : String(e)}`;
+      return { receipt: `转写任务未能开始：${e instanceof Error ? e.message : String(e)}` };
     }
   }
   if (name === 'save_note_draft') {
@@ -90,26 +106,27 @@ async function executeChatTool(
     }
     const map = await getTasks();
     const cand = Object.values(map).filter((t) => t.status === 'review' || t.status === 'failed');
-    if (cand.length === 0) return '当前没有待写入的笔记草稿';
+    if (cand.length === 0) return { receipt: '当前没有待写入的笔记草稿' };
     const m = /《([^》]+)》/.exec(lastUser);
     const picked =
       (m && cand.find((t) => t.title.includes(m[1]!))) ?? cand.sort((a, b) => b.createdAt - a.createdAt)[0]!;
     try {
       // 不带编辑参数：沿用任务记录里已持久化的草稿（画布/任务台编辑已防抖落盘）
       const notePath = await writeReviewedNote(picked.id);
-      return `已存入 Obsidian：${notePath}`;
+      return { receipt: `已存入 Obsidian：${notePath}` };
     } catch (e) {
-      return `写入失败：${e instanceof Error ? e.message : String(e)}（草稿已保留，可重试）`;
+      return { receipt: `写入失败：${e instanceof Error ? e.message : String(e)}（草稿已保留，可重试）` };
     }
   }
   if (name === 'import_subtitle') {
-    if (!pc?.isBili || !pc.bili) return '当前页面不是 B 站视频页，无法引入字幕';
-    if (!ctx.sessionId) return '字幕引入失败：缺少会话定位';
+    if (!pc?.isBili || !pc.bili) return { receipt: '当前页面不是 B 站视频页，无法引入字幕' };
+    if (!ctx.sessionId) return { receipt: '字幕引入失败：缺少会话定位' };
     try {
-      const info = await getVideoInfo(pc.bili, 1);
-      if (!info.bvid) return '未能解析出该视频的 BV 号，无法引入字幕';
+      // E1：分 P 号随页面上下文带入（getVideoInfo 按 page 命中对应 cid）
+      const info = await getVideoInfo(pc.bili, pc.bili.page ?? 1);
+      if (!info.bvid) return { receipt: '未能解析出该视频的 BV 号，无法引入字幕' };
       const sub = await fetchSubtitle(info.bvid, info.cid, pc.bili.epId);
-      if (!sub.lines || sub.lines.length === 0) return '该视频没有可用的 CC 字幕';
+      if (!sub.lines || sub.lines.length === 0) return { receipt: '该视频没有可用的 CC 字幕' };
       const full = formatSubtitleText(sub.lines);
       const capped = full.length > SUBTITLE_CONTEXT_LIMIT;
       const text = capped ? full.slice(0, SUBTITLE_CONTEXT_LIMIT) : full;
@@ -124,18 +141,26 @@ async function executeChatTool(
         truncated: capped,
         fetchedAt: Date.now(),
       });
-      if (!updated) return '字幕引入失败：会话已变化';
+      if (!updated) return { receipt: '字幕引入失败：会话已变化' };
       // 尚无实质对话的会话（无带正文的 assistant 消息）标题随视频走——与原浮窗引入路径同口径
       if (!updated.messages.some((m) => m.role === 'assistant' && m.content)) {
         const title = `${cleanBiliTitle(info.title) || pc.title} · ${localDateTime(Date.now()).slice(5)}`;
         await renameSession(updated.id, title).catch(() => undefined);
       }
-      return `字幕已引入（${sub.lines.length} 条${capped ? '，超长已截断' : ''}），直接提问即可`;
+      // E5：取上下文类工具成功——不落回执收尾，结果回喂模型基于字幕续答；
+      // receipt 同时充当 tool 消息内容（E6：截断时如实说明，转笔记不受限）
+      return {
+        receipt: capped
+          ? `字幕已引入（${sub.lines.length} 条，超长已截断至前段），完整内容可转笔记（转笔记不受限）`
+          : `字幕已引入（${sub.lines.length} 条），字幕全文已作为引用资料进入上下文`,
+        continue: true,
+        session: updated,
+      };
     } catch (e) {
-      return `字幕引入失败：${e instanceof Error ? e.message : String(e)}`;
+      return { receipt: `字幕引入失败：${e instanceof Error ? e.message : String(e)}` };
     }
   }
-  return `未知工具：${name}`;
+  return { receipt: `未知工具：${name}` };
 }
 
 /** 组装 LLM messages（C1 引用块结构）：
@@ -241,7 +266,6 @@ export function registerChatPort(): void {
         mid?: string;
         pageCtx?: ChatPageCtx;
       };
-      const messages = buildLlmMessages(session ?? { messages: [] });
 
       // 本轮流的水位：页面在世→转发由页面落盘；断开后→SW 按 sid/mid 回写
       const sid = sessionId && mid ? sessionId : null;
@@ -282,71 +306,106 @@ export function registerChatPort(): void {
         try {
           const settings = await getSettings();
           await ensureLlmPermission(settings.llmBaseUrl);
-          await streamChat(
-            settings,
-            messages,
-            {
-              onDelta: (t) => {
-                if (gen !== generation) return;
-                acc += t;
-                if (!detached) send({ type: 'delta', text: t });
+          // E5 agent loop（循环上限 2 轮工具调用，防失控）：
+          //  每轮 buildLlmMessages(base) 重建 system 引用块——回喂轮的 base 换成工具执行返回的
+          //  最新会话（import_subtitle 成功后字幕已入 subtitleSource），并在尾部附带
+          //  assistant tool_calls + tool 结果消息，让模型基于引入的上下文流式作答。
+          //  会话记录不受影响：tool 轮只存在于请求里，落盘仍按 mid 占位机制替换为最终回答。
+          let base = session;
+          let tail: LlmChatMessage[] = [];
+          for (let round = 0; ; round++) {
+            toolCalls = null; // 重置本轮累积（onDone 据此区分文字/工具路径）
+            const messages = [...buildLlmMessages(base ?? { messages: [] }), ...tail];
+            await streamChat(
+              settings,
+              messages,
+              {
+                onDelta: (t) => {
+                  if (gen !== generation) return;
+                  acc += t;
+                  if (!detached) send({ type: 'delta', text: t });
+                },
+                onToolCalls: (calls) => {
+                  toolCalls = calls;
+                },
+                onDone: (full, meta) => {
+                  if (gen !== generation) return;
+                  if (toolCalls && toolCalls.length > 0) return; // 工具路径：外层执行完再收尾
+                  finalized = true;
+                  stop();
+                  // 截断（finish_reason=length）明确告知，页面侧标记 incomplete 徽标（R3）
+                  const incomplete = meta.finishReason === 'length' ? ('truncated' as const) : undefined;
+                  if (detached) {
+                    persist({
+                      role: 'assistant',
+                      content: full ?? acc,
+                      ts: Date.now(),
+                      mid: streamMid ?? undefined,
+                      ...(incomplete ? { incomplete } : {}),
+                    });
+                  } else {
+                    send({ type: 'done', full, ...(incomplete ? { incomplete } : {}) });
+                  }
+                },
+                onError: (m) => {
+                  if (gen !== generation) return;
+                  finalized = true;
+                  stop();
+                  if (detached) {
+                    // 兜底：断开后续跑失败，错误也落进会话记录（页面重开可见，不静默丢失）
+                    persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: m });
+                  } else {
+                    send({ type: 'error', message: m });
+                  }
+                },
+                onAbort: (partial) => {
+                  // 外部中止（chat.stop / 新 start 抢占）：保留已生成部分，绝不报告为完成（R1/R3）
+                  stop();
+                  send({ type: 'stopped', partial });
+                },
               },
-              onToolCalls: (calls) => {
-                toolCalls = calls;
-              },
-              onDone: (full, meta) => {
-                if (gen !== generation) return;
-                if (toolCalls && toolCalls.length > 0) return; // 工具路径：外层执行完再收尾
-                finalized = true;
-                stop();
-                // 截断（finish_reason=length）明确告知，页面侧标记 incomplete 徽标（R3）
-                const incomplete = meta.finishReason === 'length' ? ('truncated' as const) : undefined;
-                if (detached) {
-                  persist({
-                    role: 'assistant',
-                    content: full ?? acc,
-                    ts: Date.now(),
-                    mid: streamMid ?? undefined,
-                    ...(incomplete ? { incomplete } : {}),
-                  });
-                } else {
-                  send({ type: 'done', full, ...(incomplete ? { incomplete } : {}) });
-                }
-              },
-              onError: (m) => {
-                if (gen !== generation) return;
-                finalized = true;
-                stop();
-                if (detached) {
-                  // 兜底：断开后续跑失败，错误也落进会话记录（页面重开可见，不静默丢失）
-                  persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: m });
-                } else {
-                  send({ type: 'error', message: m });
-                }
-              },
-              onAbort: (partial) => {
-                // 外部中止（chat.stop / 新 start 抢占）：保留已生成部分，绝不报告为完成（R1/R3）
-                stop();
-                send({ type: 'stopped', partial });
-              },
-            },
-            abort.signal,
-            CHAT_TOOLS,
-          );
-          // 模型走了工具路径：丢弃同流文字增量，执行工具并把回执作为最终回复。
-          // （toolCalls 在 onToolCalls 回调里赋值，TS 的控制流不跨回调追踪，显式还原类型）
-          const calls = toolCalls as LlmToolCall[] | null;
-          if (calls && calls.length > 0 && gen === generation) {
+              abort.signal,
+              CHAT_TOOLS,
+            );
+            // 模型走了工具路径：丢弃同流文字增量，执行工具。
+            // （toolCalls 在 onToolCalls 回调里赋值，TS 的控制流不跨回调追踪，显式还原类型）
+            const calls = toolCalls as LlmToolCall[] | null;
+            if (!(calls && calls.length > 0 && gen === generation)) return; // 文字路径已在 onDone 收尾
+            let outcomes: ToolOutcome[];
             try {
-              const receipt = await executeChatTool(calls[0]!.function.name, {
-                session,
-                sessionId,
-                pageCtx,
-              });
-              finishWithReceipt(receipt);
+              outcomes = [];
+              for (const c of calls) {
+                outcomes.push(await executeChatTool(c.function.name, { session, sessionId, pageCtx }));
+              }
             } catch (e) {
               finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);
+              return;
             }
+            const cont = outcomes.find((o) => o.continue);
+            if (!cont || round >= 1) {
+              // 终态动作类（转笔记/存草稿），或回喂轮后模型仍要工具（达循环上限）：回执即本轮最终回复
+              finishWithReceipt(outcomes.map((o) => o.receipt).join('\n'));
+              return;
+            }
+            // 取上下文类成功（import_subtitle）：结果回喂模型续答——重建含字幕的会话 + 附带 tool 轮
+            base = cont.session ?? session ?? { messages: [] };
+            tail = [
+              {
+                role: 'assistant',
+                content: '',
+                tool_calls: calls.map((c, i) => ({
+                  id: c.id ?? `call_${i}`,
+                  type: 'function' as const,
+                  function: { name: c.function.name, arguments: c.function.arguments || '{}' },
+                })),
+              },
+              ...calls.map((c, i) => ({
+                role: 'tool' as const,
+                tool_call_id: c.id ?? `call_${i}`,
+                content: outcomes[i]!.receipt,
+              })),
+            ];
+            acc = ''; // 工具轮的文字增量不带入回喂轮的落盘累积
           }
         } catch (e) {
           stop();

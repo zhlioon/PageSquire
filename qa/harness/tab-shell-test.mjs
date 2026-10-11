@@ -10,6 +10,7 @@
 //  TS8. 任务 Tab 行删除（R3）：终态任务直接删——记录/索引出清、对话流卡片随之消失
 //  TS9. D5 全状态行可点：running 行 → 任务详情视图（阶段说明+停止+轨迹）；done 行 → 结果视图；
 //       球红点在仅有运行中任务时也亮（D6）
+//  TS10. E2 画布返回 = 上一页：任务 Tab 行进 → 返回 → 任务 Tab 激活；对话卡片进 → 返回 → 对话 Tab 激活
 // LLM 走本地 mock（页面总结发送断言离线可重复）；写入断言依赖测试库 REST（离线则按 failed 降级断言，徽标同样归零）。
 import http from 'node:http';
 import {
@@ -270,6 +271,30 @@ try {
     `below=${below} chatOnDuring=${chatOnDuring} drawerGoneOnTab=${drawerGoneOnTab}`);
   await shot(p, 'tab-shell-02-drawer-below-tabs.png');
   // 画布已被 Tab 点击关闭（D9），无需再点返回按钮
+
+  // ---------- TS10. E2 返回 = 上一页：任务 Tab 行进画布 → 返回 → 任务 Tab；对话卡片进 → 返回 → 对话 ----------
+  await p.getByTestId('tab-tasks').click();
+  await p.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
+  await p.locator('[data-testid="panel-task-row"][data-status="review"]').first().click();
+  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
+  await p.getByTestId('btn-review-close').click();
+  await p.waitForTimeout(300);
+  const backOnTasks = await paneOn('pane-tasks');
+  const drawerGoneA = (await p.getByTestId('ps-review-drawer').count()) === 0;
+  rec.record('TS10a-return-to-tasks-tab', backOnTasks && drawerGoneA,
+    `tasksOn=${backOnTasks} drawerGone=${drawerGoneA}`);
+  // 对话卡片（就绪卡）进画布 → 返回 → 对话 Tab
+  await p.getByTestId('tab-chat').click();
+  await p.waitForTimeout(300);
+  await p.locator('[data-testid="task-card"][data-status="review"]').first().click();
+  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
+  await p.getByTestId('btn-review-close').click();
+  await p.waitForTimeout(300);
+  const backOnChat10 = await paneOn('pane-chat');
+  const drawerGoneB = (await p.getByTestId('ps-review-drawer').count()) === 0;
+  rec.record('TS10b-return-to-chat-tab', backOnChat10 && drawerGoneB,
+    `chatOn=${backOnChat10} drawerGone=${drawerGoneB}`);
+  await shot(p, 'tab-shell-07-return-origin.png');
 
   // ---------- TS2b. 对话「存进去」确认 → 任务终结 → 徽标归零 ----------
   await p.getByTestId('tab-chat').click();

@@ -2,7 +2,7 @@
   {
     "id": "S1-drawer-shows-subtitle",
     "pass": true,
-    "detail": "items=[\"【引用1】测试视频（视频字幕）https://www.bilibili.com/video/BV1GJ411x7h7字幕（中文（自动生成））· 40 条 · 1250 字符 · 进入上下文字幕\"]"
+    "detail": "items=[\"【引用1】测试视频（视频字幕）https://www.bilibili.com/video/BV1GJ411x7h7字幕（中文（自动生成））· 40 条 · 1250 字符 · 进入上下文字幕\"] notTruncated=true"
   },
   {
     "id": "S1b-count-included",
@@ -12,7 +12,7 @@
   {
     "id": "S2-system-has-subtitle-block",
     "pass": true,
-    "detail": "systemHead=你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。\n用户浏览过的页面正文以【引用N｜标题｜URL】引用块的形式集中在系统提示末尾（每页一份，多轮追问不重复）；\n其中可能包含用户主动引入的 B 站视频字幕（标题带「视… blocks=4"
+    "detail": "systemHead=你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。\n用户浏览过的页面正文以【引用N｜标题｜URL】引用块的形式集中在系统提示末尾（每页一份，多轮追问不重复）；\n其中可能包含用户主动引入的 B 站视频字幕（标题带「视… blocks=4 lastLineIn=true"
   },
   {
     "id": "S2b-user-question-passed",
@@ -32,11 +32,11 @@
   {
     "id": "S3-real-pull",
     "pass": true,
-    "detail": "subtitle=47条/中文（中国） receipt=字幕已引入（47 条），直接提问即可"
+    "detail": "subtitle=47条/中文（中国） receipt=已阅读字幕：第3分钟提到了Coucou。"
   },
   {
     "id": "S3b-empty-session-renamed",
     "pass": true,
-    "detail": "before=Example Domain · 10-11 14:29 after=【官方 MV】Never Gonna Give You Up - Rick Astley · 10-11 14:29"
+    "detail": "before=Example Domain · 10-11 16:00 after=【官方 MV】Never Gonna Give You Up - Rick Astley · 10-11 16:00"
   }
 ]

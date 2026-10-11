@@ -1,6 +1,6 @@
 // B站字幕抓取（仅凭视频定位，不依赖页面存活）
-// 实测结论（决策日志）：字幕列表接口匿名一律返回空，需要用户浏览器登录态；
-// 因此全部请求 credentials:'include' 复用用户 Cookie。
+// 全部请求 credentials:'include' 复用用户 Cookie（登录态有助于字幕列表返回）；
+// 空列表不代表无字幕：AI 字幕偶发生成延迟/接口偶发空返回——fetchSubtitleList 会延迟重试一轮。
 import type { BiliRef, SubtitleLine } from '../shared/types';
 import { wbiSign } from './wbi';
 
@@ -21,6 +21,10 @@ async function apiGet(url: string): Promise<unknown> {
     throw new Error(`B站接口响应无法解析（HTTP ${r.status}）`);
   }
   if (j.code !== 0) {
+    // E4：视频不存在/审核中单列（view/player API code=-404 或 message 指明），不再报成裸 code
+    if (j.code === -404 || /不存在|审核/.test(j.message ?? '')) {
+      throw new Error('视频不存在或已下架');
+    }
     throw new Error(`B站接口错误 code=${j.code}：${j.message ?? '未知'}`);
   }
   return j.data ?? j.result;
@@ -93,25 +97,35 @@ interface SubtitleEntry {
   ai_type?: number;
 }
 
-/** 拉取字幕列表（优先中文非AI → 中文AI → 任意第一条）。番剧需带 ep_id。 */
+/** 拉取字幕列表（优先中文非AI → 中文AI → 任意第一条）。番剧需带 ep_id。
+ *  E4：两个端点（wbi 签名带 try_look / 未签名 try_look）都返回空时等 2 秒重试一轮
+ *  （复用同一轮询序列；AI 字幕生成延迟与接口偶发空返回通常可自愈），仍空才返回空。 */
 async function fetchSubtitleList(bvid: string, cid: number, epId?: number): Promise<SubtitleEntry[]> {
-  const extra = epId ? `&ep_id=${epId}` : '';
-  const tryUrls = [
-    `${API}/x/player/wbi/v2?` + (await wbiSign({ bvid, cid, ...(epId ? { ep_id: epId } : {}) })),
-    `${API}/x/player/v2?bvid=${bvid}&cid=${cid}${extra}&try_look=1`,
-  ];
-  let lastErr: Error | null = null;
-  for (const url of tryUrls) {
-    try {
-      const d = (await apiGet(url)) as { subtitle?: { subtitles?: SubtitleEntry[] } };
-      const subs = d.subtitle?.subtitles ?? [];
-      if (subs.length > 0) return subs;
-    } catch (e) {
-      lastErr = e instanceof Error ? e : new Error(String(e));
+  const attemptOnce = async (): Promise<SubtitleEntry[]> => {
+    const extra = epId ? `&ep_id=${epId}` : '';
+    const tryUrls = [
+      `${API}/x/player/wbi/v2?` +
+        (await wbiSign({ bvid, cid, try_look: 1, ...(epId ? { ep_id: epId } : {}) })),
+      `${API}/x/player/v2?bvid=${bvid}&cid=${cid}${extra}&try_look=1`,
+    ];
+    let lastErr: Error | null = null;
+    for (const url of tryUrls) {
+      try {
+        const d = (await apiGet(url)) as { subtitle?: { subtitles?: SubtitleEntry[] } };
+        const subs = d.subtitle?.subtitles ?? [];
+        if (subs.length > 0) return subs;
+      } catch (e) {
+        lastErr = e instanceof Error ? e : new Error(String(e));
+      }
     }
-  }
-  if (lastErr) throw lastErr;
-  return [];
+    if (lastErr) throw lastErr;
+    return [];
+  };
+  const first = await attemptOnce();
+  if (first.length > 0) return first;
+  // E4：空列表延迟重试一轮（错误不重试——如「视频不存在或已下架」直接上抛）
+  await new Promise((r) => setTimeout(r, 2000));
+  return attemptOnce();
 }
 
 export interface FetchedSubtitle {
@@ -119,7 +133,8 @@ export interface FetchedSubtitle {
   lang: string;
 }
 
-/** 抓取 CC 字幕。无字幕时抛出显式错误（区分未登录场景）。 */
+/** 抓取 CC 字幕。无字幕时抛出显式错误（E4 文案：如实说明 CC/AI 字幕缺失与偶发可恢复性，
+ *  不再误导为登录问题）。 */
 export async function fetchSubtitle(bvid: string, cid: number, epId?: number): Promise<FetchedSubtitle> {
   let subs: SubtitleEntry[];
   try {
@@ -129,7 +144,7 @@ export async function fetchSubtitle(bvid: string, cid: number, epId?: number): P
   }
   if (subs.length === 0) {
     throw new Error(
-      '该视频没有可用的字幕（接口未返回 CC/AI 字幕）。若视频确有字幕，请先在本浏览器登录 B 站后重试',
+      '未取到字幕轨：该视频可能没有 CC 字幕（或 B 站未生成 AI 字幕）；若刚才能正常看到字幕，稍后重试通常可恢复',
     );
   }
   const pick =

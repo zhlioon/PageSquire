@@ -141,6 +141,9 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 审阅抽屉开合与其中展开编辑的任务 id（null = 列表视图） */
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewId, setReviewId] = useState<string | null>(null);
+  /** E2 画布进入来源（轻量一维记录，返回时回到上一页）：任务 Tab 行 → 回任务 Tab；
+   *  对话卡片 / ui.openReview 消息（通知直达）→ 回对话。 */
+  const [reviewOrigin, setReviewOrigin] = useState<'task-row' | 'chat-card' | 'message'>('message');
   /** R4 任务卡片可见集（Muse 式）：运行中任务不渲染；到达 review/failed 时入集（面板挂载时已就绪的
    *  也入集，否则历史就绪任务无提醒）；从可见态转 done/cancelled 定格显示；切会话/收起清空 */
   const [visibleCards, setVisibleCards] = useState<Set<string>>(new Set());
@@ -611,12 +614,14 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** R5/D5 打开审阅画布（画布按任务状态呈现：编辑器/运行详情/结果/已取消）。
+   *  E2：origin 记录进入来源，返回/Escape/存入成功后按来源回上一页（任务行→任务 Tab，其余→对话）。
    *  不聚焦聊天输入——直达画布时按键应落在正文/标签输入框，而非画布后面的聊天框。 */
-  function openReviewDrawer(taskId?: string) {
+  function openReviewDrawer(taskId?: string, origin: 'task-row' | 'chat-card' | 'message' = 'message') {
     void refreshTasks();
     if (taskId) {
       setReviewId(taskId);
       setReviewOpen(true);
+      setReviewOrigin(origin);
     } else {
       setReviewOpen(false);
       setReviewId(null);
@@ -625,11 +630,11 @@ export function App({ setHostPos, drainPending }: Props) {
     show(false);
   }
 
-  /** R5 关闭画布 = 直达对话（从任务 Tab 进入的也回对话 Tab） */
+  /** E2 关闭画布 = 回上一页：从任务 Tab 行进入 → 回任务 Tab；从对话卡片/消息进入 → 回对话 */
   function closeReviewDrawer(): void {
     setReviewOpen(false);
     setReviewId(null);
-    setTab('chat');
+    setTab(reviewOrigin === 'task-row' ? 'tasks' : 'chat');
   }
 
   /** D9 顶栏 Tab 切换：画布打开时点任一 Tab = 关闭画布并切换（修"点 Tab 无反应"） */
@@ -761,10 +766,11 @@ export function App({ setHostPos, drainPending }: Props) {
     });
     // 发起：把含本轮用户消息的会话发给 SW（C1：pinnedSources 参与引用集计算；C5：字幕源始终进入；
     // sessionId+mid 供 SW 在页面关闭后续跑落盘——方案C 关页续答）；
-    // pageCtx 为模型通道工具的执行依据（当前页是否 B 站视频页、标题、地址）
+    // pageCtx 为模型通道工具的执行依据（当前页是否 B 站视频页、标题、地址、分 P 号）
     const ref = parseBiliUrl(pageUrlRef.current);
+    // E1：分 P 号（?p= 参数，parseBiliUrl 已解析）随 bili 定位带给 SW，转笔记/引入字幕按分 P 命中 cid
     const bili = ref
-      ? { bvid: ref.bvid, aid: ref.aid, epId: ref.epId, seasonId: ref.seasonId }
+      ? { bvid: ref.bvid, aid: ref.aid, epId: ref.epId, seasonId: ref.seasonId, page: ref.page }
       : undefined;
     port.postMessage({
       type: 'chat.start',
@@ -1178,6 +1184,9 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => document.removeEventListener('keydown', onKey, true);
   }, [visible, plusOpen, reviewOpen, sourcesOpen]);
 
+  // E8：是否存在运行中任务（徽标/悬浮球红点呼吸脉动的开关；仅待确认时静态）
+  const hasRunning = tasks.some((t) => RUNNING_STAGES.includes(t.status));
+
   if (!visible) {
     return (
       <>
@@ -1188,9 +1197,10 @@ export function App({ setHostPos, drainPending }: Props) {
           onPointerDown={onBallPointerDown}
         >
           <img src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
-          {/* B2/D6：收起期间有活跃任务（运行中或待确认）→ 悬浮球红点常亮（点开面板即清除） */}
-          {tasks.some((t) => t.status === 'review' || RUNNING_STAGES.includes(t.status)) && (
-            <span class="ball-dot" data-testid="ball-dot" />
+          {/* B2/D6：收起期间有活跃任务（运行中或待确认）→ 悬浮球红点常亮（点开面板即清除）；
+              E8：有运行中任务时呼吸脉动（prefers-reduced-motion 下 CSS 降级为静态） */}
+          {(hasRunning || tasks.some((t) => t.status === 'review')) && (
+            <span class={`ball-dot${hasRunning ? ' pulse' : ''}`} data-testid="ball-dot" />
           )}
         </button>
         {toast && <div class={`toast ${toast.kind}`} data-testid="ps-toast">{toast.text}</div>}
@@ -1257,7 +1267,7 @@ export function App({ setHostPos, drainPending }: Props) {
             task={t}
             auditOpen={auditOpen.has(t.id)}
             onToggleAudit={() => toggleAudit(t.id)}
-            onOpenReview={() => openReviewDrawer(t.id)}
+            onOpenReview={() => openReviewDrawer(t.id, 'chat-card')}
             onOpenNote={(p) => void openNote(p)}
             onClose={() => onCardClose(t)}
           />
@@ -1473,9 +1483,10 @@ export function App({ setHostPos, drainPending }: Props) {
             onClick={() => onTabClick('tasks')}
           >
             任务
-            {/* 徽标：运行中 + 待确认任务数（绿底白字；为 0 隐藏；面板收起期间由悬浮球红点承担） */}
+            {/* 徽标：运行中 + 待确认任务数（绿底白字；为 0 隐藏；面板收起期间由悬浮球红点承担）。
+                E8：有运行中任务时呼吸脉动，仅待确认时静态（reduced-motion 由 CSS 降级） */}
             {taskBadge > 0 && (
-              <span class="badge" data-testid="tab-tasks-badge">
+              <span class={`badge${hasRunning ? ' pulse' : ''}`} data-testid="tab-tasks-badge">
                 {taskBadge}
               </span>
             )}
@@ -1721,7 +1732,7 @@ export function App({ setHostPos, drainPending }: Props) {
                   data-status={t.status}
                   data-task-id={t.id}
                   title={t.status === 'review' || t.status === 'failed' ? '查看与编辑笔记草稿' : '查看任务详情'}
-                  onClick={() => openReviewDrawer(t.id)}
+                  onClick={() => openReviewDrawer(t.id, 'task-row')}
                 >
                   <div class="info">
                     <div class="t">{t.title}</div>
@@ -1982,9 +1993,12 @@ function TaskCanvas({
 function TaskRunningView({ task, onStop }: { task: Task; onStop: (taskId: string) => void }) {
   return (
     <div class="rev-editor" data-testid="rev-running" data-status={task.status}>
-      <div class="rev-title" title={task.title}>{task.title}</div>
-      <div class="rev-hint" data-testid="rev-stage">
-        {task.status === 'writing' ? '正在写入 Obsidian…' : taskStageDesc(task)}
+      {/* E3：标题区与提示行独立块纵向堆叠（互不侵占；提示行超长整体换行显示不遮标题） */}
+      <div class="rev-head">
+        <div class="rev-title" title={task.title}>{task.title}</div>
+        <div class="rev-hint" data-testid="rev-stage">
+          {task.status === 'writing' ? '正在写入 Obsidian…' : taskStageDesc(task)}
+        </div>
       </div>
       <div class="rev-label">审计轨迹</div>
       <TaskSteps task={task} />
@@ -2041,8 +2055,11 @@ function TaskDoneView({
 function TaskCancelledView({ task, onBack }: { task: Task; onBack: () => void }) {
   return (
     <div class="rev-editor" data-testid="rev-cancelled">
-      <div class="rev-title" title={task.title}>{task.title}</div>
-      <div class="rev-hint">已放弃，未写入 Obsidian</div>
+      {/* E3：标题区与提示行独立块纵向堆叠 */}
+      <div class="rev-head">
+        <div class="rev-title" title={task.title}>{task.title}</div>
+        <div class="rev-hint">已放弃，未写入 Obsidian</div>
+      </div>
       {task.partialBody && (
         <details class="rev-partial">
           <summary>已生成的部分内容（未写入）</summary>
@@ -2106,19 +2123,23 @@ function ReviewEditor({
 
   return (
     <div class="rev-editor" data-testid="review-editor">
-      <div class="rev-title" title={task.title}>{task.title}</div>
-      {/* R6 画布提示行：按钮直存，或回对话口令 */}
-      {task.status === 'failed' ? (
-        <div class="rev-hint err" data-testid="rev-hint">
-          写入失败过：{task.error ?? '未知原因'}。编辑后点「存入」重试，或回到对话说“存进去”
-        </div>
-      ) : task.status === 'writing' ? (
-        <div class="rev-hint" data-testid="rev-hint">正在写入 Obsidian…</div>
-      ) : (
-        <div class="rev-hint" data-testid="rev-hint">
-          编辑后点「存入」，或回到对话说“存进去”
-        </div>
-      )}
+      {/* E3：标题区与提示行独立块纵向堆叠——failed 态错误文案可长达三行以上，
+          固定头部布局保证提示行整体换行显示、绝不遮住/挤占标题区 */}
+      <div class="rev-head">
+        <div class="rev-title" title={task.title}>{task.title}</div>
+        {/* R6 画布提示行：按钮直存，或回对话口令 */}
+        {task.status === 'failed' ? (
+          <div class="rev-hint err" data-testid="rev-hint">
+            写入失败过：{task.error ?? '未知原因'}。编辑后点「存入」重试，或回到对话说“存进去”
+          </div>
+        ) : task.status === 'writing' ? (
+          <div class="rev-hint" data-testid="rev-hint">正在写入 Obsidian…</div>
+        ) : (
+          <div class="rev-hint" data-testid="rev-hint">
+            编辑后点「存入」，或回到对话说“存进去”
+          </div>
+        )}
+      </div>
       <div class="rev-label">
         笔记正文（Markdown{previewing ? ' · 预览' : '，可编辑；草稿自动保存'}）
         <button class="prev-toggle" disabled={busy} onClick={() => setPreviewing((v) => !v)} data-testid="btn-preview-toggle">
@@ -2278,7 +2299,7 @@ function taskStageDesc(t: Task): string {
 
 /** 任务卡片阶段行说明（运行中状态的下一句人话） */
 const STAGE_DESC: Partial<Record<TaskStatus, string>> = {
-  queued: '已入队，等待执行（页面可以关）',
+  queued: '已入队，等待执行；期间可以继续做其他事，完成后会在这里提醒',
   fetching: '正在抓取 CC 字幕',
   transcribing: 'AI 转写中，通常需要 1~3 分钟',
   tagging: '对照库里已有笔记打标、建双链',

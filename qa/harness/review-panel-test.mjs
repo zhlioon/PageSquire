@@ -6,7 +6,8 @@
 //  T5. ui.openReview 直达（通知点击后 SW 发出的同款消息）：收起态唤起浮窗并展开指定任务
 //  T6. Escape 逐层关闭：关画布不关面板
 //  T7. 回落深链 popup.html?task=<id>：任务台自动展开该任务编辑器
-//  T8. R6 画布「存入 Obsidian」按钮直存（沿用画布草稿）；成功后画布关闭直达对话 + 定格卡（R5/R4）
+//  T8. R6 画布「存入 Obsidian」按钮直存（沿用画布草稿）；成功后画布关闭回上一页（E2：任务行进→任务 Tab）+ 定格卡（R5/R4）
+//  T9. E3 画布头部结构：.rev-head 独立块内标题区/提示行纵向堆叠（提示行 static 定位，不遮标题）
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -101,6 +102,16 @@ try {
   rec.record('T2-editor-filled', v2.includes('QA-REVIEW-BODY') && tags2.includes('测试标签A'),
     `body=${v2.slice(0, 24)}… tags="${tags2}"`);
   await shot(p, 'review-panel-02-editor.png');
+
+  // ---------- T9. E3 画布头部：标题区与提示行为独立块纵向堆叠（互不侵占、超长不遮标题） ----------
+  const revHead = p.locator('[data-testid="review-editor"] .rev-head');
+  const headCount = await revHead.count();
+  const titleInHead = await revHead.locator('.rev-title').count();
+  const hintInHead = await revHead.locator('.rev-hint').count();
+  const hintDisplay = await revHead.locator('.rev-hint').evaluate((el) => getComputedStyle(el).position);
+  rec.record('T9-canvas-head-stacked',
+    headCount === 1 && titleInHead === 1 && hintInHead === 1 && hintDisplay === 'static',
+    `head=${headCount} title=${titleInHead} hint=${hintInHead} hintPosition=${hintDisplay}`);
 
   // ---------- T3. 编辑草稿防抖落盘 ----------
   await body.fill(BODY1 + '\n\n' + EDIT1);
@@ -222,11 +233,14 @@ try {
     }
     await p.waitForTimeout(400); // 等 storage 事件驱动画布关闭与卡片定格
     const drawerClosed = (await p.getByTestId('ps-review-drawer').count()) === 0;
-    const backOnChat = await p.getByTestId('pane-chat').evaluate((el) => el.classList.contains('on'));
+    // E2：本任务行进入画布 → 存入成功后回任务 Tab（上一页）；frozenCard 需切回对话核验
+    const backOnTasks = await p.getByTestId('pane-tasks').evaluate((el) => el.classList.contains('on'));
+    await p.getByTestId('tab-chat').click();
+    await p.waitForTimeout(300);
     const frozenCard = await p.getByTestId('task-card').count();
     rec.record('T8-canvas-confirm-write',
-      t8?.status === 'done' && !!t8?.notePath && drawerClosed && backOnChat && frozenCard >= 1,
-      `status=${t8?.status} path=${t8?.notePath ?? ''} drawerClosed=${drawerClosed} backOnChat=${backOnChat} frozenCard=${frozenCard}`);
+      t8?.status === 'done' && !!t8?.notePath && drawerClosed && backOnTasks && frozenCard >= 1,
+      `status=${t8?.status} path=${t8?.notePath ?? ''} drawerClosed=${drawerClosed} backOnTasks=${backOnTasks} frozenCard=${frozenCard}`);
     await shot(p, 'review-panel-06-canvas-write.png');
   }
 

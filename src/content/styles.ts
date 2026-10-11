@@ -361,9 +361,18 @@ export const FLOAT_CSS = `
   flex-direction: column;
   gap: 7px;
 }
+/* E3 画布头部固定布局：标题区（两行 clamp）与提示行各自独立块纵向堆叠、互不侵占——
+   failed 态错误文案三行以上时整体换行显示，绝不遮标题（flex 子项禁缩防挤压重叠） */
+.rev-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
 .rev-title {
   font-size: 13.5px;
   font-weight: 700;
+  flex: 0 0 auto;
   /* D1：标题区在上，最多两行后省略（换行长标题不再与提示行重叠） */
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -781,7 +790,7 @@ textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px r
   pointer-events: none;
 }
 
-/* B3 画布提示行（写入/放弃回到对话完成） */
+/* B3 画布提示行（写入/放弃回到对话完成）；E3：独立块不遮标题（超长整体换行） */
 .rev-hint {
   font-size: 12px;
   color: var(--ps-coral-deep);
@@ -789,8 +798,24 @@ textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px r
   border-radius: 8px;
   padding: 6px 10px;
   line-height: 1.55;
+  flex: 0 0 auto;
+  word-break: break-word;
+  white-space: normal;
 }
 .rev-hint.err { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; }
+
+/* E8 任务动效：有运行中任务时任务 Tab 徽标与悬浮球红点呼吸脉动（opacity/scale 微动效，
+   2s 循环）；仅待确认（无运行中）时静态。prefers-reduced-motion 下降级为静态。 */
+.tab .badge.pulse { animation: ps-badge-pulse 2s ease-in-out infinite; }
+.ball-dot.pulse { animation: ps-dot-pulse 2s ease-in-out infinite; }
+@keyframes ps-badge-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(1.18); }
+}
+@keyframes ps-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.25); }
+}
 
 button:focus-visible, input:focus-visible {
   outline: 2px solid var(--ps-coral);
@@ -799,6 +824,8 @@ button:focus-visible, input:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .ball, .iconbtn { transition: none; }
   .cursor { animation: none; }
+  /* E8：呼吸脉动降级为静态 */
+  .tab .badge.pulse, .ball-dot.pulse { animation: none; }
 }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }

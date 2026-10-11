@@ -2,12 +2,12 @@
   {
     "id": "S1-tool-executed-task-enqueued",
     "pass": true,
-    "detail": "taskId=t_mv3fzwi4zron2cm7 title=真实冒烟视频-流式工具调用"
+    "detail": "taskId=t_mv3j9ixy66z1uyki title=真实冒烟视频-流式工具调用"
   },
   {
     "id": "S2-receipt-in-session",
     "pass": true,
-    "detail": "last=\"已开始转写《真实冒烟视频-流式工具调用》，完成后这里会出现提醒卡片；页面可以关了\""
+    "detail": "last=\"已开始转写《真实冒烟视频-流式工具调用》，期间可以继续做其他事，完成后会在这里提醒\""
   },
   {
     "id": "S3-task-card-present",

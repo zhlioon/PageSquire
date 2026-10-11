@@ -20,6 +20,11 @@
     "detail": "body=QA-REVIEW-BODY 首段要点。\n\n##… tags=\"测试标签A, 浮窗审阅\""
   },
   {
+    "id": "T9-canvas-head-stacked",
+    "pass": true,
+    "detail": "head=1 title=1 hint=1 hintPosition=static"
+  },
+  {
     "id": "T3-draft-persisted",
     "pass": true,
     "detail": "record noteBody contains EDIT1=true"
@@ -27,7 +32,7 @@
   {
     "id": "T4a-done-with-path",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261011-142818.md"
+    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261011-155951.md"
   },
   {
     "id": "T4b-note-in-vault",
@@ -57,6 +62,6 @@
   {
     "id": "T8-canvas-confirm-write",
     "pass": true,
-    "detail": "status=done path=11_Generate/.ps-qa/QA审阅链路-归档直达-20261011-142825.md drawerClosed=true backOnChat=true frozenCard=1"
+    "detail": "status=done path=11_Generate/.ps-qa/QA审阅链路-归档直达-20261011-155957.md drawerClosed=true backOnTasks=true frozenCard=1"
   }
 ]

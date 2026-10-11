@@ -1,8 +1,8 @@
 // C5 聊天引入 B 站字幕验证：
-//  S1. 种子字幕源会话 → 引用面板显示字幕条目（语言/条数/始终进入上下文）
-//  S2. mock LLM 全链路：面板提问 → SW 组装的 system 提示含字幕引用块（离线可重复）
+//  S1. 种子字幕源会话 → 引用面板显示字幕条目（语言/条数/始终进入上下文；mock 字幕小 → 不截断，上限逻辑不变）
+//  S2. mock LLM 全链路：面板提问 → SW 组装的 system 提示含字幕引用块（离线可重复；末行在内 = 小字幕全量进入）
 //  S3. 真实 B 站视频对话指令「把这个视频的字幕引入进来」→ 模型通道 import_subtitle 工具 →
-//      会话落盘 subtitleSource + 空会话自动改名（网络依赖）
+//      会话落盘 subtitleSource + 空会话自动改名（网络依赖；1e E5 后工具结果回喂模型续答）
 //  S4. 仅含字幕的空会话不被「新对话」清理（守卫 messages=0 && !subtitleSource）
 //  1d：引入字幕唯一入口=模型通道工具（正则快速通道已删）；S0 bar-separator 断言随 session-bar 删除而移除
 import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder, shot } from './lib.mjs';
@@ -12,22 +12,32 @@ const rec = makeRecorder('subtitle-chat');
 const ctx = await launchEdge();
 
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
-// 模式：chat=普通文字回复；toolcall-sub=返回 import_subtitle 的 tool_calls 增量（S3 用）
+// 模式：chat=普通文字回复；toolcall-sub=E5 两幕剧（首轮 import_subtitle toolcall，回喂轮文字回复）
 let mockMode = 'chat';
 const captured = [];
 const mock = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
+    let parsed = null;
     try {
-      captured.push(JSON.parse(body));
+      parsed = JSON.parse(body);
+      captured.push(parsed);
     } catch { /* ignore */ }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
     if (mockMode === 'toolcall-sub') {
-      chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_sub', type: 'function', function: { name: 'import_subtitle', arguments: '' } }] } }] });
-      chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
-      chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+      // E5 工具回喂：请求含 role:'tool'（SW 回喂的工具结果）→ 文字回复；否则 → import_subtitle 调用
+      const hasToolMsg = (parsed?.messages ?? []).some((m) => m.role === 'tool');
+      if (hasToolMsg) {
+        chunk({ choices: [{ delta: { content: '已阅读字幕：' } }] });
+        chunk({ choices: [{ delta: { content: '第3分钟提到了Coucou。' } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+      } else {
+        chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_sub', type: 'function', function: { name: 'import_subtitle', arguments: '' } }] } }] });
+        chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+      }
     } else {
       chunk({ choices: [{ delta: { content: '已阅读字幕：' } }] });
       chunk({ choices: [{ delta: { content: '第3分钟提到了Coucou。' } }] });
@@ -116,14 +126,17 @@ try {
   await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
   await p.waitForTimeout(500);
 
-  // ---------- S1. 引用面板显示字幕条目（1b：入口在「＋」弹出层内） ----------
+  // ---------- S1. 引用面板显示字幕条目（1b：入口在「＋」弹出层内）。
+  // E6 上限提到 96k：mock 字幕小 → 不触发截断（条目无「已截断」标记），截断逻辑不变 ----------
   await p.getByTestId('btn-plus').click();
   await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
   await p.getByTestId('btn-sources').click();
   await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
   const srcTexts = await p.locator('.source-item').allTextContents();
   const ok1 = srcTexts.some((t) => t.includes('测试视频（视频字幕）') && t.includes('40 条') && t.includes('进入上下文'));
-  rec.record('S1-drawer-shows-subtitle', ok1, `items=${JSON.stringify(srcTexts)}`);
+  const notTruncated = srcTexts.some((t) => t.includes('40 条') && !t.includes('已截断'));
+  rec.record('S1-drawer-shows-subtitle', ok1 && notTruncated,
+    `items=${JSON.stringify(srcTexts)} notTruncated=${notTruncated}`);
   const headCount = await p.locator('[data-testid="ps-sources-drawer"] .drawer-head span').last().textContent();
   rec.record('S1b-count-included', !!headCount && headCount.includes('1/1'), `head=${headCount}`);
   await shot(p, 'subtitle-chat-01-drawer.png');
@@ -131,7 +144,7 @@ try {
   await p.locator('[data-testid="ps-sources-drawer"] .iconbtn').first().click();
   await p.waitForTimeout(200);
 
-  // ---------- S2. mock LLM 全链路：system 含字幕引用块 ----------
+  // ---------- S2. mock LLM 全链路：system 含字幕引用块（末行在内 = 小字幕全量不截断） ----------
   await p.locator('.ps-input').fill('视频第三分钟讲了什么？');
   await p.getByTestId('btn-send').click();
   await p.waitForTimeout(2500); // SW → mock → SSE 回流
@@ -142,8 +155,9 @@ try {
     sys?.content?.includes('【引用1｜测试视频（视频字幕）｜') &&
     sys?.content?.includes('[00:00] 字幕第1行') &&
     sys?.content?.includes('视频字幕');
-  rec.record('S2-system-has-subtitle-block', ok2,
-    `systemHead=${sys?.content?.slice(0, 120)}… blocks=${(sys?.content?.match(/【引用/g) ?? []).length}`);
+  const lastLineIn = !!sys?.content?.includes('[00:195] 字幕第40行'); // 种子文本第 40 行（39×5s=195）
+  rec.record('S2-system-has-subtitle-block', ok2 && lastLineIn,
+    `systemHead=${sys?.content?.slice(0, 120)}… blocks=${(sys?.content?.match(/【引用/g) ?? []).length} lastLineIn=${lastLineIn}`);
   const lastUser = lastReq?.messages?.[lastReq.messages.length - 1];
   rec.record('S2b-user-question-passed', lastUser?.content?.includes('视频第三分钟讲了什么'),
     `user=${lastUser?.content}`);

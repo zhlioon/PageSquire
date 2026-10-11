@@ -179,7 +179,7 @@ chrome.commands.onCommand.addListener(async (command) => {
       // D6：任务系统通知默认关（状态由角标/徽标呈现）；开启时才发入队回执
       const settings = await getSettings();
       if (settings.taskNotifications) {
-        await notify('书童', `已开始转写《${title || ref.bvid || '当前视频'}》，完成后会通知你（页面可以关了）`);
+        await notify('书童', `已开始转写《${title || ref.bvid || '当前视频'}》，期间可以继续做其他事，完成后会在这里提醒`);
       }
     } catch (e) {
       await notify('书童', `入队失败：${e instanceof Error ? e.message : String(e)}`);
