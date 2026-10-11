@@ -45,6 +45,8 @@ export const DEFAULT_SETTINGS: Settings = {
   archiveRawSubtitle: false,
   transcribePromptOverride: '',
   previewBeforeWrite: true,
+  /** D6：任务系统通知默认全关（状态由悬浮球红点与任务 Tab 徽标呈现） */
+  taskNotifications: false,
   obsidianVaultName: '',
 };
 

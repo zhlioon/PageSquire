@@ -2,21 +2,23 @@
 // 含 SW 存活心跳：流式期间定期调用扩展 API 重置 idle 计时
 // 模型通道：请求携带 tools；模型走工具路径时执行工具并把回执作为该轮回复落盘
 import type { ChatMessage, Session } from '../shared/types';
-import { getSettings, getSessionRecord } from '../shared/storage';
+import { getSettings, getTasks } from '../shared/storage';
 import { SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
 import { streamChat, LlmConfigError, type LlmChatMessage, type LlmToolDef, type LlmToolCall } from '../lib/llm';
 import { llmOrigin } from '../lib/origin';
 import { collectSources, normalizeSourceUrl, sourceRefLabel } from '../lib/context';
-import { replaceMessageByMid, setSessionSubtitle, markMessageArchived } from '../lib/sessions';
-import { enqueueTask, enqueueChatTask } from '../lib/pipeline';
+import { replaceMessageByMid, setSessionSubtitle, renameSession } from '../lib/sessions';
+import { enqueueTask, writeReviewedNote } from '../lib/pipeline';
 import { getVideoInfo, fetchSubtitle, formatSubtitleText } from '../lib/bilibili';
+import { cleanBiliTitle, localDateTime } from '../shared/util';
 
 const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。
 用户浏览过的页面正文以【引用N｜标题｜URL】引用块的形式集中在系统提示末尾（每页一份，多轮追问不重复）；
 其中可能包含用户主动引入的 B 站视频字幕（标题带「视频字幕」标记，正文为 [分:秒] 时间戳逐行）——回答视频相关问题时请依据它，并可引用时间戳定位（如「约 03:20 处提到」）。
 回答时请优先依据相关引用块的内容，并可自然地提及来源（如「根据引用2」）；引用块未覆盖或与问题无关时按通用知识回答并说明。
 用户消息末尾可能标注「（本条提问时页面：引用N）」表示提问时所看的页面；用户可能跨页面提问、要求对比不同页面，此时请综合多条引用作答。
-回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。`;
+回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。
+用户想执行动作（视频转笔记、把就绪草稿存入、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。`;
 
 export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource'>;
 
@@ -28,21 +30,23 @@ export interface ChatPageCtx {
   url: string;
 }
 
-/** 模型通道工具定义（首批三个，均无参数——绑定当前标签页/会话上下文） */
+/** 模型通道工具定义（D4 三个，均无参数——绑定当前标签页/会话上下文；动作识别全部交给模型） */
 const CHAT_TOOLS: LlmToolDef[] = [
   {
     type: 'function',
     function: {
       name: 'convert_video_to_note',
-      description: '把用户当前观看的B站视频转写成笔记并存入Obsidian（长任务，后台运行）',
+      description:
+        '把用户当前观看的B站视频转成笔记并存入Obsidian（含"把字幕做成笔记/存成笔记/总结视频成笔记"等说法）',
       parameters: { type: 'object', properties: {} },
     },
   },
   {
     type: 'function',
     function: {
-      name: 'archive_last_reply',
-      description: '把对话中最近一条AI回复归档存入Obsidian',
+      name: 'save_note_draft',
+      description:
+        '把当前已就绪待确认的笔记草稿写入Obsidian——用户说存入/保存/写入笔记且存在待确认草稿时调用',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -50,7 +54,7 @@ const CHAT_TOOLS: LlmToolDef[] = [
     type: 'function',
     function: {
       name: 'import_subtitle',
-      description: '把当前B站视频的CC字幕引入为对话上下文',
+      description: '用户明确要求把当前视频的CC字幕引入为对话上下文时调用',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -65,7 +69,8 @@ async function executeChatTool(
   const pc = ctx.pageCtx;
   if (name === 'convert_video_to_note') {
     if (!pc?.isBili || !pc.bili) return '当前页面不是 B 站视频页，无法转笔记';
-    const title = pc.title || pc.bili.bvid || '';
+    // D11：pageCtx.title 来自页面 document.title（带站点后缀），入队前统一净化
+    const title = cleanBiliTitle(pc.title) || pc.bili.bvid || '';
     try {
       await enqueueTask({ ...pc.bili, page: 1, title, pageUrl: pc.url });
       return `已开始转写《${title}》，完成后这里会出现提醒卡片；页面可以关了`;
@@ -73,45 +78,28 @@ async function executeChatTool(
       return `转写任务未能开始：${e instanceof Error ? e.message : String(e)}`;
     }
   }
-  if (name === 'archive_last_reply') {
-    // 最近一条有内容且无错误的 assistant 回复（与浮窗「存入 Obsidian」按钮同口径）
+  if (name === 'save_note_draft') {
+    // 写入就绪草稿（与浮窗对话口令同口径）：消息含《标题》可指名任务，否则取最近的 review/failed
     const msgs = ctx.session?.messages ?? [];
-    let idx = -1;
+    let lastUser = '';
     for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i];
-      if (m.role === 'assistant' && m.content && !m.error) {
-        idx = i;
-        break;
-      }
-    }
-    if (idx < 0) return '还没有可归档的回复';
-    const target = msgs[idx];
-    // 来源 = 该轮用户消息的页面邮戳（与 saveToObsidian 同口径）
-    let stamp: ChatMessage['stamp'] = undefined;
-    for (let i = idx - 1; i >= 0; i--) {
       if (msgs[i].role === 'user') {
-        stamp = msgs[i].stamp;
+        lastUser = msgs[i].content;
         break;
       }
     }
-    const sessionTitle = ctx.sessionId
-      ? ((await getSessionRecord(ctx.sessionId).catch(() => null))?.title ?? '')
-      : '';
-    const title = stamp?.title || sessionTitle || '书童对话';
+    const map = await getTasks();
+    const cand = Object.values(map).filter((t) => t.status === 'review' || t.status === 'failed');
+    if (cand.length === 0) return '当前没有待写入的笔记草稿';
+    const m = /《([^》]+)》/.exec(lastUser);
+    const picked =
+      (m && cand.find((t) => t.title.includes(m[1]!))) ?? cand.sort((a, b) => b.createdAt - a.createdAt)[0]!;
     try {
-      const task = await enqueueChatTask({
-        title,
-        url: stamp?.url ?? pc?.url ?? '',
-        content: target.content,
-        sessionId: ctx.sessionId,
-        mid: target.mid,
-      });
-      if (ctx.sessionId && target.mid) {
-        await markMessageArchived(ctx.sessionId, target.mid, { taskId: task.id }).catch(() => undefined);
-      }
-      return '已把上一条回复加入归档任务，草稿就绪后这里会提醒';
+      // 不带编辑参数：沿用任务记录里已持久化的草稿（画布/任务台编辑已防抖落盘）
+      const notePath = await writeReviewedNote(picked.id);
+      return `已存入 Obsidian：${notePath}`;
     } catch (e) {
-      return `归档任务未能开始：${e instanceof Error ? e.message : String(e)}`;
+      return `写入失败：${e instanceof Error ? e.message : String(e)}（草稿已保留，可重试）`;
     }
   }
   if (name === 'import_subtitle') {
@@ -128,7 +116,7 @@ async function executeChatTool(
       const updated = await setSessionSubtitle(ctx.sessionId, {
         url: pc.url,
         bvid: info.bvid,
-        title: pc.title || info.title,
+        title: cleanBiliTitle(pc.title) || info.title,
         lang: sub.lang ?? '',
         text,
         lines: sub.lines.length,
@@ -137,6 +125,11 @@ async function executeChatTool(
         fetchedAt: Date.now(),
       });
       if (!updated) return '字幕引入失败：会话已变化';
+      // 尚无实质对话的会话（无带正文的 assistant 消息）标题随视频走——与原浮窗引入路径同口径
+      if (!updated.messages.some((m) => m.role === 'assistant' && m.content)) {
+        const title = `${cleanBiliTitle(info.title) || pc.title} · ${localDateTime(Date.now()).slice(5)}`;
+        await renameSession(updated.id, title).catch(() => undefined);
+      }
       return `字幕已引入（${sub.lines.length} 条${capped ? '，超长已截断' : ''}），直接提问即可`;
     } catch (e) {
       return `字幕引入失败：${e instanceof Error ? e.message : String(e)}`;

@@ -407,6 +407,15 @@ export function App() {
           <label class="checkline">
             <input
               type="checkbox"
+              data-testid="task-notifications"
+              checked={s.taskNotifications}
+              onChange={(e) => patch({ taskNotifications: (e.target as HTMLInputElement).checked })}
+            />
+            任务系统通知（默认关——状态由悬浮球角标显示）
+          </label>
+          <label class="checkline">
+            <input
+              type="checkbox"
               data-testid="archive-raw"
               checked={s.archiveRawSubtitle}
               onChange={(e) => patch({ archiveRawSubtitle: (e.target as HTMLInputElement).checked })}

@@ -156,7 +156,8 @@ export function readLlmModel() {
 export async function launchEdge({ width = 1280, height = 900, extraArgs = [] } = {}) {
   const ctx = await chromium.launchPersistentContext(PROFILE, {
     channel: 'msedge',
-    headless: false,
+    // 1d 起 headless（新 headless 支持扩展加载，不弹系统浏览器窗口）
+    headless: true,
     viewport: { width, height },
     args: [
       `--disable-extensions-except=${DIST}`,

@@ -23,6 +23,9 @@ export interface Settings {
   transcribePromptOverride: string;
   /** 转笔记写入前预览确认（默认开；关闭则转写完直接写入 Obsidian） */
   previewBeforeWrite: boolean;
+  /** 任务系统通知（D6 默认关）：review 就绪/写入完成/失败/等待 Obsidian/入队回执等系统通知；
+   *  关闭时任务状态由悬浮球红点与任务 Tab 徽标呈现 */
+  taskNotifications: boolean;
   /** Obsidian vault 名称（用于 obsidian:// 直达笔记；空 = 打开笔记退化为复制路径） */
   obsidianVaultName?: string;
   /** 单次 LLM 请求超时覆盖（ms，>0 生效）。缺省按用途取默认（转写 10 分钟 / 打标 5 分钟）。

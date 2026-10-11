@@ -30,6 +30,7 @@ import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
+import { cleanBiliTitle } from '../shared/util';
 
 setPipelineOwner('sw');
 
@@ -169,15 +170,17 @@ chrome.commands.onCommand.addListener(async (command) => {
       await notify('书童', '当前页面不是 B 站视频观看页，无法转笔记');
       return;
     }
-    const title = (tab.title ?? '')
-      .replace(/_哔哩哔哩.*$/, '')
-      .replace(/ - bilibili.*$/i, '')
-      .trim();
+    // D11：标题净化统一走 cleanBiliTitle（入队处还会再终局净化一次）
+    const title = cleanBiliTitle(tab.title ?? '');
     try {
       await enqueueTask({ ...ref, title: title || ref.bvid || '', pageUrl: tab.url });
       await refreshBadge();
       await kickOffscreen();
-      await notify('书童', `已开始转写《${title || ref.bvid || '当前视频'}》，完成后会通知你（页面可以关了）`);
+      // D6：任务系统通知默认关（状态由角标/徽标呈现）；开启时才发入队回执
+      const settings = await getSettings();
+      if (settings.taskNotifications) {
+        await notify('书童', `已开始转写《${title || ref.bvid || '当前视频'}》，完成后会通知你（页面可以关了）`);
+      }
     } catch (e) {
       await notify('书童', `入队失败：${e instanceof Error ? e.message : String(e)}`);
     }

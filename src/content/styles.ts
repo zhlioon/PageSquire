@@ -291,7 +291,14 @@ export const FLOAT_CSS = `
   max-width: 100%;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.msg .meta { font-size: 10.5px; color: #7f8d90; }
+.msg .meta {
+  font-size: 10.5px;
+  color: #7f8d90;
+  /* D8：时间戳默认隐藏，hover 消息时显示（随操作行一起） */
+  opacity: 0;
+  transition: opacity .12s;
+}
+.msg:hover .meta { opacity: 1; }
 .error-bubble {
   background: #fef2f2 !important;
   border: 1px solid #fecaca !important;
@@ -357,9 +364,12 @@ export const FLOAT_CSS = `
 .rev-title {
   font-size: 13.5px;
   font-weight: 700;
-  white-space: nowrap;
+  /* D1：标题区在上，最多两行后省略（换行长标题不再与提示行重叠） */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
 }
 .rev-label {
   font-size: 11.5px;
@@ -429,6 +439,31 @@ export const FLOAT_CSS = `
 .rev-done .ok { color: #047857; font-weight: 700; font-size: 14px; }
 .rev-done .path { font-size: 12px; color: var(--ps-muted); word-break: break-all; }
 .rev-done .row { display: flex; gap: 8px; }
+/* D5 结果视图内嵌轨迹区（横向收窄，贴底可滚动） */
+.rev-done-steps {
+  width: 100%;
+  text-align: left;
+  max-height: 200px;
+  overflow-y: auto;
+  border-top: 1px solid var(--ps-line);
+  padding-top: 8px;
+  margin-top: 4px;
+}
+/* D5 已取消视图：部分生成内容折叠块 */
+.rev-partial {
+  border: 1px solid var(--ps-line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+.rev-partial summary {
+  cursor: pointer;
+  color: var(--ps-muted);
+  font-size: 11.5px;
+  user-select: none;
+}
+.rev-partial .rev-preview { margin-top: 6px; max-height: 220px; }
 
 .foot {
   flex: 0 0 auto;
@@ -542,8 +577,9 @@ textarea.ps-input:focus { border-color: var(--ps-coral); box-shadow: 0 0 0 3px r
 
 .msg .actions {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  /* U3：常显不隐藏（原 hover 才显） */
-  opacity: 1;
+  /* D8：复制/编辑/归档徽标默认隐藏，hover 消息时显示 */
+  opacity: 0;
+  transition: opacity .12s;
 }
 .msg:hover .actions { opacity: 1; }
 

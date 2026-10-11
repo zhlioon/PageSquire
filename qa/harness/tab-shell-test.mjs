@@ -5,9 +5,11 @@
 //  TS4. 删除项不存在：btn-bili-convert / btn-menu / btn-pull-subtitle / session-bar 等旧入口计数=0；
 //       R1 设置齿轮 btn-settings 在顶栏（ps-header 内）
 //  TS5. 历史 Tab 切换会话生效（复用 scroll-memory 的多会话种子法）
-//  TS6. 画布从 Tab 栏下方展开且 Tab 仍可点（画布开着切任务/对话 Tab）；返回直达对话（R5 单击关闭）
+//  TS6. 画布从 Tab 栏下方展开（几何不变）；画布开着点对话 Tab=关闭画布并切换（1d D9 修复"点 Tab 无反应"）
 //  TS7. 浏览器级快捷键 Alt+Shift+S（toggle-squire）呼出/收起仍工作
 //  TS8. 任务 Tab 行删除（R3）：终态任务直接删——记录/索引出清、对话流卡片随之消失
+//  TS9. D5 全状态行可点：running 行 → 任务详情视图（阶段说明+停止+轨迹）；done 行 → 结果视图；
+//       球红点在仅有运行中任务时也亮（D6）
 // LLM 走本地 mock（页面总结发送断言离线可重复）；写入断言依赖测试库 REST（离线则按 failed 降级断言，徽标同样归零）。
 import http from 'node:http';
 import {
@@ -231,7 +233,7 @@ try {
   rec.record('TS5-switch-session', backOnChat && bMsg >= 1 && activeId === SESS_B,
     `backOnChat=${backOnChat} bMsg=${bMsg} activeId=${activeId}`);
 
-  // ---------- TS2a + TS6. 种 review 任务 → 徽标=1；画布从 Tab 下方展开、Tab 仍可点 ----------
+  // ---------- TS2a + TS6. 种 review 任务 → 徽标=1；画布从 Tab 下方展开；画布开着点 Tab=关画布并切换（1d D9） ----------
   await writeTaskRecord(ctrl, {
     id: TASK_REV, kind: 'chat', bvid: '', page: 1,
     title: 'Tab壳徽标任务', status: 'review',
@@ -259,17 +261,15 @@ try {
   const headerBox = await p.getByTestId('ps-header').boundingBox();
   const drawerBox = await p.getByTestId('ps-review-drawer').boundingBox();
   const below = !!headerBox && !!drawerBox && drawerBox.y >= headerBox.y + headerBox.height - 1;
-  // 画布开着切对话 Tab：Tab 仍可点，画布不关闭
+  // D9：画布开着点对话 Tab → 画布 DOM 消失 + 对话页激活（修"点 Tab 无反应"）
   await p.getByTestId('tab-chat').click();
-  await p.waitForTimeout(200);
-  const chatOnDuring = await paneOn('pane-chat');
-  const drawerAlive = (await p.getByTestId('ps-review-drawer').count()) === 1;
-  rec.record('TS6-drawer-below-tabs-clickable', below && chatOnDuring && drawerAlive,
-    `below=${below} chatOnDuring=${chatOnDuring} drawerAlive=${drawerAlive}`);
-  await shot(p, 'tab-shell-02-drawer-below-tabs.png');
-  // R5：画布返回直达对话（单次点击关闭，无中间列表视图）
-  await p.getByTestId('btn-review-close').click();
   await p.waitForTimeout(300);
+  const chatOnDuring = await paneOn('pane-chat');
+  const drawerGoneOnTab = (await p.getByTestId('ps-review-drawer').count()) === 0;
+  rec.record('TS6-tab-click-closes-drawer', below && chatOnDuring && drawerGoneOnTab,
+    `below=${below} chatOnDuring=${chatOnDuring} drawerGoneOnTab=${drawerGoneOnTab}`);
+  await shot(p, 'tab-shell-02-drawer-below-tabs.png');
+  // 画布已被 Tab 点击关闭（D9），无需再点返回按钮
 
   // ---------- TS2b. 对话「存进去」确认 → 任务终结 → 徽标归零 ----------
   await p.getByTestId('tab-chat').click();
@@ -318,6 +318,54 @@ try {
   rec.record('TS8-task-row-delete', delOk && chatCardsAfterDel === 0,
     `rows=${rowsBefore}→${rowsAfter} recs=${recsBefore}→${Object.keys(await readTasksMap(ctrl)).length} chatCards=${chatCardsAfterDel}`);
   await shot(p, 'tab-shell-04-task-delete.png');
+
+  // ---------- TS9. D5 全状态行可点：running 行 → 任务详情视图（阶段+停止+轨迹）；done 行 → 结果视图 ----------
+  const TASK_RUN = 't_qa_tab_running';
+  await writeTaskRecord(ctrl, {
+    id: TASK_RUN, kind: 'bili', bvid: 'BV1QATABRUN1', page: 1,
+    title: 'Tab壳运行中任务', status: 'transcribing',
+    createdAt: Date.now() - 1500, updatedAt: Date.now(), attempts: 1,
+    pageUrl: 'https://www.bilibili.com/video/BV1QATABRUN1',
+    subtitle: Array.from({ length: 12 }, (_, i) => ({ from: i * 5, to: i * 5 + 5, content: `TS9字幕第${i + 1}行` })),
+    subtitleLang: '中文（自动生成）',
+    steps: [
+      { at: Date.now() - 1400, event: '入队', detail: 'B站视频 · Tab壳运行中任务' },
+      { at: Date.now() - 700, event: '字幕抓取完成', detail: '12 条' },
+    ],
+  });
+  await p.waitForTimeout(600);
+  await p.getByTestId('tab-tasks').click();
+  await p.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
+  await p.locator(`[data-testid="panel-task-row"][data-task-id="${TASK_RUN}"]`).click();
+  await p.getByTestId('rev-running').waitFor({ timeout: 4000 });
+  const runViewText = await p.getByTestId('rev-running').textContent();
+  const runStopBtn = await p.getByTestId('btn-canvas-stop').count();
+  rec.record('TS9a-running-row-detail-view',
+    runViewText.includes('转写中') && runStopBtn === 1 && runViewText.includes('入队') && runViewText.includes('轨迹'),
+    `stage=${runViewText.includes('转写中')} stop=${runStopBtn} trail=${runViewText.includes('入队')}`);
+  await shot(p, 'tab-shell-05-running-detail.png');
+  await p.getByTestId('btn-review-close').click();
+  await p.waitForTimeout(300);
+  // 球红点=运行中也亮（D6）：收起面板后仅剩运行中任务 → 红点出现
+  await p.getByTestId('btn-collapse').click();
+  await p.waitForTimeout(400);
+  const dotRunning = await p.getByTestId('ball-dot').count();
+  await p.getByTestId('ps-ball').click();
+  await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
+  // done 行 → 结果视图（notePath + 打开笔记 + 轨迹）
+  await p.getByTestId('tab-tasks').click();
+  await p.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
+  await p.locator('[data-testid="panel-task-row"][data-task-id="t_qa_tab_done"]').click();
+  await p.getByTestId('rev-done').waitFor({ timeout: 4000 });
+  const doneViewText = await p.getByTestId('rev-done').textContent();
+  const doneOpenNote = await p.getByTestId('rev-done').getByTestId('btn-open-note').count();
+  rec.record('TS9b-done-row-result-view', doneViewText.includes('.ps-qa') && doneOpenNote === 1 && dotRunning === 1,
+    `path=${doneViewText.includes('.ps-qa')} openNote=${doneOpenNote} dotWhileRunning=${dotRunning}`);
+  await shot(p, 'tab-shell-06-done-result.png');
+  await p.getByTestId('btn-review-close').click();
+  await p.waitForTimeout(300);
+  await clearTaskStorage(ctrl);
+  await p.waitForTimeout(400);
 
   // ---------- TS7. 快捷键 Alt+Shift+S（toggle-squire）链路 ----------
   // 平台限制：CDP 合成键盘事件不进入浏览器加速键管道（实测 debug-kbd：真实注册的命令

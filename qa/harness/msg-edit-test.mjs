@@ -90,16 +90,18 @@ try {
   await pA.getByTestId('ps-panel').waitFor({ timeout: 5000 });
   await pA.waitForTimeout(400);
 
-  // ---------- S1. 按钮存在 + 复制 ----------
+  // ---------- S1. 按钮存在 + 复制（D8：操作行 hover 显隐——点击前先悬停对应消息） ----------
   const editBtns = await pA.locator('[data-testid^="btn-edit-user-"]').count();
   const copyBtns = await pA.locator('[data-testid^="btn-copy-user-"]').count();
   rec.record('S1-actions-present', editBtns === 3 && copyBtns === 3,
     `editBtns=${editBtns} copyBtns=${copyBtns}`);
+  await pA.getByTestId('btn-copy-user-0').hover();
   await pA.getByTestId('btn-copy-user-0').click();
   const toastOk = await waitText(pA, '.toast', '复制', 3000);
   rec.record('S1b-copy-toast', toastOk, '复制提示出现');
 
   // ---------- S2. 编辑中间轮：确认弹层 → 丢弃重生成 ----------
+  await pA.getByTestId('btn-edit-user-2').hover();
   await pA.getByTestId('btn-edit-user-2').click();
   await pA.getByTestId('msg-edit-box').waitFor({ timeout: 3000 });
   await pA.getByTestId('msg-edit-input').fill('第二问（改）');
@@ -118,6 +120,7 @@ try {
     `regen=${regen} thirdGone=${gone} userBubbles=${users}`);
 
   // ---------- S3. 不再提醒 ----------
+  await pA.getByTestId('btn-edit-user-0').hover();
   await pA.getByTestId('btn-edit-user-0').click();
   await pA.getByTestId('msg-edit-input').fill('第一问（改）');
   await pA.getByTestId('msg-edit-save').click();
@@ -128,6 +131,7 @@ try {
   const flag = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.ui'))['ps.ui']?.editNoConfirm === true);
   rec.record('S3a-noask-persisted', r1 && flag, `regen=${r1} editNoConfirm=${flag}`);
   // 再次编辑：不再弹确认，直接重生成
+  await pA.getByTestId('btn-edit-user-0').hover();
   await pA.getByTestId('btn-edit-user-0').click();
   await pA.getByTestId('msg-edit-input').fill('第一问（再改）');
   await pA.getByTestId('msg-edit-save').click();
@@ -152,6 +156,7 @@ try {
 
   // ---------- S5. 编辑重生成流式中关页 → 续答（与方案C兼容） ----------
   // 当前列表：[u第一问（再改）, a, u流式禁编辑测试, a(stopped)]；编辑最后一条用户消息（其后仅 1 条，noAsk 直通）
+  await pA.getByTestId('btn-edit-user-2').hover();
   await pA.getByTestId('btn-edit-user-2').click();
   await pA.getByTestId('msg-edit-input').fill('流式禁编辑测试（改）');
   await pA.getByTestId('msg-edit-save').click();

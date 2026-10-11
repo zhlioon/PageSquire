@@ -1,12 +1,17 @@
-// 意图层（Phase 1a→1c）验证：快速通道命中/防误伤、对话指令写入、模型通道流式 tools、任务卡片与停止。
-//  F1. 快速通道-转笔记：B 站 mock 页输入「帮我把这个视频转成笔记」→ 回执 + 任务入队 + 任务 Tab 行存在、对话流无运行中卡片（R4）
-//  F2. 快速通道-防误伤：「视频第三分钟讲了什么？」走正常聊天（mock LLM 回复）且无新任务
-//  F3. 快速通道-引入字幕：mock bili.subtitleForChat（options 页消息监听抢占应答）→ 回执 + 会话 subtitleSource
-//  F4. 写入指令：种 review 任务 → 输入「存进去」→ 任务 done + notePath 落盘（REST 离线则断言 failed + 回执文字）
+// 意图层验证（1d D4 重构后：动作识别全部走模型通道流式 tools；正则只剩写入/放弃短口令）。
+//  F1. 模型通道-转笔记：B 站 mock 页输入「帮我把这个视频转成笔记」→ mock toolcall convert → 回执 + 任务入队
+//      + 任务 Tab 行存在、对话流无运行中卡片（R4）；D11：入队标题剥掉 `_哔哩哔哩_bilibili` 站点后缀
+//  F2. 防误伤：「视频第三分钟讲了什么？」走正常聊天（mock LLM 回复）且无新任务
+//  F3. 模型通道-引入字幕：mock toolcall import_subtitle + mock B站 view/player/字幕文件 API → 回执 + 会话 subtitleSource
+//  F4. 写入短口令：种 review 任务 → 输入「存进去」→ 任务 done + notePath 落盘（REST 离线则断言 failed + 回执文字）
 //  F7. 放宽写入（R6）：种 review 任务 → 输入「存入笔记」→ 走写入（done/failed）且任务总数不变（无误建归档任务）
-//  F5. 模型通道：mock LLM SSE 返回 tool_calls 增量 → 工具被执行（任务入队）+ 回执落会话
-//  F6. 停止：种子任务带字幕直入转写（mock LLM 慢流不结束）→ 任务 Tab 行内「停止」（R4 移位）→ cancelled、无残留 writing
-// 全程 mock LLM（本地 SSE），不读取 qa/harness/.env 的真实 key。
+//  F8. 写入防误伤：有就绪任务时，疑问句「怎么保存网页」不得触发写入（走普通聊天）
+//  F11. 模型通道-存草稿（D4 新增）：种 review 任务 → mock toolcall save_note_draft（输入「将笔记存入到笔记库里」）
+//      → 任务 done 且任务总数不变（在线）/ failed（离线降级）
+//  F12. 疑问句零工具（D4 新增）：「这个视频的字幕说了什么？」→ 正常聊天回复、零工具调用、任务数不变
+//  F5. 模型通道-转写工具注册：mock 请求 tools 含 convert_video_to_note 与 save_note_draft、不含 archive_last_reply（已删）
+//  F6. 停止：种子任务带字幕直入转写（mock LLM 慢流不结束）→ 任务 Tab 行内「停止」→ cancelled、无残留 writing
+// 全程 mock LLM（本地 SSE）+ mock B站 API（context 级 route，已验证可拦截扩展 SW fetch），不读取真实 key。
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -30,8 +35,9 @@ import {
 const rec = makeRecorder('intent-layer');
 
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
-// 三种模式：chat=普通文字回复；toolcall=返回 tool_calls 增量片段；slow=转写慢流（保持连接不结束）
+// 模式：chat=普通文字回复；toolcall=返回 tool_calls 增量片段（工具名可指定）；slow=转写慢流（保持连接不结束）
 let mode = 'chat';
+let toolName = 'convert_video_to_note';
 const slowConns = [];
 const captured = [];
 const mock = http.createServer((req, res) => {
@@ -45,7 +51,7 @@ const mock = http.createServer((req, res) => {
     const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
     if (mode === 'toolcall') {
       // glm 流式 tools：tool_calls 按 index 增量（name 一次给全、arguments 分片）
-      chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_f5', type: 'function', function: { name: 'convert_video_to_note', arguments: '' } }] } }] });
+      chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_qa', type: 'function', function: { name: toolName, arguments: '' } }] } }] });
       chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
       chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
     } else if (mode === 'slow') {
@@ -63,7 +69,7 @@ const mock = http.createServer((req, res) => {
 await new Promise((r) => mock.listen(0, '127.0.0.1', r));
 const mockPort = mock.address().port;
 
-// ---------- 测试库 REST 在线预检（F4 在线分支依赖；离线则记 SKIP/降级断言） ----------
+// ---------- 测试库 REST 在线预检（F4/F11 在线分支依赖；离线则记降级断言） ----------
 let restOk = false;
 try {
   const res = await fetch(`http://127.0.0.1:${readRestPort()}/`, {
@@ -71,12 +77,12 @@ try {
   });
   restOk = res.ok;
 } catch { /* offline */ }
-console.log(`vault REST ${readRestPort()}: ${restOk ? 'online' : 'OFFLINE（F4 走离线降级断言）'}`);
+console.log(`vault REST ${readRestPort()}: ${restOk ? 'online' : 'OFFLINE（F4/F11 走离线降级断言）'}`);
 
 const BVID = 'BV1QAINTEL01';
 const BILI_URL = `https://www.bilibili.com/video/${BVID}`;
 
-// 等待最后一条 AI 气泡包含指定子串（快速通道回执/流式回复通用）
+// 等待最后一条 AI 气泡包含指定子串（工具回执/流式回复通用）
 async function waitLastAi(p, substr, timeoutMs = 20000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
@@ -97,11 +103,11 @@ try {
   const ctrl = await openExtPage(ctx, extId, 'options.html');
 
   // ---- 前置：归一化 UI、清会话/任务、指向 mock LLM 与测试库 REST（不读 .env） ----
-  const orig = await ctrl.evaluate(async ({ port, key, dir, llmPort }) => {
+  const orig = await ctrl.evaluate(async () => {
     const cur = (await chrome.storage.local.get(['ps.settings', 'ps.ui'])) ?? {};
     const s = cur['ps.settings'] ?? {};
-    return { llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel, restPort: s.restPort, restApiKey: s.restApiKey, noteDir: s.noteDir, llmPort };
-  }, { key: readRestApiKey(), dir: QA_DIR, llmPort: mockPort });
+    return { llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel, restPort: s.restPort, restApiKey: s.restApiKey, noteDir: s.noteDir };
+  });
   await ctrl.evaluate(async ({ llmPort, key, dir, port }) => {
     await chrome.storage.local.set({
       'ps.ui': { floatingVisible: false },
@@ -135,11 +141,58 @@ try {
   await clearTaskStorage(ctrl);
   await clearSessionStorage(ctrl);
 
-  // ---- 本地假 B 站观看页（路由拦截实现：URL 满足 parseBiliUrl，无需真实网络） ----
+  // ---- mock B站 API（context 级 route；probe-sw-route 已验证可拦截扩展 SW 的 fetch） ----
+  // view 开关：false → 返回 code:-404（F1/F5 的入队任务快速失败，确定性排空串行执行器）；
+  //            true  → 返回假视频信息（F3 的 import_subtitle 工具走通全链）
+  let viewMock = false;
+  await ctx.route('https://api.bilibili.com/x/web-interface/view*', (route) => {
+    if (!viewMock) {
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: -404, message: 'qa view mock off' }) });
+    }
+    return route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 0, data: { bvid: BVID, title: '意图层测试视频', cid: 990001, duration: 600, pages: [{ page: 1, cid: 990001 }] } }),
+    });
+  });
+  // nav（wbi 签名取钥）：返回有效假钥（fetchSubtitleList 构造 URL 数组时就地 await wbiSign，
+  // 无钥会直接抛错绕过 player/v2 回落）→ 走 wbi/v2 签名请求，同样落在下面的 player mock 上
+  await ctx.route('https://api.bilibili.com/x/web-interface/nav', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 0,
+        data: {
+          wbi_img: {
+            img_url: 'https://i0.hdslb.com/bfs/wbi/aaaabbbbccccddddeeeeffff00001111.png',
+            sub_url: 'https://i0.hdslb.com/bfs/wbi/22223333444455556666777788889999.png',
+          },
+        },
+      }),
+    }),
+  );
+  // player 字幕列表（覆盖 /x/player/v2 与 /x/player/wbi/v2）
+  await ctx.route('https://api.bilibili.com/x/player/**', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 0,
+        data: { subtitle: { subtitles: [{ lan: 'zh-CN', lan_doc: '中文（自动生成）', subtitle_url: 'https://cc.hdslb.com/qa-intent-sub.json', ai_type: 0 }] } },
+      }),
+    }),
+  );
+  // 字幕文件本体（30 行）
+  await ctx.route('https://cc.hdslb.com/qa-intent-sub.json', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ body: Array.from({ length: 30 }, (_, i) => ({ from: i * 5, to: i * 5 + 5, content: `F3字幕第${i + 1}行` })) }),
+    }),
+  );
+
+  // ---- 本地假 B 站观看页（标题带站点后缀：D11 净化断言依据） ----
   await ctx.route(`${BILI_URL}*`, (route) =>
     route.fulfill({
       contentType: 'text/html; charset=utf-8',
-      body: `<!doctype html><html><head><title>意图层测试视频</title></head>
+      body: `<!doctype html><html><head><title>意图层测试视频_哔哩哔哩_bilibili</title></head>
 <body><h1>fake bili page</h1><video src="/x.mp4"></video></body></html>`,
     }),
   );
@@ -155,13 +208,16 @@ try {
     await p.getByTestId('btn-send').click();
   };
 
-  // ---------- F1. 快速通道-转笔记 ----------
-  mode = 'chat';
+  // ---------- F1. 模型通道-转笔记（toolcall convert）+ D11 标题净化 ----------
+  mode = 'toolcall';
+  toolName = 'convert_video_to_note';
   await ask('帮我把这个视频转成笔记');
   const f1Reply = await waitLastAi(p, '已开始转写《意图层测试视频》');
   await p.waitForTimeout(600); // 等任务记录经 storage 事件回流
   const f1Tasks = await readTasksMap(ctrl);
   const f1Bili = Object.values(f1Tasks).filter((t) => (t.kind ?? 'bili') === 'bili');
+  const f1Title = f1Bili[0]?.title ?? '';
+  const f1TitleClean = f1Title === '意图层测试视频'; // D11：站点后缀必须剥净
   const f1Steps = f1Bili[0]?.steps?.some((s) => s.event === '入队') ?? false;
   // R4 Muse 式：运行中任务不在对话流渲染卡片（感知走任务 Tab 徽标/行 + AI 回执）；
   // 若管线极快到达 review/failed 属就绪卡（data-status 非运行态），不算失败
@@ -178,14 +234,14 @@ try {
     f1Rows = await p.locator('[data-testid="panel-task-row"]').count();
   }
   await p.getByTestId('tab-chat').click();
-  rec.record('F1-quick-convert',
-    !!f1Reply && f1Bili.length === 1 && f1Rows >= 1 && f1ChatRunningCards === 0,
-    `reply=${f1Reply ? 'ok' : '缺失'} tasks(bili)=${f1Bili.length} taskRow=${f1Rows} chatRunningCard=${f1ChatRunningCards} 入队step=${f1Steps}`);
+  rec.record('F1-model-convert', !!f1Reply && f1Bili.length === 1 && f1Rows >= 1 && f1ChatRunningCards === 0 && f1TitleClean,
+    `reply=${f1Reply ? 'ok' : '缺失'} tasks(bili)=${f1Bili.length} taskRow=${f1Rows} chatRunningCard=${f1ChatRunningCards} title="${f1Title}" 入队step=${f1Steps}`);
   await shot(p, 'intent-layer-01-convert.png');
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(500);
 
-  // ---------- F2. 快速通道-防误伤 ----------
+  // ---------- F2. 防误伤（疑问句走普通聊天，零任务） ----------
+  mode = 'chat';
   await ask('视频第三分钟讲了什么？');
   const f2Reply = await waitLastAi(p, 'MRKF2');
   await p.waitForTimeout(800);
@@ -194,27 +250,20 @@ try {
   rec.record('F2-no-false-positive', !!f2Reply && Object.keys(f2Tasks).length === 0 && f2Cards === 0,
     `reply=${f2Reply ? 'ok' : '缺失'} tasks=${Object.keys(f2Tasks).length} cards=${f2Cards}`);
 
-  // ---------- F3. 快速通道-引入字幕（options 页监听器抢占应答 bili.subtitleForChat） ----------
-  await ctrl.evaluate(() => {
-    window.__psqaSubMock = (msg, _sender, sendResponse) => {
-      if (msg?.type !== 'bili.subtitleForChat') return; // 其余消息不碰，SW 正常处理
-      const lines = Array.from({ length: 30 }, (_, i) => ({ from: i * 5, to: i * 5 + 5, content: `F3字幕第${i + 1}行` }));
-      sendResponse({ ok: true, bvid: 'BV1QAINTEL01', title: '意图层测试视频', lines, lang: '中文（自动生成）' });
-    };
-    chrome.runtime.onMessage.addListener(window.__psqaSubMock);
-  });
+  // ---------- F3. 模型通道-引入字幕（toolcall import_subtitle + mock B站 API） ----------
+  viewMock = true;
+  mode = 'toolcall';
+  toolName = 'import_subtitle';
   await ask('把这个视频的字幕引入进来');
   const f3Reply = await waitLastAi(p, '字幕已引入（30 条）');
-  await ctrl.evaluate(() => {
-    if (window.__psqaSubMock) chrome.runtime.onMessage.removeListener(window.__psqaSubMock);
-  });
   const f3Sessions = await readSessionsMap(ctrl);
-  const f3Sub = f3Sessions[''] ?? Object.values(f3Sessions).find((s) => s.subtitleSource)?.subtitleSource;
-  rec.record('F3-quick-subtitle', !!f3Reply && !!f3Sub && f3Sub.lines === 30 && f3Sub.bvid === BVID,
+  const f3Sub = Object.values(f3Sessions).find((s) => s.subtitleSource)?.subtitleSource;
+  rec.record('F3-model-subtitle', !!f3Reply && !!f3Sub && f3Sub.lines === 30 && f3Sub.bvid === BVID,
     `reply=${f3Reply ? 'ok' : '缺失'} subtitle=${f3Sub ? `${f3Sub.lines}条/${f3Sub.lang}` : '未落盘'}`);
   await shot(p, 'intent-layer-03-subtitle.png');
+  viewMock = false;
 
-  // ---------- F4. 写入指令（对话「存进去」→ task.confirm 无编辑参数） ----------
+  // ---------- F4. 写入短口令（对话「存进去」→ task.confirm 无编辑参数） ----------
   const TASK_F4 = 't_qa_intent_f4';
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
@@ -266,7 +315,7 @@ try {
   await p.waitForTimeout(600);
   mode = 'chat';
   const f7Count0 = Object.keys(await readTasksMap(ctrl)).length;
-  await ask('存入笔记'); // 旧逻辑被归档正则捕获 → 新建归档任务（bug）；新逻辑=写入就绪草稿
+  await ask('存入笔记'); // 短口令指写入就绪草稿；不得误建新任务
   let t7 = null;
   for (let i = 0; i < 30; i++) {
     await p.waitForTimeout(500);
@@ -279,7 +328,7 @@ try {
   rec.record('F7-relaxed-write-no-archive', f7NoArchive && f7Wrote,
     `count=${f7Count0}→${f7Count1} status=${t7?.status ?? '未种入'} rest=${restOk ? 'online' : 'offline降级'}`);
 
-  // ---------- F8. 写入防误伤（审查补充）：有就绪任务时，无问号短问句不得触发写入 ----------
+  // ---------- F8. 写入防误伤（审查补充）：有就绪任务时，疑问句不得触发写入 ----------
   const TASK_F8 = 't_qa_intent_f8';
   await writeTaskRecord(ctrl, {
     id: TASK_F8, kind: 'chat', bvid: '', page: 1,
@@ -303,9 +352,59 @@ try {
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
 
-  // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话 ----------
+  // ---------- F11. 模型通道-存草稿（save_note_draft 新工具，D4） ----------
+  const TASK_F11 = 't_qa_intent_f11';
+  await writeTaskRecord(ctrl, {
+    id: TASK_F11, kind: 'chat', bvid: '', page: 1,
+    title: '意图层模型存入测试', status: 'review',
+    createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+    sourceUrl: 'https://example.com/qa-intent-f11',
+    noteBody: 'QA-INTENT-F11 模型存入测试正文。', draftTags: ['意图层'], draftLinks: [],
+    steps: [{ at: Date.now() - 3000, event: '入队', detail: '对话回复归档' }],
+  });
+  await p.waitForTimeout(600);
+  const f11Count0 = Object.keys(await readTasksMap(ctrl)).length;
   mode = 'toolcall';
-  await ask('帮我把当前视频做成笔记可以吗'); // 不命中快速通道正则（无「转…笔记」）
+  toolName = 'save_note_draft';
+  await ask('将笔记存入到笔记库里'); // 不命中写入短口令（非存入口吻开头）→ 模型通道工具
+  let t11 = null;
+  let f11Reply = null;
+  if (restOk) {
+    f11Reply = await waitLastAi(p, '已存入 Obsidian：', 30000);
+  } else {
+    f11Reply = await waitLastAi(p, '写入失败：', 30000);
+  }
+  for (let i = 0; i < 20; i++) {
+    t11 = (await readTasksMap(ctrl))[TASK_F11];
+    if (t11 && (t11.status === 'done' || t11.status === 'failed')) break;
+    await p.waitForTimeout(400);
+  }
+  const f11Count1 = Object.keys(await readTasksMap(ctrl)).length;
+  const f11StatusOk = restOk ? t11?.status === 'done' && !!t11?.notePath : t11?.status === 'failed';
+  rec.record('F11-save-note-draft-tool',
+    !!f11Reply && f11StatusOk && f11Count1 === f11Count0,
+    `reply=${f11Reply?.slice(0, 40) ?? '缺失'} status=${t11?.status} count=${f11Count0}→${f11Count1} rest=${restOk ? 'online' : 'offline降级'}`);
+  mode = 'chat';
+  await clearTaskStorage(ctrl);
+  await p.waitForTimeout(400);
+
+  // ---------- F12. 疑问句零工具（D4：拿不准按提问回答） ----------
+  const f12Count0 = Object.keys(await readTasksMap(ctrl)).length;
+  await ask('这个视频的字幕说了什么？');
+  const f12Reply = await waitLastAi(p, '普通回复：', 15000);
+  await p.waitForTimeout(600);
+  const f12Count1 = Object.keys(await readTasksMap(ctrl)).length;
+  const f12NoTool = !!f12Reply && !/已存入|已开始转写|字幕已引入/.test(f12Reply ?? '') && f12Count1 === f12Count0;
+  rec.record('F12-question-no-tool', f12NoTool,
+    `reply=${f12Reply ? 'chat' : '缺失'} count=${f12Count0}→${f12Count1} text=${(f12Reply ?? '').slice(0, 24)}`);
+
+  await clearTaskStorage(ctrl);
+  await p.waitForTimeout(400);
+
+  // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话；工具注册三件套 ----------
+  mode = 'toolcall';
+  toolName = 'convert_video_to_note';
+  await ask('帮我把当前视频做成笔记可以吗');
   let f5Task = null;
   for (let i = 0; i < 40 && !f5Task; i++) {
     await p.waitForTimeout(400);
@@ -313,13 +412,16 @@ try {
   }
   const f5Reply = await waitLastAi(p, '已开始转写《意图层测试视频》');
   const f5Req = captured[captured.length - 1];
-  const f5ToolsOk = Array.isArray(f5Req?.tools) && f5Req.tools.some((t) => t?.function?.name === 'convert_video_to_note');
+  const toolNames = Array.isArray(f5Req?.tools) ? f5Req.tools.map((t) => t?.function?.name) : [];
+  const f5ToolsOk =
+    toolNames.includes('convert_video_to_note') &&
+    toolNames.includes('save_note_draft') &&
+    toolNames.includes('import_subtitle') &&
+    !toolNames.includes('archive_last_reply'); // D4/D7：归档工具已删
   rec.record('F5-model-tool-call', !!f5Task && !!f5Reply && f5ToolsOk,
-    `task=${f5Task ? f5Task.id : '未入队'} reply=${f5Reply ? 'ok' : '缺失'} 请求带tools=${f5ToolsOk}`);
+    `task=${f5Task ? f5Task.id : '未入队'} reply=${f5Reply ? 'ok' : '缺失'} tools=${JSON.stringify(toolNames)}`);
   await shot(p, 'intent-layer-05-toolcall.png');
-  // F5 的任务已进入串行执行器（真实抓取→转写），清库不影响在途处理——
-  // 必须等执行器排空（无 queued/fetching/transcribing/tagging/writing 任务）再开 F6，
-  // 否则 F6 的慢流种子任务永远轮不到执行（串行队列被 F5 残留占住）
+  // F5 的任务已进入串行执行器（mock view API 返回 -404 → 快速失败），清库前等执行器排空
   const RUNNING = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
   let settled = false;
   for (let i = 0; i < 75 && !settled; i++) {

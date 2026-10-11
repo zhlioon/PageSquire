@@ -15,7 +15,7 @@ import { getVideoInfo, fetchSubtitle, formatSubtitleText } from './bilibili';
 import { streamChat, type StreamDoneMeta } from './llm';
 import { runTagging, composeNote, composeRawSubtitleArchive } from './tagging';
 import { markMessageArchived } from './sessions';
-import { sanitizeFileName, localDateTime, uid } from '../shared/util';
+import { sanitizeFileName, cleanBiliTitle, localDateTime, uid } from '../shared/util';
 
 /** 执行器标识：'sw' | 'offscreen'（初始化时注入） */
 let OWNER = 'sw';
@@ -26,7 +26,11 @@ export function setPipelineOwner(owner: 'sw' | 'offscreen'): void {
 const LOCK_KEY = 'ps.queue.lock';
 const LOCK_TTL = 45_000;
 
-function notifySw(title: string, message: string, id?: string): void {
+async function notifySw(title: string, message: string, id?: string): Promise<void> {
+  // D6 任务系统通知默认全关：settings.taskNotifications !== true 一律不发
+  // （review 就绪/写入完成/失败/等待 Obsidian 等状态由悬浮球红点与任务 Tab 徽标呈现）
+  const settings = await getSettings().catch(() => null);
+  if (!settings || settings.taskNotifications !== true) return;
   // 通知职责在 service worker。SW 上下文直接创建通知——runtime.sendMessage 不会送达发送者
   // 自身，此前在"无其他扩展页打开"时管线通知会静默丢失（验收缺陷 #2 的"无 toast"因素）；
   // offscreen 等无 notifications 权限的上下文仍经消息转发（会唤醒 SW）。
@@ -337,7 +341,8 @@ async function processTask(task: Task): Promise<void> {
           await updateTask(task.id, { bvid });
           task.bvid = bvid;
         }
-        if (info.title) title = info.title;
+        // D11：view API 回填的标题同样过一遍站点后缀净化（终局兜底）
+        if (info.title) title = cleanBiliTitle(info.title) || info.title;
         const sub = await fetchSubtitle(bvid, info.cid, task.epId);
         if (stopped()) throw new LlmStoppedError('');
         await updateTask(task.id, { subtitle: sub.lines, subtitleLang: sub.lang, title });
@@ -567,7 +572,8 @@ export async function enqueueTask(input: {
     id: uid('t_'),
     bvid: input.bvid ?? '',
     page: input.page,
-    title: input.title,
+    // D11 终局净化：所有 convert 入口（浮窗指令/模型工具/快捷键命令）的标题在此统一剥站点后缀
+    title: cleanBiliTitle(input.title) || input.title || '',
     status: 'queued',
     createdAt: now,
     updatedAt: now,
@@ -601,7 +607,8 @@ export async function enqueueChatTask(input: {
     kind: 'chat',
     bvid: '',
     page: 1,
-    title: input.title || '网页笔记',
+    // D11：B 站页面上归档对话时邮戳标题同样带站点后缀，入队统一净化
+    title: cleanBiliTitle(input.title) || input.title || '网页笔记',
     status: 'queued',
     createdAt: now,
     updatedAt: now,

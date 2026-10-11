@@ -20,6 +20,16 @@ export function sanitizeFileName(name: string): string {
   );
 }
 
+/** B站页面标题净化（D11 终局统一）：剥离站点后缀 `_哔哩哔哩…` / `_bilibili…` / ` - bilibili…`。
+ *  入队前统一调用——document.title 自带后缀，曾导致 notePath 出现 `_哔哩哔哩_bilibili` 站点尾巴。 */
+export function cleanBiliTitle(title: string): string {
+  return title
+    .replace(/_哔哩哔哩.*$/, '')
+    .replace(/_bilibili.*$/i, '')
+    .replace(/ - bilibili.*$/i, '')
+    .trim();
+}
+
 /** vault 相对路径 → Local REST /vault/ URL（逐段 URL 编码，中文安全；拒绝 .. 越权段） */
 export function encodeVaultPath(relPath: string): string {
   const segs = relPath

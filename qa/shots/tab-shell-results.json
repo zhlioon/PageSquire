@@ -55,19 +55,29 @@
     "detail": "readyCard=1 runningCards=0"
   },
   {
-    "id": "TS6-drawer-below-tabs-clickable",
+    "id": "TS6-tab-click-closes-drawer",
     "pass": true,
-    "detail": "below=true chatOnDuring=true drawerAlive=true"
+    "detail": "below=true chatOnDuring=true drawerGoneOnTab=true"
   },
   {
     "id": "TS2b-confirm-clears-badge",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-105051.md vault=true badge=\"\" frozenCard=1 rest=online"
+    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-142749.md vault=true badge=\"\" frozenCard=1 rest=online"
   },
   {
     "id": "TS8-task-row-delete",
     "pass": true,
     "detail": "rows=2→1 recs=2→1 chatCards=0"
+  },
+  {
+    "id": "TS9a-running-row-detail-view",
+    "pass": true,
+    "detail": "stage=true stop=1 trail=true"
+  },
+  {
+    "id": "TS9b-done-row-result-view",
+    "pass": true,
+    "detail": "path=true openNote=1 dotWhileRunning=1"
   },
   {
     "id": "TS7-toggle-squire-shortcut",

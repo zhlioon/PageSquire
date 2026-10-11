@@ -323,10 +323,10 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
           )}
           <div class="rev-actions">
             <button class="rev-ok" disabled={d.busy || !d.draftBody.trim()} onClick={confirmWrite} data-testid="btn-confirm-write">
-              {d.busy ? '写入中…' : '✓ 确认写入 Obsidian'}
+              {d.busy ? '写入中…' : '确认写入 Obsidian'}
             </button>
             <button class="rev-no" disabled={d.busy} onClick={discard} data-testid="btn-discard">
-              ✕ 放弃
+              放弃
             </button>
           </div>
         </div>

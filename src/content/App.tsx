@@ -1,8 +1,9 @@
 // 浮窗主组件：Tab 壳（对话/任务/历史）+ 多会话 + 页面邮戳 + 流式对话（1b）
+import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ChatMessage, Session, SubtitleLine, Task, TaskStatus } from '../shared/types';
+import type { ChatMessage, Session, Task, TaskStatus } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
-import { QUICK_COMMANDS, SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
+import { QUICK_COMMANDS } from '../shared/constants';
 import {
   getSettings,
   getUiState,
@@ -28,16 +29,13 @@ import {
   replaceMessageByMid,
   deleteSession,
   setSourcePinned,
-  setSessionSubtitle,
-  renameSession,
   editUserMessageAndRegenerate,
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { captureStamp, initSelectionTracker } from './stamp';
 import { renderMarkdown } from '../lib/md';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
-import { formatSubtitleText } from '../lib/bilibili';
-import { uid, localDateTime } from '../shared/util';
+import { uid, localDateTime, cleanBiliTitle } from '../shared/util';
 import {
   clamp,
   clampBall,
@@ -58,6 +56,9 @@ import {
   type PanelShortcutAction,
   type PanelShortcutMap,
 } from '../shared/shortcuts';
+
+/** 任务运行态集合（R4：运行中任务不在对话流渲染卡片；D5：画布运行详情视图/球红点/徽标共用） */
+const RUNNING_STAGES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
 
 interface Props {
   setHostPos: (x: number, y: number) => void;
@@ -85,9 +86,6 @@ export function App({ setHostPos, drainPending }: Props) {
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   /** 引用面板（C3）：当前会话实际进入上下文的页面列表 */
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [savingMid, setSavingMid] = useState<string | null>(null);
-  /** C5 引入视频字幕进行中 */
-  const [subLoading, setSubLoading] = useState(false);
   /** 原位编辑：编辑中的用户消息（下标+草稿）与丢弃确认弹层（方案b） */
   const [editingMsg, setEditingMsg] = useState<{ index: number; draft: string } | null>(null);
   const [editConfirm, setEditConfirm] = useState<{
@@ -146,6 +144,13 @@ export function App({ setHostPos, drainPending }: Props) {
   /** R4 任务卡片可见集（Muse 式）：运行中任务不渲染；到达 review/failed 时入集（面板挂载时已就绪的
    *  也入集，否则历史就绪任务无提醒）；从可见态转 done/cancelled 定格显示；切会话/收起清空 */
   const [visibleCards, setVisibleCards] = useState<Set<string>>(new Set());
+  /** D3 窜卡修复：taskId → 出生会话（卡片出现时的面板会话 id；null=无会话）。
+   *  show() 重播就绪卡时仅重加 birthSession===当前会话者——新对话/切会话后不再窜卡。 */
+  const cardBirthRef = useRef<Map<string, string | null>>(new Map());
+  /** D2 卡片锚定聊天时间线：taskId → 出生时消息数（卡片插在消息序列的该下标处，不再漂移到底部） */
+  const cardAnchorRef = useRef<Map<string, number>>(new Map());
+  /** D2 待滚入视野的卡片（就绪卡出现时滚动至可见） */
+  const pendingScrollIdsRef = useRef<string[]>([]);
   /** 卡片「轨迹 ▾」展开集合（按任务 id） */
   const [auditOpen, setAuditOpen] = useState<Set<string>>(new Set());
   /** 上一帧任务状态快照（判定「转入 review/failed」：非就绪 → 就绪才入可见集） */
@@ -158,44 +163,6 @@ export function App({ setHostPos, drainPending }: Props) {
     setToast({ kind, text });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), 4000);
-  }
-
-  /** T3 统一归档流：网页回复存入 Obsidian = 入队 kind='chat' 任务（任务台预览确认后写入） */
-  async function saveToObsidian(index: number): Promise<void> {
-    const msgs = active?.messages ?? [];
-    const m = msgs[index];
-    if (!m || m.role !== 'assistant' || !m.content || m.error || m.archived) return;
-    // 来源 = 该轮用户消息的页面邮戳（跨页对话时保留当时页面）
-    let stamp: ChatMessage['stamp'] = undefined;
-    for (let i = index - 1; i >= 0; i--) {
-      if (msgs[i].role === 'user') {
-        stamp = msgs[i].stamp;
-        break;
-      }
-    }
-    const title = stamp?.title ?? active?.title ?? '书童对话';
-    const key = m.mid ?? String(index);
-    setSavingMid(key);
-    try {
-      const r = (await chrome.runtime.sendMessage({
-        type: 'task.enqueueChat',
-        title,
-        url: stamp?.url ?? location.href,
-        content: m.content,
-        sessionId: active?.id,
-        mid: m.mid,
-      })) as { ok: boolean; taskId?: string; message?: string };
-      if (r?.ok) {
-        // SW 会回写消息 archived.taskId → storage 事件驱动本组件刷新出「任务台待确认」标识
-        showToast('ok', '已加入归档任务，到任务台预览确认后写入');
-      } else {
-        showToast('err', r?.message ?? '归档失败');
-      }
-    } catch (e) {
-      showToast('err', e instanceof Error ? e.message : String(e));
-    } finally {
-      setSavingMid(null);
-    }
   }
 
   /** T3 打开笔记：配置 vault 名 → obsidian:// 直达；未配置 → 复制路径并提示 */
@@ -228,67 +195,6 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!active) return;
     const updated = await setSourcePinned(active.id, sourceKey, pinned).catch(() => null);
     if (updated) setActive({ ...updated });
-  }
-
-  /** C5：把当前 B 站视频的 CC 字幕引入会话上下文（与转笔记同源抓取链路，一次性拉取）。
-   *  1b 起唯一入口是对话指令「引入字幕」（快速通道/模型工具），回执作为消息落盘。
-   *  无会话时先建会话（以当前页面为邮戳）；换视频重新引入即覆盖旧字幕源。 */
-  async function pullSubtitle(): Promise<{ ok: boolean; lines?: number; truncated?: boolean; message?: string }> {
-    const ref = parseBiliUrl(pageUrlRef.current);
-    if (!ref) return { ok: false, message: '当前页面不是 B 站视频页，无法引入字幕' };
-    if (subLoading) return { ok: false, message: '字幕获取中，请稍候' };
-    setSubLoading(true);
-    try {
-      const { page, ...loc } = ref;
-      const r = (await chrome.runtime.sendMessage({
-        type: 'bili.subtitleForChat',
-        ref: loc,
-        page,
-      })) as {
-        ok: boolean;
-        bvid?: string;
-        title?: string;
-        lines?: SubtitleLine[];
-        lang?: string;
-        message?: string;
-      };
-      if (!r?.ok || !r.lines || r.lines.length === 0) {
-        return { ok: false, message: r?.message ?? '字幕获取失败' };
-      }
-      const full = formatSubtitleText(r.lines);
-      const capped = full.length > SUBTITLE_CONTEXT_LIMIT;
-      const text = capped ? full.slice(0, SUBTITLE_CONTEXT_LIMIT) : full;
-      const videoTitle = r.title || document.title.replace(/_哔哩哔哩.*$/, '').trim() || 'B站视频';
-      const session = await ensureSession();
-      const updated = await setSessionSubtitle(session.id, {
-        url: pageUrlRef.current,
-        bvid: r.bvid ?? ref.bvid ?? '',
-        title: videoTitle,
-        lang: r.lang ?? '',
-        text,
-        lines: r.lines.length,
-        chars: full.length,
-        truncated: capped,
-        fetchedAt: Date.now(),
-      });
-      if (!updated) return { ok: false, message: '字幕引入失败：会话已变化' };
-      // 会话还没有过实质对话（无 assistant 消息——按钮时代是空会话，指令时代只有本轮
-      // 指令这一条用户消息）时标题随引入的视频走，消除"旧页面标题挂在字幕会话上"的歧义；
-      // 已有对话的会话不改名（标题=对话身份）
-      let view = updated;
-      if (!updated.messages.some((m) => m.role === 'assistant')) {
-        const title = `${videoTitle} · ${localDateTime(Date.now()).slice(5)}`;
-        await renameSession(updated.id, title).catch(() => undefined);
-        view = { ...updated, title };
-        void refreshSessions(false); // 历史 Tab 列表同步新标题
-      }
-      setActive(view); // 立即刷新（引用面板/字幕入口状态不等 storage 事件）
-      return { ok: true, lines: r.lines.length, truncated: capped };
-    } catch (e) {
-      return { ok: false, message: e instanceof Error ? e.message : String(e) };
-    } finally {
-      setSubLoading(false);
-    }
   }
 
   const portRef = useRef<chrome.runtime.Port | null>(null);
@@ -567,6 +473,19 @@ export function App({ setHostPos, drainPending }: Props) {
     nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
   }, [visible, active?.id]);
 
+  // D2：就绪卡出现时滚动至可见（按 taskId 在消息容器内定位；重算贴底标志防流式增量拉走）
+  useEffect(() => {
+    const ids = pendingScrollIdsRef.current;
+    if (ids.length === 0) return;
+    pendingScrollIdsRef.current = [];
+    const el = scrollRef.current;
+    if (!el) return; // 收起态（球视图无消息容器）：下次展开由 reseed 重播再滚
+    const last = ids[ids.length - 1]!;
+    const card = el.querySelector(`[data-task-id="${last}"]`);
+    if (card) card.scrollIntoView({ block: 'nearest' });
+    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+  }, [visibleCards, tasks]);
+
   async function refreshSessions(followActive: boolean) {
     const list = await listSessions();
     setSessions(list);
@@ -581,31 +500,60 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** 任务队列快照（任务 Tab 与审阅画布数据源）；顺带维护 R4 卡片可见集。
-   *  reseed=true（面板重新展开）时无视上一帧快照，把当前 review/failed 全部入集——
-   *  与挂载首帧同口径：收起清空后重开，就绪任务仍要有提醒（悬浮球红点点开能看到卡片）。 */
+   *  reseed=true（面板重新展开）时无视上一帧快照，重播当前 review/failed 卡片——但仅限
+   *  出生会话===当前会话者（D3：新对话/切会话后不再窜卡），锚点重记为当前消息底部（D2）。 */
   async function refreshTasks(reseed = false) {
     const [map, order] = await Promise.all([getTasks(), getTaskIndex()]);
     const list = order.map((id) => map[id]).filter((t): t is Task => !!t);
     setTasks(list);
-    // R4：非就绪（运行中或首帧）→ review/failed 的任务加入可见集（卡片出现在对话流末尾）；
+    // R4：非就绪（运行中或首帧）→ review/failed 的任务加入可见集（卡片出现在对话流对应位置）；
     // 挂载首帧 prev 为空 → 已处于 review/failed 的任务同样入集（历史就绪任务也要有提醒）。
     // 已在集内的任务转 done/cancelled 时保持（从可见态转来的定格显示）；记录被删除的出集。
     const prev = prevStatusRef.current;
     prevStatusRef.current = new Map(list.map((t) => [t.id, t.status]));
+    const sid = activeRef.current?.id ?? null;
+    const msgCount = activeRef.current?.messages.length ?? 0;
     const newlyVisible = list.filter(
       (t) =>
         (t.status === 'review' || t.status === 'failed') &&
         (reseed || !prev.has(t.id) || (prev.get(t.id) !== 'review' && prev.get(t.id) !== 'failed')),
     );
+    // D2/D3：出生会话与锚点记录。首次出现（无出生记录）→ 记 birth=当前会话、anchor=当前消息数；
+    // 重播（reseed）→ 仅同会话出生者重新入集且锚点更新到当前底部；异会话出生者跳过（不窜卡）。
+    const admitted: Task[] = [];
+    for (const t of newlyVisible) {
+      const birth = cardBirthRef.current.get(t.id);
+      if (birth === undefined) {
+        cardBirthRef.current.set(t.id, sid);
+        cardAnchorRef.current.set(t.id, msgCount);
+        admitted.push(t);
+      } else if (birth === sid) {
+        if (reseed) {
+          cardAnchorRef.current.set(t.id, msgCount); // 重播贴到当前底部
+          admitted.push(t);
+        }
+        // 非 reseed 的重复通报（如 writing→failed 转折）时卡片已在集内，无需处理
+      }
+      // birth !== sid：别的会话出生的卡片不进入当前会话对话流
+    }
+    if (admitted.length > 0) {
+      const readyIds = admitted.filter((t) => t.status === 'review' || t.status === 'failed').map((t) => t.id);
+      if (readyIds.length > 0) pendingScrollIdsRef.current.push(...readyIds); // D2：就绪卡滚动至可见
+    }
     setVisibleCards((s) => {
       const live = new Set(list.map((t) => t.id));
       let next: Set<string> | null = null;
       const ensure = () => (next ??= new Set(s));
-      for (const t of newlyVisible) {
+      for (const t of admitted) {
         if (!s.has(t.id)) ensure().add(t.id);
       }
       for (const id of s) {
-        if (!live.has(id)) ensure().delete(id);
+        if (!live.has(id)) {
+          ensure().delete(id);
+          // 记录已删：出生/锚点登记一并清理
+          cardBirthRef.current.delete(id);
+          cardAnchorRef.current.delete(id);
+        }
       }
       return next ?? s; // 无变化时保持引用，跳过重渲染
     });
@@ -662,7 +610,7 @@ export function App({ setHostPos, drainPending }: Props) {
     if (focusInput) setTimeout(() => inputRef.current?.focus(), 50);
   }
 
-  /** R5 打开审阅画布（画布=唯一形态，必须带任务 id；无 id 的旧消息路径落到任务 Tab 让用户选）。
+  /** R5/D5 打开审阅画布（画布按任务状态呈现：编辑器/运行详情/结果/已取消）。
    *  不聚焦聊天输入——直达画布时按键应落在正文/标签输入框，而非画布后面的聊天框。 */
   function openReviewDrawer(taskId?: string) {
     void refreshTasks();
@@ -682,6 +630,15 @@ export function App({ setHostPos, drainPending }: Props) {
     setReviewOpen(false);
     setReviewId(null);
     setTab('chat');
+  }
+
+  /** D9 顶栏 Tab 切换：画布打开时点任一 Tab = 关闭画布并切换（修"点 Tab 无反应"） */
+  function onTabClick(next: 'chat' | 'tasks' | 'history'): void {
+    if (reviewOpen) {
+      setReviewOpen(false);
+      setReviewId(null);
+    }
+    setTab(next);
   }
 
   function abortStream() {
@@ -707,13 +664,11 @@ export function App({ setHostPos, drainPending }: Props) {
     setInput('');
     try {
       const session = await ensureSession();
-      // A1 快速通道：固定说法命中 → 执行动作 + 回执落盘，不发起 LLM 请求。
-      // R6 匹配顺序：存在可写任务（review/failed）时先试写入正则（放宽版）——
-      // 「存入笔记」这类短口吻此时指写入待确认草稿，而非归档新回复（真机反馈 bug 根因）。
+      // D4 正则快速通道（仅剩写入/放弃短口令）：存在可写任务（review/failed）时命中 →
+      // 零模型延迟确认；其余输入（含所有动作表述）一律走模型通道，由工具调用承担。
       const writable = await hasWritableTasks();
       const intent = matchQuickIntent(q, writable);
-      const gated = intent && (intent.kind === 'write' || intent.kind === 'discard');
-      if (intent && !(gated && !writable)) {
+      if (intent) {
         const stamp = captureStamp();
         let updated = await appendMessage(session.id, { role: 'user', content: q, ts: Date.now(), stamp });
         if (!updated) {
@@ -1074,43 +1029,19 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // B 站观看页判定已不驱动任何按钮（1b 起全部走对话指令）；仅保留标题清洗供指令链路复用
   const biliRef = parseBiliUrl(pageUrl);
-  /** B 站当前页 → 干净视频标题（去掉站点后缀；与 SW 快捷键命令同口径） */
+  /** B 站当前页 → 干净视频标题（去掉站点后缀；与 SW 快捷键命令/入队净化同口径） */
   function biliPageTitle(): string {
-    return (document.title || biliRef?.bvid || '')
-      .replace(/_哔哩哔哩.*$/, '')
-      .replace(/ - bilibili.*$/i, '')
-      .trim();
-  }
-  /** 当前 B 站视频入队转写任务（对话指令「转笔记」回执与模型工具共用链路） */
-  async function enqueueBiliNote(): Promise<{ ok: boolean; message?: string; title: string }> {
-    const ref = parseBiliUrl(pageUrlRef.current);
-    if (!ref) return { ok: false, message: '当前页面不是 B 站视频页', title: '' };
-    const title = biliPageTitle() || ref.bvid || '';
-    try {
-      const r = (await chrome.runtime.sendMessage({
-        type: 'task.enqueue',
-        ...ref,
-        title,
-        pageUrl: pageUrlRef.current,
-      })) as { ok: boolean; message?: string };
-      return { ok: !!r?.ok, message: r?.message ?? '入队失败', title };
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      return {
-        ok: false,
-        message: msg.includes('invalidated') ? '扩展已更新或重载，请刷新本页面后重试' : msg,
-        title,
-      };
-    }
+    return cleanBiliTitle(document.title || biliRef?.bvid || '');
   }
 
-  // ---- A1 快速通道：固定说法 → 直接执行动作（零模型延迟），回执作为普通 assistant 消息落盘 ----
+  // ---- 正则快速通道（D4 大幅收缩）：动作识别改由模型通道（SW 流式 tools）承担，
+  //      正则只保留「有可写任务时的光杆写入/放弃短口令」——零延迟确认就绪草稿 ----
 
-  type QuickIntentKind = 'convert' | 'archive' | 'subtitle' | 'write' | 'discard';
+  type QuickIntentKind = 'write' | 'discard';
 
   /** R6 写入放宽版：整条消息 ≤14 字、以存入类口吻开头（可带请/帮我类前缀）、不带疑问词
    *  （疑问句不是确认指令——"怎么保存网页"这类无问号短问句不得误触发）。
-   *  仅在存在可写任务时优先匹配——把「存入笔记」这类短口吻判给写入待确认草稿，而非归档新回复。 */
+   *  仅在存在可写任务时优先匹配——把「存入笔记」这类短口吻判给写入待确认草稿。 */
   function isRelaxedWrite(q: string): boolean {
     return (
       q.length <= 14 &&
@@ -1120,16 +1051,12 @@ export function App({ setHostPos, drainPending }: Props) {
     );
   }
 
-  /** 纯正则匹配（无副作用）。writable=存在可写任务（review/failed）时写入放宽版优先（R6），
-   *  不命中再走常规包含式顺序；引入字幕兼顾两种语序（「引入字幕」/「字幕引入」——规格测试原话）。
-   *  写入口吻可带《标题》指名任务（多条就绪并存时；execQuickIntent 按《》子串选中）。
-   *  回归套件的既有输入（「视频第三分钟讲了什么？」「第一问」等）不得命中——见注释逐条核对过。 */
+  /** 纯正则匹配（无副作用）。D4：convert/archive/subtitle 正则已删（动作走模型通道工具），
+   *  仅保留写入/放弃短口令——两者都要求存在可写任务（review/failed）才生效。
+   *  写入口吻可带《标题》指名任务（多条就绪并存时；execQuickIntent 按《》子串选中）。 */
   function matchQuickIntent(q: string, writable: boolean): { kind: QuickIntentKind } | null {
     if (writable && isRelaxedWrite(q)) return { kind: 'write' };
-    if (/转(成|为)?笔记/.test(q)) return { kind: 'convert' };
-    if (/(存|保存|归档)[入进到]?.{0,6}(obsidian|库|笔记)/i.test(q)) return { kind: 'archive' };
-    if (/(引入|加载|导入|拉取).{0,4}字幕|字幕.{0,2}(引入|加载)/.test(q)) return { kind: 'subtitle' };
-    if (/^(不要了?|放弃|算了吧)(《[^》]+》)?[。！!?？，,\s]*$/.test(q)) return { kind: 'discard' };
+    if (writable && /^(不要了?|放弃|算了吧)(《[^》]+》)?[。！!?？，,\s]*$/.test(q)) return { kind: 'discard' };
     return null;
   }
 
@@ -1141,53 +1068,6 @@ export function App({ setHostPos, drainPending }: Props) {
 
   /** 执行命中的意图，返回回执文字（结果语言）。 */
   async function execQuickIntent(intent: { kind: QuickIntentKind }, q: string): Promise<string> {
-    if (intent.kind === 'convert') {
-      const r = await enqueueBiliNote();
-      if (r.ok) return `已开始转写《${r.title || '当前视频'}》，完成后这里会出现提醒卡片；页面可以关了`;
-      return r.message ?? '入队失败';
-    }
-    if (intent.kind === 'archive') {
-      // 最近一条有内容、无错误且未归档的 assistant 回复（与「存入 Obsidian」按钮同口径）
-      const msgs = activeRef.current?.messages ?? [];
-      let idx = -1;
-      for (let i = msgs.length - 1; i >= 0; i--) {
-        const m = msgs[i];
-        if (m.role === 'assistant' && m.content && !m.error && !m.archived) {
-          idx = i;
-          break;
-        }
-      }
-      if (idx < 0) return '还没有可归档的回复';
-      const m = msgs[idx];
-      // 来源 = 该轮用户消息的页面邮戳（跨页对话时保留当时页面）
-      let stamp: ChatMessage['stamp'] = undefined;
-      for (let i = idx - 1; i >= 0; i--) {
-        if (msgs[i].role === 'user') {
-          stamp = msgs[i].stamp;
-          break;
-        }
-      }
-      const s = activeRef.current;
-      try {
-        const r = (await chrome.runtime.sendMessage({
-          type: 'task.enqueueChat',
-          title: stamp?.title ?? s?.title ?? '书童对话',
-          url: stamp?.url ?? location.href,
-          content: m.content,
-          sessionId: s?.id,
-          mid: m.mid,
-        })) as { ok: boolean; message?: string };
-        if (r?.ok) return '已把上一条回复加入归档任务，草稿就绪后这里会提醒';
-        return `归档任务未能开始：${r?.message ?? '入队失败'}`;
-      } catch (e) {
-        return `归档任务未能开始：${e instanceof Error ? e.message : String(e)}`;
-      }
-    }
-    if (intent.kind === 'subtitle') {
-      const r = await pullSubtitle();
-      if (r.ok) return `字幕已引入（${r.lines} 条${r.truncated ? '，超长已截断' : ''}），直接提问即可`;
-      return r.message ?? '字幕获取失败';
-    }
     if (intent.kind === 'write' || intent.kind === 'discard') {
       // 多条并存时：消息含《标题》子串可选中该任务，否则选 createdAt 最新
       const map = await getTasks();
@@ -1265,18 +1145,6 @@ export function App({ setHostPos, drainPending }: Props) {
         showToast('err', '还没有可复制的回复');
         return;
       }
-      case 'saveLastReply': {
-        const msgs = activeRef.current?.messages ?? [];
-        for (let i = msgs.length - 1; i >= 0; i--) {
-          const m = msgs[i];
-          if (m.role === 'assistant' && m.content && !m.error && !m.archived) {
-            void saveToObsidian(i);
-            return;
-          }
-        }
-        showToast('err', '没有可归档的回复');
-        return;
-      }
       case 'historyDrawer':
         setTab('history');
         return;
@@ -1320,8 +1188,10 @@ export function App({ setHostPos, drainPending }: Props) {
           onPointerDown={onBallPointerDown}
         >
           <img src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
-          {/* B2：收起期间有任务到达待确认 → 悬浮球红点提醒（点开面板即清除） */}
-          {tasks.some((t) => t.status === 'review') && <span class="ball-dot" data-testid="ball-dot" />}
+          {/* B2/D6：收起期间有活跃任务（运行中或待确认）→ 悬浮球红点常亮（点开面板即清除） */}
+          {tasks.some((t) => t.status === 'review' || RUNNING_STAGES.includes(t.status)) && (
+            <span class="ball-dot" data-testid="ball-dot" />
+          )}
         </button>
         {toast && <div class={`toast ${toast.kind}`} data-testid="ps-toast">{toast.text}</div>}
       </>
@@ -1354,20 +1224,155 @@ export function App({ setHostPos, drainPending }: Props) {
     </div>
   ) : null;
 
-  // R5 画布唯一形态：抽屉中展开编辑的任务（review/failed=编辑器，failed 为写入失败就地重试；
-  // writing=写入中保持挂载防闪空；done=写入成功结果页；其余（已放弃/记录消失）不渲染，抽屉自动关闭）
+  // R5 画布按任务状态呈现（D5）：任意状态都有对应视图（编辑器/运行详情/结果/已取消说明）；
+  // 记录消失（被删）时不渲染，抽屉自动关闭
   const reviewTask = reviewId ? (tasks.find((t) => t.id === reviewId) ?? null) : null;
-  const editorTask =
-    reviewTask && ['review', 'failed', 'writing', 'done'].includes(reviewTask.status) ? reviewTask : null;
-
-  // 任务运行态集合（R4：运行中任务不在对话流渲染卡片）
-  const RUNNING_STAGES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
+  const editorTask = reviewTask;
 
   // R4 Muse 式任务卡片：可见集内（review/failed 就绪提醒 + 从可见态转入 done/cancelled 的定格）
-  // 任务按创建序排在消息流末尾；运行中一律不渲染（感知走任务 Tab 徽标 + AI 回执）
+  // 任务按 D2 锚点插进消息序列（锚点=出生时消息数）；运行中一律不渲染（感知走任务 Tab 徽标 + AI 回执）
   const cardTasks = tasks
     .filter((t) => visibleCards.has(t.id) && !RUNNING_STAGES.includes(t.status))
     .sort((a, b) => a.createdAt - b.createdAt);
+  /** D2：按锚点分桶——锚点 < 消息数 → 插在该下标前；锚点 ≥ 消息数（含编辑截断后超界）→ 尾部 */
+  const anchoredCards = new Map<number, Task[]>();
+  const tailCards: Task[] = [];
+  for (const t of cardTasks) {
+    const a = cardAnchorRef.current.get(t.id);
+    if (a === undefined || a >= msgs.length) {
+      tailCards.push(t);
+    } else {
+      const bucket = anchoredCards.get(a);
+      if (bucket) bucket.push(t);
+      else anchoredCards.set(a, [t]);
+    }
+  }
+  /** 渲染一组卡片（沿用 .task-cards 容器保持组内间距） */
+  const renderCardGroup = (list: Task[]) =>
+    list.length > 0 ? (
+      <div class="task-cards" data-testid="task-cards">
+        {list.map((t) => (
+          <TaskCard
+            key={t.id}
+            task={t}
+            auditOpen={auditOpen.has(t.id)}
+            onToggleAudit={() => toggleAudit(t.id)}
+            onOpenReview={() => openReviewDrawer(t.id)}
+            onOpenNote={(p) => void openNote(p)}
+            onClose={() => onCardClose(t)}
+          />
+        ))}
+      </div>
+    ) : null;
+
+  /** 渲染单条消息（用户=气泡+操作行+时间戳；AI=Markdown 气泡+复制/归档徽标）。
+   *  D8：时间戳 DOM 移到 .actions 下方；D7：「存入 Obsidian」入口已删，旧消息已归档徽标保留。 */
+  const renderMsg = (m: ChatMessage, i: number) => {
+    if (m.role === 'user') {
+      return (
+        <div class="msg user">
+          {m.stamp && (
+            <span class="stamp-chip" title={m.stamp.url}>
+              {m.stamp.title}
+            </span>
+          )}
+          {editingMsg?.index === i ? (
+            <div class="edit-box" data-testid="msg-edit-box">
+              <textarea
+                data-testid="msg-edit-input"
+                rows={2}
+                value={editingMsg.draft}
+                onInput={(e) =>
+                  setEditingMsg({ index: i, draft: (e.target as HTMLTextAreaElement).value })
+                }
+              />
+              <div class="row">
+                <button class="minibtn ghost" onClick={() => setEditingMsg(null)}>取消</button>
+                <button
+                  class="minibtn"
+                  disabled={!editingMsg.draft.trim()}
+                  onClick={() => void onEditSave(i)}
+                  data-testid="msg-edit-save"
+                >
+                  保存并重生成
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div class="bubble">{m.content}</div>
+              <div class="actions">
+                {/* R2 图标化：复制/编辑为小图标按钮（title 保留中文说明） */}
+                <button
+                  class="icon-action"
+                  title="复制"
+                  onClick={() => void onCopy(m.content)}
+                  data-testid={`btn-copy-user-${i}`}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+                </button>
+                {/* 流式中禁编辑：截断重生成与在途流并发写同一会话 */}
+                {!streaming && (
+                  <button
+                    class="icon-action"
+                    title="编辑（保存后按修改内容重新生成）"
+                    onClick={() => setEditingMsg({ index: i, draft: m.content })}
+                    data-testid={`btn-edit-user-${i}`}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+                  </button>
+                )}
+              </div>
+              {/* D8：时间戳移到操作行下方，随操作行一起 hover 显隐 */}
+              <span class="meta">{localDateTime(m.ts).slice(11)}</span>
+            </>
+          )}
+        </div>
+      );
+    }
+    if (!m.content && !m.error && !m.incomplete) return null;
+    return (
+      <div class="msg ai">
+        <div class={`bubble md${m.error ? ' error-bubble' : ''}`}>
+          {m.error ? (
+            <span>{m.error}</span>
+          ) : m.content ? (
+            <div dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+          ) : (
+            <span style="color:#5f7074">（未生成内容）</span>
+          )}
+        </div>
+        {m.incomplete && !m.error && (
+          <div class={`incomplete-badge ${m.incomplete}`} data-testid={`badge-incomplete-${m.incomplete}`}>
+            {m.incomplete === 'stopped' ? '已停止 · 内容可能不完整' : '内容已截断'}
+          </div>
+        )}
+        {!m.error && m.content && (
+          <div class="actions">
+            <button
+              class="icon-action"
+              title="复制"
+              onClick={() => void onCopy(m.content)}
+              data-testid="btn-copy"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+            </button>
+            {/* D7 归档入口已删；旧消息兼容：已归档记录仍显示徽标与「打开笔记」 */}
+            {m.archived?.notePath ? (
+              <>
+                <span class="saved" data-testid="arch-done" title={m.archived.notePath}>已归档</span>
+                <button class="savebtn" onClick={() => openNote(m.archived!.notePath!)} data-testid="btn-open-note">
+                  打开笔记
+                </button>
+              </>
+            ) : m.archived ? (
+              <span class="saved" data-testid="arch-pending" title="已加入归档任务，在任务台预览确认">任务台待确认</span>
+            ) : null}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   // ---- 任务 Tab（1b）：列表规则对齐 popup 任务台 ----
   /** Tab 徽标 = 运行中 + 待确认任务数 */
@@ -1433,7 +1438,7 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  /** R7 卡片右上角「✕」删除任务（window.confirm 二次确认，与画布放弃同风格；删除即彻底） */
+  /** R7 卡片右上角删除任务（SVG 叉，window.confirm 二次确认，与画布放弃同风格；删除即彻底） */
   function onCardClose(t: Task): void {
     if (window.confirm(`删除任务「${t.title}」？删除后不可恢复。`)) void deleteTask(t.id);
   }
@@ -1458,14 +1463,14 @@ export function App({ setHostPos, drainPending }: Props) {
           <button
             class={`tab${tab === 'chat' ? ' on' : ''}`}
             data-testid="tab-chat"
-            onClick={() => setTab('chat')}
+            onClick={() => onTabClick('chat')}
           >
             对话
           </button>
           <button
             class={`tab${tab === 'tasks' ? ' on' : ''}`}
             data-testid="tab-tasks"
-            onClick={() => setTab('tasks')}
+            onClick={() => onTabClick('tasks')}
           >
             任务
             {/* 徽标：运行中 + 待确认任务数（绿底白字；为 0 隐藏；面板收起期间由悬浮球红点承担） */}
@@ -1478,7 +1483,7 @@ export function App({ setHostPos, drainPending }: Props) {
           <button
             class={`tab${tab === 'history' ? ' on' : ''}`}
             data-testid="tab-history"
-            onClick={() => setTab('history')}
+            onClick={() => onTabClick('history')}
           >
             历史
           </button>
@@ -1525,133 +1530,16 @@ export function App({ setHostPos, drainPending }: Props) {
                 <div style="font-size:12px;color:#5f7074">试试「把这个视频转成笔记」，或直接提问</div>
               </div>
             )}
-        {msgs.map((m, i) =>
-          m.role === 'user' ? (
-            <div class="msg user" key={i}>
-              {m.stamp && (
-                <span class="stamp-chip" title={m.stamp.url}>
-                  {m.stamp.title}
-                </span>
-              )}
-              {editingMsg?.index === i ? (
-                <div class="edit-box" data-testid="msg-edit-box">
-                  <textarea
-                    data-testid="msg-edit-input"
-                    rows={2}
-                    value={editingMsg.draft}
-                    onInput={(e) =>
-                      setEditingMsg({ index: i, draft: (e.target as HTMLTextAreaElement).value })
-                    }
-                  />
-                  <div class="row">
-                    <button class="minibtn ghost" onClick={() => setEditingMsg(null)}>取消</button>
-                    <button
-                      class="minibtn"
-                      disabled={!editingMsg.draft.trim()}
-                      onClick={() => void onEditSave(i)}
-                      data-testid="msg-edit-save"
-                    >
-                      保存并重生成
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div class="bubble">{m.content}</div>
-                  <span class="meta">{localDateTime(m.ts).slice(11)}</span>
-                  <div class="actions">
-                    {/* R2 图标化：复制/编辑为小图标按钮（title 保留中文说明） */}
-                    <button
-                      class="icon-action"
-                      title="复制"
-                      onClick={() => void onCopy(m.content)}
-                      data-testid={`btn-copy-user-${i}`}
-                    >
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
-                    </button>
-                    {/* 流式中禁编辑：截断重生成与在途流并发写同一会话 */}
-                    {!streaming && (
-                      <button
-                        class="icon-action"
-                        title="编辑（保存后按修改内容重新生成）"
-                        onClick={() => setEditingMsg({ index: i, draft: m.content })}
-                        data-testid={`btn-edit-user-${i}`}
-                      >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          ) : !m.content && !m.error && !m.incomplete ? null : (
-            <div class="msg ai" key={i}>
-              <div class={`bubble md${m.error ? ' error-bubble' : ''}`}>
-                {m.error ? (
-                  <span>{m.error}</span>
-                ) : m.content ? (
-                  <div dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
-                ) : (
-                  <span style="color:#5f7074">（未生成内容）</span>
-                )}
-              </div>
-              {m.incomplete && !m.error && (
-                <div class={`incomplete-badge ${m.incomplete}`} data-testid={`badge-incomplete-${m.incomplete}`}>
-                  {m.incomplete === 'stopped' ? '已停止 · 内容可能不完整' : '内容已截断'}
-                </div>
-              )}
-              {!m.error && m.content && (
-                <div class="actions">
-                  {/* R2 图标化：复制为小图标按钮；「存入 Obsidian」保留文字（重要低频动作） */}
-                  <button
-                    class="icon-action"
-                    title="复制"
-                    onClick={() => void onCopy(m.content)}
-                    data-testid="btn-copy"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
-                  </button>
-                  {m.archived?.notePath ? (
-                    <>
-                      <span class="saved" data-testid="arch-done" title={m.archived.notePath}>✓ 已归档</span>
-                      <button class="savebtn" onClick={() => openNote(m.archived!.notePath!)} data-testid="btn-open-note">
-                        打开笔记
-                      </button>
-                    </>
-                      ) : m.archived ? (
-                    <span class="saved" data-testid="arch-pending" title="已加入归档任务，在任务台预览确认">任务台待确认</span>
-                      ) : (
-                    <button
-                      class="savebtn"
-                      disabled={!!savingMid}
-                      onClick={() => saveToObsidian(i)}
-                      data-testid="btn-save-note"
-                    >
-                      {savingMid === (m.mid ?? String(i)) ? '归档中…' : '存入 Obsidian'}
-                    </button>
-                      )}
-                </div>
-              )}
-            </div>
-          ),
-        )}
+        {msgs.map((m, i) => (
+          <Fragment key={i}>
+            {/* D2：锚点==i 的任务卡片插在本条消息之前（卡片停在出生时的对话时间线位置） */}
+            {renderCardGroup(anchoredCards.get(i) ?? [])}
+            {renderMsg(m, i)}
+          </Fragment>
+        ))}
+        {/* D2：锚点超出当前消息数的卡片贴尾（出生后无新消息，或编辑截断后锚点超界） */}
+        {renderCardGroup(tailCards)}
         {streamingView}
-        {/* R4 任务卡片区：面板级系统卡片（就绪提醒/终态定格；运行中不渲染），消息流末尾追加 */}
-        {cardTasks.length > 0 && (
-          <div class="task-cards" data-testid="task-cards">
-            {cardTasks.map((t) => (
-              <TaskCard
-                key={t.id}
-                task={t}
-                auditOpen={auditOpen.has(t.id)}
-                onToggleAudit={() => toggleAudit(t.id)}
-                onOpenReview={() => openReviewDrawer(t.id)}
-                onOpenNote={(p) => void openNote(p)}
-                onClose={() => onCardClose(t)}
-              />
-            ))}
-          </div>
-        )}
       </div>
 
           <div class="foot">
@@ -1690,7 +1578,8 @@ export function App({ setHostPos, drainPending }: Props) {
                         removeCustomCmd(c.id);
                       }}
                     >
-                      ✕
+                      {/* D10：删除小图标（✕ 文本符号已去） */}
+                      <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
                     </span>
                   </button>
                 ))}
@@ -1789,7 +1678,8 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
 
         {/* 任务页：列表规则对齐 popup 任务台（未完结置顶 createdAt 正序 + 终态最近 30 条 updatedAt 倒序）。
-            review/failed 行点开画布；done 行显示落盘路径与「打开笔记」；头部可全屏打开任务台标签页 */}
+            D5：所有行可点——点击打开画布，画布按任务状态呈现（编辑器/运行详情/结果/已取消）；
+            done 行另有「打开笔记」；头部可全屏打开任务台标签页 */}
         <div class={`pane${tab === 'tasks' ? ' on' : ''}`} data-testid="pane-tasks">
           <div class="pane-head">
             <span>任务（后台运行，页面可关）</span>
@@ -1805,7 +1695,6 @@ export function App({ setHostPos, drainPending }: Props) {
               </div>
             )}
             {taskPaneList.map((t) => {
-              const clickable = t.status === 'review' || t.status === 'failed';
               const running = RUNNING_STAGES.includes(t.status);
               const stopping = stoppingIds.has(t.id);
               const chipCls =
@@ -1823,18 +1712,16 @@ export function App({ setHostPos, drainPending }: Props) {
                     ? '草稿就绪，点本行查看与编辑'
                     : t.status === 'failed'
                       ? (t.error ?? '失败')
-                      : t.status === 'waiting-rest'
-                        ? '等待 Obsidian 连接，恢复后自动继续'
-                        : STAGE_DESC[t.status] ?? localDateTime(t.updatedAt);
+                      : taskStageDesc(t);
               return (
                 <div
-                  class={`task-row${clickable ? ' clickable' : ''}`}
+                  class="task-row clickable"
                   key={t.id}
                   data-testid="panel-task-row"
                   data-status={t.status}
                   data-task-id={t.id}
-                  title={clickable ? '查看与编辑笔记草稿' : t.title}
-                  {...(clickable ? { onClick: () => openReviewDrawer(t.id) } : {})}
+                  title={t.status === 'review' || t.status === 'failed' ? '查看与编辑笔记草稿' : '查看任务详情'}
+                  onClick={() => openReviewDrawer(t.id)}
                 >
                   <div class="info">
                     <div class="t">{t.title}</div>
@@ -2029,7 +1916,8 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       )}
 
-      {/* R5 审阅画布 = 唯一形态（列表视图已删，与任务 Tab 重叠）：返回按钮关闭画布直达对话 */}
+      {/* R5/D5 审阅画布 = 唯一形态，按任务状态呈现：review/failed=编辑器、running=任务详情、
+          done=写入结果、cancelled=已取消说明；返回按钮关闭画布直达对话 */}
       {reviewOpen && editorTask && (
         <div class="drawer" data-testid="ps-review-drawer">
           <div class="drawer-head">
@@ -2042,13 +1930,22 @@ export function App({ setHostPos, drainPending }: Props) {
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
-            <span>预览确认</span>
+            <span>
+              {RUNNING_STAGES.includes(editorTask.status)
+                ? '任务详情'
+                : editorTask.status === 'done'
+                  ? '写入结果'
+                  : editorTask.status === 'cancelled'
+                    ? '已取消'
+                    : '预览确认'}
+            </span>
           </div>
-          <ReviewEditor
+          <TaskCanvas
             key={editorTask.id}
             task={editorTask}
             onBack={closeReviewDrawer}
             openNote={openNote}
+            onStop={(id) => void stopTask(id)}
           />
         </div>
       )}
@@ -2056,11 +1953,59 @@ export function App({ setHostPos, drainPending }: Props) {
   );
 }
 
-/** R5/R6 浮窗审阅画布（与任务台编辑器共用 useNoteDraft，草稿跨入口接力）。
- *  写入双入口：画布底部「存入 Obsidian」按钮，或回到对话说"存进去"（同一 task.confirm 链路，
- *  均沿用画布当前草稿/任务记录中已持久化的编辑）。task 状态驱动视图：
- *  review/failed=编辑器（failed 为写入失败就地重试），writing=写入中（按钮禁用），done=写入结果页。 */
-function ReviewEditor({
+/** D5 画布状态分派：running（含 writing，writing 隐藏停止）=任务详情视图；
+ *  done=结果视图；cancelled=说明视图；review/failed=审阅编辑器 */
+function TaskCanvas({
+  task,
+  onBack,
+  openNote,
+  onStop,
+}: {
+  task: Task;
+  onBack: () => void;
+  openNote: (notePath: string) => void;
+  onStop: (taskId: string) => void;
+}) {
+  if (RUNNING_STAGES.includes(task.status)) {
+    return <TaskRunningView task={task} onStop={onStop} />;
+  }
+  if (task.status === 'done') {
+    return <TaskDoneView task={task} onBack={onBack} openNote={openNote} />;
+  }
+  if (task.status === 'cancelled') {
+    return <TaskCancelledView task={task} onBack={onBack} />;
+  }
+  return <ReviewEditor task={task} onBack={onBack} />;
+}
+
+/** D5 运行详情视图：标题 + 当前阶段说明 + 审计轨迹 + 停止按钮（writing 态隐藏停止） */
+function TaskRunningView({ task, onStop }: { task: Task; onStop: (taskId: string) => void }) {
+  return (
+    <div class="rev-editor" data-testid="rev-running" data-status={task.status}>
+      <div class="rev-title" title={task.title}>{task.title}</div>
+      <div class="rev-hint" data-testid="rev-stage">
+        {task.status === 'writing' ? '正在写入 Obsidian…' : taskStageDesc(task)}
+      </div>
+      <div class="rev-label">审计轨迹</div>
+      <TaskSteps task={task} />
+      <div class="rev-actions">
+        {task.status !== 'writing' && (
+          <button
+            class="rev-no"
+            title="停止该任务（已生成的部分会保留）"
+            onClick={() => onStop(task.id)}
+            data-testid="btn-canvas-stop"
+          >
+            停止
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** D5 结果视图：notePath + 打开笔记 + 审计轨迹 */
+function TaskDoneView({
   task,
   onBack,
   openNote,
@@ -2068,6 +2013,82 @@ function ReviewEditor({
   task: Task;
   onBack: () => void;
   openNote: (notePath: string) => void;
+}) {
+  return (
+    <div class="rev-done" data-testid="rev-done">
+      <div class="ok">已写入 Obsidian</div>
+      {task.notePath && <div class="path">{task.notePath}</div>}
+      <div class="row">
+        {task.notePath && (
+          <button class="minibtn" onClick={() => openNote(task.notePath!)} data-testid="btn-open-note">
+            打开笔记
+          </button>
+        )}
+        <button class="minibtn ghost" onClick={onBack} data-testid="btn-review-back">
+          返回
+        </button>
+      </div>
+      {task.tagWarn && <div class="rev-warn">打标提示：{task.tagWarn}</div>}
+      <div class="rev-done-steps">
+        <div class="rev-label">审计轨迹</div>
+        <TaskSteps task={task} />
+      </div>
+    </div>
+  );
+}
+
+/** D5 已取消说明视图：说明 + 折叠的部分内容（partialBody）+ 审计轨迹 */
+function TaskCancelledView({ task, onBack }: { task: Task; onBack: () => void }) {
+  return (
+    <div class="rev-editor" data-testid="rev-cancelled">
+      <div class="rev-title" title={task.title}>{task.title}</div>
+      <div class="rev-hint">已放弃，未写入 Obsidian</div>
+      {task.partialBody && (
+        <details class="rev-partial">
+          <summary>已生成的部分内容（未写入）</summary>
+          <div
+            class="bubble md rev-preview"
+            dangerouslySetInnerHTML={{ __html: renderMarkdown(task.partialBody) }}
+          />
+        </details>
+      )}
+      <div class="rev-label">审计轨迹</div>
+      <TaskSteps task={task} />
+      <div class="rev-actions">
+        <button class="minibtn ghost" onClick={onBack} data-testid="btn-review-back">
+          返回
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 审计轨迹列表（卡片展开区与画布各状态视图共用） */
+function TaskSteps({ task }: { task: Task }) {
+  return (
+    <div class="tc-audit open">
+      {(task.steps ?? []).map((s, i) => (
+        <div class="step" key={i}>
+          <span class="st">{localDateTime(s.at).slice(11)}</span>
+          <b>{s.event}</b>
+          {s.detail ? ` · ${s.detail}` : ''}
+        </div>
+      ))}
+      {(task.steps ?? []).length === 0 && <div class="step plan">（无轨迹记录）</div>}
+    </div>
+  );
+}
+
+/** R5/R6 浮窗审阅画布编辑器（与任务台编辑器共用 useNoteDraft，草稿跨入口接力）。
+ *  写入双入口：画布底部「存入 Obsidian」按钮，或回到对话说"存进去"（同一 task.confirm 链路，
+ *  均沿用画布当前草稿/任务记录中已持久化的编辑）。仅呈现 review/failed（writing 及终态由
+ *  TaskCanvas 分派到对应视图）。 */
+function ReviewEditor({
+  task,
+  onBack,
+}: {
+  task: Task;
+  onBack: () => void;
 }) {
   const d = useNoteDraft(task);
   const [previewing, setPreviewing] = useState(false);
@@ -2081,25 +2102,6 @@ function ReviewEditor({
   /** R6 画布「放弃」：内置 window.confirm 后 task.cancel；成功后画布关闭回对话（卡片定格为已放弃） */
   async function onDiscard(): Promise<void> {
     if (await d.discard()) onBack();
-  }
-
-  if (task.status === 'done') {
-    return (
-      <div class="rev-done" data-testid="rev-done">
-        <div class="ok">✓ 已写入 Obsidian</div>
-        {task.notePath && <div class="path">{task.notePath}</div>}
-        <div class="row">
-          {task.notePath && (
-            <button class="minibtn" onClick={() => openNote(task.notePath!)} data-testid="btn-open-note">
-              打开笔记
-            </button>
-          )}
-          <button class="minibtn ghost" onClick={onBack} data-testid="btn-review-back">
-            返回
-          </button>
-        </div>
-      </div>
-    );
   }
 
   return (
@@ -2169,20 +2171,20 @@ function ReviewEditor({
           onClick={() => void onConfirmWrite()}
           data-testid="btn-confirm-write"
         >
-          {busy ? '写入中…' : '✓ 存入 Obsidian'}
+          {busy ? '写入中…' : '存入 Obsidian'}
         </button>
         <button class="rev-no" disabled={busy} onClick={() => void onDiscard()} data-testid="btn-discard">
-          ✕ 放弃
+          放弃
         </button>
       </div>
     </div>
   );
 }
 
-/** R4 任务卡片（对话流末尾的系统卡片，Muse 式）：就绪/失败提醒（整卡可点开画布，高亮）→
- *  终态定格（已存入/已放弃）；右上角 ✕ 删除任务（R7，confirm 后彻底删除）。
+/** R4 任务卡片（对话流内按 D2 锚点插进时间线的系统卡片，Muse 式）：就绪/失败提醒（整卡可点
+ *  开画布，高亮）→ 终态定格（已存入/已放弃）；右上角删除任务（R7，confirm 后彻底删除）。
  *  运行中任务不渲染卡片——执行期间感知走任务 Tab 徽标 + AI 回执，停止按钮在任务 Tab 行内。
- *  样式源自 docs/ui-preview/muse-chat-prototype.html 的 .task-card 系列。 */
+ *  左侧图形框按任务类型呈现（▶=视频笔记 / ⧉=对话归档；D10 状态符号已去）。 */
 function TaskCard({
   task,
   auditOpen,
@@ -2202,8 +2204,7 @@ function TaskCard({
   /** review/failed 整卡可点开画布（failed=写入失败就地重试） */
   const openable = t.status === 'review' || t.status === 'failed';
   const cls = t.status === 'review' ? ' ready' : t.status === 'done' ? ' done' : ' drop';
-  const icon =
-    t.status === 'done' ? '✓' : t.status === 'cancelled' || t.status === 'failed' ? '✕' : t.kind === 'chat' ? '⧉' : '▶';
+  const icon = t.kind === 'chat' ? '⧉' : '▶';
   return (
     <div
       class={`task-card${cls}`}
@@ -2234,7 +2235,7 @@ function TaskCard({
         {t.status === 'review' ? (
           <span>草稿就绪——<b>点击本卡片查看与编辑 ›</b></span>
         ) : t.status === 'done' ? (
-          <span>✓ 已存入 Obsidian{t.notePath ? ` · ${t.notePath}` : ''}</span>
+          <span>已存入 Obsidian{t.notePath ? ` · ${t.notePath}` : ''}</span>
         ) : t.status === 'cancelled' ? (
           <span>已放弃，未写入 Obsidian</span>
         ) : (
@@ -2264,20 +2265,15 @@ function TaskCard({
       >
         <span class="chev">▾</span>轨迹
       </button>
-      {auditOpen && (
-        <div class="tc-audit open">
-          {(t.steps ?? []).map((s, i) => (
-            <div class="step" key={i}>
-              <span class="st">{localDateTime(s.at).slice(11)}</span>
-              <b>{s.event}</b>
-              {s.detail ? ` · ${s.detail}` : ''}
-            </div>
-          ))}
-          {(t.steps ?? []).length === 0 && <div class="step plan">（无轨迹记录）</div>}
-        </div>
-      )}
+      {auditOpen && <TaskSteps task={t} />}
     </div>
   );
+}
+
+/** 任务运行态的阶段说明（任务行第二行与画布运行详情视图共用；waiting-rest 单列文案） */
+function taskStageDesc(t: Task): string {
+  if (t.status === 'waiting-rest') return '等待 Obsidian 连接，恢复后自动继续';
+  return STAGE_DESC[t.status] ?? localDateTime(t.updatedAt);
 }
 
 /** 任务卡片阶段行说明（运行中状态的下一句人话） */

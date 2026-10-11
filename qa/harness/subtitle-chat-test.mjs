@@ -1,9 +1,10 @@
 // C5 聊天引入 B 站字幕验证：
 //  S1. 种子字幕源会话 → 引用面板显示字幕条目（语言/条数/始终进入上下文）
 //  S2. mock LLM 全链路：面板提问 → SW 组装的 system 提示含字幕引用块（离线可重复）
-//  S3. 真实 B 站视频对话指令「把这个视频的字幕引入进来」→ 会话落盘 subtitleSource（网络依赖）
+//  S3. 真实 B 站视频对话指令「把这个视频的字幕引入进来」→ 模型通道 import_subtitle 工具 →
+//      会话落盘 subtitleSource + 空会话自动改名（网络依赖）
 //  S4. 仅含字幕的空会话不被「新对话」清理（守卫 messages=0 && !subtitleSource）
-//  1b：引入字幕按钮已删（唯一入口=对话指令，走 A1 快速通道）；S0 bar-separator 断言随 session-bar 删除而移除
+//  1d：引入字幕唯一入口=模型通道工具（正则快速通道已删）；S0 bar-separator 断言随 session-bar 删除而移除
 import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder, shot } from './lib.mjs';
 import http from 'node:http';
 
@@ -11,6 +12,8 @@ const rec = makeRecorder('subtitle-chat');
 const ctx = await launchEdge();
 
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
+// 模式：chat=普通文字回复；toolcall-sub=返回 import_subtitle 的 tool_calls 增量（S3 用）
+let mockMode = 'chat';
 const captured = [];
 const mock = http.createServer((req, res) => {
   let body = '';
@@ -21,9 +24,15 @@ const mock = http.createServer((req, res) => {
     } catch { /* ignore */ }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
-    chunk({ choices: [{ delta: { content: '已阅读字幕：' } }] });
-    chunk({ choices: [{ delta: { content: '第3分钟提到了Coucou。' } }] });
-    chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+    if (mockMode === 'toolcall-sub') {
+      chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_sub', type: 'function', function: { name: 'import_subtitle', arguments: '' } }] } }] });
+      chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
+      chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+    } else {
+      chunk({ choices: [{ delta: { content: '已阅读字幕：' } }] });
+      chunk({ choices: [{ delta: { content: '第3分钟提到了Coucou。' } }] });
+      chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+    }
     res.write('data: [DONE]\n\n');
     res.end();
   });
@@ -175,34 +184,43 @@ try {
         const s = id ? (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id] : null;
         return { id: id ?? '', title: s?.title ?? '' };
       });
-      // 1b：引入字幕按钮已删，唯一入口=对话指令（A1 快速通道命中「字幕引入」）
+      // 1d：唯一入口=模型通道 import_subtitle 工具（mock 返回 tool_calls 触发；真实抓取依赖网络/登录态）
+      mockMode = 'toolcall-sub';
+      const askT0 = Date.now();
       await input3.fill('把这个视频的字幕引入进来');
       await p3.keyboard.press('Enter');
-      // 轮询会话落盘（网络往返，最长 25s）
+      // 轮询会话落盘（网络往返，最长 25s）。以 askT0 为界——排除种子会话自带的 subtitleSource
       let stored = null;
       for (let i = 0; i < 50 && !stored; i++) {
         await p3.waitForTimeout(500);
-        stored = await ctrl.evaluate(async (url) => {
+        stored = await ctrl.evaluate(async ({ url, t0 }) => {
           const all = await chrome.storage.local.get(null);
           for (const k of Object.keys(all)) {
             if (!k.startsWith('ps.s.')) continue;
             const sub = all[k]?.subtitleSource;
-            if (sub?.url?.includes('BV1GJ411x7h7') && sub.fetchedAt > Date.now() - 60_000 && sub.lines > 0) return sub;
+            if (sub?.url?.includes(url) && sub.fetchedAt > t0 && sub.lines > 0) return sub;
           }
           return null;
-        }, SUB_URL);
+        }, { url: 'BV1GJ411x7h7', t0: askT0 });
       }
+      mockMode = 'chat';
       const receipt = stored
         ? await p3.locator('.msg.ai .bubble').last().textContent().catch(() => '')
         : '';
       rec.record('S3-real-pull', !!stored,
         `subtitle=${stored ? `${stored.lines}条/${stored.lang}` : '未落盘'} receipt=${receipt?.slice(0, 30) ?? ''}`);
       if (stored) await shot(p3, 'subtitle-chat-02-real-pulled.png');
-      // 空会话自动改名（歧义修复①，指令路径）：会话尚无 assistant 消息 → 标题从 Example Domain 命名变为视频标题
-      const afterTitle = await ctrl.evaluate(async (id) => {
-        const s = (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id];
-        return s?.title ?? '';
-      }, beforePull.id);
+      // 空会话自动改名（歧义修复，模型工具路径）：会话尚无带正文的 assistant 消息 → 标题从
+      // Example Domain 命名变为视频标题（SW 在引入后 renameSession，回执前完成；仍留轮询容差）
+      let afterTitle = '';
+      for (let i = 0; i < 10; i++) {
+        afterTitle = await ctrl.evaluate(async (id) => {
+          const s = (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id];
+          return s?.title ?? '';
+        }, beforePull.id);
+        if (afterTitle !== beforePull.title) break;
+        await p3.waitForTimeout(500);
+      }
       rec.record('S3b-empty-session-renamed',
         afterTitle !== beforePull.title && !afterTitle.includes('Example'),
         `before=${beforePull.title} after=${afterTitle}`);

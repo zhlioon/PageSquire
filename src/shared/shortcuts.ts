@@ -6,7 +6,6 @@ export type PanelShortcutAction =
   | 'stopOrCollapse' // 停止生成；无生成时逐层关闭浮窗内覆盖层，最外层收起
   | 'newChat' // 新对话
   | 'copyLastReply' // 复制最后一条 AI 回复
-  | 'saveLastReply' // 最后一条 AI 回复加入归档任务
   | 'historyDrawer' // 历史会话抽屉
   | 'sourcesPanel'; // 引用页面面板
 
@@ -25,7 +24,6 @@ export const PANEL_SHORTCUT_META: PanelShortcutMeta[] = [
   },
   { id: 'newChat', label: '新对话', desc: '新建会话并聚焦输入框' },
   { id: 'copyLastReply', label: '复制最后一条回复', desc: '复制最近一条 AI 回复到剪贴板' },
-  { id: 'saveLastReply', label: '最后回复存入 Obsidian', desc: '把最近一条 AI 回复加入归档任务（任务台预览确认后写入）' },
   { id: 'historyDrawer', label: '历史会话', desc: '打开历史会话抽屉' },
   { id: 'sourcesPanel', label: '引用页面', desc: '打开引用页面面板（查看实际进入上下文的页面）' },
 ];
@@ -35,7 +33,6 @@ export const DEFAULT_PANEL_SHORTCUTS: Record<PanelShortcutAction, string> = {
   stopOrCollapse: 'Escape',
   newChat: 'Alt+N',
   copyLastReply: 'Alt+C',
-  saveLastReply: 'Alt+O',
   historyDrawer: 'Alt+H',
   sourcesPanel: 'Alt+R',
 };

@@ -17,7 +17,7 @@
   {
     "id": "S3b-panelpos-persisted",
     "pass": true,
-    "detail": "storage={\"x\":440,\"y\":8} mirror={\"v\":1,\"ball\":{\"x\":1214,\"y\":834},\"w\":400,\"scroll\":{\"sid\":\"scrolltest-b\",\"top\":4883.33349609375,\"bottom\":true},\"panel\":{\"x\":440,\"y\":8}} p1(440,8)"
+    "detail": "storage={\"x\":440,\"y\":8} mirror={\"v\":1,\"ball\":{\"x\":1214,\"y\":834},\"w\":400,\"scroll\":{\"sid\":\"scrolltest-b\",\"top\":4776,\"bottom\":true},\"panel\":{\"x\":440,\"y\":8}} p1(440,8)"
   },
   {
     "id": "S3c-reopen-at-remembered-pos",

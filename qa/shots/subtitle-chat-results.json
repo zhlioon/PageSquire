@@ -32,11 +32,11 @@
   {
     "id": "S3-real-pull",
     "pass": true,
-    "detail": "subtitle=40条/中文（自动生成） receipt=字幕已引入（47 条），直接提问即可"
+    "detail": "subtitle=47条/中文（中国） receipt=字幕已引入（47 条），直接提问即可"
   },
   {
     "id": "S3b-empty-session-renamed",
     "pass": true,
-    "detail": "before=Example Domain · 10-11 10:52 after=【官方 MV】Never Gonna Give You Up - Rick Astley · 10-11 10:52"
+    "detail": "before=Example Domain · 10-11 14:29 after=【官方 MV】Never Gonna Give You Up - Rick Astley · 10-11 14:29"
   }
 ]
