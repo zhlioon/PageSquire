@@ -452,7 +452,9 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     const away = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (nearBottomRef.current && away <= 48) el.scrollTop = el.scrollHeight;
-  }, [active?.messages.length, streamText, tasks]);
+    // streaming 入 deps：G2 收尾帧（streaming 翻 false）必触发一次本 effect——即使
+    // streamText 本就为空（首段 delta 前出错）也能吃到 forceFollowRef 的强制贴底
+  }, [active?.messages.length, streamText, tasks, streaming]);
 
   // U5b：阅读位置恢复——面板展开（收起重开 / 刷新后加载完会话）时回到上次读到的地方；
   // 无记录但有历史消息 → 默认定位到底部（最新回复）。须在 U4 之后声明，恢复值优先。
@@ -807,7 +809,6 @@ export function App({ setHostPos, drainPending }: Props) {
     if (finishedRef.current) return; // done 与 onDisconnect 双触发防护
     finishedRef.current = true;
     abortStream();
-    setStreaming(false);
     const aiMsg: ChatMessage = {
       role: 'assistant',
       content: content || '',
@@ -817,9 +818,14 @@ export function App({ setHostPos, drainPending }: Props) {
       ...(!error && incomplete ? { incomplete } : {}),
     };
     const updated = await replaceMessageByMid(sessionId, mid, aiMsg).catch(() => null);
+    // G2：流式态与最终消息必须同帧提交——setStreaming(false) 若在落盘前先行，中间帧会
+    // 同时出现「流式气泡已卸下 + 占位消息（空 content）不渲染」的空档，消息区高度塌缩
+    // 把 scrollTop 夹紧、贴底守卫（away≤48）失效，收尾就跳回提问处。
+    setStreaming(false);
+    setStreamText('');
+    forceFollowRef.current = true; // 收尾帧强制贴底（复用 U4 强制跟随通道；完成/停止/出错同口径）
     if (updated) setActive({ ...updated });
     else await refreshSessions(false);
-    setStreamText('');
     pendingMidRef.current = null;
     accRef.current = '';
   }

@@ -467,8 +467,12 @@ export async function writeReviewedNote(
   try {
     const settings = await getSettings();
     const conn = restConnFromSettings(settings);
-    // 1f F8：正文首个非空行若是与任务标题归一化相等的「# X」，剥掉该行（composeNote 会再写标题）
-    const body = stripDuplicateH1(edits?.body?.trim() || task.noteBody || '', task.title);
+    // 1g G3：写入前终局净化标题——存量任务/异构入队路径可能在标题里残留站点后缀
+    // （连字符「-UP主-稍后再看-哔哩哔哩视频」等），剥净后再用于 H1 比对、文件名与 frontmatter，
+    // 否则任务标题 ≠ 模型干净 H1，stripDuplicateH1 判非重复不剥 → 双标题残留
+    const title = cleanBiliTitle(task.title) || task.title;
+    // 1f F8：正文首个非空行若是与任务标题归一化相等/前缀关系的「# X」，剥掉该行（composeNote 会再写标题）
+    const body = stripDuplicateH1(edits?.body?.trim() || task.noteBody || '', title);
     if (!body) throw new Error('笔记正文为空');
     const tags = edits?.tags ?? task.draftTags ?? [];
     const links = edits?.links ?? task.draftLinks ?? [];
@@ -477,14 +481,14 @@ export async function writeReviewedNote(
     await updateTask(task.id, { status: 'writing', noteBody: body, draftTags: tags, draftLinks: links });
     const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
     const dirNorm = dir.endsWith('/') ? dir : dir + '/';
-    const base = sanitizeFileName(task.title);
+    const base = sanitizeFileName(title);
     const notePath = await uniquePath(conn, dirNorm + base + '.md');
     const sourceUrl =
       task.kind === 'chat'
         ? task.sourceUrl || task.pageUrl || ''
         : task.pageUrl || `https://www.bilibili.com/video/${task.bvid}`;
     const content = composeNote({
-      title: task.title,
+      title,
       url: sourceUrl,
       date: localDateTime(),
       body,
@@ -502,7 +506,7 @@ export async function writeReviewedNote(
           conn,
           rawPath,
           composeRawSubtitleArchive({
-            title: task.title,
+            title,
             url: sourceUrl,
             lang: task.subtitleLang ?? '',
             text: formatSubtitleText(task.subtitle),

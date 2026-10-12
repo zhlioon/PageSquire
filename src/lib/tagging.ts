@@ -110,7 +110,11 @@ function normalizeTitleForDup(s: string): string {
     .toLowerCase();
 }
 
-/** 1f F8：剥重复 H1 标题——若 body 首个非空行是「# X」且 X 与任务标题归一化相等，剥掉该行（仅剥一次）。
+/** 1f F8 / 1g G3：剥重复 H1 标题——若 body 首个非空行是「# X」，且 X 与任务标题归一化相等、
+ *  或一方是另一方的前缀（双向；任务标题可能残留模型 H1 没有的站点后缀尾巴，反之模型
+ *  也可能截短），剥掉该行（仅剥一次）。
+ *  前缀规则护栏：较短一方归一化后 ≥8 字符才启用，防「# 简介」这类短标题被前缀误剥。
+ *  完全相等规则保留（1f 原口径：全/半角标点与空白差异视为相等）。
  *  转写提示词虽已要求不重复标题，模型偶发不听话——这是写入前的最后防线，
  *  writeReviewedNote 与 saveReplyNoteDirect（对话回复直接存）共用。 */
 export function stripDuplicateH1(body: string, title: string): string {
@@ -119,8 +123,13 @@ export function stripDuplicateH1(body: string, title: string): string {
     const line = lines[i]!;
     if (!line.trim()) continue; // 跳过前导空行，只看首个非空行
     const m = /^#\s+(.+?)\s*$/.exec(line);
-    if (m && normalizeTitleForDup(m[1]!) === normalizeTitleForDup(title)) {
-      lines.splice(i, 1);
+    if (m) {
+      const h = normalizeTitleForDup(m[1]!);
+      const t = normalizeTitleForDup(title);
+      const eq = h === t;
+      const prefixOk =
+        Math.min(h.length, t.length) >= 8 && (h.startsWith(t) || t.startsWith(h));
+      if (eq || prefixOk) lines.splice(i, 1);
     }
     break; // 首个非空行无论是否命中都终止（仅剥一次）
   }

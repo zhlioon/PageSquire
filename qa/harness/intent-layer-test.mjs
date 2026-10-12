@@ -15,6 +15,9 @@
 //      vault 落盘含回复正文与 frontmatter、消息 archived.notePath 回填、回执含「已存入」、done 定格卡出现
 //  F15. 剥重复 H1（1f F8）：种 review 任务正文首行「# 标题（全半角差异）」与任务标题归一化相等 →
 //      写入后 vault 内只保留 composeNote 生成的唯一一条 H1
+//  F16. 连字符后缀剥离 + 前缀剥重（1g G3）：种「标题-UP-稍后再看-哔哩哔哩视频」形态任务、
+//      正文首行 H1 为干净标题（归一化构成前缀而非全等）→ 落盘仅 1 条 H1、frontmatter title
+//      已剥后缀（覆盖 cleanBiliTitle 连字符形态 + stripDuplicateH1 前缀规则 + 写入前终局净化）
 //  F2b. 空草稿守卫（1f F2）：种 review 任务但 noteBody 为空 → save_note_draft 回执「当前没有内容就绪的
 //      笔记草稿」且任务不被置 failed
 //  F5. 模型通道-转写工具注册：mock 请求 tools 含四件套（convert/save_draft/import_subtitle/save_from_reply）、
@@ -547,6 +550,52 @@ try {
     rec.record('F15-strip-dup-h1',
       t15?.status === 'done' && f15H1Count === 1 && f15BodyKept,
       `status=${t15?.status} h1Count=${f15H1Count} bodyKept=${f15BodyKept}`);
+    await clearTaskStorage(ctrl);
+    await p.waitForTimeout(400);
+  }
+
+  // ---------- F16. 1g G3 连字符后缀剥离 + 前缀剥重：稍后再看形态标题落盘单 H1、frontmatter 已剥 ----------
+  if (!restOk) {
+    rec.record('F16-hyphen-suffix-strip', true, 'SKIP：测试库 REST 离线');
+  } else {
+    const TASK_F16 = 't_qa_intent_f16';
+    const F16_TITLE = 'G3连字符后缀剥离测试'; // 归一化 11 字符 ≥8：前缀规则护栏放行
+    await writeTaskRecord(ctrl, {
+      id: TASK_F16, kind: 'chat', bvid: '', page: 1,
+      // 稍后再看页真实连字符形态（UP 名一段 + 稍后再看 + 站点尾巴）——旧入队路径剥不掉的存量形态
+      title: `${F16_TITLE}-Yzti-稍后再看-哔哩哔哩视频`, status: 'review',
+      createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+      sourceUrl: 'https://www.bilibili.com/list/watchlater',
+      // 首行 H1 = 干净标题 + 尾缀（实测）——与剥后缀后的任务标题构成前缀关系（非全等），
+      // 走 G3 新增的前缀规则剥除；短标题（归一化 <8 字符）不受前缀规则影响（护栏）
+      noteBody: `# ${F16_TITLE}（实测）\n\nF16 正文要点。`, draftTags: [], draftLinks: [],
+    });
+    await p.waitForTimeout(600);
+    mode = 'chat';
+    await ask('存进去');
+    let t16 = null;
+    for (let i = 0; i < 30; i++) {
+      await p.waitForTimeout(500);
+      t16 = (await readTasksMap(ctrl))[TASK_F16];
+      if (t16 && (t16.status === 'done' || t16.status === 'failed')) break;
+    }
+    let f16H1Count = -1;
+    let f16FmClean = false;
+    let f16NoDup = false;
+    let f16PathClean = false;
+    if (t16?.status === 'done' && t16.notePath) {
+      try {
+        const md = fs.readFileSync(path.join(VAULT, t16.notePath), 'utf8');
+        f16H1Count = (md.match(/^# /gm) ?? []).length;
+        f16FmClean = md.includes(`title: "${F16_TITLE}"`);
+        f16NoDup = !md.includes(`# ${F16_TITLE}（实测）`);
+        // 文件名同样吃终局净化：不含「稍后再看/Yzti」后缀段
+        f16PathClean = !/稍后再看|Yzti|哔哩哔哩/.test(t16.notePath);
+      } catch { /* 文件不存在 */ }
+    }
+    rec.record('F16-hyphen-suffix-strip',
+      t16?.status === 'done' && f16H1Count === 1 && f16FmClean && f16NoDup && f16PathClean,
+      `status=${t16?.status} h1=${f16H1Count} fmClean=${f16FmClean} noDup=${f16NoDup} pathClean=${f16PathClean}`);
     await clearTaskStorage(ctrl);
     await p.waitForTimeout(400);
   }

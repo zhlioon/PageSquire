@@ -20,10 +20,21 @@ export function sanitizeFileName(name: string): string {
   );
 }
 
-/** B站页面标题净化（D11 终局统一）：剥离站点后缀 `_哔哩哔哩…` / `_bilibili…` / ` - bilibili…`。
- *  入队前统一调用——document.title 自带后缀，曾导致 notePath 出现 `_哔哩哔哩_bilibili` 站点尾巴。 */
+/** B站页面标题净化（D11 终局统一；1g G3 补连字符形态）：剥离站点后缀
+ *  `_哔哩哔哩…` / `_bilibili…` / ` - bilibili…` / `-哔哩哔哩视频…` / `-哔哩哔哩…` / `-bilibili…`，
+ *  以及「稍后再看」页的连字符后缀链 `…-UP主-稍后再看-哔哩哔哩视频`。
+ *  顺序：先剥长的后缀词（稍后再看，含带 UP 名段的复合形态）再剥短的（哔哩哔哩）。
+ *  入队前与写入前统一调用——document.title 自带后缀，曾导致 notePath 出现站点尾巴、
+ *  以及任务标题带后缀 ≠ 模型正文干净 H1 的双标题残留。 */
 export function cleanBiliTitle(title: string): string {
   return title
+    // 连字符形态（稍后再看页）：先剥「-UP名-稍后再看…」复合后缀——UP 名一段不含连字符，
+    // 防止误吞视频标题自身含连字符的段（如「MiniMax-M2 详评-UP-稍后再看…」只剥 UP 段起）
+    .replace(/-[^-]+-稍后再看.*$/, '')
+    .replace(/-稍后再看.*$/, '')
+    .replace(/-哔哩哔哩视频.*$/, '')
+    .replace(/-哔哩哔哩.*$/, '')
+    .replace(/-bilibili.*$/i, '')
     .replace(/_哔哩哔哩.*$/, '')
     .replace(/_bilibili.*$/i, '')
     .replace(/ - bilibili.*$/i, '')

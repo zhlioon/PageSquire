@@ -14,6 +14,10 @@
 //  TS11. 1f F5 画布切 Tab 保留：画布开着（正文已输入）切到任务 Tab 再切回 → 画布重现且编辑内容保留
 //        （切走即隐藏，卸载落盘最后 400ms 防抖编辑；Escape/返回仍真关闭）
 //  TS12. 1f F4 任务列表纯 createdAt 倒序：种不同 createdAt 任务验证行序（最新在最上，不分状态分组）
+//  TS13. 1g G1 键盘隔离：浮窗输入框聚焦按键（t/s/Ctrl+A）不冒泡到页面 document（计数=0）、
+//        Ctrl+A 只全选浮窗内聚焦元素（页面选区不含页面文本）、Escape 自有快捷键仍工作
+//  TS14. 1g G2 流式收尾贴底：多段流式回复期间与完成后，消息容器 scrollTop+clientHeight
+//        ≥ scrollHeight-16（流式气泡换落盘消息的收尾帧不再跳回提问处）
 // LLM 走本地 mock（页面总结发送断言离线可重复）；写入断言依赖测试库 REST（离线则按 failed 降级断言，徽标同样归零）。
 import http from 'node:http';
 import {
@@ -37,8 +41,32 @@ import path from 'node:path';
 const rec = makeRecorder('tab-shell');
 
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
+// 模式：single=单段回复（TS3）；stream14=多段慢流（TS14：制造流式窗口与可滚动正文高度）
+let llmMode = 'single';
 const mock = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+  const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  if (llmMode === 'stream14') {
+    // 12 段增量、每段约 110ms：总时长 ~1.3s 的流式窗口；每段约 150 字确保消息区可滚动
+    const segs = Array.from(
+      { length: 12 },
+      (_, i) => `TS14第${i + 1}段：` + '流式收尾贴底验证正文。'.repeat(8),
+    );
+    let i = 0;
+    const timer = setInterval(() => {
+      if (i < segs.length) {
+        chunk({ choices: [{ delta: { content: segs[i] + '\n\n' } }] });
+        i++;
+      } else {
+        clearInterval(timer);
+        chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+        res.write('data: [DONE]\n\n');
+        res.end();
+      }
+    }, 110);
+    req.on('close', () => clearInterval(timer));
+    return;
+  }
   res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'TS3总结回复：页面核心内容已分点。' } }] })}\n\n`);
   res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
   res.write('data: [DONE]\n\n');
@@ -446,6 +474,88 @@ try {
       `order=${JSON.stringify(ids12)}`);
     await clearTaskStorage(ctrl);
     await p.waitForTimeout(300);
+  }
+
+  // ---------- TS13. 1g G1 键盘隔离：浮窗内按键不冒泡到页面；Ctrl+A 只全选浮窗内聚焦元素 ----------
+  {
+    // 页面侧 document 计数器（气泡阶段——GitHub 等站点的快捷键监听同层注册）
+    await p.evaluate(() => {
+      window.__kbd = { keydown: 0, keyup: 0, keypress: 0 };
+      for (const t of ['keydown', 'keyup', 'keypress']) {
+        document.addEventListener(t, () => window.__kbd[t]++);
+      }
+    });
+    await p.getByTestId('tab-chat').click();
+    await p.waitForTimeout(200);
+    const inp = p.locator('.ps-input');
+    await inp.fill('TS13选中测文本'); // fill 自带聚焦（Shadow DOM 内的输入框）
+    await p.keyboard.press('t');
+    await p.keyboard.press('s');
+    await p.keyboard.press('Control+a');
+    const counts = await p.evaluate(() => window.__kbd);
+    // Ctrl+A 后：全选发生在浮窗输入框内（选区覆盖全文）；页面选区不包含页面正文
+    // （注：新版 Chrome 会把控件内选区透出到 document.getSelection()，故断言"不含页面文本"
+    // 而非"为空"——透出的正是浮窗输入框自己的文本）
+    const sel = await inp.evaluate((el) => ({ s: el.selectionStart, e: el.selectionEnd, len: el.value.length }));
+    const pageSel = await p.evaluate(() => String(document.getSelection() ?? ''));
+    const pageSelClean = !pageSel.includes('Example Domain') && !pageSel.includes('illustrative');
+    // Escape 自有快捷键仍工作（App 的 document 捕获监听先于宿主边界冒泡拦截执行）：收起面板
+    await p.keyboard.press('Escape');
+    let panelGone13 = false;
+    for (let i = 0; i < 10 && !panelGone13; i++) {
+      await p.waitForTimeout(150);
+      panelGone13 = (await p.getByTestId('ps-panel').count()) === 0;
+    }
+    const countsAfterEsc = await p.evaluate(() => window.__kbd);
+    await p.getByTestId('ps-ball').click();
+    await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
+    await p.waitForTimeout(300);
+    rec.record('TS13-keyboard-isolation',
+      counts.keydown === 0 && sel.s === 0 && sel.e === sel.len && pageSelClean &&
+        panelGone13 && countsAfterEsc.keydown === 0,
+      `keydown=${counts.keydown} keyup=${counts.keyup} keypress=${counts.keypress} sel=${sel.s}-${sel.e}/${sel.len} pageSelClean=${pageSelClean} escCollapsed=${panelGone13} escBubbleCount=${countsAfterEsc.keydown}`);
+    await shot(p, 'tab-shell-09-kbd-isolation.png');
+  }
+
+  // ---------- TS14. 1g G2 流式收尾贴底：流式期间与完成后，消息容器保持贴底 ----------
+  {
+    llmMode = 'stream14';
+    const msgs14 = p.getByTestId('ps-messages');
+    const bottomGap = () =>
+      msgs14.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    await p.locator('.ps-input').fill('TS14流式贴底问题');
+    await p.getByTestId('btn-send').click();
+    // 流式中段：第 4 段增量已渲染时测一次贴底（U4 自动跟随）
+    let midOk = false;
+    for (let i = 0; i < 80 && !midOk; i++) {
+      await p.waitForTimeout(120);
+      const txt = await p
+        .locator('.msg.ai .bubble')
+        .last()
+        .evaluate((el) => el.textContent ?? '')
+        .catch(() => '');
+      if (txt.includes('TS14第4段')) midOk = (await bottomGap()) <= 16;
+    }
+    // 完成后：流式气泡换成落盘消息（停止按钮消失 + 末段在场），收尾帧仍贴底（G2 同帧提交 + 强制跟随）
+    let finished14 = false;
+    for (let i = 0; i < 80 && !finished14; i++) {
+      await p.waitForTimeout(150);
+      const stopGone = (await p.getByTestId('btn-stop').count()) === 0;
+      const txt = await p
+        .locator('.msg.ai .bubble')
+        .last()
+        .evaluate((el) => el.textContent ?? '')
+        .catch(() => '');
+      finished14 = stopGone && txt.includes('TS14第12段');
+    }
+    await p.waitForTimeout(400); // 等收尾帧渲染稳定
+    const gapAfter = await bottomGap();
+    const scrollable14 = await msgs14.evaluate((el) => el.scrollHeight > el.clientHeight);
+    rec.record('TS14-stream-finish-stick-bottom',
+      midOk && finished14 && scrollable14 && gapAfter <= 16,
+      `midStick=${midOk} finished=${finished14} scrollable=${scrollable14} gapAfter=${gapAfter}`);
+    await shot(p, 'tab-shell-10-stream-bottom.png');
+    llmMode = 'single';
   }
 
   // ---------- TS7. 快捷键 Alt+Shift+S（toggle-squire）链路 ----------

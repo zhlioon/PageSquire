@@ -72,6 +72,43 @@ function mount() {
     { passive: false },
   );
 
+  // 键盘隔离（1g G1）：浮窗内按键不冒泡到页面。按键经 Shadow DOM 重定向后事件目标成了
+  // 宿主 div，页面脚本会把字母/组合键当作「非输入框按键」触发页面快捷键（GitHub 的
+  // s/t 跳搜索、Ctrl+A 选中网页正文等）。在宿主边界（ShadowRoot 冒泡阶段）拦截：
+  // 页面 document 的冒泡监听收不到事件；App 自有的快捷键监听注册在 document 捕获阶段
+  // （捕获先于冒泡执行），自有键位不受影响。
+  root.addEventListener('keydown', (evt: Event) => {
+    const e = evt as KeyboardEvent;
+    // Ctrl/Cmd+A 且按键发生在浮窗内可编辑元素上（输入框/文本域/contenteditable）：
+    // 显式 preventDefault 并对该元素执行全选——放任默认行为时选区可能落到页面正文上。
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+      const path = e.composedPath();
+      for (const node of path) {
+        if (node === host) break; // 走出浮窗即非本层职责
+        if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+          e.preventDefault();
+          node.select(); // input/textarea：控件内全选
+          break;
+        }
+        if (node instanceof HTMLElement && node.isContentEditable) {
+          e.preventDefault();
+          const sel = window.getSelection();
+          if (sel) {
+            const range = document.createRange();
+            range.selectNodeContents(node); // contenteditable：全选 Range
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          break;
+        }
+      }
+    }
+    // 非编辑区（浮窗内普通区域）按键只隔离不拦截：preventDefault 仅编辑态
+    e.stopPropagation();
+  });
+  root.addEventListener('keyup', (evt: Event) => (evt as KeyboardEvent).stopPropagation());
+  root.addEventListener('keypress', (evt: Event) => (evt as KeyboardEvent).stopPropagation());
+
   render(<App setHostPos={setHostPos} drainPending={drainPending} />, container);
 }
 

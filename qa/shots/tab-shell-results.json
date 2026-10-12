@@ -77,7 +77,7 @@
   {
     "id": "TS2b-confirm-clears-badge",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261011-172513.md vault=true badge=\"\" frozenCard=1 rest=online"
+    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261012-130834.md vault=true badge=\"\" frozenCard=1 rest=online"
   },
   {
     "id": "TS8-task-row-delete",
@@ -98,6 +98,16 @@
     "id": "TS12-task-list-desc-order",
     "pass": true,
     "detail": "order=[\"t_qa_ts12_new\",\"t_qa_ts12_mid\",\"t_qa_ts12_old\"]"
+  },
+  {
+    "id": "TS13-keyboard-isolation",
+    "pass": true,
+    "detail": "keydown=0 keyup=0 keypress=0 sel=0-11/11 pageSelClean=true escCollapsed=true escBubbleCount=0"
+  },
+  {
+    "id": "TS14-stream-finish-stick-bottom",
+    "pass": true,
+    "detail": "midStick=true finished=true scrollable=true gapAfter=0"
   },
   {
     "id": "TS7-toggle-squire-shortcut",
