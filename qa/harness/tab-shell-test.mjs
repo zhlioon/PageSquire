@@ -16,8 +16,10 @@
 //  TS12. 1f F4 任务列表纯 createdAt 倒序：种不同 createdAt 任务验证行序（最新在最上，不分状态分组）
 //  TS13. 1g G1 键盘隔离：浮窗输入框聚焦按键（t/s/Ctrl+A）不冒泡到页面 document（计数=0）、
 //        Ctrl+A 只全选浮窗内聚焦元素（页面选区不含页面文本）、Escape 自有快捷键仍工作
-//  TS14. 1g G2 流式收尾贴底：多段流式回复期间与完成后，消息容器 scrollTop+clientHeight
-//        ≥ scrollHeight-16（流式气泡换落盘消息的收尾帧不再跳回提问处）
+//  TS14. 1g G2 + 1h H1 流式贴底：大段流式（每帧 ~145px，>48px 即旧"量距底"判定的
+//        误停跟条件）期间与完成后，消息容器保持贴底（gap ≤16px），且实测帧高 >60px
+//  TS15. 1h H1/H2 stick-to-bottom：流式中滚轮上滚 → 停跟（gap 增长 >100px）+ 回底
+//        悬浮钮出现 → 点击 → 贴底 + 按钮消失 + 后续帧恢复跟随
 // LLM 走本地 mock（页面总结发送断言离线可重复）；写入断言依赖测试库 REST（离线则按 failed 降级断言，徽标同样归零）。
 import http from 'node:http';
 import {
@@ -41,17 +43,21 @@ import path from 'node:path';
 const rec = makeRecorder('tab-shell');
 
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
-// 模式：single=单段回复（TS3）；stream14=多段慢流（TS14：制造流式窗口与可滚动正文高度）
+// 模式：single=单段回复（TS3）；stream14=大段慢流（TS14）；stream15=更长窗口（TS15：
+// 流式中上滚停跟 → 回底钮 → 点击恢复跟随，需要点击后仍有增量帧，故段数更多间隔更长）
 let llmMode = 'single';
+// 每帧正文 repeat(13)≈138 字 → 气泡内 ~6 行 ≈145px/帧：单帧长高 >48px，复现 QA 实测
+// "整张表格一帧进来"的大帧形态（旧 away≤48 量距判定在此形态下会误停跟）
+const mkStreamSegs = (tag, n) =>
+  Array.from({ length: n }, (_, i) => `${tag}第${i + 1}段：` + '流式收尾贴底验证正文。'.repeat(13));
 const mock = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
   const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
-  if (llmMode === 'stream14') {
-    // 12 段增量、每段约 110ms：总时长 ~1.3s 的流式窗口；每段约 150 字确保消息区可滚动
-    const segs = Array.from(
-      { length: 12 },
-      (_, i) => `TS14第${i + 1}段：` + '流式收尾贴底验证正文。'.repeat(8),
-    );
+  if (llmMode === 'stream14' || llmMode === 'stream15') {
+    const n = llmMode === 'stream14' ? 12 : 20;
+    const gapMs = llmMode === 'stream14' ? 110 : 160;
+    const tag = llmMode === 'stream14' ? 'TS14' : 'TS15';
+    const segs = mkStreamSegs(tag, n);
     let i = 0;
     const timer = setInterval(() => {
       if (i < segs.length) {
@@ -63,7 +69,7 @@ const mock = http.createServer((req, res) => {
         res.write('data: [DONE]\n\n');
         res.end();
       }
-    }, 110);
+    }, gapMs);
     req.on('close', () => clearInterval(timer));
     return;
   }
@@ -517,44 +523,119 @@ try {
     await shot(p, 'tab-shell-09-kbd-isolation.png');
   }
 
-  // ---------- TS14. 1g G2 流式收尾贴底：流式期间与完成后，消息容器保持贴底 ----------
+  // ---------- TS14. 1g G2 + 1h H1 流式贴底：大段帧（每帧 ~145px）期间与完成后保持贴底 ----------
   {
     llmMode = 'stream14';
     const msgs14 = p.getByTestId('ps-messages');
     const bottomGap = () =>
       msgs14.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    const lastTxt = () =>
+      p.locator('.msg.ai .bubble').last().evaluate((el) => el.textContent ?? '').catch(() => '');
     await p.locator('.ps-input').fill('TS14流式贴底问题');
     await p.getByTestId('btn-send').click();
-    // 流式中段：第 4 段增量已渲染时测一次贴底（U4 自动跟随）
+    // 流式中段：第 4→8 段之间采样帧高（>60px 证明单帧长高超过旧 48px 守卫——本用例
+    // 覆盖的正是旧"量距底"判定会误停跟的大帧形态），并断言中段贴底（H1 钉底跟随）
     let midOk = false;
-    for (let i = 0; i < 80 && !midOk; i++) {
+    let hAt4 = 0;
+    let hAt8 = 0;
+    for (let i = 0; i < 100 && !midOk; i++) {
       await p.waitForTimeout(120);
-      const txt = await p
-        .locator('.msg.ai .bubble')
-        .last()
-        .evaluate((el) => el.textContent ?? '')
-        .catch(() => '');
-      if (txt.includes('TS14第4段')) midOk = (await bottomGap()) <= 16;
+      const txt = await lastTxt();
+      const h = await msgs14.evaluate((el) => el.scrollHeight);
+      if (txt.includes('TS14第4段') && !hAt4) hAt4 = h;
+      if (txt.includes('TS14第8段')) hAt8 = h;
+      if (hAt4 && hAt8) midOk = (await bottomGap()) <= 16;
     }
+    const frameH = hAt4 && hAt8 ? Math.round((hAt8 - hAt4) / 4) : 0;
     // 完成后：流式气泡换成落盘消息（停止按钮消失 + 末段在场），收尾帧仍贴底（G2 同帧提交 + 强制跟随）
     let finished14 = false;
     for (let i = 0; i < 80 && !finished14; i++) {
       await p.waitForTimeout(150);
       const stopGone = (await p.getByTestId('btn-stop').count()) === 0;
-      const txt = await p
-        .locator('.msg.ai .bubble')
-        .last()
-        .evaluate((el) => el.textContent ?? '')
-        .catch(() => '');
-      finished14 = stopGone && txt.includes('TS14第12段');
+      finished14 = stopGone && (await lastTxt()).includes('TS14第12段');
     }
     await p.waitForTimeout(400); // 等收尾帧渲染稳定
     const gapAfter = await bottomGap();
     const scrollable14 = await msgs14.evaluate((el) => el.scrollHeight > el.clientHeight);
     rec.record('TS14-stream-finish-stick-bottom',
-      midOk && finished14 && scrollable14 && gapAfter <= 16,
-      `midStick=${midOk} finished=${finished14} scrollable=${scrollable14} gapAfter=${gapAfter}`);
+      midOk && finished14 && scrollable14 && gapAfter <= 16 && frameH > 60,
+      `midStick=${midOk} frameH=${frameH}px(>60 即覆盖旧48px守卫形态) finished=${finished14} scrollable=${scrollable14} gapAfter=${gapAfter}`);
     await shot(p, 'tab-shell-10-stream-bottom.png');
+    llmMode = 'single';
+  }
+
+  // ---------- TS15. 1h H1/H2 stick-to-bottom：流式中上滚 → 停跟 + 回底钮；点击回底后恢复跟随 ----------
+  {
+    llmMode = 'stream15';
+    const msgs15 = p.getByTestId('ps-messages');
+    const gap15 = () => msgs15.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    const lastTxt = () =>
+      p.locator('.msg.ai .bubble').last().evaluate((el) => el.textContent ?? '').catch(() => '');
+    await p.locator('.ps-input').fill('TS15停跟与回底');
+    await p.getByTestId('btn-send').click();
+    // 流式正文已滚出高度且当前钉底贴底时再上滚（前置会话已有长消息，消息区必然可滚）
+    let warmed = false;
+    for (let i = 0; i < 60 && !warmed; i++) {
+      await p.waitForTimeout(120);
+      warmed = (await lastTxt()).includes('TS15第2段') && (await gap15()) <= 16;
+    }
+    const gapBeforeWheel = await gap15();
+    // 鼠标移到消息区上 → 滚轮上滚 400px（CDP 合成滚轮会命中 shadow DOM 内滚动容器，
+    // 我们正需要收到 wheel；若 headless 偶发未达容器，退化为合成 WheelEvent + scrollTop 直改）
+    await msgs15.hover();
+    await p.mouse.wheel(0, -400);
+    // 停跟判定：解除钉底后增量不再拉动 → gap 增长 >100px
+    let stopped = false;
+    let via = 'mouse.wheel';
+    for (let i = 0; i < 12 && !stopped; i++) {
+      await p.waitForTimeout(120);
+      stopped = (await gap15()) > 100;
+    }
+    if (!stopped) {
+      via = 'synthetic-wheel+scrollTop';
+      await msgs15.evaluate((el) => {
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true, cancelable: true }));
+        el.scrollTop = Math.max(0, el.scrollTop - 400);
+      });
+      for (let i = 0; i < 12 && !stopped; i++) {
+        await p.waitForTimeout(120);
+        stopped = (await gap15()) > 100;
+      }
+    }
+    // 回底悬浮钮出现（未钉底且内容可滚）→ 点击 → 贴底 + 按钮消失
+    let btnShown = false;
+    for (let i = 0; i < 10 && !btnShown; i++) {
+      await p.waitForTimeout(120);
+      btnShown = (await p.getByTestId('btn-scroll-bottom').count()) === 1;
+    }
+    await p.getByTestId('btn-scroll-bottom').click();
+    let rePinned = false;
+    for (let i = 0; i < 12 && !rePinned; i++) {
+      await p.waitForTimeout(120);
+      rePinned = (await gap15()) <= 16;
+    }
+    const btnGone = (await p.getByTestId('btn-scroll-bottom').count()) === 0;
+    // 恢复钉底后：再等一帧新增量（点击时编号 +2，或末段 20 已到）仍贴底
+    const segAtClick = await lastTxt();
+    const m15 = /TS15第(\d+)段/.exec(segAtClick);
+    const nAtClick = m15 ? Number(m15[1]) : 0;
+    let nextFrame = false;
+    for (let i = 0; i < 40 && !nextFrame; i++) {
+      await p.waitForTimeout(120);
+      const t = await lastTxt();
+      const laterSeg = nAtClick > 0 && (t.includes(`TS15第${nAtClick + 2}段`) || t.includes('TS15第20段'));
+      nextFrame = laterSeg && (await gap15()) <= 16;
+    }
+    // 等流自然收尾（不占用后续步骤的流式窗口；收尾帧 G2 强制贴底不回归）
+    let fin15 = false;
+    for (let i = 0; i < 80 && !fin15; i++) {
+      await p.waitForTimeout(150);
+      fin15 = (await p.getByTestId('btn-stop').count()) === 0 && (await lastTxt()).includes('TS15第20段');
+    }
+    rec.record('TS15-unpin-repin-bottom-btn',
+      warmed && stopped && btnShown && rePinned && btnGone && nextFrame && fin15,
+      `warmed=${warmed} gapBeforeWheel=${gapBeforeWheel} stopped=${stopped}(via=${via}) btn=${btnShown} rePinned=${rePinned} btnGone=${btnGone} followNextFrame=${nextFrame} finished=${fin15}`);
+    await shot(p, 'tab-shell-11-stick-bottom.png');
     llmMode = 'single';
   }
 

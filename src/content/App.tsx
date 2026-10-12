@@ -127,9 +127,21 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 当前页面 URL（轮询捕捉 SPA 站内跳转，B 站按钮据此显隐） */
   const [pageUrl, setPageUrl] = useState(location.href);
   const pageUrlRef = useRef(pageUrl);
-  /** U4：用户是否贴近消息区底部（贴近才自动跟随滚动） */
-  const nearBottomRef = useRef(true);
+  /** H1 stick-to-bottom：是否钉底跟随（原 U4 nearBottomRef 语义升级）——只由用户真实
+   *  滚动行为改变（滚轮/触摸回看上方、非程序触发的 scroll 上滚或滚回底部附近），
+   *  内容增长永不改变它（大帧流式误停跟的根因即旧的"量距底"判定） */
+  const pinnedRef = useRef(true);
   const lastScrollTopRef = useRef(0);
+  /** H1：程序滚动豁免标志——我们自己设 scrollTop 前置位，scroll 事件里看到即跳过；
+   *  rAF 兜底复位（scroll 事件在渲染步骤中先于 rAF 派发：同帧合并事件全被豁免，
+   *  赋值未改变值无事件时标志也不滞留，不会吞掉后续用户滚动） */
+  const programmaticRef = useRef(false);
+  /** H2：钉底状态的渲染镜像（驱动 data-nb 与回底悬浮钮显隐；ref 为主、state 为镜像） */
+  const [pinned, setPinned] = useState(true);
+  /** H2：回底悬浮钮可见（未钉底且内容可滚：scrollHeight > clientHeight + 48） */
+  const [bottomBtn, setBottomBtn] = useState(false);
+  /** H1：touchmove 起始 Y（手指下拖 = 视口回看上方 = 解除钉底） */
+  const touchStartYRef = useRef<number | null>(null);
   /** 发送新消息时强制跟随一次（用户可能在上方阅读，自己的新消息仍应滚入视野） */
   const forceFollowRef = useRef(false);
   /** U5b：消息区阅读位置记忆（收起/刷新后重开恢复）；sid 与当前会话一致才恢复 */
@@ -438,26 +450,70 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => chrome.runtime.onMessage.removeListener(listener);
   }, []);
 
-  // U4：自动滚动仅在用户贴近底部（距底 ≤48px）时跟随；上滚阅读不被流式增量拉回。
-  // 双重判定：标志位（scroll 事件维护）+ 实测距离——滚动事件可能与流式自动滚动合并
-  // （合并事件在底部触发，会把标志位误置回 true），实测距离保证"人不在底部就不拉"。
+  // ---- 1h H1/H2 支撑：程序滚动豁免与钉底状态同步 ----
+
+  /** 程序滚动封装：置豁免标志后设 scrollTop，rAF 复位（见 programmaticRef 注释） */
+  function programmaticScrollTo(el: HTMLElement, top: number): void {
+    programmaticRef.current = true;
+    el.scrollTop = top;
+    requestAnimationFrame(() => {
+      programmaticRef.current = false;
+    });
+  }
+
+  /** 钉底状态同步到渲染：state 镜像（data-nb / 回底钮显隐）+ 回底钮可见性刷新
+   *  （未钉底时后续增量可能使内容变得可滚）。同值返回自身，避免无谓重渲染 */
+  function syncPinnedState(): void {
+    setPinned((prev) => (prev === pinnedRef.current ? prev : pinnedRef.current));
+    const el = scrollRef.current;
+    const btn = !!el && !pinnedRef.current && el.scrollHeight - el.scrollTop - el.clientHeight > 48;
+    setBottomBtn((prev) => (prev === btn ? prev : btn));
+  }
+
+  /** 钉底双写：ref 为主（effect/事件即时生效），state 为渲染镜像 */
+  function setPinnedBoth(v: boolean): void {
+    pinnedRef.current = v;
+    syncPinnedState();
+  }
+
+  /** H2：回底悬浮钮点击——滚到底 + 恢复钉底跟随 + 按钮消失 */
+  function onScrollBottomClick(): void {
+    const el = scrollRef.current;
+    if (!el) return;
+    pinnedRef.current = true;
+    programmaticScrollTo(el, el.scrollHeight);
+    syncPinnedState();
+  }
+
+  // H1 stick-to-bottom（主流跟随方案）：钉底跟随状态只由用户真实滚动行为改变——滚轮/
+  // 触摸回看上方、非程序触发的 scroll 上滚（或滚回底部附近）；内容增长永不改变它。
+  // 旧 U4 以「scroll 事件里量距底（away>48 即停跟）」判定：大段流式帧（一帧长高 >48px，
+  // 如整张表格）时程序拉动滞后会让 away 瞬间超限，被误判为用户上滚而中途停跟——本改造根因。
+  // streaming 入 deps：G2 收尾帧（streaming 翻 false）必触发一次本 effect——即使
+  // streamText 本就为空（首段 delta 前出错）也能吃到 forceFollowRef 的强制贴底
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     if (forceFollowRef.current) {
       forceFollowRef.current = false;
-      nearBottomRef.current = true;
-      el.scrollTop = el.scrollHeight;
+      pinnedRef.current = true;
+      programmaticScrollTo(el, el.scrollHeight);
+      syncPinnedState();
       return;
     }
-    const away = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (nearBottomRef.current && away <= 48) el.scrollTop = el.scrollHeight;
-    // streaming 入 deps：G2 收尾帧（streaming 翻 false）必触发一次本 effect——即使
-    // streamText 本就为空（首段 delta 前出错）也能吃到 forceFollowRef 的强制贴底
+    if (pinnedRef.current) {
+      // 钉底：内容每一帧无条件贴底（不再量 away——量距判定正是大帧误停跟的根因）
+      programmaticScrollTo(el, el.scrollHeight);
+    } else {
+      // 未钉底：不拉动；但增量可能使内容变得可滚 → 刷新回底钮可见性
+      syncPinnedState();
+    }
   }, [active?.messages.length, streamText, tasks, streaming]);
 
   // U5b：阅读位置恢复——面板展开（收起重开 / 刷新后加载完会话）时回到上次读到的地方；
-  // 无记录但有历史消息 → 默认定位到底部（最新回复）。须在 U4 之后声明，恢复值优先。
+  // 无记录但有历史消息 → 默认定位到底部（最新回复）。须在 H1 跟随 effect 之后声明，
+  // 恢复值优先。H3：memo.bottom 语义 = 记录时是否钉底（true → 贴底并恢复钉底；false →
+  // 恢复像素位置并解除钉底——「收起前在底部→重开贴底；中部→恢复中部」行为不变）
   useEffect(() => {
     if (!visible) return;
     const el = scrollRef.current;
@@ -465,20 +521,30 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!el || !sid) return;
     const memo = scrollMemoRef.current;
     let top: number;
+    let pin: boolean;
     if (memo && memo.sid === sid) {
-      // 上次就在底部 → 贴住最新（期间收起也可能来了新消息）；否则恢复像素位置（内容变化时夹紧）
-      top = memo.bottom ? el.scrollHeight : Math.min(memo.top, Math.max(0, el.scrollHeight - el.clientHeight));
+      // 上次钉底 → 贴住最新（期间收起也可能来了新消息）；否则恢复像素位置（内容变化时夹紧）
+      if (memo.bottom) {
+        top = el.scrollHeight;
+        pin = true;
+      } else {
+        top = Math.min(memo.top, Math.max(0, el.scrollHeight - el.clientHeight));
+        pin = false;
+      }
     } else if (active.messages.length > 0) {
       top = el.scrollHeight;
+      pin = true;
     } else {
       return; // 空会话无需定位
     }
-    el.scrollTop = top;
-    lastScrollTopRef.current = el.scrollTop;
-    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+    programmaticScrollTo(el, top);
+    lastScrollTopRef.current = top;
+    pinnedRef.current = pin;
+    syncPinnedState();
   }, [visible, active?.id]);
 
-  // D2：就绪卡出现时滚动至可见（按 taskId 在消息容器内定位；重算贴底标志防流式增量拉走）
+  // D2：就绪卡出现时滚动至可见（按 taskId 在消息容器内定位；程序滚动豁免防误判用户意图，
+  // 滚入后按实测距底重算钉底防流式增量拉走）
   useEffect(() => {
     const ids = pendingScrollIdsRef.current;
     if (ids.length === 0) return;
@@ -487,8 +553,15 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!el) return; // 收起态（球视图无消息容器）：下次展开由 reseed 重播再滚
     const last = ids[ids.length - 1]!;
     const card = el.querySelector(`[data-task-id="${last}"]`);
-    if (card) card.scrollIntoView({ block: 'nearest' });
-    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+    if (card) {
+      programmaticRef.current = true;
+      card.scrollIntoView({ block: 'nearest' });
+      requestAnimationFrame(() => {
+        programmaticRef.current = false;
+      });
+    }
+    pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+    syncPinnedState();
   }, [visibleCards, tasks]);
 
   async function refreshSessions(followActive: boolean) {
@@ -590,7 +663,7 @@ export function App({ setHostPos, drainPending }: Props) {
     scrollMemoRef.current = {
       sid,
       top: el.scrollTop,
-      bottom: el.scrollHeight - el.scrollTop - el.clientHeight <= 48,
+      bottom: pinnedRef.current, // H3：bottom 字段语义 = 记录时是否钉底（不再量距底）
     };
     updateUiMirror({ scroll: scrollMemoRef.current });
   }
@@ -735,7 +808,7 @@ export function App({ setHostPos, drainPending }: Props) {
     pendingMidRef.current = mid;
     finishedRef.current = false;
     accRef.current = '';
-    nearBottomRef.current = true; // U4：新消息发出时恢复自动跟随
+    setPinnedBoth(true); // H1：新消息发出时恢复钉底跟随（用户可能在上方阅读，自己的新消息仍应滚入视野）
     forceFollowRef.current = true;
 
     setStreaming(true);
@@ -820,10 +893,10 @@ export function App({ setHostPos, drainPending }: Props) {
     const updated = await replaceMessageByMid(sessionId, mid, aiMsg).catch(() => null);
     // G2：流式态与最终消息必须同帧提交——setStreaming(false) 若在落盘前先行，中间帧会
     // 同时出现「流式气泡已卸下 + 占位消息（空 content）不渲染」的空档，消息区高度塌缩
-    // 把 scrollTop 夹紧、贴底守卫（away≤48）失效，收尾就跳回提问处。
+    // 把 scrollTop 夹紧、钉底跟随被打断，收尾就跳回提问处。
     setStreaming(false);
     setStreamText('');
-    forceFollowRef.current = true; // 收尾帧强制贴底（复用 U4 强制跟随通道；完成/停止/出错同口径）
+    forceFollowRef.current = true; // 收尾帧强制贴底（复用 H1 强制跟随通道；完成/停止/出错同口径）
     if (updated) setActive({ ...updated });
     else await refreshSessions(false);
     pendingMidRef.current = null;
@@ -1521,22 +1594,52 @@ export function App({ setHostPos, drainPending }: Props) {
       <div class="panes">
         {/* 对话页 = 消息区（含 1a 任务卡片区）+ 输入区 */}
         <div class={`pane${tab === 'chat' ? ' on' : ''}`} data-testid="pane-chat">
+          {/* 1h H2：msg-wrap 为回底悬浮钮提供不随内容滚动的定位基准 */}
+          <div class="msg-wrap">
           <div
             class="messages"
             ref={scrollRef}
             data-testid="ps-messages"
-            data-nb={nearBottomRef.current ? '1' : '0'}
+            data-nb={pinned ? '1' : '0'}
             onScroll={(e) => {
               const el = e.target as HTMLDivElement;
-              const away = el.scrollHeight - el.scrollTop - el.clientHeight;
-              const down = el.scrollTop > lastScrollTopRef.current + 1; // 向下滚动（内容收缩导致的夹紧不算）
-              lastScrollTopRef.current = el.scrollTop;
-              if (away > 48) nearBottomRef.current = false; // 上滚离开底部 → 停止跟随
-              else if (down) nearBottomRef.current = true; // 主动向下贴近底部 → 恢复跟随
+              const top = el.scrollTop;
+              if (programmaticRef.current) {
+                // H1：程序滚动（钉底跟随/位置恢复/强制贴底）引发的 scroll 不视作用户
+                // 意图——跳过钉底判定，仅更新基线（标志由 rAF 复位）
+                lastScrollTopRef.current = top;
+                return;
+              }
+              const away = el.scrollHeight - top - el.clientHeight;
+              if (top < lastScrollTopRef.current - 1) {
+                setPinnedBoth(false); // 用户上滚回看上方 → 解除钉底（内容增长永不走到这里）
+              } else if (away <= 48) {
+                setPinnedBoth(true); // 用户滚回底部附近 → 恢复钉底
+              }
+              lastScrollTopRef.current = top;
               const sid = activeRef.current?.id;
               if (sid) {
-                scrollMemoRef.current = { sid, top: el.scrollTop, bottom: away <= 48 }; // U5b：随手记录阅读位置
+                // U5b：随手记录阅读位置（H3：bottom=记录时是否钉底）
+                scrollMemoRef.current = { sid, top, bottom: pinnedRef.current };
                 scheduleScrollMirror();
+              }
+            }}
+            onWheel={(e) => {
+              // H1：滚轮向上 = 回看上方内容的明确意图 → 解除钉底（领先于 scroll 事件，
+              // 程序跟随的 scroll 即便豁免标志被早清也不会吞掉这个信号；向下滚回底部
+              // 由 scroll 的 away≤48 恢复）。仅消息容器（含其滚动链）上生效，浮窗其他
+              // 区域（输入框等）滚动不受影响；宿主 wheel 隔离（index.tsx）在其外层，不冲突
+              if (e.deltaY < 0) setPinnedBoth(false);
+            }}
+            onTouchStart={(e) => {
+              touchStartYRef.current = e.touches.length > 0 ? e.touches[0].clientY : null;
+            }}
+            onTouchMove={(e) => {
+              // H1：手指下拖（clientY 增大）拖动内容下移 = 视口回看上方 → 解除钉底；
+              // 上滑回到底部由 scroll 的 away≤48 恢复。阈值 8px 防误触
+              const y = e.touches.length > 0 ? e.touches[0].clientY : null;
+              if (y != null && touchStartYRef.current != null && y - touchStartYRef.current > 8) {
+                setPinnedBoth(false);
               }
             }}
           >
@@ -1558,6 +1661,20 @@ export function App({ setHostPos, drainPending }: Props) {
         {renderCardGroup(tailCards)}
         {streamingView}
       </div>
+          {/* 1h H2：未钉底且内容可滚（scrollHeight>clientHeight+48）→ 消息区右下角内侧
+              回底悬浮钮：点击滚到底 + 恢复钉底跟随 + 按钮消失。程序滚动豁免期内
+              pinned 恒真不会闪现；无过渡动画（prefers-reduced-motion 天然安全） */}
+          {bottomBtn && (
+            <button
+              class="scroll-bottom-btn"
+              title="回到底部（恢复跟随最新内容）"
+              data-testid="btn-scroll-bottom"
+              onClick={onScrollBottomClick}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+            </button>
+          )}
+          </div>
 
           <div class="foot">
             {/* ＋ 弹出层：页面总结 / 自定义指令 / 引用管理 / 设置（1b 起收纳于此；原 chips 行与引用按钮已删） */}

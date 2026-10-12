@@ -2,7 +2,7 @@
   {
     "id": "A-no-mirror-collapsed",
     "pass": true,
-    "detail": "panelSeen=false ballSeen=true frames=101"
+    "detail": "panelSeen=false ballSeen=true frames=92"
   },
   {
     "id": "B-refresh-expanded",
@@ -12,7 +12,7 @@
   {
     "id": "C-refresh-collapsed-noflash",
     "pass": true,
-    "detail": "panelSeen=false ballSeen=true mirror=0 frames=95"
+    "detail": "panelSeen=false ballSeen=true mirror=0 frames=89"
   },
   {
     "id": "D-cross-origin-collapsed",

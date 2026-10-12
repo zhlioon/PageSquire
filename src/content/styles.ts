@@ -236,6 +236,9 @@ export const FLOAT_CSS = `
   line-height: 1.7;
 }
 
+/* 1h H2：消息区定位包装——回底悬浮钮的定位基准（absolute 相对它，不随内容滚动） */
+.msg-wrap { position: relative; flex: 1; min-height: 0; display: flex; }
+
 .messages {
   flex: 1;
   overflow-y: auto;
@@ -246,6 +249,28 @@ export const FLOAT_CSS = `
   gap: 12px;
   background: var(--ps-canvas);
 }
+/* 1h H2：回到底部悬浮钮（未钉底且内容可滚时出现）：消息区右下角内侧 36px 圆钮，
+   深 ink 半透明底 + 白色下箭头（.iconbtn 的反色适配浅色消息背景）+ 阴影；
+   刻意不加过渡/动画——prefers-reduced-motion 下无需降级 */
+.scroll-bottom-btn {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(24, 48, 58, 0.80);
+  color: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(24, 48, 58, 0.28);
+  z-index: 4;
+}
+.scroll-bottom-btn:hover { background: rgba(24, 48, 58, 0.94); }
+.scroll-bottom-btn svg { width: 17px; height: 17px; }
 .msg { max-width: 88%; display: flex; flex-direction: column; gap: 4px; }
 .msg.user { align-self: flex-end; align-items: flex-end; }
 .msg.ai { align-self: flex-start; align-items: flex-start; }
