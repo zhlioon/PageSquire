@@ -16,6 +16,9 @@
 //      追加新段落 → 断言回喂轮 system 含「（刚重新扫描）」新引用块且带新段落（首轮 system 不含，
 //      证明 content script 真收到 page.recapture 并现场重抓）、最终消息是第二轮文字（非回执）、
 //      会话恰 user+assistant 两条无脏消息
+//  F18. 空返守卫：mock 只吐 reasoning_content、零正文、无 finish_reason 直接掐流（复现 glm 思考
+//      失控被服务端切断）→ F18a 第二次请求自动重试后正常作答（请求数恰 2、会话无空 assistant 消息）；
+//      F18b 每次都掐断 → 重试一次后落明确错误消息「模型未返回内容（已自动重试一次）」（不静默空白）
 //  F14. 模型通道-回复直接存笔记（1f F3 新工具 save_note_from_reply）：mock toolcall → 任务记录 done+notePath、
 //      vault 落盘含回复正文与 frontmatter、消息 archived.notePath 回填、回执含「已存入」、done 定格卡出现
 //  F15. 剥重复 H1（1f F8）：种 review 任务正文首行「# 标题（全半角差异）」与任务标题归一化相等 →
@@ -61,6 +64,8 @@ let mode = 'chat';
 let toolName = 'convert_video_to_note';
 // F17：首轮请求已到达 mock（此刻提问快照必然已采集完毕，改 DOM 只影响 refresh 重抓）
 let f17FirstSeen = false;
+// F18a：empty-retry 模式的请求计数（奇数次掐断、偶数次正常作答）
+let emptyRetrySeen = 0;
 const slowConns = [];
 const captured = [];
 const mock = http.createServer((req, res) => {
@@ -112,6 +117,22 @@ const mock = http.createServer((req, res) => {
     } else if (mode === 'slow') {
       chunk({ choices: [{ delta: { content: 'F6部分正文-' } }] });
       slowConns.push(res); // 不写 [DONE]、不 end：模拟长时间转写，直到测试停止或连接被 abort
+      return;
+    } else if (mode === 'empty-retry') {
+      // F18a 空返两幕：奇数次请求只吐思考、零正文、无 finish_reason 直接掐断（复现思考失控）；
+      // 偶数次请求（守卫自动重试）正常作答
+      emptyRetrySeen += 1;
+      if (emptyRetrySeen % 2 === 1) {
+        chunk({ choices: [{ delta: { reasoning_content: 'F18a思考片段：先分析一下这个问题。' } }] });
+        res.end(); // 无 [DONE]、无 finish_reason：异常终止
+        return;
+      }
+      chunk({ choices: [{ delta: { content: 'F18a重试成功：空返自动重发后恢复正常作答。MRK18A' } }] });
+      chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+    } else if (mode === 'empty-always') {
+      // F18b 双空：每次请求都思考零正文掐断 → 守卫重试一次后明确报错
+      chunk({ choices: [{ delta: { reasoning_content: 'F18b思考片段。' } }] });
+      res.end();
       return;
     } else {
       chunk({ choices: [{ delta: { content: '普通回复：视频第3分钟提到了Coucou。MRKF2' } }] });
@@ -728,6 +749,40 @@ try {
     mode = 'chat';
     await clearTaskStorage(ctrl);
     await p17.close();
+    await p.waitForTimeout(400);
+  }
+
+  // ---------- F18. 空返守卫（零正文+异常掐断 → 自动重试一次；仍空 → 明确报错） ----------
+  {
+    mode = 'empty-retry';
+    const reqBeforeA = captured.length;
+    await ask('邵正宗是谁');
+    const f18aReply = await waitLastAi(p, 'MRK18A');
+    await p.waitForTimeout(600);
+    const f18aReqs = captured.length - reqBeforeA;
+    const f18aSessions = await readSessionsMap(ctrl);
+    const f18aMsgs = Object.values(f18aSessions).sort((a, b) => b.updatedAt - a.updatedAt)[0]?.messages ?? [];
+    const f18aLast = f18aMsgs[f18aMsgs.length - 1];
+    // 会话里不得存在"无正文且无错误"的 assistant 空消息（修复前的静默症状）
+    const f18aNoEmpty = f18aMsgs.every((m) => m.role !== 'assistant' || !!(m.content && m.content.trim()) || !!m.error);
+    rec.record('F18a-empty-retry', !!f18aReply && f18aReqs === 2 && f18aNoEmpty && !f18aLast?.error,
+      `reply=${f18aReply ? 'ok' : '缺失'} reqs=${f18aReqs} msgs=${f18aMsgs.length} noEmpty=${f18aNoEmpty}`);
+    await shot(p, 'intent-layer-10-empty-retry.png');
+
+    mode = 'empty-always';
+    const reqBeforeB = captured.length;
+    await ask('刘连昆是谁');
+    const f18bReply = await waitLastAi(p, '模型未返回内容', 15000);
+    await p.waitForTimeout(600);
+    const f18bReqs = captured.length - reqBeforeB;
+    const f18bSessions = await readSessionsMap(ctrl);
+    const f18bMsgs = Object.values(f18bSessions).sort((a, b) => b.updatedAt - a.updatedAt)[0]?.messages ?? [];
+    const f18bLast = f18bMsgs[f18bMsgs.length - 1];
+    rec.record('F18b-empty-error',
+      !!f18bReply && f18bReqs === 2 && !!f18bLast?.error?.includes('已自动重试一次') && !(f18bLast?.content ?? '').trim(),
+      `errBubble=${f18bReply ? 'ok' : '缺失'} reqs=${f18bReqs} lastError=${f18bLast?.error ?? '无'} contentLen=${(f18bLast?.content ?? '').length}`);
+    await shot(p, 'intent-layer-11-empty-error.png');
+    mode = 'chat';
     await p.waitForTimeout(400);
   }
 

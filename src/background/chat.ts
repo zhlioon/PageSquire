@@ -5,7 +5,7 @@
 import type { ChatMessage, Session } from '../shared/types';
 import { getSettings, getTasks } from '../shared/storage';
 import { SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
-import { streamChat, LlmConfigError, type LlmChatMessage, type LlmToolDef, type LlmToolCall } from '../lib/llm';
+import { streamChat, LlmConfigError, type LlmChatMessage, type LlmToolDef, type LlmToolCall, type StreamDoneMeta } from '../lib/llm';
 import { llmOrigin } from '../lib/origin';
 import { collectSources, normalizeSourceUrl, sourceRefLabel } from '../lib/context';
 import { replaceMessageByMid, setSessionSubtitle, renameSession, getSession } from '../lib/sessions';
@@ -459,10 +459,13 @@ export function registerChatPort(): void {
           //  会话记录不受影响：tool 轮只存在于请求里，落盘仍按 mid 占位机制替换为最终回答。
           let base = session;
           let tail: LlmChatMessage[] = [];
+          // 空返守卫（思考型模型偶发只吐思考、正文零字且流被掐断）：同一次对话最多自动重试一次
+          let emptyRetried = false;
           // refresh_page 抓到的新快照（不落会话，仅回喂轮 system 追加「刚重新扫描」引用块）
           const freshStamps: Array<{ title: string; url: string; text: string }> = [];
           for (let round = 0; ; round++) {
             toolCalls = null; // 重置本轮累积（onDone 据此区分文字/工具路径）
+            let doneMeta: { full: string; meta: StreamDoneMeta } | null = null; // 文字路径完成信息（收尾判定挪到流返回后，空返守卫需要）
             const messages = [
               ...appendFreshStamps(buildLlmMessages(base ?? { messages: [] }), base, freshStamps),
               ...tail,
@@ -482,21 +485,7 @@ export function registerChatPort(): void {
                 onDone: (full, meta) => {
                   if (gen !== generation) return;
                   if (toolCalls && toolCalls.length > 0) return; // 工具路径：外层执行完再收尾
-                  finalized = true;
-                  stop();
-                  // 截断（finish_reason=length）明确告知，页面侧标记 incomplete 徽标（R3）
-                  const incomplete = meta.finishReason === 'length' ? ('truncated' as const) : undefined;
-                  if (detached) {
-                    persist({
-                      role: 'assistant',
-                      content: full ?? acc,
-                      ts: Date.now(),
-                      mid: streamMid ?? undefined,
-                      ...(incomplete ? { incomplete } : {}),
-                    });
-                  } else {
-                    send({ type: 'done', full, ...(incomplete ? { incomplete } : {}) });
-                  }
+                  doneMeta = { full, meta };
                 },
                 onError: (m) => {
                   if (gen !== generation) return;
@@ -519,9 +508,47 @@ export function registerChatPort(): void {
               CHAT_TOOLS,
             );
             // 模型走了工具路径：丢弃同流文字增量，执行工具。
-            // （toolCalls 在 onToolCalls 回调里赋值，TS 的控制流不跨回调追踪，显式还原类型）
+            // （toolCalls/doneMeta 在回调里赋值，TS 的控制流不跨回调追踪，显式还原类型）
             const calls = toolCalls as LlmToolCall[] | null;
-            if (!(calls && calls.length > 0 && gen === generation)) return; // 文字路径已在 onDone 收尾
+            const outcome = doneMeta as { full: string; meta: StreamDoneMeta } | null;
+            if (!(calls && calls.length > 0 && gen === generation)) {
+              // 文字路径收尾（onError/onAbort 已各自收尾，outcome 为空即到此为止）。
+              // 空返守卫：正文零字且非正常完成（思考失控被服务端掐断，无 finish_reason）→
+              // 自动重试一次（重摇大概率恢复）；仍空则明确报错，绝不静默落空消息
+              if (outcome && gen === generation) {
+                const emptyBody = !outcome.full.trim() && !acc.trim();
+                if (emptyBody && !emptyRetried) {
+                  emptyRetried = true;
+                  round -= 1; // 重试不占工具轮预算；本轮零文字增量，UI 无残留
+                  continue;
+                }
+                finalized = true;
+                stop();
+                if (emptyBody) {
+                  const errMsg = `模型未返回内容${emptyRetried ? '（已自动重试一次）' : ''}，请重发或换个问法`;
+                  if (detached) {
+                    persist({ role: 'assistant', content: '', ts: Date.now(), mid: streamMid ?? undefined, error: errMsg });
+                  } else {
+                    send({ type: 'error', message: errMsg });
+                  }
+                  return;
+                }
+                // 截断（finish_reason=length）明确告知，页面侧标记 incomplete 徽标（R3）
+                const incomplete = outcome.meta.finishReason === 'length' ? ('truncated' as const) : undefined;
+                if (detached) {
+                  persist({
+                    role: 'assistant',
+                    content: outcome.full || acc,
+                    ts: Date.now(),
+                    mid: streamMid ?? undefined,
+                    ...(incomplete ? { incomplete } : {}),
+                  });
+                } else {
+                  send({ type: 'done', full: outcome.full, ...(incomplete ? { incomplete } : {}) });
+                }
+              }
+              return;
+            }
             let outcomes: ToolOutcome[];
             try {
               outcomes = [];
