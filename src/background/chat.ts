@@ -1,7 +1,7 @@
 // SW 端：浮窗对话流式转发（content script ⇄ Port ⇄ LLM SSE）
 // 含 SW 存活心跳：流式期间定期调用扩展 API 重置 idle 计时
 // 模型通道：请求携带 tools；模型走工具路径时执行工具——终态动作类（转笔记/存草稿）回执即
-// 本轮回复；取上下文类（引入字幕）把工具结果回喂模型续答（E5 agent loop，循环上限 2 轮）
+// 本轮回复；取上下文类（引入字幕/页面重看）把工具结果回喂模型续答（E5 agent loop，循环上限 2 轮）
 import type { ChatMessage, Session } from '../shared/types';
 import { getSettings, getTasks } from '../shared/storage';
 import { SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
@@ -21,7 +21,8 @@ const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览�
 回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。
 输出使用纯文字，不使用任何 emoji/图标符号（如 📋🎉 等）。
 用户想执行动作（视频转笔记、把就绪草稿存入、把对话中的回复内容存成笔记、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。
-用户要求总结/分析视频内容时，若上下文中尚无该视频字幕且当前页面是B站视频，先调用 import_subtitle 引入字幕，再基于引入结果作答。`;
+用户要求总结/分析视频内容时，若上下文中尚无该视频字幕且当前页面是B站视频，先调用 import_subtitle 引入字幕，再基于引入结果作答。
+页面内容可能已变化时（用户要求再看/继续查看/快照信息不足），调用 refresh_page 获取最新快照后再回答。`;
 
 export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource'>;
 
@@ -34,7 +35,7 @@ export interface ChatPageCtx {
   url: string;
 }
 
-/** 模型通道工具定义（D4 三个，均无参数——绑定当前标签页/会话上下文；动作识别全部交给模型） */
+/** 模型通道工具定义（Phase2 起五个，均无参数——绑定当前标签页/会话上下文；动作识别全部交给模型） */
 const CHAT_TOOLS: LlmToolDef[] = [
   {
     type: 'function',
@@ -71,22 +72,70 @@ const CHAT_TOOLS: LlmToolDef[] = [
       parameters: { type: 'object', properties: {} },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'refresh_page',
+      description:
+        '重新扫描当前页面获取最新内容快照。当页面内容可能已更新、之前快照不完整、或用户要求"再看看/继续查看当前页面"时调用，拿到最新内容后继续作答',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
 ];
 
-/** 工具执行结果（E5 两类工具）：
+/** 工具执行结果（E5 两类工具 + Phase2 refresh_page）：
  *  终态动作类（convert/save）→ 仅 receipt，回执即本轮最终回复；
  *  取上下文类（import_subtitle）成功 → continue:true，receipt 作为 tool 消息回喂模型续答，
- *  session 为执行后的最新会话快照（字幕已入 subtitleSource，重建 system 引用块用）。 */
+ *  session 为执行后的最新会话快照（字幕已入 subtitleSource，重建 system 引用块用）；
+ *  页面重看（refresh_page）成功 → 同样 continue:true，但快照不改会话记录——freshStamp
+ *  由 agent loop 在回喂轮追加到 system 引用块末尾（不落入会话，单轮有效）。 */
 interface ToolOutcome {
   receipt: string;
   continue?: boolean;
   session?: ChatStartSession;
+  /** refresh_page 成功：现场重抓的页面快照——回喂轮追加为标注「刚重新扫描」的新引用块 */
+  freshStamp?: { title: string; url: string; text: string };
+}
+
+/** page.recapture 响应体：content 侧 captureStamp 现场重抓的结果（ok:false = 提取失败） */
+interface RecaptureResult {
+  ok: boolean;
+  title?: string;
+  url?: string;
+  text?: string;
+  mode?: string;
+  chars?: number;
+  truncated?: boolean;
+}
+
+/** refresh_page：向发起对话的标签页内容脚本请求现场重抓页面快照。
+ *  3s 超时；无接收端（chrome:// 等未注入内容脚本的页面）/超时/异常一律返回 null。 */
+async function recapturePage(tabId: number): Promise<RecaptureResult | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return (await Promise.race([
+      chrome.tabs.sendMessage(tabId, { type: 'page.recapture' }),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 3000);
+      }),
+    ])) as RecaptureResult | null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /** SW 侧执行模型通道工具（复用任务管线/字幕抓取/会话写入的现成函数，不绕消息路由）。 */
 async function executeChatTool(
   name: string,
-  ctx: { session?: ChatStartSession; sessionId?: string; pageCtx?: ChatPageCtx },
+  ctx: {
+    session?: ChatStartSession;
+    sessionId?: string;
+    pageCtx?: ChatPageCtx;
+    /** 发起 chat.start 的标签页（port.sender.tab）——refresh_page 重抓快照的路由目标 */
+    senderTabId?: number;
+  },
 ): Promise<ToolOutcome> {
   const pc = ctx.pageCtx;
   if (name === 'convert_video_to_note') {
@@ -216,6 +265,22 @@ async function executeChatTool(
       return { receipt: `写入失败：${e instanceof Error ? e.message : String(e)}` };
     }
   }
+  if (name === 'refresh_page') {
+    // Phase2 页面重看：向发起对话的标签页要一份现场快照（content 侧 captureStamp 重抓）。
+    // 非扩展可达页（chrome:// 等无内容脚本）→ sendMessage 抛错/超时 → 如实回执收尾
+    if (ctx.senderTabId == null) return { receipt: '页面重看失败：无法定位发起对话的标签页' };
+    const r = await recapturePage(ctx.senderTabId);
+    if (!r) return { receipt: '页面重看失败：无法访问当前页面的内容脚本，请刷新页面后重试' };
+    if (!r.ok || !r.text || !r.title || !r.url) {
+      return { receipt: '页面重看失败：未能从当前页面提取到正文' };
+    }
+    // 快照回喂续答：receipt 兜底收尾用（回喂轮不落盘），freshStamp 进回喂轮 system 引用块
+    return {
+      receipt: `已重新扫描页面（${r.text.length} 字），继续分析`,
+      continue: true,
+      freshStamp: { title: r.title, url: r.url, text: r.text },
+    };
+  }
   return { receipt: `未知工具：${name}` };
 }
 
@@ -254,6 +319,29 @@ export function buildLlmMessages(session: ChatStartSession): LlmChatMessage[] {
     }
   }
   return msgs;
+}
+
+/** refresh_page 回喂：把现场重抓的快照作为新引用块追加到 system 引用块末尾。
+ *  格式与现有引用块一致（【引用N+1｜标题｜URL】+ 正文），头部标注「（刚重新扫描）」
+ *  让模型明确这是提问后最新版的页面内容；编号在现有引用集之后顺延。 */
+function appendFreshStamps(
+  messages: LlmChatMessage[],
+  session: ChatStartSession | undefined,
+  freshStamps: Array<{ title: string; url: string; text: string }>,
+): LlmChatMessage[] {
+  if (freshStamps.length === 0 || messages.length === 0) return messages;
+  // 引用编号顺延依据：与 buildLlmMessages 同源计算当前进入上下文的引用条数
+  const included = collectSources(
+    session?.messages ?? [],
+    session?.pinnedSources ?? [],
+    session?.subtitleSource,
+  ).filter((s) => s.included).length;
+  const blocks = freshStamps.map(
+    (s, i) => `【${sourceRefLabel(included + i)}｜${s.title}｜${s.url}】（刚重新扫描）\n${s.text}`,
+  );
+  return messages.map((m, i) =>
+    i === 0 ? { ...m, content: `${m.content}\n\n${blocks.join('\n\n')}` } : m, // 首条恒为 system
+  );
 }
 
 /** 每 20s 触发一次扩展 API 调用，重置 SW idle 计时 */
@@ -322,6 +410,8 @@ export function registerChatPort(): void {
         mid?: string;
         pageCtx?: ChatPageCtx;
       };
+      // Phase2 refresh_page：发起对话的标签页 id（port.sender.tab），重抓快照的路由目标
+      const senderTabId = port.sender?.tab?.id;
 
       // 本轮流的水位：页面在世→转发由页面落盘；断开后→SW 按 sid/mid 回写
       const sid = sessionId && mid ? sessionId : null;
@@ -369,9 +459,14 @@ export function registerChatPort(): void {
           //  会话记录不受影响：tool 轮只存在于请求里，落盘仍按 mid 占位机制替换为最终回答。
           let base = session;
           let tail: LlmChatMessage[] = [];
+          // refresh_page 抓到的新快照（不落会话，仅回喂轮 system 追加「刚重新扫描」引用块）
+          const freshStamps: Array<{ title: string; url: string; text: string }> = [];
           for (let round = 0; ; round++) {
             toolCalls = null; // 重置本轮累积（onDone 据此区分文字/工具路径）
-            const messages = [...buildLlmMessages(base ?? { messages: [] }), ...tail];
+            const messages = [
+              ...appendFreshStamps(buildLlmMessages(base ?? { messages: [] }), base, freshStamps),
+              ...tail,
+            ];
             await streamChat(
               settings,
               messages,
@@ -431,11 +526,15 @@ export function registerChatPort(): void {
             try {
               outcomes = [];
               for (const c of calls) {
-                outcomes.push(await executeChatTool(c.function.name, { session, sessionId, pageCtx }));
+                outcomes.push(await executeChatTool(c.function.name, { session, sessionId, pageCtx, senderTabId }));
               }
             } catch (e) {
               finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);
               return;
+            }
+            // refresh_page 成功的现场快照：留待回喂轮进入 system 引用块末尾
+            for (const o of outcomes) {
+              if (o.freshStamp) freshStamps.push(o.freshStamp);
             }
             const cont = outcomes.find((o) => o.continue);
             if (!cont || round >= 1) {
@@ -443,7 +542,9 @@ export function registerChatPort(): void {
               finishWithReceipt(outcomes.map((o) => o.receipt).join('\n'));
               return;
             }
-            // 取上下文类成功（import_subtitle）：结果回喂模型续答——重建含字幕的会话 + 附带 tool 轮
+            // 取上下文类成功（import_subtitle/refresh_page）：结果回喂模型续答——
+            // 字幕工具重建含字幕的会话（base 替换）；页面重看不改会话（快照经 freshStamps
+            // 在下一轮 system 末尾追加「刚重新扫描」引用块）+ 附带 tool 轮
             base = cont.session ?? session ?? { messages: [] };
             tail = [
               {

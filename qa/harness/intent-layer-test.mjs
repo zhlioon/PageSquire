@@ -11,6 +11,11 @@
 //  F12. 疑问句零工具（D4 新增）：「这个视频的字幕说了什么？」→ 正常聊天回复、零工具调用、任务数不变
 //  F13. 工具结果回喂（1e E5 agent loop）：mock 第一轮返回 import_subtitle toolcall、第二轮（请求含 tool 消息）
 //      返回文字总结 → 断言最终 assistant 消息是总结文字（非回执）、第二轮 system 含字幕块、会话落盘 subtitleSource
+//  F17. refresh_page 页面重看（Phase2 新工具）：mock 第一轮 toolcall refresh_page、第二轮文字作答；
+//      本地 127.0.0.1 假页正文可控——提问后（首轮请求已到 mock 的 900ms 延迟窗口内）向页面 DOM
+//      追加新段落 → 断言回喂轮 system 含「（刚重新扫描）」新引用块且带新段落（首轮 system 不含，
+//      证明 content script 真收到 page.recapture 并现场重抓）、最终消息是第二轮文字（非回执）、
+//      会话恰 user+assistant 两条无脏消息
 //  F14. 模型通道-回复直接存笔记（1f F3 新工具 save_note_from_reply）：mock toolcall → 任务记录 done+notePath、
 //      vault 落盘含回复正文与 frontmatter、消息 archived.notePath 回填、回执含「已存入」、done 定格卡出现
 //  F15. 剥重复 H1（1f F8）：种 review 任务正文首行「# 标题（全半角差异）」与任务标题归一化相等 →
@@ -20,7 +25,7 @@
 //      已剥后缀（覆盖 cleanBiliTitle 连字符形态 + stripDuplicateH1 前缀规则 + 写入前终局净化）
 //  F2b. 空草稿守卫（1f F2）：种 review 任务但 noteBody 为空 → save_note_draft 回执「当前没有内容就绪的
 //      笔记草稿」且任务不被置 failed
-//  F5. 模型通道-转写工具注册：mock 请求 tools 含四件套（convert/save_draft/import_subtitle/save_from_reply）、
+//  F5. 模型通道-转写工具注册：mock 请求 tools 含五件套（convert/save_draft/import_subtitle/save_from_reply/refresh_page）、
 //      不含 archive_last_reply（已删）；system 提示词含「不使用任何 emoji」约束（1f F1）
 //  F6. 停止：种子任务带字幕直入转写（mock LLM 慢流不结束）→ 任务 Tab 行内「停止」→ cancelled、无残留 writing
 // 全程 mock LLM（本地 SSE）+ mock B站 API（context 级 route，已验证可拦截扩展 SW fetch），不读取真实 key。
@@ -49,9 +54,13 @@ const rec = makeRecorder('intent-layer');
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；127.0.0.1 在 host_permissions 内） ----------
 // 模式：chat=普通文字回复；toolcall=返回 tool_calls 增量片段（工具名可指定）；
 //       agent-sub=E5 工具回喂两幕剧（首轮 toolcall import_subtitle，回喂轮文字总结）；
+//       agent-refresh=F17 两幕剧（首轮 toolcall refresh_page——先等 f17FirstSeen 再延迟 900ms，
+//       给测试留窗口在提问后改写页面 DOM；回喂轮文字作答）；
 //       slow=转写慢流（保持连接不结束）
 let mode = 'chat';
 let toolName = 'convert_video_to_note';
+// F17：首轮请求已到达 mock（此刻提问快照必然已采集完毕，改 DOM 只影响 refresh 重抓）
+let f17FirstSeen = false;
 const slowConns = [];
 const captured = [];
 const mock = http.createServer((req, res) => {
@@ -80,6 +89,25 @@ const mock = http.createServer((req, res) => {
         chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_f13', type: 'function', function: { name: 'import_subtitle', arguments: '' } }] } }] });
         chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
         chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+      }
+    } else if (mode === 'agent-refresh') {
+      // F17 两幕剧：回喂轮（请求含 role:'tool'）→ 文字作答；首轮 → 置位 f17FirstSeen 后延迟
+      // 900ms 再给 refresh_page toolcall——提问快照在此之前已采集（chat.start 先于 fetch），
+      // 测试趁窗口向页面 DOM 追加新段落，重抓结果与新快照形成对照
+      const hasToolMsg = (parsed?.messages ?? []).some((m) => m.role === 'tool');
+      if (hasToolMsg) {
+        chunk({ choices: [{ delta: { content: 'F17重扫作答：已重新读取页面最新内容，其中第二段是提问后才出现的更新。MRK17' } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+      } else {
+        f17FirstSeen = true;
+        setTimeout(() => {
+          chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_f17', type: 'function', function: { name: 'refresh_page', arguments: '' } }] } }] });
+          chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
+          chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+          res.write('data: [DONE]\n\n');
+          res.end();
+        }, 900);
+        return;
       }
     } else if (mode === 'slow') {
       chunk({ choices: [{ delta: { content: 'F6部分正文-' } }] });
@@ -625,7 +653,85 @@ try {
     await p.waitForTimeout(400);
   }
 
-  // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话；工具注册四件套（1f F3 起） ----------
+  // ---------- F17. refresh_page 页面重看（Phase2：工具重抓现场快照 → 回喂续答） ----------
+  // 本地 127.0.0.1 假页（http/https 均注入内容脚本）正文可控：提问 → 等首轮请求到 mock（此刻
+  // 提问快照已采集完毕）→ 给 DOM 追加新段落 → mock 900ms 后才回 refresh_page toolcall →
+  // SW 向该标签页发 page.recapture（content 侧 captureStamp 现场重抓，拿到含新段落的快照）→
+  // 回喂轮作答。断言：a) 回喂轮 system 含「（刚重新扫描）」新引用块且带新段落标记、首轮 system
+  // 不含（证明快照确实是重抓的，不是提问时的旧快照）；b) 回喂轮 tool 消息含「已重新扫描页面」；
+  // c) 最终 assistant 消息 = 第二轮文字（非回执）；d) 会话恰 user+assistant 两条、无脏消息。
+  {
+    const F17_URL = 'http://127.0.0.1:59990/qa-f17-refresh.html';
+    await ctx.route(F17_URL, (route) =>
+      route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: `<!doctype html><html><head><title>F17重扫测试页</title></head>
+<body><article><h1>F17 重扫测试页</h1><p>F17V1-ORIGINAL 这是提问时就存在的原始段落。</p></article></body></html>`,
+      }),
+    );
+    // 前序用例在页面 p 上展开过面板 → ps.ui.floatingVisible=true，新标签页首帧会按全局态
+    // 渲染面板而非悬浮球；先归位 false 让 p17 以球态出现（p 已渲染的面板不受该存储影响）
+    await ctrl.evaluate(() => chrome.storage.local.set({ 'ps.ui': { floatingVisible: false } }));
+    const p17 = await ctx.newPage();
+    await p17.bringToFront();
+    await p17.goto(F17_URL, { waitUntil: 'domcontentloaded' });
+    await p17.waitForTimeout(1200);
+    await p17.getByTestId('ps-ball').click();
+    await p17.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    await p17.getByTestId('btn-new-chat').click(); // 新会话：消息数断言不受前序用例污染
+    await p17.waitForTimeout(700);
+    mode = 'agent-refresh';
+    f17FirstSeen = false;
+    const f17Cap0 = captured.length;
+    await p17.locator('.ps-input').fill('再看看这个页面现在写了什么');
+    await p17.getByTestId('btn-send').click();
+    // 等首轮请求到达 mock（提问快照已采集）再改 DOM——改写只影响 refresh_page 重抓的结果
+    for (let i = 0; i < 40 && !f17FirstSeen; i++) await p17.waitForTimeout(50);
+    await p17.evaluate(() => {
+      const el = document.createElement('p');
+      el.textContent = 'F17V2-UPDATE 这是提问后页面新更新的段落。';
+      document.querySelector('article')?.appendChild(el);
+    });
+    const f17Reply = await waitLastAi(p17, 'MRK17', 25000);
+    const f17Reqs = captured.slice(f17Cap0).filter((r) => Array.isArray(r?.messages));
+    const f17R1 = f17Reqs.find((r) => !(r.messages ?? []).some((m) => m.role === 'tool'));
+    const f17R2 = f17Reqs.find((r) => (r.messages ?? []).some((m) => m.role === 'tool'));
+    const f17R1Sys = f17R1?.messages?.[0]?.content ?? '';
+    const f17R2Sys = f17R2?.messages?.[0]?.content ?? '';
+    const f17FreshOk =
+      f17R2Sys.includes('（刚重新扫描）') &&
+      f17R2Sys.includes('F17V2-UPDATE') &&
+      f17R2Sys.includes('F17重扫测试页'); // 新引用块头部带页面标题（document.title，无空格）
+    const f17R1Clean = !f17R1Sys.includes('F17V2-UPDATE'); // 对照组：提问时快照确为旧版
+    const f17ToolMsg = (f17R2?.messages ?? []).find((m) => m.role === 'tool');
+    const f17ToolOk = !!f17ToolMsg?.content?.includes('已重新扫描页面');
+    const f17FinalIsAnswer = !!f17Reply && !/已重新扫描页面|页面重看失败/.test(f17Reply);
+    const f17Sid = await ctrl.evaluate(async () =>
+      (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'],
+    );
+    const f17Sess = f17Sid ? (await readSessionsMap(ctrl))[f17Sid] : null;
+    const f17Msgs = f17Sess?.messages ?? [];
+    const f17Clean =
+      f17Msgs.length === 2 &&
+      f17Msgs[0]?.role === 'user' &&
+      f17Msgs[1]?.role === 'assistant' &&
+      !!f17Msgs[1]?.content?.includes('MRK17') &&
+      !f17Msgs[1]?.error;
+    // 用户消息邮戳是提问时刻的旧版正文（不含新段落）——快照新旧对照的第三处证据
+    const f17StampOld =
+      !!f17Msgs[0]?.stamp?.text?.includes('F17V1-ORIGINAL') &&
+      !f17Msgs[0].stamp.text.includes('F17V2-UPDATE');
+    rec.record('F17-refresh-page',
+      f17FinalIsAnswer && f17FreshOk && f17R1Clean && f17ToolOk && f17Clean && f17StampOld,
+      `final=${f17Reply ? 'answer' : '缺失'} fresh=${f17FreshOk} r1Clean=${f17R1Clean} toolMsg=${f17ToolOk} msgs=${f17Msgs.length} stampOld=${f17StampOld}`);
+    await shot(p17, 'intent-layer-09-refresh-page.png');
+    mode = 'chat';
+    await clearTaskStorage(ctrl);
+    await p17.close();
+    await p.waitForTimeout(400);
+  }
+
+  // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话；工具注册五件套（Phase2 起） ----------
   mode = 'toolcall';
   toolName = 'convert_video_to_note';
   await ask('帮我把当前视频做成笔记可以吗');
@@ -642,6 +748,7 @@ try {
     toolNames.includes('save_note_draft') &&
     toolNames.includes('import_subtitle') &&
     toolNames.includes('save_note_from_reply') && // 1f F3 新工具
+    toolNames.includes('refresh_page') && // Phase2 页面重看
     !toolNames.includes('archive_last_reply'); // D4/D7：归档工具已删
   // 1f F1：system 提示词带「不使用任何 emoji」风格约束（全局默认）
   const f5Sys = f5Req?.messages?.[0]?.content ?? '';

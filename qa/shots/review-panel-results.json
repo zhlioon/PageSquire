@@ -32,7 +32,7 @@
   {
     "id": "T4a-done-with-path",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261012-150544.md"
+    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261013-124616.md"
   },
   {
     "id": "T4b-note-in-vault",
@@ -62,6 +62,6 @@
   {
     "id": "T8-canvas-confirm-write",
     "pass": true,
-    "detail": "status=done path=11_Generate/.ps-qa/QA审阅链路-归档直达-20261012-150548.md drawerClosed=true backOnTasks=true frozenCard=1"
+    "detail": "status=done path=11_Generate/.ps-qa/QA审阅链路-归档直达-20261013-124623.md drawerClosed=true backOnTasks=true frozenCard=1"
   }
 ]

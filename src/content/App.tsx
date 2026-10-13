@@ -437,14 +437,32 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }, []);
 
-  // 快捷键 / popup 消息
+  // 快捷键 / popup 消息；Phase2 起兼答 SW 的 page.recapture（refresh_page 工具要现场快照）
   useEffect(() => {
-    const listener = (msg: unknown) => {
+    const listener = (
+      msg: unknown,
+      _sender: unknown,
+      sendResponse: (response?: unknown) => void,
+    ) => {
       const m = msg as { type?: string; taskId?: string };
       if (m?.type === 'ui.toggle') toggle();
       if (m?.type === 'ui.show') show();
       if (m?.type === 'ui.newChat') void onSummonNewChat();
       if (m?.type === 'ui.openReview') openReviewDrawer(m.taskId);
+      if (m?.type === 'page.recapture') {
+        // refresh_page：现场重抓当前页快照（captureStamp 同步执行、自带 STAMP_TEXT_LIMIT
+        // 截断）；提取失败（mode failed/空正文）→ ok:false。return true 走异步 sendResponse
+        setTimeout(() => {
+          try {
+            const st = captureStamp();
+            sendResponse(st.mode === 'failed' || !st.text ? { ok: false } : { ok: true, ...st });
+          } catch {
+            sendResponse({ ok: false });
+          }
+        }, 0);
+        return true;
+      }
+      return false; // 其余消息不占用响应通道
     };
     chrome.runtime.onMessage.addListener(listener);
     return () => chrome.runtime.onMessage.removeListener(listener);
