@@ -17,7 +17,7 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261014-110031.md file=true doneCard=0"
+    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261014-170326.md file=true doneCard=0"
   },
   {
     "id": "F7-relaxed-write-no-archive",
@@ -80,9 +80,14 @@
     "detail": "errBubble=ok reqs=2 lastError=模型未返回内容（已自动重试一次），请重发或换个问法 contentLen=0"
   },
   {
+    "id": "F19-reply-note-crosspage-title",
+    "pass": true,
+    "detail": "reply=ok title=\"F19跨页目标页Y\" namedY=true body=true"
+  },
+  {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mv7iw20d8yxp6iti reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\"] emojiRule=true"
+    "detail": "task=t_mv7vuspfflktuyq3 reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\"] emojiRule=true"
   },
   {
     "id": "F6-stop-running",

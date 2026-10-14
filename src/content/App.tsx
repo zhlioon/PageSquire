@@ -1425,6 +1425,13 @@ export function App({ setHostPos, drainPending }: Props) {
                 onInput={(e) =>
                   setEditingMsg({ index: i, draft: (e.target as HTMLTextAreaElement).value })
                 }
+                onKeyDown={(e) => {
+                  // 同底部输入框：Enter 确认重生成（空内容不发），Shift+Enter 换行；输入法选词不误发
+                  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                    e.preventDefault();
+                    if (editingMsg.draft.trim()) void onEditSave(i);
+                  }
+                }}
               />
               <div class="row">
                 <button class="minibtn ghost" onClick={() => setEditingMsg(null)}>取消</button>

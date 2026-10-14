@@ -4,7 +4,7 @@
 //  S3. "不再提醒"勾选后落 ps.ui.editNoConfirm；再次编辑不再弹确认
 //  S4. 流式生成中编辑入口隐藏（复制仍在）；停止语义正常
 //  S5. 编辑重生成流式中关页 → SW 续答落盘 → 页B自动出现按改后问题的回复（与方案C兼容）
-import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder } from './lib.mjs';
+import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder, shot } from './lib.mjs';
 import http from 'node:http';
 
 const rec = makeRecorder('msg-edit');
@@ -170,6 +170,50 @@ try {
     recovered ? '页B自动出现按改后问题的完整回复' : '未恢复');
 
   await pB.close();
+
+  // ---------- S6. 编辑框键盘：Enter=确认重生成、Shift+Enter=换行（与底部输入框同逻辑） ----------
+  const p6 = await ctx.newPage();
+  await p6.bringToFront();
+  await p6.goto('https://example.com/', { waitUntil: 'load', timeout: 45000 });
+  await p6.waitForTimeout(1000);
+  // 新标签无 sessionStorage 镜像，可能按全局态自动展开面板（球隐藏）——先等面板，兜底点球
+  if ((await p6.getByTestId('ps-panel').count()) !== 1) {
+    await p6.getByTestId('ps-ball').click();
+    await p6.getByTestId('ps-panel').waitFor({ timeout: 6000 });
+  }
+  await p6.getByTestId('btn-new-chat').click(); // 干净会话，保证消息索引从 0 起
+  await p6.waitForTimeout(500);
+  mode = { kind: 'finish', after: 200 };
+  await p6.locator('.ps-input').fill('键盘测试问');
+  await p6.getByTestId('btn-send').click();
+  // 注意：发给模型的用户消息带「（本条提问时页面：引用N）」指针后缀，mock 回显后 ] 不紧跟——用前缀匹配
+  const baseOk = await waitText(p6, '.msg.ai .bubble', '回答[键盘测试问', 10000);
+  // Enter 提交：编辑首条用户消息 → 改文 → 按 Enter → 直接重生成（editNoConfirm 已在 S3 落库）
+  await p6.getByTestId('btn-edit-user-0').hover();
+  await p6.getByTestId('btn-edit-user-0').click();
+  await p6.getByTestId('msg-edit-input').fill('键盘测试问（Enter改）');
+  await p6.getByTestId('msg-edit-input').press('Enter');
+  const enterOk = await waitText(p6, '.msg.ai .bubble', '回答[键盘测试问（Enter改）', 10000);
+  const editClosed = (await p6.getByTestId('msg-edit-box').count()) === 0;
+  // Shift+Enter 换行：再进编辑 → 输入 → Shift+Enter → 编辑框仍在且内容含换行（未提交）
+  await p6.getByTestId('btn-edit-user-0').hover();
+  await p6.getByTestId('btn-edit-user-0').click();
+  await p6.getByTestId('msg-edit-input').fill('键盘测试问（Shift行');
+  await p6.getByTestId('msg-edit-input').press('Shift+Enter');
+  await p6.waitForTimeout(400);
+  const stillEditing = (await p6.getByTestId('msg-edit-box').count()) === 1;
+  const hasNewline = await p6
+    .getByTestId('msg-edit-input')
+    .evaluate((el) => (el.value ?? '').includes('\n'))
+    .catch(() => false);
+  // 收尾：Enter 提交离开编辑态
+  await p6.getByTestId('msg-edit-input').press('Enter');
+  await waitText(p6, '.msg.ai .bubble', '键盘测试问（Shift行', 10000).catch(() => undefined);
+  rec.record('S6-edit-keyboard', baseOk && enterOk && editClosed && stillEditing && hasNewline,
+    `base=${baseOk} enter=${enterOk} editClosed=${editClosed} shiftStillEditing=${stillEditing} newline=${hasNewline}`);
+  await shot(p6, 'msg-edit-06-keyboard.png');
+  await shot(p6, 'msg-edit-06-keyboard.png');
+  await p6.close();
   await ctrl.close();
 } finally {
   await ctx.close();

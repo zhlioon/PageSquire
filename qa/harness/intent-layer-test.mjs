@@ -44,6 +44,7 @@ import {
   clearTaskStorage,
   clearSessionStorage,
   writeTaskRecord,
+  writeSessionRecord,
   readTasksMap,
   readSessionsMap,
   VAULT,
@@ -783,6 +784,41 @@ try {
       `errBubble=${f18bReply ? 'ok' : '缺失'} reqs=${f18bReqs} lastError=${f18bLast?.error ?? '无'} contentLen=${(f18bLast?.content ?? '').length}`);
     await shot(p, 'intent-layer-11-empty-error.png');
     mode = 'chat';
+    await p.waitForTimeout(400);
+  }
+
+  // ---------- F19. 回复存笔记跨页命名（标题错位修复）：会话起源页 ≠ 提问时页面 → 用后者 ----------
+  {
+    // 种一个"起源于X页"的会话（标题X），其内一问一答发生在"Y页"（用户消息邮戳=Y）
+    await writeSessionRecord(ctrl, {
+      id: 's_qa_f19', title: 'F19会话起源页X · 10-14 12:00', createdAt: Date.now() - 9000, updatedAt: Date.now() - 3000,
+      messages: [
+        {
+          role: 'user', content: '总结一下这个页面', ts: Date.now() - 8000,
+          stamp: { title: 'F19跨页目标页Y_哔哩哔哩_bilibili', url: 'https://example.com/qa-f19-y', text: 'Y页正文', mode: 'page', chars: 10, truncated: false },
+        },
+        { role: 'assistant', content: 'F19目标回复：这是关于Y页的总结正文。MRK19', ts: Date.now() - 7000 },
+      ],
+    });
+    await ctrl.evaluate(async () => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': 's_qa_f19' });
+    });
+    await p.waitForTimeout(600); // 面板经 storage 事件切到该会话
+    mode = 'toolcall';
+    toolName = 'save_note_from_reply';
+    await ask('把刚才那条回复存为笔记');
+    const f19Reply = await waitLastAi(p, '已存入 Obsidian：', 30000);
+    const f19Sessions = await readSessionsMap(ctrl);
+    const f19Task = Object.values(await readTasksMap(ctrl)).find((t) => t.title.includes('F19')) ?? null;
+    // 命名应为提问时页面标题Y（剥站点后缀），绝不能是会话起源页X
+    const f19NamedY = !!f19Task && f19Task.title === 'F19跨页目标页Y';
+    const f19NoX = !f19Task?.title.includes('起源页X');
+    const f19Body = !!f19Task?.noteBody?.includes('MRK19');
+    rec.record('F19-reply-note-crosspage-title', !!f19Reply && f19NamedY && f19NoX && f19Body,
+      `reply=${f19Reply ? 'ok' : '缺失'} title="${f19Task?.title ?? '无'}" namedY=${f19NamedY} body=${f19Body}`);
+    await shot(p, 'intent-layer-12-note-title.png');
+    mode = 'chat';
+    await clearTaskStorage(ctrl);
     await p.waitForTimeout(400);
   }
 

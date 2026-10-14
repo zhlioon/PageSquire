@@ -43,5 +43,10 @@
     "id": "S5-edit-regen-survives-tabclose",
     "pass": true,
     "detail": "页B自动出现按改后问题的完整回复"
+  },
+  {
+    "id": "S6-edit-keyboard",
+    "pass": true,
+    "detail": "base=true enter=true editClosed=true shiftStillEditing=true newline=true"
   }
 ]

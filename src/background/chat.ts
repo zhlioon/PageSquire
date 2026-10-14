@@ -227,31 +227,36 @@ async function executeChatTool(
     // 1f F3：把对话中已有的回复直接写入 Obsidian（不经 review 确认）。
     // 1. 定位目标回复：最近一条有内容且无错误的 assistant 消息（最小实现取最近，不做《标题》弱匹配）
     const msgs = ctx.session?.messages ?? [];
-    let target: { content: string; mid?: string; stampUrl: string } | null = null;
+    let target: { content: string; mid?: string; stampUrl: string; stampTitle: string } | null = null;
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i];
       if (m.role !== 'assistant' || m.error || !m.content.trim()) continue;
-      // 该回复关联邮戳：回复本身无邮戳，向前取最近一条带邮戳的用户消息
-      let stampUrl = '';
-      for (let j = i - 1; j >= 0; j--) {
-        const prevMsg = msgs[j]!;
-        if (prevMsg.role === 'user' && prevMsg.stamp?.url) {
-          stampUrl = prevMsg.stamp.url;
-          break;
-        }
+    // 该回复关联邮戳：回复本身无邮戳，向前取最近一条带邮戳的用户消息（标题一并取——
+    // 跨页会话防"标题错位"：笔记应按提问时所在页面命名，而非会话起源页）
+    let stampUrl = '';
+    let stampTitle = '';
+    for (let j = i - 1; j >= 0; j--) {
+      const prevMsg = msgs[j]!;
+      if (prevMsg.role === 'user' && prevMsg.stamp?.url) {
+        stampUrl = prevMsg.stamp.url;
+        stampTitle = cleanBiliTitle(prevMsg.stamp.title || '').trim();
+        break;
       }
-      target = { content: m.content, mid: m.mid, stampUrl };
+    }
+    target = { content: m.content, mid: m.mid, stampUrl, stampTitle };
       break;
     }
     if (!target) return { receipt: '当前没有可保存的对话回复' };
-    // 2. 标题：回复首行 H1 > 会话标题（剥自动命名的「 · MM-DD HH:mm」后缀）> 当前页标题
+    // 3. 标题优先级：回复首行 H1 > 提问时页面标题（stampTitle）> 当前页标题 > 会话标题垫底。
+    //    会话标题=起源页自动命名，跨页对话后早已过时——仅在前三者皆缺时兜底
     const firstLine = target.content.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
     let title = /^#\s+(.+?)\s*$/.exec(firstLine)?.[1]?.trim() ?? '';
+    if (!title) title = target.stampTitle || cleanBiliTitle(pc?.title ?? '').trim() || '';
     if (!title && ctx.sessionId) {
       const st = (await getSession(ctx.sessionId).catch(() => null))?.title ?? '';
       title = st.replace(/\s*·\s*\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?\s*$/, '').trim();
     }
-    if (!title) title = pc?.title || '对话笔记';
+    if (!title) title = '对话笔记';
     try {
       const r = await saveReplyNoteDirect({
         title,

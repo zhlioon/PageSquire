@@ -2,7 +2,7 @@
 //  S1. popup.html 直接以标签页打开（无来源参数，如快捷键 open-tasks）→ 按钮隐藏
 //  S2. 面板「任务 Tab→全屏打开」（带 ?summon=来源页）→ 按钮可见 → 点击唤回来源页浮窗
 //      + 激活来源标签页 + 任务台标签页自动关闭（1b：原「⋯→任务队列」入口已删，open.page 语义不变）
-import { launchEdge, getExtId, openExtPage, makeRecorder, shot } from './lib.mjs';
+import { launchEdge, getExtId, openExtPage, makeRecorder, shot, clearTaskStorage, writeTaskRecord } from './lib.mjs';
 
 const rec = makeRecorder('popup-qa');
 const ctx = await launchEdge();
@@ -55,6 +55,44 @@ try {
   await shot(p, 'popup-qa-01-back-to-page.png');
 
   await p.close();
+
+  // ---------- S3. 返回来源按钮全状态统一：每行都有、固定在最右 ----------
+  await clearTaskStorage(ctrl);
+  {
+    const n3 = Date.now();
+    const seed = (id, status, extra = {}) =>
+      writeTaskRecord(ctrl, {
+        id, kind: 'bili', bvid: 'BV1' + id.toUpperCase(), page: 1,
+        title: 'S3-' + id, status, createdAt: n3 - 1000, updatedAt: n3, attempts: 1,
+        pageUrl: 'https://example.com/qa-s3-' + id,
+        noteBody: 'x', draftTags: [], draftLinks: [], ...extra,
+      });
+    await seed('t_qa_s3_run', 'queued');
+    await seed('t_qa_s3_rev', 'review');
+    await seed('t_qa_s3_done', 'done', { notePath: '11_Generate/.ps-qa/S3-done.md' });
+    await seed('t_qa_s3_fail', 'failed', { error: 'S3测试失败' });
+    await seed('t_qa_s3_wait', 'waiting-rest');
+    await seed('t_qa_s3_cxl', 'cancelled');
+    const p3 = await openExtPage(ctx, extId, 'popup.html');
+    await p3.getByTestId('popup-queue').waitFor({ timeout: 6000 });
+    await p3.waitForTimeout(500);
+    const rows = await p3.locator('[data-testid="task-row"]').evaluateAll((els) =>
+      els.map((el) => {
+        const t2 = el.querySelector('.t2');
+        const btns = t2 ? [...t2.querySelectorAll('button')].map((b) => b.dataset.testid ?? '') : [];
+        return { status: el.dataset.status ?? '', btns };
+      }),
+    );
+    const byStatus = Object.fromEntries(rows.map((r) => [r.status, r.btns]));
+    const allHaveSrc = rows.length === 6 && rows.every((r) => r.btns[r.btns.length - 1] === 'btn-open-source');
+    const orderOk = byStatus.review?.[0] === 'btn-review' && byStatus.done?.[0] === 'btn-open-note';
+    rec.record('S3-source-btn-uniform', allHaveSrc && orderOk,
+      `rows=${rows.length} allSrcLast=${allHaveSrc} review=${JSON.stringify(byStatus.review)} done=${JSON.stringify(byStatus.done)} queued=${JSON.stringify(byStatus.queued)}`);
+    await shot(p3, 'popup-qa-02-src-uniform.png');
+    await p3.close();
+    await clearTaskStorage(ctrl);
+  }
+
   await ctrl.close();
 } finally {
   await ctx.close();

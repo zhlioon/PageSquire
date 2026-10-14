@@ -7,7 +7,7 @@
   {
     "id": "S2a-opened-with-summon-param",
     "pass": true,
-    "detail": "url=chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/popup.html?summon=272639125"
+    "detail": "url=chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/popup.html?summon=272639357"
   },
   {
     "id": "S2b-button-visible",
@@ -23,5 +23,10 @@
     "id": "S2d-source-tab-activated-panel-visible",
     "pass": true,
     "detail": "visibility=visible panel=1"
+  },
+  {
+    "id": "S3-source-btn-uniform",
+    "pass": true,
+    "detail": "rows=6 allSrcLast=true review=[\"btn-review\",\"btn-open-source\"] done=[\"btn-open-note\",\"btn-open-source\"] queued=undefined"
   }
 ]

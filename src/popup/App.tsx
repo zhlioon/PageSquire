@@ -255,14 +255,15 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
             预览并确认
           </button>
         )}
-        {srcUrl && ['review', 'failed', 'done', 'writing'].includes(task.status) && (
-          <button class="srclink" disabled={busy} onClick={openSource} data-testid="btn-open-source" title={srcUrl}>
-            ↗ 返回来源
-          </button>
-        )}
         {task.status === 'done' && task.notePath && (
           <button class="review-btn" disabled={busy} onClick={openNote} data-testid="btn-open-note">
             打开笔记
+          </button>
+        )}
+        {/* T3 返回来源：全状态统一显示、固定排在按钮行最右（各状态专属按钮在前，列表逐行对齐） */}
+        {srcUrl && (
+          <button class="srclink" disabled={busy} onClick={openSource} data-testid="btn-open-source" title={srcUrl}>
+            ↗ 返回来源
           </button>
         )}
       </div>
