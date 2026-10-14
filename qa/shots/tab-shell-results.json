@@ -77,7 +77,7 @@
   {
     "id": "TS2b-confirm-clears-badge",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261013-124550.md vault=true badge=\"\" frozenCard=1 rest=online"
+    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261014-105946.md vault=true badge=\"\" frozenCard=1 rest=online"
   },
   {
     "id": "TS8-task-row-delete",
@@ -107,7 +107,7 @@
   {
     "id": "TS14-stream-finish-stick-bottom",
     "pass": true,
-    "detail": "midStick=true frameH=232px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
+    "detail": "midStick=true frameH=185px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
   },
   {
     "id": "TS15-unpin-repin-bottom-btn",
@@ -118,5 +118,20 @@
     "id": "TS7-toggle-squire-shortcut",
     "pass": true,
     "detail": "cmdBound=true(Alt+Shift+S) sent=true/true collapsed=true ball=true reopened=true"
+  },
+  {
+    "id": "TS16-reload-birth-session-only",
+    "pass": true,
+    "detail": "cards=1 onlyBorn=true pinnedMid=true badge3=true"
+  },
+  {
+    "id": "TS16-new-chat-no-adoption",
+    "pass": true,
+    "detail": "newChatCards=0（应0） badge=true"
+  },
+  {
+    "id": "TS16-back-to-birth-session",
+    "pass": true,
+    "detail": "cards=1 backBorn=true"
   }
 ]

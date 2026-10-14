@@ -20,6 +20,9 @@
 //        误停跟条件）期间与完成后，消息容器保持贴底（gap ≤16px），且实测帧高 >60px
 //  TS15. 1h H1/H2 stick-to-bottom：流式中滚轮上滚 → 停跟（gap 增长 >100px）+ 回底
 //        悬浮钮出现 → 点击 → 贴底 + 按钮消失 + 后续帧恢复跟随
+//  TS16. 卡片出生登记持久化：种遗留孤儿/出生A(锚点1)/出生B 三张 review 卡 → F5 重载 →
+//        仅出生A卡重播且钉在时间线中段（孤儿与B卡不进对话流，只算角标）；新对话收起重开
+//        0 张（修复前孤儿被收养进新会话贴底）；回出生会话A → A卡重播钉回原位
 // LLM 走本地 mock（页面总结发送断言离线可重复）；写入断言依赖测试库 REST（离线则按 failed 降级断言，徽标同样归零）。
 import http from 'node:http';
 import {
@@ -688,6 +691,93 @@ try {
   rec.record('TS7-toggle-squire-shortcut', cmdBound && sent && collapsed && ballBack && sent2 && reopened,
     `cmdBound=${cmdBound}(${cmdInfo?.shortcut ?? '未注册'}) sent=${sent}/${sent2} collapsed=${collapsed} ball=${ballBack} reopened=${reopened}`);
   await shot(p, 'tab-shell-03-final.png');
+
+  // ---------- TS16. 卡片出生登记持久化（重载后防窜卡/防钉底） ----------
+  // 三种形态：遗留孤儿（无任何出生信息）、出生会话A+锚点1（钉在时间线中段）、出生会话B（仅 sessionId 回退）。
+  // 修复前：登记只在内存——重载后三张卡全部被收养进"当前打开的会话"并贴底（用户复发场景）。
+  await clearTaskStorage(ctrl);
+  await p.waitForTimeout(400);
+  {
+    const n16 = Date.now();
+    await writeTaskRecord(ctrl, {
+      id: 't_qa_ts16_legacy', kind: 'bili', bvid: 'BV1TS16LEGACY', page: 1,
+      title: 'TS16遗留孤儿卡', status: 'review',
+      createdAt: n16 - 3000, updatedAt: n16, attempts: 1,
+      noteBody: 'x', draftTags: [], draftLinks: [],
+    });
+    await writeTaskRecord(ctrl, {
+      id: 't_qa_ts16_born', kind: 'bili', bvid: 'BV1TS16BORN', page: 1,
+      title: 'TS16出生会话A卡', status: 'review',
+      createdAt: n16 - 2000, updatedAt: n16, attempts: 1,
+      noteBody: 'x', draftTags: [], draftLinks: [],
+      cardBirthSessionId: 'tabshell-a', cardAnchor: 1,
+    });
+    await writeTaskRecord(ctrl, {
+      id: 't_qa_ts16_other', kind: 'bili', bvid: 'BV1TS16OTHER', page: 1,
+      title: 'TS16出生会话B卡', status: 'review',
+      createdAt: n16 - 1000, updatedAt: n16, attempts: 1,
+      noteBody: 'x', draftTags: [], draftLinks: [],
+      sessionId: 'tabshell-b',
+    });
+    // 重载后面板回到会话A（显式设定，避免受套件前段活跃会话影响）
+    await ctrl.evaluate(async () => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': 'tabshell-a' });
+    });
+    // F5：内容脚本内存登记清零，重播全靠持久化出生信息。
+    // 刷新闪现修复：面板开着的 F5 会经 sessionStorage 镜像自动恢复展开（球隐藏）——直接等面板，兜底点球
+    await p.reload({ waitUntil: 'load' });
+    await p.waitForTimeout(1500);
+    if ((await p.getByTestId('ps-panel').count()) !== 1) {
+      await p.getByTestId('ps-ball').click();
+      await p.getByTestId('ps-panel').waitFor({ timeout: 6000 });
+    }
+    await p.waitForTimeout(700);
+    const cardsA = await p.getByTestId('task-card').evaluateAll((els) => els.map((e) => e.textContent ?? ''));
+    const onlyBorn = cardsA.length === 1 && cardsA[0]?.includes('TS16出生会话A卡');
+    // 锚点=1 且会话A有 3 条消息 → 卡片钉在时间线中段（后随消息节点），不是贴底
+    const pinnedMid = await p
+      .locator('.task-cards')
+      .first()
+      .evaluate((el) => !!el.nextElementSibling)
+      .catch(() => false);
+    const domSeq = await p
+      .getByTestId('ps-messages')
+      .evaluate((el) => [...el.children].map((c) => `${c.className || c.tagName}`).join(' | '))
+      .catch((e) => 'seq失败:' + String(e).slice(0, 40));
+    console.log('TS16 DOM序列:', domSeq);
+    const bornRec = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.t.t_qa_ts16_born'))['ps.t.t_qa_ts16_born']);
+    console.log('TS16 born记录:', JSON.stringify({ anchor: bornRec?.cardAnchor, birth: bornRec?.cardBirthSessionId, status: bornRec?.status, sid: bornRec?.sessionId }));    const badge3 = (await p.getByTestId('tab-tasks-badge').textContent().catch(() => '')) === '3';
+    rec.record('TS16-reload-birth-session-only', onlyBorn && pinnedMid && badge3,
+      `cards=${cardsA.length} onlyBorn=${onlyBorn} pinnedMid=${pinnedMid} badge3=${badge3}`);
+    await shot(p, 'tab-shell-04-card-birth-a.png');
+
+    // 新对话 → 收起重开（reseed）：修复前孤儿卡被收养进新会话贴底；修复后 0 张
+    await p.getByTestId('btn-new-chat').click();
+    await p.waitForTimeout(400);
+    await p.getByTestId('btn-collapse').click();
+    await p.waitForTimeout(400);
+    await p.getByTestId('ps-ball').click();
+    await p.getByTestId('ps-panel').waitFor({ timeout: 6000 });
+    await p.waitForTimeout(700);
+    const cardsNew = await p.getByTestId('task-card').count();
+    const badgeNew = (await p.getByTestId('tab-tasks-badge').textContent().catch(() => '')) === '3';
+    rec.record('TS16-new-chat-no-adoption', cardsNew === 0 && badgeNew,
+      `newChatCards=${cardsNew}（应0） badge=${badgeNew}`);
+
+    // 回出生会话A：重开面板重播 → A 卡钉回原位
+    await p.getByTestId('tab-history').click();
+    await p.locator('[data-testid="pane-history"] .session-item', { hasText: 'Tab壳会话A' }).click();
+    await p.waitForTimeout(400);
+    await p.getByTestId('btn-collapse').click();
+    await p.waitForTimeout(400);
+    await p.getByTestId('ps-ball').click();
+    await p.getByTestId('ps-panel').waitFor({ timeout: 6000 });
+    await p.waitForTimeout(700);
+    const cardsBack = await p.getByTestId('task-card').evaluateAll((els) => els.map((e) => e.textContent ?? ''));
+    const backBorn = cardsBack.length === 1 && cardsBack[0]?.includes('TS16出生会话A卡');
+    rec.record('TS16-back-to-birth-session', backBorn, `cards=${cardsBack.length} backBorn=${backBorn}`);
+    await shot(p, 'tab-shell-05-card-birth-back.png');
+  }
 
   // ---- 清理 ----
   await clearTaskStorage(ctrl);

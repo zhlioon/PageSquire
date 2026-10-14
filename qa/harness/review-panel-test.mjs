@@ -18,6 +18,7 @@ import {
   shot,
   clearTaskStorage,
   writeTaskRecord,
+  writeSessionRecord,
   readTasksMap,
   VAULT,
   QA_DIR,
@@ -56,6 +57,15 @@ try {
     });
   }, { port: readRestPort(), key: readRestApiKey(), dir: QA_DIR });
   await clearTaskStorage(ctrl);
+  // 会话上下文：卡片出生登记持久化后，无会话关联的 review 任务不再进对话流——
+  // 种一条活跃会话并让任务带上 sessionId（对齐真实链路：对话/快捷键入队都记录会话）
+  await writeSessionRecord(ctrl, {
+    id: 'rev-panel-s', title: '审阅链路会话', createdAt: Date.now() - 5000, updatedAt: Date.now() - 1000,
+    messages: [{ role: 'user', content: '审阅前置消息', ts: Date.now() - 4000 }],
+  });
+  await ctrl.evaluate(async () => {
+    await chrome.storage.local.set({ 'ps.activeSessionId': 'rev-panel-s' });
+  });
   const now = Date.now();
   await writeTaskRecord(ctrl, {
     id: TASK1, kind: 'bili', bvid: 'BV1QAReview000', page: 1,
@@ -63,6 +73,7 @@ try {
     createdAt: now - 2000, updatedAt: now - 1000, attempts: 1,
     pageUrl: 'https://www.bilibili.com/video/BV1QAReview000',
     noteBody: BODY1, draftTags: ['测试标签A', '浮窗审阅'], draftLinks: [],
+    sessionId: 'rev-panel-s',
   });
   await writeTaskRecord(ctrl, {
     id: TASK2, kind: 'chat', bvid: '', page: 1,
@@ -70,6 +81,7 @@ try {
     createdAt: now - 1000, updatedAt: now, attempts: 1,
     sourceUrl: 'https://example.com/qa-chat',
     noteBody: 'QA-CHAT-ARCHIVE 归档正文，供直达用。', draftTags: ['归档'], draftLinks: [],
+    sessionId: 'rev-panel-s',
   });
 
   // ---------- T1. 任务 Tab 徽标 + 待确认行（1b：原 session-bar「待确认 N」chip 已删） ----------

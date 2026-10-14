@@ -143,7 +143,8 @@ export interface Task {
   pageUrl?: string;
   /** chat 任务的来源页面 URL（写入笔记的 source；bili 任务用 pageUrl/视频 URL） */
   sourceUrl?: string;
-  /** chat 任务反查会话消息：确认写入成功后回填消息 archived.notePath */
+  /** chat 任务反查会话消息：确认写入成功后回填消息 archived.notePath；
+   *  会话指令入队的任务（含 bili）也记入队会话——任务卡片出生会话的持久化回退依据 */
   sessionId?: string;
   mid?: string;
   /** 分 P 号，默认 1 */
@@ -172,6 +173,11 @@ export interface Task {
   incomplete?: 'timeout' | 'truncated' | 'stopped';
   /** 审计轨迹（任务卡片展开区）：管线各状态转移点追加，旧任务无此字段须容错 */
   steps?: Array<{ at: number; event: string; detail?: string }>;
+  /** 卡片出生登记（D2/D3 持久化）：卡片首次进入对话流时的会话与消息数。
+   *  面板内存登记随重载丢失——据此重播"出生会话===当前会话"的卡片并钉回原锚点；
+   *  无任何出生信息的任务不进对话流（只走任务 Tab 角标），杜绝重载后窜卡/钉底 */
+  cardBirthSessionId?: string | null;
+  cardAnchor?: number;
 }
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {

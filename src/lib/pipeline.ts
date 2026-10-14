@@ -571,6 +571,8 @@ export async function enqueueTask(input: {
   page: number;
   title: string;
   pageUrl?: string;
+  /** 入队时所在的对话会话（卡片出生会话的持久化回退依据） */
+  sessionId?: string;
 }): Promise<Task> {
   const now = Date.now();
   const task: Task = {
@@ -587,6 +589,7 @@ export async function enqueueTask(input: {
     ...(input.aid ? { aid: input.aid } : {}),
     ...(input.epId ? { epId: input.epId } : {}),
     ...(input.seasonId ? { seasonId: input.seasonId } : {}),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.pageUrl ? { pageUrl: input.pageUrl } : {}),
   };
   if (input.page > 1 && !/ P\d+$/.test(task.title)) {

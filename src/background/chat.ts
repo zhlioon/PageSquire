@@ -147,7 +147,7 @@ async function executeChatTool(
     const baseTitle = cleanBiliTitle(pc.title) || pc.bili.bvid || '';
     const title = page > 1 ? `${baseTitle} P${page}` : baseTitle;
     try {
-      await enqueueTask({ ...pc.bili, page, title, pageUrl: pc.url });
+      await enqueueTask({ ...pc.bili, page, title, pageUrl: pc.url, sessionId: ctx.sessionId });
       return { receipt: `已开始转写《${title}》，期间可以继续做其他事，完成后会在这里提醒` };
     } catch (e) {
       return { receipt: `转写任务未能开始：${e instanceof Error ? e.message : String(e)}` };

@@ -172,8 +172,12 @@ chrome.commands.onCommand.addListener(async (command) => {
     }
     // D11：标题净化统一走 cleanBiliTitle（入队处还会再终局净化一次）
     const title = cleanBiliTitle(tab.title ?? '');
+    // 卡片出生会话：带上当前活跃会话（面板没开着看它出生时，完成提醒可重播回该会话）
+    const sid = ((await chrome.storage.local.get(KEYS.activeSessionId))[KEYS.activeSessionId] as
+      | string
+      | undefined) ?? undefined;
     try {
-      await enqueueTask({ ...ref, title: title || ref.bvid || '', pageUrl: tab.url });
+      await enqueueTask({ ...ref, title: title || ref.bvid || '', pageUrl: tab.url, sessionId: sid });
       await refreshBadge();
       await kickOffscreen();
       // D6：任务系统通知默认关（状态由角标/徽标呈现）；开启时才发入队回执

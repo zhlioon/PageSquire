@@ -3,7 +3,7 @@ import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ChatMessage, Session, Task, TaskStatus } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
-import { QUICK_COMMANDS } from '../shared/constants';
+import { QUICK_COMMANDS, taskKey } from '../shared/constants';
 import {
   getSettings,
   getUiState,
@@ -160,7 +160,8 @@ export function App({ setHostPos, drainPending }: Props) {
    *  也入集，否则历史就绪任务无提醒）；从可见态转 done/cancelled 定格显示；切会话/收起清空 */
   const [visibleCards, setVisibleCards] = useState<Set<string>>(new Set());
   /** D3 窜卡修复：taskId → 出生会话（卡片出现时的面板会话 id；null=无会话）。
-   *  show() 重播就绪卡时仅重加 birthSession===当前会话者——新对话/切会话后不再窜卡。 */
+   *  本内存登记随页面重载丢失——跨重载的防窜卡/防钉底依赖任务记录上的持久化出生登记
+   *  （cardBirthSessionId/cardAnchor，首见时写回），无任何出生信息的任务不进对话流。 */
   const cardBirthRef = useRef<Map<string, string | null>>(new Map());
   /** D2 卡片锚定聊天时间线：taskId → 出生时消息数（卡片插在消息序列的该下标处，不再漂移到底部） */
   const cardAnchorRef = useRef<Map<string, number>>(new Map());
@@ -595,9 +596,22 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
+  /** D2/D3 持久化：把卡片出生登记写回任务记录（跨重载防窜卡/防钉底；仅记录缺失时写，幂等） */
+  async function persistCardBirth(taskId: string, sessionId: string | null, anchor: number): Promise<void> {
+    try {
+      const cur = await getTaskRecord(taskId);
+      if (!cur) return;
+      await chrome.storage.local.set({
+        [taskKey(taskId)]: { ...cur, cardBirthSessionId: sessionId, cardAnchor: anchor },
+      });
+    } catch {
+      // 写失败不影响当帧显示，下次首见重试
+    }
+  }
+
   /** 任务队列快照（任务 Tab 与审阅画布数据源）；顺带维护 R4 卡片可见集。
-   *  reseed=true（面板重新展开）时无视上一帧快照，重播当前 review/failed 卡片——但仅限
-   *  出生会话===当前会话者（D3：新对话/切会话后不再窜卡），锚点重记为当前消息底部（D2）。 */
+   *  reseed=true（面板重新展开）时无视上一帧快照，重播出生会话===当前会话的 review/failed 卡片
+   *  （内存登记或任务记录持久化出生登记，锚点沿用原值钉在出生时的时间线位置）。 */
   async function refreshTasks(reseed = false) {
     const [map, order] = await Promise.all([getTasks(), getTaskIndex()]);
     const list = order.map((id) => map[id]).filter((t): t is Task => !!t);
@@ -622,23 +636,35 @@ export function App({ setHostPos, drainPending }: Props) {
           !!t.sessionId &&
           t.sessionId === sid),
     );
-    // D2/D3：出生会话与锚点记录。首次出现（无出生记录）→ 记 birth=当前会话、anchor=当前消息数；
-    // 重播（reseed）→ 仅同会话出生者重新入集，锚点沿用出生时的原值（1f F6：收起重开后卡片
-    // 钉在原时间线位置，不再贴到当前底部）；异会话出生者跳过（不窜卡）。
+    // D2/D3：出生会话与锚点登记。优先级：内存登记 > 任务记录持久化 cardBirthSessionId >
+    // 实时出生（本帧刚转入/新落记录，卡片就出生在当前会话眼前）> 入队会话 sessionId。
+    // 无任何出生信息的遗留任务（birth=null）不进任何对话流（只走任务 Tab 角标）——
+    // 修复"重载后旧卡片被收养进新对话并贴底"的窜卡复发（登记原本只在内存，一重载就丢）。
     const admitted: Task[] = [];
+    const mountFrame = prev.size === 0; // 首帧快照无从谈"实时出生"：历史就绪任务不收养进当前会话
     for (const t of newlyVisible) {
-      const birth = cardBirthRef.current.get(t.id);
-      if (birth === undefined) {
-        cardBirthRef.current.set(t.id, sid);
-        cardAnchorRef.current.set(t.id, msgCount);
-        admitted.push(t);
-      } else if (birth === sid) {
-        if (reseed) {
-          admitted.push(t); // 1f F6：重播沿用原锚点（cardAnchorRef 不再覆盖），卡片钉在出生时的时间线位置
-        }
-        // 非 reseed 的重复通报（如 writing→failed 转折）时卡片已在集内，无需处理
+      const mem = cardBirthRef.current.get(t.id);
+      const birth =
+        mem !== undefined
+          ? mem
+          : t.cardBirthSessionId !== undefined
+            ? t.cardBirthSessionId
+            : !reseed && !mountFrame
+              ? sid
+              : t.sessionId ?? null;
+      if (birth !== sid) continue; // 异会话出生（含 null 孤儿）：不窜卡
+      // 锚点：内存优先；重载后取持久化 cardAnchor；仍无则当前消息数（该会话底部）
+      if (!cardAnchorRef.current.has(t.id)) {
+        cardAnchorRef.current.set(t.id, t.cardAnchor ?? msgCount);
       }
-      // birth !== sid：别的会话出生的卡片不进入当前会话对话流
+      if (!cardBirthRef.current.has(t.id)) {
+        cardBirthRef.current.set(t.id, sid);
+        // 持久化出生登记（记录里还没有时写回，幂等；写失败不影响当帧显示，下次首见重试）
+        if (t.cardBirthSessionId === undefined || t.cardAnchor === undefined) {
+          void persistCardBirth(t.id, sid, cardAnchorRef.current.get(t.id) ?? msgCount);
+        }
+      }
+      admitted.push(t);
     }
     if (admitted.length > 0) {
       const readyIds = admitted.filter((t) => t.status === 'review' || t.status === 'failed').map((t) => t.id);
