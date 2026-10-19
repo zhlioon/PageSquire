@@ -185,7 +185,7 @@ try {
     const s = cur['ps.settings'] ?? {};
     return { llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel, restPort: s.restPort, restApiKey: s.restApiKey, noteDir: s.noteDir };
   });
-  await ctrl.evaluate(async ({ llmPort, key, dir, port }) => {
+  await ctrl.evaluate(async ({ llmPort, key, dir, port, sptKeep }) => {
     await chrome.storage.local.set({
       'ps.ui': { floatingVisible: false },
       'ps.settings': {
@@ -197,9 +197,13 @@ try {
         noteDir: dir,
         autoExpand: false,
         previewBeforeWrite: true,
+        // F19 依赖旧语义：面板经 storage 事件跟随其他上下文写入的全局 activeSessionId 切会话——
+        // 会话绑定标签页默认开（c601c12）后该分支降级为保持本页会话 → 显式关闭维持原语义；
+        // PS_SPT_KEEP=1 可复现新默认下的失败形态
+        sessionPerTab: sptKeep ? true : false,
       },
     });
-  }, { llmPort: mockPort, key: readRestApiKey(), dir: QA_DIR, port: readRestPort() });
+  }, { llmPort: mockPort, key: readRestApiKey(), dir: QA_DIR, port: readRestPort(), sptKeep: process.env.PS_SPT_KEEP === '1' });
   const restoreSettings = () =>
     ctrl.evaluate(async (o) => {
       const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};

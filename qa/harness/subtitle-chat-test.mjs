@@ -59,7 +59,9 @@ const SUB_URL = 'https://www.bilibili.com/video/BV1GJ411x7h7';
 try {
   const extId = await getExtId(ctx);
   const ctrl = await openExtPage(ctx, extId, 'options.html');
-  const orig = await ctrl.evaluate(async (port) => {
+  // 验证开关：PS_SPT_KEEP=1 时保持新默认（perTab 开），观察旧语义用例的失败形态；缺省=显式关（维持旧语义）
+  const sptKeep = process.env.PS_SPT_KEEP === '1';
+  const orig = await ctrl.evaluate(async ({ port, sptKeep }) => {
     const cur = (await chrome.storage.local.get(['ps.settings', 'ps.ui'])) ?? {};
     const s = cur['ps.settings'] ?? {};
     // 清会话 + 归一化 UI 状态 + 指向 mock LLM
@@ -71,6 +73,9 @@ try {
       'ps.settings': {
         ...s,
         autoExpand: false,
+        // 会话绑定标签页默认开（c601c12）会使新标签页空白（不接续种子 active 会话），
+        // S1/S2/S4 依赖旧「跨标签页会话延续」语义 → 显式关闭维持原语义
+        sessionPerTab: sptKeep ? true : false,
         llmBaseUrl: `http://127.0.0.1:${port}`,
         llmApiKey: 'mock-key',
         llmModel: 'mock-model',
@@ -78,7 +83,7 @@ try {
       'ps.ui': { floatingVisible: false },
     });
     return { llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel };
-  }, mockPort);
+  }, { port: mockPort, sptKeep });
   const restoreSettings = () =>
     ctrl.evaluate(async (o) => {
       const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};

@@ -34,14 +34,17 @@ try {
   });
   await writeSessionRecord(ctrl, mkSession('scrolltest-a', 30));
   await writeSessionRecord(ctrl, mkSession('scrolltest-b', 14));
-  await ctrl.evaluate(async () => {
+  // S1 依赖旧「跨标签页会话延续」语义（新标签页接续种子 active 会话 scrolltest-a 才有可滚内容）——
+  // 会话绑定标签页默认开（c601c12）会让新标签页空白 → 显式关闭维持原语义
+  const sptKeep = process.env.PS_SPT_KEEP === '1';
+  await ctrl.evaluate(async (sptKeep) => {
     const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
     await chrome.storage.local.set({
       'ps.ui': { floatingVisible: false },
       'ps.activeSessionId': 'scrolltest-a',
-      'ps.settings': { ...cur, autoExpand: false },
+      'ps.settings': { ...cur, autoExpand: false, sessionPerTab: sptKeep ? true : false },
     });
-  });
+  }, sptKeep);
 
   const msgs = (page) => page.getByTestId('ps-messages');
   const getTop = (page) => msgs(page).evaluate((el) => Math.round(el.scrollTop));

@@ -43,17 +43,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   const extId = await getExtId(ctx);
   const ctrl = await openExtPage(ctx, extId, 'options.html');
-  await ctrl.evaluate(async (p) => {
+  // S1 依赖旧「跨标签页会话延续」语义（关页A后页B接续同会话）——会话绑定标签页默认开（c601c12）
+  // 会让页B空白待接续 → 显式关闭；PS_SPT_KEEP=1 可复现新默认下的失败形态
+  const sptKeep = process.env.PS_SPT_KEEP === '1';
+  await ctrl.evaluate(async ({ p, sptKeep }) => {
     const all = await chrome.storage.local.get(null);
     const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
     rm.push('ps.sessions', 'ps.activeSessionId');
     await chrome.storage.local.remove(rm);
     const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
     await chrome.storage.local.set({
-      'ps.settings': { ...s, autoExpand: false, llmBaseUrl: `http://127.0.0.1:${p}`, llmApiKey: 'k', llmModel: 'm' },
+      'ps.settings': { ...s, autoExpand: false, sessionPerTab: sptKeep ? true : false, llmBaseUrl: `http://127.0.0.1:${p}`, llmApiKey: 'k', llmModel: 'm' },
       'ps.ui': { floatingVisible: false },
     });
-  }, port);
+  }, { p: port, sptKeep });
 
   // ---------- S1. 关页续答 ----------
   mode = { kind: 'finish', after: 2500 };

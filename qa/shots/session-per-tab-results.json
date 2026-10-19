@@ -1,0 +1,102 @@
+[
+  {
+    "id": "T1a-default-on-legacy-storage",
+    "pass": true,
+    "detail": "session-per-tab checked=true（老存储无键→合并默认 true）"
+  },
+  {
+    "id": "T1b-first-tab-blank-no-session",
+    "pass": true,
+    "detail": "msgs=0 chips=0"
+  },
+  {
+    "id": "T1c-lazy-create-on-first-send",
+    "pass": true,
+    "detail": "sent=true sessions=1 msgsOfA=2"
+  },
+  {
+    "id": "T1d-new-tab-blank-with-chips",
+    "pass": true,
+    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 10-20 00:282026-10-20 00:28更多 →"
+  },
+  {
+    "id": "T1e-no-session-before-send",
+    "pass": true,
+    "detail": "sessions=1"
+  },
+  {
+    "id": "T1f-second-tab-own-session",
+    "pass": true,
+    "detail": "sent=true sessions=2 msgsOfA=2（A 会话未被 B 牵连）"
+  },
+  {
+    "id": "T1g-tabA-panel-unaffected",
+    "pass": true,
+    "detail": "A面板 userA1=1 userB1=0"
+  },
+  {
+    "id": "T3-f5-keeps-session",
+    "pass": true,
+    "detail": "reload后 userB1=1 aiB1=1 userA1=0 msgs=2"
+  },
+  {
+    "id": "T2a-chip0-is-most-recent",
+    "pass": true,
+    "detail": "blank=true chip0=QA-P2-跨源页 · 10-20 00:282026-10-20 00:28"
+  },
+  {
+    "id": "T2b-chip-click-continues",
+    "pass": true,
+    "detail": "显示S_B消息=true toast已接续会话=true msgs=2"
+  },
+  {
+    "id": "T2c-send-appends-not-creates",
+    "pass": true,
+    "detail": "sent=true sessions 2→2 S_B消息 2→4"
+  },
+  {
+    "id": "T4a-crossorigin-blank-chips",
+    "pass": true,
+    "detail": "msgs=0 chips=1 仍显示A消息=false"
+  },
+  {
+    "id": "T4b-back-restores-session",
+    "pass": true,
+    "detail": "回原origin后 userA1=1 msgs=2"
+  },
+  {
+    "id": "T5-plus-guard-blank",
+    "pass": true,
+    "detail": "sessions 2→2 输入框聚焦=true 仍空白=true"
+  },
+  {
+    "id": "T7a-tab-bound-to-s1",
+    "pass": true,
+    "detail": "chip点击后显示S1消息=true"
+  },
+  {
+    "id": "T7b-delete-bound-back-to-blank",
+    "pass": true,
+    "detail": "本页空白=true 仍显示S2消息=false idx=1 s1删除=true 全局active=spt-t7-s2（已重指S2但本页未跟随）"
+  },
+  {
+    "id": "T8a-two-tabs-two-sessions",
+    "pass": true,
+    "detail": "sentA=true sentB=true sessions=2 S_B消息=2"
+  },
+  {
+    "id": "T8b-B-unaffected-by-A",
+    "pass": true,
+    "detail": "A2发送=true sessions=3 全局active=s_mvfgy6cq84（≠S_B=s_mvfgy4hxrs） B显示T8B1=true B混入A消息=false B msgs=2"
+  },
+  {
+    "id": "T6a-off-follows-global-active",
+    "pass": true,
+    "detail": "新页显示全局active会话消息=true chips=0 msgs=2"
+  },
+  {
+    "id": "T6b-off-blank-no-chips",
+    "pass": true,
+    "detail": "空白态chips=0 msgs=0 sessions=3（清理空S_A2+新建1）"
+  }
+]

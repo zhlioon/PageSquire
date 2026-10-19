@@ -132,6 +132,9 @@ try {
         noteDir: dir,
         autoExpand: false,
         previewBeforeWrite: true,
+        // 会话绑定标签页默认开（c601c12）改变了 TS1c/TS16 依赖的旧语义（新标签页/重载跟全局
+        // activeSessionId）：本套件显式关掉以维持其原「跨标签页会话延续」语义
+        sessionPerTab: false,
       },
     });
   }, { llmPort: mockPort, key: readRestApiKey(), dir: QA_DIR, port: readRestPort() });

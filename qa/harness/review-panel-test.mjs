@@ -49,13 +49,16 @@ try {
   const ctrl = await openExtPage(ctx, extId, 'options.html');
 
   // ---- 前置：归一化 UI 状态（防遗留），种 2 条 review 任务 ----
-  await ctrl.evaluate(async ({ port, key, dir }) => {
+  // T8 卡片定格核验依赖旧「跨标签页会话延续」语义（新标签页接续种子 active 会话 rev-panel-s）——
+  // 会话绑定标签页默认开（c601c12）会让新标签页空白 → 显式关闭维持原语义
+  const sptKeep = process.env.PS_SPT_KEEP === '1';
+  await ctrl.evaluate(async ({ port, key, dir, sptKeep }) => {
     const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
     await chrome.storage.local.set({
       'ps.ui': { floatingVisible: false },
-      'ps.settings': { ...cur, autoExpand: false, restPort: port, restApiKey: key, noteDir: dir },
+      'ps.settings': { ...cur, autoExpand: false, sessionPerTab: sptKeep ? true : false, restPort: port, restApiKey: key, noteDir: dir },
     });
-  }, { port: readRestPort(), key: readRestApiKey(), dir: QA_DIR });
+  }, { port: readRestPort(), key: readRestApiKey(), dir: QA_DIR, sptKeep });
   await clearTaskStorage(ctrl);
   // 会话上下文：卡片出生登记持久化后，无会话关联的 review 任务不再进对话流——
   // 种一条活跃会话并让任务带上 sessionId（对齐真实链路：对话/快捷键入队都记录会话）

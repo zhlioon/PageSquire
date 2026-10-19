@@ -51,7 +51,10 @@ const waitText = async (page, sel, text, timeoutMs = 12000) => {
 try {
   const extId = await getExtId(ctx);
   const ctrl = await openExtPage(ctx, extId, 'options.html');
-  await ctrl.evaluate(async (p) => {
+  // 套件依赖旧「跨标签页会话延续」语义（新标签页 pA/p6 直接显示种子 active 会话消息）——
+  // 会话绑定标签页默认开（c601c12）会让新标签页空白待接续 → 显式关闭；PS_SPT_KEEP=1 可复现失败形态
+  const sptKeep = process.env.PS_SPT_KEEP === '1';
+  await ctrl.evaluate(async ({ p, sptKeep }) => {
     const all = await chrome.storage.local.get(null);
     const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
     rm.push('ps.sessions', 'ps.activeSessionId');
@@ -59,10 +62,10 @@ try {
     const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
     const ui = (await chrome.storage.local.get('ps.ui'))['ps.ui'] ?? {};
     await chrome.storage.local.set({
-      'ps.settings': { ...s, autoExpand: false, llmBaseUrl: `http://127.0.0.1:${p}`, llmApiKey: 'k', llmModel: 'm' },
+      'ps.settings': { ...s, autoExpand: false, sessionPerTab: sptKeep ? true : false, llmBaseUrl: `http://127.0.0.1:${p}`, llmApiKey: 'k', llmModel: 'm' },
       'ps.ui': { ...ui, floatingVisible: false, editNoConfirm: false },
     });
-  }, port);
+  }, { p: port, sptKeep });
 
   const stamp = { title: '测试页', url: 'https://example.com/', text: '页面正文内容', mode: 'page', chars: 6 };
   const U = (content, i) => ({ role: 'user', content, ts: 1700000000000 + i * 60000, stamp });
