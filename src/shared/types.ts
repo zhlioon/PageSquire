@@ -17,6 +17,8 @@ export interface Settings {
   sessionRetentionDays: number;
   /** 浮窗自动展开（切页后自动重新呼出） */
   autoExpand: boolean;
+  /** 会话绑定标签页——开=每标签页独立会话（新标签页空白会话、同标签页续聊），关=全局共享当前会话 */
+  sessionPerTab: boolean;
   /** 原始字幕归档开关 */
   archiveRawSubtitle: boolean;
   /** 转写提示词覆盖（空 = 使用内置默认） */

@@ -124,6 +124,11 @@ export function App({ setHostPos, drainPending }: Props) {
   );
   const shortcutsRef = useRef<PanelShortcutMap>(shortcuts);
   shortcutsRef.current = shortcuts;
+  /** 会话绑定标签页（开=每标签页独立会话，关=全局共享）。初值取默认 true，挂载读回
+   *  实际设置后纠正；ps.settings 变更热更新。ref 供事件回调读最新值（含挂载初始化路径） */
+  const [perTab, setPerTab] = useState(true);
+  const perTabRef = useRef(perTab);
+  perTabRef.current = perTab;
   /** 当前页面 URL（轮询捕捉 SPA 站内跳转，B 站按钮据此显隐） */
   const [pageUrl, setPageUrl] = useState(location.href);
   const pageUrlRef = useRef(pageUrl);
@@ -235,6 +240,9 @@ export function App({ setHostPos, drainPending }: Props) {
       void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
       const settings = await getSettings();
       setShortcuts(resolvePanelShortcuts(settings.panelShortcuts));
+      // perTab 须在 refreshSessions 前就位（ref 直写绕过 setState 异步，挂载解析即按正确模式走）
+      perTabRef.current = settings.sessionPerTab;
+      setPerTab(settings.sessionPerTab);
       const ui = await getUiState();
       // 布局记忆恢复：镜像（本标签页快照）字段级优先——另一标签页的改动不牵连本页；
       // 镜像缺失的字段（首进本标签页）用全局 ps.ui 补齐
@@ -405,14 +413,20 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => {
     return onStorageChanged((key) => {
       if ((key === KEYS.sessions || key.startsWith('ps.s.')) && !streamingRef.current) refreshSessions(false);
-      if (key === KEYS.activeSessionId && !streamingRef.current) refreshSessions(true);
+      // 全局 active 变化：perTab 开 → 只刷列表、保持本页会话（A 标签页切会话不牵连 B 标签页）；
+      // perTab 关 → 跟全局（现状，含本页自己写 activeSessionId 后的回读）
+      if (key === KEYS.activeSessionId && !streamingRef.current) refreshSessions(!perTabRef.current);
       if (key === KEYS.quickCommands) getQuickCommands().then(setCustoms);
       // 任务索引/任意任务记录变化（入队、状态推进、草稿落盘）→ 刷新浮窗审阅列表
       if (key === KEYS.tasks || key.startsWith('ps.t.')) void refreshTasks();
-      // 设置页保存后热更新浮窗内快捷键（不必刷新页面）
+      // 设置页保存后热更新浮窗内快捷键与会话绑定模式（不必刷新页面）
       if (key === KEYS.settings)
         getSettings()
-          .then((s) => setShortcuts(resolvePanelShortcuts(s.panelShortcuts)))
+          .then((s) => {
+            setShortcuts(resolvePanelShortcuts(s.panelShortcuts));
+            perTabRef.current = s.sessionPerTab;
+            setPerTab(s.sessionPerTab);
+          })
           .catch(() => undefined);
       // 其他标签页拖拽出的布局记忆（球位/面板位）：同步到本页；自身拖拽进行中除外
       if (key === KEYS.ui && !posBusyRef.current) {
@@ -587,9 +601,18 @@ export function App({ setHostPos, drainPending }: Props) {
     const list = await listSessions();
     setSessions(list);
     if (followActive) {
-      const aid = await getActiveSessionId();
-      const found = list.find((s) => s.id === aid) ?? list[0] ?? null;
-      setActive(found);
+      if (perTabRef.current) {
+        // 会话绑定标签页：当前会话只认本页镜像 sid（挂载恢复/删除后解析都走这里）——
+        // sid 已被删/被清理则清掉留空白新鲜态，绝不跟全局 active（另一标签页切会话不牵连本页）
+        const sid = readUiMirror()?.sid;
+        const found = sid ? list.find((s) => s.id === sid) ?? null : null;
+        if (sid && !found) updateUiMirror({ sid: undefined });
+        setActive(found);
+      } else {
+        const aid = await getActiveSessionId();
+        const found = list.find((s) => s.id === aid) ?? list[0] ?? null;
+        setActive(found);
+      }
     } else {
       const cur = activeRef.current;
       if (cur) setActive(list.find((s) => s.id === cur.id) ?? null);
@@ -785,7 +808,10 @@ export function App({ setHostPos, drainPending }: Props) {
 
   async function ensureSession(): Promise<Session> {
     if (activeRef.current) return activeRef.current;
-    return createSession(captureStamp());
+    const s = await createSession(captureStamp());
+    // 钉住规则：懒建首建即绑定本标签页（perTab 关时照写，作"本页上次会话"记录，无害）
+    updateUiMirror({ sid: s.id });
+    return s;
   }
 
   async function send(text: string) {
@@ -1011,6 +1037,14 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   async function onNewChat() {
+    // 空白新鲜态（本页无会话）没有可弃内容，不必空建——只聚焦输入框，首条消息发出时才懒建
+    if (activeRef.current == null) {
+      setPlusOpen(false);
+      setCmdForm(false);
+      setTab('chat');
+      setTimeout(() => inputRef.current?.focus(), 50);
+      return;
+    }
     settlePendingStream();
     setStreaming(false);
     resetTaskCards(); // B2：切会话 → 任务卡片消失
@@ -1019,6 +1053,8 @@ export function App({ setHostPos, drainPending }: Props) {
     const s = await createSession(captureStamp());
     await refreshSessions(false);
     setActive(s);
+    // 钉住规则：真正新建即绑定本标签页（perTab 关时照写，作"本页上次会话"记录，无害）
+    updateUiMirror({ sid: s.id });
     setTab('chat'); // 新对话回到对话页
     setTimeout(() => inputRef.current?.focus(), 50);
   }
@@ -1040,12 +1076,17 @@ export function App({ setHostPos, drainPending }: Props) {
       const s = sessions.find((x) => x.id === id) ?? null;
       setActive(s);
     }
+    // 钉住规则：历史页/空白首屏 chips 切换即绑定本标签页（perTab 关时照写，无害）
+    updateUiMirror({ sid: id });
     setTab('chat'); // 历史页选中会话 → 回对话页查看
   }
 
   async function onDeleteSession(id: string) {
     await deleteSession(id);
-    await refreshSessions(true);
+    // perTab 开且删的正是本页绑定的会话 → 清镜像 sid，本页回空白新鲜态
+    //（不被 deleteSession 对全局 active 的重指带去别的会话）；perTab 关时维持原行为
+    if (perTabRef.current && readUiMirror()?.sid === id) updateUiMirror({ sid: undefined });
+    await refreshSessions(true); // perTab 感知：开=按镜像 sid 解析（已清 → 空白），关=跟全局
   }
 
   async function saveCustomCmd() {
@@ -1699,6 +1740,30 @@ export function App({ setHostPos, drainPending }: Props) {
                 <img class="empty-icon" src={chrome.runtime.getURL('icons/icon48.png')} alt="" />
                 <div>我是书童，已读懂你眼前的页面</div>
                 <div style="font-size:12px;color:#5f7074">试试「把这个视频转成笔记」，或直接提问</div>
+              </div>
+            )}
+            {/* 会话绑定标签页：空白首屏的跨页续聊入口——最近 3 个会话（sessions 已按
+                updatedAt 倒序）一键接续，更多去历史页；OFF 模式不显示（跟全局无此需求） */}
+            {perTab && msgs.length === 0 && !streaming && sessions.length > 0 && (
+              <div class="continue-chips" data-testid="continue-chips">
+                <div class="continue-title">继续最近会话</div>
+                {sessions.slice(0, 3).map((s, i) => (
+                  <button
+                    class="continue-chip"
+                    key={s.id}
+                    data-testid={`continue-chip-${i}`}
+                    onClick={() => {
+                      void onSwitch(s.id);
+                      showToast('ok', '已接续会话');
+                    }}
+                  >
+                    <span class="t">{s.title}</span>
+                    <span class="d">{localDateTime(s.updatedAt)}</span>
+                  </button>
+                ))}
+                <button class="continue-more" data-testid="continue-more" onClick={() => setTab('history')}>
+                  更多 →
+                </button>
               </div>
             )}
         {msgs.map((m, i) => (

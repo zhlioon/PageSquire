@@ -42,6 +42,8 @@ export const DEFAULT_SETTINGS: Settings = {
   tagRulesPath: '',
   sessionRetentionDays: 30,
   autoExpand: false,
+  /** 会话绑定标签页默认开：每标签页独立会话，避免新页面接上"上一次最后聊的"造成上下文污染 */
+  sessionPerTab: true,
   archiveRawSubtitle: false,
   transcribePromptOverride: '',
   previewBeforeWrite: true,

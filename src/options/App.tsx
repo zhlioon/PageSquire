@@ -453,6 +453,20 @@ export function App() {
               浮窗自动展开（切换页面后自动重新呼出）
             </label>
           </div>
+          <div>
+            <label class="checkline">
+              <input
+                type="checkbox"
+                data-testid="session-per-tab"
+                checked={s.sessionPerTab}
+                onChange={(e) => patch({ sessionPerTab: (e.target as HTMLInputElement).checked })}
+              />
+              新页面自动开新会话（每个标签页独立会话）
+            </label>
+            <div class="desc" style="margin-left:24px;font-size:12px;color:var(--muted)">
+              开启后新标签页首次打开浮窗为空白会话，同一标签页刷新/站内跳转继续原会话，跨页续聊见空白页「继续最近会话」；关闭则所有页面共用当前会话。
+            </div>
+          </div>
         </div>
       </details>
 

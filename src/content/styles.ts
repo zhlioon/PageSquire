@@ -342,6 +342,34 @@ export const FLOAT_CSS = `
 }
 .empty-icon { width: 48px; height: 48px; margin-bottom: 4px; border-radius: 13px; }
 
+/* 会话绑定标签页：空白首屏「继续最近会话」chips（跨页续聊入口，风格对齐 session-item 的克制样式） */
+.continue-chips {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 18px 18px;
+}
+.continue-title { font-size: 11.5px; color: var(--ps-muted); }
+.continue-chip {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  text-align: left; font: inherit; cursor: pointer;
+  border: 1px solid var(--ps-line); background: #fff; border-radius: 10px;
+  padding: 8px 12px;
+}
+.continue-chip:hover { border-color: var(--ps-coral); background: var(--ps-coral-soft); }
+.continue-chip .t {
+  font-size: 13px; color: var(--ps-ink);
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.continue-chip .d { font-size: 11px; color: #78898d; }
+.continue-more {
+  border: none; background: none; cursor: pointer; font: inherit;
+  font-size: 12px; color: var(--ps-coral-deep);
+  align-self: flex-start; padding: 2px 2px 0;
+}
+.continue-more:hover { text-decoration: underline; }
+
 /* 抽屉（引用面板/审阅画布）：从 Tab 栏下方展开（top 让位 header，Tab 在画布打开时仍可点） */
 .drawer {
   position: absolute;

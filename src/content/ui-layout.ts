@@ -14,13 +14,18 @@ export interface ScrollMemo {
   bottom: boolean;
 }
 
-/** 标签页 UI 快照：v=面板是否展开；ball/panel/w 为布局记忆，scroll 为阅读位置记忆 */
+/** 标签页 UI 快照：v=面板是否展开；ball/panel/w 为布局记忆，scroll 为阅读位置记忆；
+ *  sid 为会话绑定标签页时本标签页绑定的会话 id */
 export interface UiMirror {
   v: 0 | 1;
   ball?: Pos;
   panel?: Pos;
   w?: number;
   scroll?: ScrollMemo;
+  /** 本标签页当前绑定的会话 id（perTab 开=当前会话解析依据；关=仅作"本页上次会话"记录）。
+   *  借 sessionStorage 按 tab+origin 隔离：同标签页刷新/站内跳转继续原会话，
+   *  跨 origin 整页跳转自然换新会话、跳回即恢复；undefined 经 JSON.stringify 自然清除该键 */
+  sid?: string;
 }
 
 const MIRROR_KEY = '__pagesquire_ui__';
