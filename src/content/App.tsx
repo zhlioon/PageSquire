@@ -663,6 +663,7 @@ export function App({ setHostPos, drainPending }: Props) {
     // 实时出生（本帧刚转入/新落记录，卡片就出生在当前会话眼前）> 入队会话 sessionId。
     // 无任何出生信息的遗留任务（birth=null）不进任何对话流（只走任务 Tab 角标）——
     // 修复"重载后旧卡片被收养进新对话并贴底"的窜卡复发（登记原本只在内存，一重载就丢）。
+    // 空白新鲜态（sid=null，会话懒建）没有对话时间线，不承载任何任务卡片（孤儿 null 不得与空白会话 null 相等配对）。
     const admitted: Task[] = [];
     const mountFrame = prev.size === 0; // 首帧快照无从谈"实时出生"：历史就绪任务不收养进当前会话
     for (const t of newlyVisible) {
@@ -675,7 +676,7 @@ export function App({ setHostPos, drainPending }: Props) {
             : !reseed && !mountFrame
               ? sid
               : t.sessionId ?? null;
-      if (birth !== sid) continue; // 异会话出生（含 null 孤儿）：不窜卡
+      if (birth === null || birth !== sid) continue; // 孤儿（birth=null）永不入对话流；异会话出生不窜卡；空白态（sid=null）不收养任何卡片
       // 锚点：内存优先；重载后取持久化 cardAnchor；仍无则当前消息数（该会话底部）
       if (!cardAnchorRef.current.has(t.id)) {
         cardAnchorRef.current.set(t.id, t.cardAnchor ?? msgCount);
