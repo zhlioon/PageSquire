@@ -1,0 +1,22 @@
+[
+  {
+    "id": "D0-mount-leak-A-B",
+    "pass": false,
+    "detail": "挂载帧泄漏A/B=false,false"
+  },
+  {
+    "id": "D1-pipeline-alive-title-mutation",
+    "pass": false,
+    "detail": "卡片文本更新=false（onChanged→refreshTasks→重渲染通畅）"
+  },
+  {
+    "id": "D2-sessionid-task-flip-not-admitted",
+    "pass": true,
+    "detail": "C入流=false C出生持久化=undefined（带sessionId的任务不漏、不写null出生）"
+  },
+  {
+    "id": "D3-failed-sessionid-task-newtab-not-admitted",
+    "pass": false,
+    "detail": "新标签页：C入流=false A仍漏=false（每个空白标签页都复现A/B，C始终不漏）"
+  }
+]

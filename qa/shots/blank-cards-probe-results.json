@@ -1,0 +1,22 @@
+[
+  {
+    "id": "P1-blank-state-confirmed",
+    "pass": true,
+    "detail": "msgs=0 chips=1（空白新鲜态成立，与用户截图一致的前提）"
+  },
+  {
+    "id": "P2-old-cards-leak-into-blank",
+    "pass": false,
+    "detail": "task-cards容器=0 内容=（预期泄漏 A/B 两张，P1 截图同形态）"
+  },
+  {
+    "id": "P3-plus-appears-dead-in-polluted-blank",
+    "pass": true,
+    "detail": "sessions 1→1 卡片仍在=true 仍空白=true（守卫只聚焦：用户视角=按了没反应）"
+  },
+  {
+    "id": "P4-live-adoption-persists-null-birth",
+    "pass": false,
+    "detail": "C卡入流=false C.cardBirthSessionId=undefined（null 出生被持久化→此后每个空白页复现）"
+  }
+]

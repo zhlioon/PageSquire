@@ -17,7 +17,7 @@
   {
     "id": "T1d-new-tab-blank-with-chips",
     "pass": true,
-    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 10-20 00:282026-10-20 00:28更多 →"
+    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 10-22 10:362026-10-22 10:36更多 →"
   },
   {
     "id": "T1e-no-session-before-send",
@@ -42,7 +42,7 @@
   {
     "id": "T2a-chip0-is-most-recent",
     "pass": true,
-    "detail": "blank=true chip0=QA-P2-跨源页 · 10-20 00:282026-10-20 00:28"
+    "detail": "blank=true chip0=QA-P2-跨源页 · 10-22 10:372026-10-22 10:37"
   },
   {
     "id": "T2b-chip-click-continues",
@@ -87,7 +87,7 @@
   {
     "id": "T8b-B-unaffected-by-A",
     "pass": true,
-    "detail": "A2发送=true sessions=3 全局active=s_mvfgy6cq84（≠S_B=s_mvfgy4hxrs） B显示T8B1=true B混入A消息=false B msgs=2"
+    "detail": "A2发送=true sessions=3 全局active=s_mvixlkqrz9（≠S_B=s_mvixkx7zxk） B显示T8B1=true B混入A消息=false B msgs=2"
   },
   {
     "id": "T6a-off-follows-global-active",
@@ -98,5 +98,35 @@
     "id": "T6b-off-blank-no-chips",
     "pass": true,
     "detail": "空白态chips=0 msgs=0 sessions=3（清理空S_A2+新建1）"
+  },
+  {
+    "id": "T9a-blank-tab-zero-cards",
+    "pass": true,
+    "detail": "task-cards容器=0 task-card=0 msgs=0 chips=1（四形态任务一张都不入空白对话流，空白新鲜态成立）"
+  },
+  {
+    "id": "T9a-tasks-tab-lists-all",
+    "pass": true,
+    "detail": "rows=[t9_orphan:review,t9_nullborn:failed,t9_sid:failed,t9_born:review] badge=2/2（四任务全列出，角标=运行中+review，不受收养门槛影响）"
+  },
+  {
+    "id": "T9b-live-flip-still-excluded",
+    "pass": true,
+    "detail": "flip=cancelled→failed task-cards容器=0 task-card=0 badge=2（实时翻转帧仍不入流；review①④=2）"
+  },
+  {
+    "id": "T10-no-null-birth-stamping",
+    "pass": true,
+    "detail": "孤儿①=undefined null出生②=null 带会话③=undefined（①保持缺省未写null；②原null不变；③未写null）"
+  },
+  {
+    "id": "T9c-birth-session-cards-render",
+    "pass": true,
+    "detail": "F5会话延续=true ③入流=true(尾部组=true) ④入流=true(中段锚点=true) 孤儿/null出生混入=false"
+  },
+  {
+    "id": "T9c-legit-birth-stamped",
+    "pass": true,
+    "detail": "③出生=spt-t9-seed ④出生=spt-t9-seed ④锚点=1（正常会话内盖章的是出生会话，非null）"
   }
 ]

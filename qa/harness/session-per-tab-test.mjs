@@ -9,8 +9,15 @@
 //    T5 空白态「＋新对话」守卫（只聚焦输入框，不建会话）
 //    T7 删除本页绑定会话 → 本页回空白（不被全局 active 重指带去别的会话）
 //    T8 跨标签页隔离（A 新建/发送写全局 active 不牵连 B 当前显示）
-//    T6（末位执行，因需全局关闭开关）sessionPerTab=false 回退现状：新页跟全局 active；空白态无 chips
-import { launchEdge, getExtId, openExtPage, makeRecorder, shot, readSessionsMap, writeSessionRecord, clearSessionStorage } from './lib.mjs';
+//    T6（末位回归，因需全局关闭开关）sessionPerTab=false 回退现状：新页跟全局 active；空白态无 chips
+//    T9/T10（46c75dd 空白态不收养任务卡专项，T6 之后执行并重新打开开关）：
+//    T9a 播种四形态任务（遗留孤儿/null出生盖章/带sessionId排队/出生登记+锚点）→ 新 origin
+//        空白标签页零卡片；任务 Tab 四任务全列出+角标不受收养门槛影响
+//    T9b 空白页挂着时 ③ queued→failed 实时翻转仍不入对话流
+//    T9c 正向防过度修复：出生会话明确的卡（③实时收养入流 + ④持久化出生重播）在出生
+//        会话的对话流照常渲染、锚点位置不变；孤儿/null 出生仍不混入；③被合法盖章出生=SEED
+//    T10 空白态挂载+实时翻转后出生登记不再被盖章成 null（①缺省未写null/②原null不变/③未写null）
+import { launchEdge, getExtId, openExtPage, makeRecorder, shot, readSessionsMap, writeSessionRecord, clearSessionStorage, clearTaskStorage, writeTaskRecord, readTasksMap } from './lib.mjs';
 import http from 'node:http';
 
 const rec = makeRecorder('session-per-tab');
@@ -41,12 +48,15 @@ const mockPort = mock.address().port;
 // ---------- 测试页：127.0.0.1 不同端口 = 不同 origin（sessionStorage 按 tab+origin 隔离） ----------
 const PORT_A = 59711;
 const PORT_B = 59712;
+const PORT_C = 59713;
 const URL_A = `http://127.0.0.1:${PORT_A}/p1.html`;
 const URL_B = `http://127.0.0.1:${PORT_B}/p2.html`;
+const URL_C = `http://127.0.0.1:${PORT_C}/p3.html`;
 const pageHtml = (title, tag) => `<!doctype html><html><head><title>${title}</title></head>
 <body><article><h1>${title}</h1><p>${tag} PageSquire 会话绑定标签页专项测试页正文。</p></article></body></html>`;
 await ctx.route(URL_A, (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: pageHtml('QA-P1-起始页', 'QA-P1') }));
 await ctx.route(URL_B, (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: pageHtml('QA-P2-跨源页', 'QA-P2') }));
+await ctx.route(URL_C, (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: pageHtml('QA-P3-T9空白页', 'QA-P3') }));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ctrl; // options.html 控制页（storage 读写）
@@ -330,6 +340,131 @@ try {
       `空白态chips=${await chipsCount(pF)} msgs=${await msgTotal(pF)} sessions=${n6}（清理空S_A2+新建1）`);
     await shot(pF, 'session-per-tab-07-T6-off.png');
     await pF.close();
+  }
+
+  // ================= T9/T10. 空白新鲜态不收养任务卡（被测提交 46c75dd 专项） =================
+  // T6 已把 sessionPerTab 关掉，这里恢复默认开（本组前置）。播种四形态任务：
+  //  ① 遗留孤儿（review，无 sessionId 无出生登记）
+  //  ② null 出生已盖章（failed，cardBirthSessionId:null + cardAnchor:1）
+  //  ③ 带 sessionId=SEED 的 queued（T9b 实时转失败对象；T9c 挂载帧收养对象）
+  //  ④ 出生登记=SEED+锚点1 的 review 卡（T9c 持久化出生重播 + 锚点不变验证）
+  {
+    await ctrl.evaluate(async () => {
+      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: true } });
+    });
+    await clearSessionStorage(ctrl);
+    await clearTaskStorage(ctrl);
+    const now9 = Date.now();
+    const SEED = 'spt-t9-seed';
+    await writeSessionRecord(ctrl, {
+      id: SEED, title: 'T9-出生会话', createdAt: now9 - 60000, updatedAt: now9 - 30000,
+      messages: [
+        { role: 'user', content: 'T9 会话提问 MRK-T9SEED', ts: now9 - 60000 },
+        { role: 'assistant', content: 'T9 会话回复 MRK-T9SEED', ts: now9 - 59000, mid: 'm_t9' },
+      ],
+    });
+    const base9 = { kind: 'bili', bvid: 'BVT9QA', page: 1, attempts: 1, createdAt: now9 - 50000, updatedAt: now9 - 40000 };
+    await writeTaskRecord(ctrl, { ...base9, id: 't9_orphan', title: 'T9孤儿卡·遗留无出生', status: 'review', noteBody: '正文' });
+    await writeTaskRecord(ctrl, { ...base9, id: 't9_nullborn', title: 'T9空出生卡·null盖章', status: 'failed', error: '该视频没有可用的字幕', cardBirthSessionId: null, cardAnchor: 1 });
+    await writeTaskRecord(ctrl, { ...base9, id: 't9_sid', title: 'T9带会话卡·排队', status: 'queued', sessionId: SEED });
+    await writeTaskRecord(ctrl, { ...base9, id: 't9_born', title: 'T9出生登记卡·锚点中段', status: 'review', noteBody: '正文', cardBirthSessionId: SEED, cardAnchor: 1 });
+    await ctrl.evaluate(async (id) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': id });
+    }, SEED);
+
+    // ---------- T9a：新 origin 空白标签页 → 对话区零卡片 ----------
+    const p9 = await openTab(URL_C);
+    const aCards = await p9.getByTestId('task-cards').count();
+    const aCardN = await p9.getByTestId('task-card').count();
+    const aMsgs = await msgTotal(p9);
+    const aChips = await chipsCount(p9);
+    rec.record('T9a-blank-tab-zero-cards', aCards === 0 && aCardN === 0 && aMsgs === 0 && aChips === 1,
+      `task-cards容器=${aCards} task-card=${aCardN} msgs=${aMsgs} chips=${aChips}（四形态任务一张都不入空白对话流，空白新鲜态成立）`);
+    await shot(p9, 'session-per-tab-08-T9a-blank.png');
+
+    // 任务 Tab 列表/角标不受收养门槛影响：四任务全列出。角标=运行中+review 数
+    //（注：③queued 是真实后台任务形态——SW 会自行接手处理（无网/无字幕→failed），
+    //  角标期望从观测到的行状态推算，不写死数字；列表完整性才是断言核心）
+    await p9.getByTestId('tab-tasks').click();
+    await p9.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
+    await p9.waitForTimeout(400); // 列表渲染落定
+    const rows9a = await p9.getByTestId('panel-task-row').evaluateAll((els) => els.map((e) => `${e.dataset.taskId}:${e.dataset.status}`));
+    const rowIds = rows9a.map((r) => r.split(':')[0]);
+    const listedAll = ['t9_orphan', 't9_nullborn', 't9_sid', 't9_born'].every((id) => rowIds.includes(id));
+    const RUNNING = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
+    const expectBadge = rows9a.filter((r) => RUNNING.includes(r.split(':')[1]) || r.split(':')[1] === 'review').length;
+    let badge9a = '';
+    for (let i = 0; i < 10; i++) { // 角标与列表同源，短暂轮询防读到中间帧
+      badge9a = await p9.getByTestId('tab-tasks-badge').textContent().catch(() => '');
+      if (badge9a === String(expectBadge)) break;
+      await sleep(200);
+    }
+    rec.record('T9a-tasks-tab-lists-all', listedAll && badge9a === String(expectBadge),
+      `rows=[${rows9a.join(',')}] badge=${badge9a}/${expectBadge}（四任务全列出，角标=运行中+review，不受收养门槛影响）`);
+    await p9.getByTestId('tab-chat').click();
+    await p9.waitForTimeout(300);
+
+    // ---------- T9b：空白页挂着时 ③ 实时转入 failed → 仍不入对话流 ----------
+    // SW 可能已把 queued ③ 自行终态化：若已非 queued，先归位 cancelled（非可见态）
+    // 再翻转，保证发生一次真实的"非就绪→failed"实时帧转换（prev∉{review,failed}→failed）
+    const pre9b = await readTasksMap(ctrl);
+    const flipPath = pre9b['t9_sid']?.status === 'queued' ? 'queued→failed' : 'cancelled→failed';
+    if (flipPath === 'cancelled→failed') {
+      await writeTaskRecord(ctrl, { ...base9, id: 't9_sid', title: 'T9带会话卡·排队', status: 'cancelled', sessionId: SEED });
+      await p9.waitForTimeout(600); // 让中间帧（cancelled，非可见态）落定
+    }
+    await writeTaskRecord(ctrl, { ...base9, id: 't9_sid', title: 'T9带会话卡·排队', status: 'failed', sessionId: SEED, error: '该视频没有可用的字幕' });
+    await p9.waitForTimeout(1500); // storage.onChanged → refreshTasks 实时帧落定
+    const bCards = await p9.getByTestId('task-cards').count();
+    const bCardN = await p9.getByTestId('task-card').count();
+    const badge9b = await p9.getByTestId('tab-tasks-badge').textContent().catch(() => '');
+    rec.record('T9b-live-flip-still-excluded', bCards === 0 && bCardN === 0 && badge9b === '2',
+      `flip=${flipPath} task-cards容器=${bCards} task-card=${bCardN} badge=${badge9b}（实时翻转帧仍不入流；review①④=2）`);
+
+    // ---------- T10：空白态挂载 + 实时翻转后，出生登记不再被盖章成 null ----------
+    const m10 = await readTasksMap(ctrl);
+    const birthO = m10['t9_orphan']?.cardBirthSessionId;
+    const birthN = m10['t9_nullborn']?.cardBirthSessionId;
+    const birthS = m10['t9_sid']?.cardBirthSessionId;
+    rec.record('T10-no-null-birth-stamping',
+      birthO === undefined && birthN === null && birthS === undefined,
+      `孤儿①=${JSON.stringify(birthO)} null出生②=${JSON.stringify(birthN)} 带会话③=${JSON.stringify(birthS)}（①保持缺省未写null；②原null不变；③未写null）`);
+
+    // ---------- T9c：正向防过度修复——出生会话明确的卡照常渲染、锚点不变 ----------
+    await p9.getByTestId('continue-chip-0').click(); // 空白首屏 chips 接续 → 本标签页绑定 SEED
+    await p9.waitForTimeout(500);
+    await p9.reload({ waitUntil: 'load' }); // 同标签页 F5 → 会话延续 + 挂载帧重播出生卡
+    await p9.waitForTimeout(1500);
+    await p9.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    await p9.waitForTimeout(800);
+    const keptSeed = (await userBubble(p9, 'MRK-T9SEED')) === 1;
+    const titles9c = await p9.getByTestId('task-card').evaluateAll((els) => els.map((e) => e.textContent ?? ''));
+    const hasC = titles9c.some((t) => t.includes('T9带会话卡'));
+    const hasD = titles9c.some((t) => t.includes('T9出生登记卡'));
+    const noOrphanNull = !titles9c.some((t) => t.includes('T9孤儿卡') || t.includes('T9空出生卡'));
+    // ④ 持久化锚点1（2条消息的时间线中段）→ 其卡片组后仍随消息节点；③（无锚点）落尾部组
+    const dPinnedMid = await p9.locator('.task-cards', { hasText: 'T9出生登记卡' }).evaluate((el) => !!el.nextElementSibling).catch(() => false);
+    const cTail = await p9.locator('.task-cards', { hasText: 'T9带会话卡' }).evaluate((el) => !el.nextElementSibling).catch(() => false);
+    rec.record('T9c-birth-session-cards-render',
+      keptSeed && hasC && hasD && noOrphanNull && dPinnedMid && cTail,
+      `F5会话延续=${keptSeed} ③入流=${hasC}(尾部组=${cTail}) ④入流=${hasD}(中段锚点=${dPinnedMid}) 孤儿/null出生混入=${!noOrphanNull}`);
+    await shot(p9, 'session-per-tab-09-T9c-birth-session.png');
+    // ③ 在出生会话被合法盖章出生=SEED（非 null）；④ 出生与锚点原样未被改写
+    let m9c = {};
+    for (let i = 0; i < 12; i++) {
+      m9c = await readTasksMap(ctrl);
+      if (m9c['t9_sid']?.cardBirthSessionId === SEED) break; // persistCardBirth 异步落盘
+      await sleep(250);
+    }
+    rec.record('T9c-legit-birth-stamped',
+      m9c['t9_sid']?.cardBirthSessionId === SEED && m9c['t9_born']?.cardBirthSessionId === SEED && m9c['t9_born']?.cardAnchor === 1,
+      `③出生=${m9c['t9_sid']?.cardBirthSessionId} ④出生=${m9c['t9_born']?.cardBirthSessionId} ④锚点=${m9c['t9_born']?.cardAnchor}（正常会话内盖章的是出生会话，非null）`);
+
+    await p9.close();
+    // 清场：不遗留任务/会话给后续套件
+    await clearTaskStorage(ctrl);
+    await clearSessionStorage(ctrl);
   }
 
   // ---------- 收尾：恢复 LLM 设置与会话绑定默认（不污染后续套件） ----------
