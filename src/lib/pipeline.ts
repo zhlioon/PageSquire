@@ -166,7 +166,9 @@ export async function recoverStaleTasks(): Promise<void> {
   }
 }
 
-/** 生成超时错误：携带已生成的部分文本（保留到任务 partialBody，但不作为成功产物） */
+/** 生成空闲超时错误：两次尝试（首次+自动重试）均连续无输出后抛出。
+ *  partial 携带第二次请求已生成的部分文本（保留到任务 partialBody，但不作为成功产物）；
+ *  重试即放弃首次请求的产物，故 partial 不含首次内容。 */
 export class LlmTimeoutError extends Error {
   readonly partial: string;
   constructor(message: string, partial: string) {
@@ -214,7 +216,25 @@ export async function stopRunningTask(taskId: string): Promise<boolean> {
   return true;
 }
 
-/** 单次 LLM 请求超时取值：settings.llmTimeoutOverrideMs > 0 时覆盖默认（仅供测试注入） */
+/** 失败任务重跑入口（task.retry）：置回 queued 并由调用方 kick 管线。
+ *  processTask 幂等续跑（有字幕跳过抓取、有 noteBody 跳过转写），重跑天然"只重失败步骤"。
+ *  仅接受 failed / waiting-rest——与任务台既有重试按钮的范围一致；done/review/运行中一律
+ *  拒绝（重跑 done/review 会重复产出笔记，运行中重跑会打乱状态机）。
+ *  error 清空；partialBody/incomplete 保留（重跑前画布仍可展示上次超时的部分内容），
+ *  新一轮转写成功时由 processTask 覆盖清理。
+ *  返回 false = 任务不存在或不在可重跑状态。 */
+export async function retryTask(taskId: string): Promise<boolean> {
+  const t = await getTaskRecord(taskId);
+  if (!t || !['failed', 'waiting-rest'].includes(t.status)) return false;
+  const reason = t.error;
+  const attempts = (t.attempts ?? 1) + 1;
+  await updateTask(taskId, { status: 'queued', attempts, error: undefined });
+  await addStep(taskId, '重新入队', `第 ${attempts} 次尝试${reason ? `（上次失败：${reason.slice(0, 80)}）` : ''}`);
+  return true;
+}
+
+/** 单次 LLM 请求空闲超时取值：settings.llmTimeoutOverrideMs > 0 时覆盖默认（仅供测试注入）。
+ *  语义为"空闲毫秒数"——连续这么久流上无任何输出才判超时；正在输出（哪怕很慢）永不触发。 */
 function llmTimeoutMs(settings: Settings, defaultMs: number): number {
   const v = Number(settings.llmTimeoutOverrideMs ?? 0);
   return Number.isFinite(v) && v > 0 ? v : defaultMs;
@@ -225,11 +245,17 @@ export interface LlmOnceResult {
   finishReason: StreamDoneMeta['finishReason'];
 }
 
-/** 带超时的 LLM 调用（管线用，防挂起卡死队列；存档等场景复用）。
+/** 带空闲超时的 LLM 调用（管线用，防挂起卡死队列；存档等场景复用）。
  *  四终态（R1/R2）：完整完成 → 正常返回；截断（finish_reason=length）→ 正常返回但带标志；
- *  超时中止 → 抛 LlmTimeoutError（partial 为已生成部分，不作为成功返回）；流错误 → 抛错。
- *  429 限流指数退避重试（0/30/90/180s）保持；非限流错误不重试保持。
- *  stopSignal（可选）：外部停止（task.stopRunning）时中止在途请求并抛 LlmStoppedError。 */
+ *  空闲超时 → 首次不判死、自动立即重发一次，第二次仍空闲超时才抛 LlmTimeoutError
+ *  （partial 取第二次请求已收到的内容）；流错误 → 抛错。
+ *  空闲超时 = 连续 timeoutMs 毫秒流上无任何输出（正文增量或任何数据块到达都会重置计时器）。
+ *  2026-10-28 真机事故：瞬时断流 600 秒零输出被判死；改为"只要还在输出就永不触发"后，
+ *  输出过慢的长任务不会被误杀，零输出挂死也能在 timeoutMs 后自动重试一次再判死。
+ *  429 限流指数退避重试（0/30/90/180s）保持；空闲重试是再走一轮 attempt 循环（立即重发、
+ *  不退避），与 429 退避互不干扰；非限流错误不重试保持。
+ *  stopSignal（可选）：外部停止（task.stopRunning）时中止在途请求并抛 LlmStoppedError，
+ *  重试等待期间同样生效。 */
 async function llmOnceEx(
   settings: Parameters<typeof streamChat>[0],
   prompt: string,
@@ -239,59 +265,84 @@ async function llmOnceEx(
   if (stopSignal?.aborted) throw new LlmStoppedError('');
   const delays = [0, 30000, 90000, 180000];
   let lastErr: unknown = null;
-  for (let attempt = 0; attempt < delays.length; attempt++) {
-    if (delays[attempt] > 0) {
-      await new Promise((r) => setTimeout(r, delays[attempt]));
-    }
-    if (stopSignal?.aborted) throw new LlmStoppedError('');
-    const ac = new AbortController();
-    const onExtAbort = () => ac.abort();
-    stopSignal?.addEventListener('abort', onExtAbort, { once: true });
-    const timer = setTimeout(() => ac.abort(), timeoutMs);
-    let acc = '';
-    let err: string | null = null;
-    let timedOut = false;
-    let extStopped = false;
-    let result: LlmOnceResult | null = null;
-    try {
-      await streamChat(
-        settings,
-        [{ role: 'user', content: prompt }],
-        {
-          onDelta: (t) => {
-            acc += t;
+  // 两轮结构：round 0 空闲超时 → 立即进入 round 1 重发；round 1 仍空闲超时才判死。
+  // 瞬时断流重连大概率恢复，首次超时不直接放弃整个任务。
+  for (let round = 0; ; round++) {
+    let idleRetry = false; // 本轮是否因空闲超时而进入重试（否则为 429/错误路径自然收尾）
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (delays[attempt] > 0) {
+        await new Promise((r) => setTimeout(r, delays[attempt]));
+      }
+      if (stopSignal?.aborted) throw new LlmStoppedError('');
+      const ac = new AbortController();
+      const onExtAbort = () => ac.abort();
+      stopSignal?.addEventListener('abort', onExtAbort, { once: true });
+      // 空闲计时器：收到任何输出（onDelta 正文增量 / onActivity 任意数据块）即重置；
+      // 连续 timeoutMs 毫秒无输出才 abort——覆盖从发请求到首字之间的连接挂死
+      let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => ac.abort(), timeoutMs);
+      const bumpIdle = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => ac.abort(), timeoutMs);
+      };
+      let acc = '';
+      let err: string | null = null;
+      let timedOut = false;
+      let extStopped = false;
+      let result: LlmOnceResult | null = null;
+      try {
+        await streamChat(
+          settings,
+          [{ role: 'user', content: prompt }],
+          {
+            onDelta: (t) => {
+              acc += t;
+              bumpIdle();
+            },
+            onActivity: bumpIdle,
+            onDone: (full, meta) => {
+              result = { text: full || acc, finishReason: meta.finishReason };
+            },
+            onError: (m) => {
+              err = m;
+            },
+            onAbort: (partial) => {
+              acc = partial || acc;
+              if (stopSignal?.aborted) extStopped = true; // 中止源判定：外部停止优先于超时
+              else timedOut = true; // 中止 ≠ 完成（R1）；默认中止源是本函数的空闲计时器
+            },
           },
-          onDone: (full, meta) => {
-            result = { text: full || acc, finishReason: meta.finishReason };
-          },
-          onError: (m) => {
-            err = m;
-          },
-          onAbort: (partial) => {
-            acc = partial || acc;
-            if (stopSignal?.aborted) extStopped = true; // 中止源判定：外部停止优先于超时
-            else timedOut = true; // 中止 ≠ 完成（R1）；默认中止源是本函数的超时 abort
-          },
-        },
-        ac.signal,
-      );
-    } catch (e) {
-      err = e instanceof Error ? e.message : String(e);
-    } finally {
-      clearTimeout(timer);
-      stopSignal?.removeEventListener('abort', onExtAbort);
+          ac.signal,
+        );
+      } catch (e) {
+        err = e instanceof Error ? e.message : String(e);
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+        stopSignal?.removeEventListener('abort', onExtAbort);
+      }
+      if (extStopped) {
+        throw new LlmStoppedError(acc);
+      }
+      if (timedOut) {
+        if (round === 0) {
+          idleRetry = true; // 首次空闲超时：不判死，立即重发一次（瞬时断流常见，退避无益）
+          break;
+        }
+        // 第二次仍空闲超时：明确报错，partial 只取第二次请求已收到的内容（重试即放弃首次产物）。
+        // 文案如实区分两态：零输出时不再谎称"已保留部分结果"
+        const secs = Math.round(timeoutMs / 1000);
+        throw new LlmTimeoutError(
+          acc.trim()
+            ? `生成超时（${secs} 秒无响应），已保留部分结果`
+            : `生成超时（${secs} 秒无响应），模型未返回任何内容`,
+          acc,
+        );
+      }
+      if (!err && result) return result;
+      if (!err) return { text: acc, finishReason: null }; // 理论兜底
+      lastErr = new Error(err);
+      if (!/HTTP 429|429|rate/i.test(err)) break; // 非限流错误不重试
     }
-    if (extStopped) {
-      throw new LlmStoppedError(acc);
-    }
-    if (timedOut) {
-      // 超时不是成功：明确报错，部分文本挂在错误对象上（调用方保留到任务）
-      throw new LlmTimeoutError(`生成超时（${Math.round(timeoutMs / 1000)} 秒），已保留部分结果`, acc);
-    }
-    if (!err && result) return result;
-    if (!err) return { text: acc, finishReason: null }; // 理论兜底
-    lastErr = new Error(err);
-    if (!/HTTP 429|429|rate/i.test(err)) break; // 非限流错误不重试
+    if (!idleRetry) break; // 429 次数耗尽或非限流错误：按原语义收尾，不引入额外重试
   }
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
@@ -359,12 +410,14 @@ async function processTask(task: Task): Promise<void> {
         const prompt = `${settings.transcribePromptOverride.trim() || DEFAULT_TRANSCRIBE_PROMPT}\n\n【视频标题】\n${task.title}\n\n【字幕全文】\n${subtitleText}`;
         let r: LlmOnceResult;
         try {
-          r = await llmOnceEx(settings, prompt, llmTimeoutMs(settings, 10 * 60_000), stopAc.signal);
+          // 默认 300 秒空闲超时（连续无输出才判死，正在输出不计时；首次超时内部自动重试一次）
+          r = await llmOnceEx(settings, prompt, llmTimeoutMs(settings, 5 * 60_000), stopAc.signal);
         } catch (e) {
-          // 超时：部分结果保留到任务但不当作成功产物（R2）
+          // 空闲超时：部分结果保留到任务但不当作成功产物（R2）。覆盖写（含清空）——
+          // partial 只反映本次判定，上一次尝试的残留不保留，避免报错与画布展示互相矛盾
           if (e instanceof LlmTimeoutError) {
             await updateTask(task.id, {
-              ...(e.partial ? { partialBody: e.partial } : {}),
+              partialBody: e.partial.trim() || undefined,
               incomplete: 'timeout',
             });
           }
@@ -372,12 +425,13 @@ async function processTask(task: Task): Promise<void> {
         }
         const body = r.text.trim();
         if (!body) throw new Error('转写结果为空（模型未返回内容）');
-        // 截断（finish_reason=length）：正文照常产出，任务标记 truncated，管线继续（review 态用户可见警示）
+        // 截断（finish_reason=length）：正文照常产出，任务标记 truncated，管线继续（review 态用户可见警示）。
+        // 成功产出即清 partialBody/incomplete——超时残留的部分内容不再有意义，防止误导展示
         await updateTask(
           task.id,
           r.finishReason === 'length'
-            ? { noteBody: body, incomplete: 'truncated' }
-            : { noteBody: body, incomplete: undefined },
+            ? { noteBody: body, incomplete: 'truncated', partialBody: undefined }
+            : { noteBody: body, incomplete: undefined, partialBody: undefined },
         );
         task.noteBody = body;
         await addStep(task.id, '转写完成', `${body.length} 字${r.finishReason === 'length' ? ' · 已截断' : ''}`);

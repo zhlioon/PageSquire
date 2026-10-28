@@ -45,6 +45,9 @@ export interface StreamHandlers {
   onAbort?: (partial: string) => void;
   /** 流式 tools：累积出完整 tool_calls 时触发（onDone 仍会随后触发，调用方自行取舍） */
   onToolCalls?: (calls: LlmToolCall[]) => void;
+  /** 任何网络数据块到达即触发（不管内容能否解析成 delta：正文/思考片段/心跳注释均算）。
+   *  供调用方实现"空闲超时"——只要流还在出数据就说明没挂死，计时器据此重置。 */
+  onActivity?: () => void;
 }
 
 export class LlmConfigError extends Error {}
@@ -213,6 +216,8 @@ export async function streamChat(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      // 空闲超时依据：任何字节到达都算"流还活着"（含思考片段/心跳等解析不出 delta 的块）
+      if (value && value.byteLength > 0) handlers.onActivity?.();
       buf += decoder.decode(value, { stream: true });
       // SSE 事件以空行分隔
       const events = buf.split(/\r?\n\r?\n/);

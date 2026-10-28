@@ -6,8 +6,6 @@
 import {
   getSettings,
   getTasks,
-  getTaskRecord,
-  updateTask,
   onStorageChanged,
   sweepOrphans,
   KEYS,
@@ -24,6 +22,7 @@ import {
   writeReviewedNote,
   cancelReviewedTask,
   stopRunningTask,
+  retryTask,
 } from '../lib/pipeline';
 import { pruneExpiredSessions, markMessageArchived } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
@@ -612,17 +611,5 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   })();
   return true; // 异步 sendResponse
 });
-
-/** 重试：保留已抓字幕/已转写正文，仅重跑失败步骤 */
-async function retryTask(taskId: string): Promise<boolean> {
-  const t = await getTaskRecord(taskId);
-  if (!t) return false;
-  await updateTask(taskId, {
-    status: 'queued',
-    attempts: (t.attempts ?? 1) + 1,
-    error: undefined,
-  });
-  return true;
-}
 
 registerChatPort();

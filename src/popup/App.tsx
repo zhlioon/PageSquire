@@ -241,8 +241,12 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
       {task.incomplete === 'truncated' && (task.status === 'review' || (task.status === 'failed' && editing)) && (
         <div class="rev-warn">内容已截断：模型输出达到长度上限，正文可能不完整，可编辑补全后写入</div>
       )}
-      {task.incomplete === 'timeout' && task.partialBody && (
-        <div class="rev-warn">上次生成超时，已保留部分结果（任务详情见编辑器外"重试"）</div>
+      {/* 限定 failed 态展示：重跑期间（queued/running）不再提示"上次超时"，避免误导。
+          文案如实区分：零输出时不称"已保留部分结果"（与错误行文案一致） */}
+      {task.status === 'failed' && task.incomplete === 'timeout' && (
+        <div class="rev-warn">
+          上次转写超时，点「↻ 重试」重新转写{task.partialBody ? '（超时前的部分内容可在浮窗画布查看）' : ''}
+        </div>
       )}
       <div class="t2">
         {(task.status === 'failed' && !editing) || task.status === 'waiting-rest' ? (

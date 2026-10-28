@@ -30,7 +30,8 @@ export interface Settings {
   taskNotifications: boolean;
   /** Obsidian vault 名称（用于 obsidian:// 直达笔记；空 = 打开笔记退化为复制路径） */
   obsidianVaultName?: string;
-  /** 单次 LLM 请求超时覆盖（ms，>0 生效）。缺省按用途取默认（转写 10 分钟 / 打标 5 分钟）。
+  /** 单次 LLM 请求空闲超时覆盖（ms，>0 生效）：连续这么久流上无任何输出才判超时，
+   *  正在输出（哪怕很慢）不计时。缺省按用途取默认（转写 / 打标均 5 分钟）。
    *  仅供自动化测试注入故障，不在设置页暴露。 */
   llmTimeoutOverrideMs?: number;
   /** 浮窗内快捷键覆盖（动作 id → 组合键串）：未配置的动作用默认键，空串 = 禁用该动作快捷键 */

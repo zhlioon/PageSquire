@@ -1592,6 +1592,20 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
+  /** 失败画布「重新转写」→ task.retry：任务置回 queued 重跑管线。
+   *  processTask 幂等（字幕/正文已有则跳过），只重失败步骤；成功后 status 变 queued，
+   *  画布经 storage 监听自动切到运行视图，无需手动关闭。 */
+  async function retryTask(id: string): Promise<void> {
+    try {
+      const r = (await chrome.runtime.sendMessage({ type: 'task.retry', taskId: id })) as {
+        ok: boolean;
+      };
+      if (!r?.ok) showToast('err', '该任务当前不可重跑');
+    } catch (e) {
+      showToast('err', e instanceof Error ? e.message : String(e));
+    }
+  }
+
   /** R3 任务行「删除」：终态/就绪任务直接删；运行中任务先停（task.stopRunning）并轮询到终态
    *  （cancelled/failed/done）再删——防 processTask 在途读-改-写把已删记录复活（已知坑）。
    *  期间该行按钮显示"停止中…"并禁用。 */
@@ -2199,6 +2213,7 @@ export function App({ setHostPos, drainPending }: Props) {
             onBack={closeReviewDrawer}
             openNote={openNote}
             onStop={(id) => void stopTask(id)}
+            onRetry={(id) => void retryTask(id)}
           />
         </div>
       )}
@@ -2213,11 +2228,13 @@ function TaskCanvas({
   onBack,
   openNote,
   onStop,
+  onRetry,
 }: {
   task: Task;
   onBack: () => void;
   openNote: (notePath: string) => void;
   onStop: (taskId: string) => void;
+  onRetry: (taskId: string) => void;
 }) {
   if (RUNNING_STAGES.includes(task.status)) {
     return <TaskRunningView task={task} onStop={onStop} />;
@@ -2228,7 +2245,7 @@ function TaskCanvas({
   if (task.status === 'cancelled') {
     return <TaskCancelledView task={task} onBack={onBack} />;
   }
-  return <ReviewEditor task={task} onBack={onBack} />;
+  return <ReviewEditor task={task} onBack={onBack} onRetry={onRetry} />;
 }
 
 /** D5 运行详情视图：标题 + 当前阶段说明 + 审计轨迹 + 停止按钮（writing 态隐藏停止） */
@@ -2341,18 +2358,28 @@ function TaskSteps({ task }: { task: Task }) {
 /** R5/R6 浮窗审阅画布编辑器（与任务台编辑器共用 useNoteDraft，草稿跨入口接力）。
  *  写入双入口：画布底部「存入 Obsidian」按钮，或回到对话说"存进去"（同一 task.confirm 链路，
  *  均沿用画布当前草稿/任务记录中已持久化的编辑）。仅呈现 review/failed（writing 及终态由
- *  TaskCanvas 分派到对应视图）。 */
+ *  TaskCanvas 分派到对应视图）。
+ *  failed 态细分两种（提示行与按钮组如实区分，不误导）：
+ *  · 无 noteBody（转写/抓取失败）——「存入」因正文空而禁用，提供「重新转写」重跑入口
+ *    （task.retry 置回 queued，画布自动切运行视图），有 partialBody 时折叠展示超时部分内容；
+ *  · 有 noteBody（上次写入失败）——维持原路径：编辑后「存入」重试。 */
 function ReviewEditor({
   task,
   onBack,
+  onRetry,
 }: {
   task: Task;
   onBack: () => void;
+  onRetry: (taskId: string) => void;
 }) {
   const d = useNoteDraft(task);
   const [previewing, setPreviewing] = useState(false);
+  /** 重新转写请求在途（防重复点击；成功后画布即切运行视图，本组件卸载） */
+  const [retrying, setRetrying] = useState(false);
   /** 写入/放弃进行中（含他处发起写入致 status=writing 的窗口）禁用按钮 */
   const busy = d.busy || task.status === 'writing';
+  /** 无正文的失败 = 转写/抓取环节失败（存入不可用，重跑是主出口） */
+  const transcribeFailed = task.status === 'failed' && !task.noteBody;
 
   /** R6 画布「存入」：沿用画布当前草稿写入；成功后画布关闭回对话（卡片定格为已存入） */
   async function onConfirmWrite(): Promise<void> {
@@ -2362,6 +2389,14 @@ function ReviewEditor({
   async function onDiscard(): Promise<void> {
     if (await d.discard()) onBack();
   }
+  /** 失败画布「重新转写」：task.retry 重跑；重跑期间 stopSignal 全程有效，可随时停止 */
+  async function onRetryTranscribe(): Promise<void> {
+    setRetrying(true);
+    onRetry(task.id);
+    // 不在这里复位 retrying：成功时状态变 queued、画布切运行视图（组件卸载）；
+    // 失败（不可重跑）时 toast 已提示，按钮恢复可点
+    setTimeout(() => setRetrying(false), 1500);
+  }
 
   return (
     <div class="rev-editor" data-testid="review-editor">
@@ -2369,11 +2404,17 @@ function ReviewEditor({
           固定头部布局保证提示行整体换行显示、绝不遮住/挤占标题区 */}
       <div class="rev-head">
         <div class="rev-title" title={task.title}>{task.title}</div>
-        {/* R6 画布提示行：按钮直存，或回对话口令 */}
+        {/* 提示行按失败环节区分措辞：转写失败点不了存入（指引重跑）；写入失败才指引存入 */}
         {task.status === 'failed' ? (
-          <div class="rev-hint err" data-testid="rev-hint">
-            写入失败过：{task.error ?? '未知原因'}。编辑后点「存入」重试，或回到对话说“存进去”
-          </div>
+          transcribeFailed ? (
+            <div class="rev-hint err" data-testid="rev-hint">
+              未能生成笔记：{task.error ?? '未知原因'}。点「重新转写」再试一次，或「放弃」结束
+            </div>
+          ) : (
+            <div class="rev-hint err" data-testid="rev-hint">
+              写入失败过：{task.error ?? '未知原因'}。编辑后点「存入」重试，或回到对话说“存进去”
+            </div>
+          )
         ) : task.status === 'writing' ? (
           <div class="rev-hint" data-testid="rev-hint">正在写入 Obsidian…</div>
         ) : (
@@ -2382,6 +2423,17 @@ function ReviewEditor({
           </div>
         )}
       </div>
+      {/* 转写失败画布：超时前已生成的部分内容折叠展示（复用已取消视图的结构与样式），
+          仅供参考；重跑成功后 partialBody 会被清理，不再展示 */}
+      {transcribeFailed && task.partialBody && (
+        <details class="rev-partial" data-testid="rev-partial-failed">
+          <summary>上次超时前已生成的部分内容（未写入，仅供参考）</summary>
+          <div
+            class="bubble md rev-preview"
+            dangerouslySetInnerHTML={{ __html: renderMarkdown(task.partialBody) }}
+          />
+        </details>
+      )}
       <div class="rev-label">
         笔记正文（Markdown{previewing ? ' · 预览' : '，可编辑；草稿自动保存'}）
         <button class="prev-toggle" disabled={busy} onClick={() => setPreviewing((v) => !v)} data-testid="btn-preview-toggle">
@@ -2426,10 +2478,21 @@ function ReviewEditor({
           写入失败：{d.writeError}（编辑内容已保留，可直接重试）
         </div>
       )}
-      {/* R6 画布底部按钮组：存入（=对话「存进去」同一链路）/ 放弃（confirm 后 task.cancel） */}
+      {/* R6 画布底部按钮组：存入（=对话「存进去」同一链路）/ 放弃（confirm 后 task.cancel）。
+          转写失败态在组首加「重新转写」（task.retry 重跑管线；存入按钮的禁用逻辑保持不动） */}
       <div class="rev-actions">
+        {transcribeFailed && (
+          <button
+            class="rev-ok"
+            disabled={retrying}
+            onClick={() => void onRetryTranscribe()}
+            data-testid="btn-retry-transcribe"
+          >
+            {retrying ? '重新转写中…' : '重新转写'}
+          </button>
+        )}
         <button
-          class="rev-ok"
+          class={transcribeFailed ? 'rev-no' : 'rev-ok'}
           disabled={busy || !d.draftBody.trim()}
           onClick={() => void onConfirmWrite()}
           data-testid="btn-confirm-write"
