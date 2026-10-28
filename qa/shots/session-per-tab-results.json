@@ -17,7 +17,7 @@
   {
     "id": "T1d-new-tab-blank-with-chips",
     "pass": true,
-    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 10-22 10:362026-10-22 10:36更多 →"
+    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 10-29 01:312026-10-29 01:31更多 →"
   },
   {
     "id": "T1e-no-session-before-send",
@@ -42,7 +42,7 @@
   {
     "id": "T2a-chip0-is-most-recent",
     "pass": true,
-    "detail": "blank=true chip0=QA-P2-跨源页 · 10-22 10:372026-10-22 10:37"
+    "detail": "blank=true chip0=QA-P2-跨源页 · 10-29 01:312026-10-29 01:31"
   },
   {
     "id": "T2b-chip-click-continues",
@@ -87,7 +87,7 @@
   {
     "id": "T8b-B-unaffected-by-A",
     "pass": true,
-    "detail": "A2发送=true sessions=3 全局active=s_mvixlkqrz9（≠S_B=s_mvixkx7zxk） B显示T8B1=true B混入A消息=false B msgs=2"
+    "detail": "A2发送=true sessions=3 全局active=s_mvse6b2q9k（≠S_B=s_mvse698x16） B显示T8B1=true B混入A消息=false B msgs=2"
   },
   {
     "id": "T6a-off-follows-global-active",

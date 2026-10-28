@@ -1,0 +1,7 @@
+[
+  {
+    "id": "diag3-no-stall",
+    "pass": true,
+    "detail": "最慢拾取=22ms reqs=[\"d3a\",\"d3b\",\"d3c\",\"d3d\"]"
+  }
+]

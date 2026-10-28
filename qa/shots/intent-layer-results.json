@@ -17,7 +17,7 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261020-002602.md file=true doneCard=0"
+    "detail": "reply=已存入 Obsidian：11_Generate/.ps-qa/意图层写入测试- status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261029-013101.md file=true doneCard=0"
   },
   {
     "id": "F7-relaxed-write-no-archive",
@@ -72,7 +72,7 @@
   {
     "id": "F18a-empty-retry",
     "pass": true,
-    "detail": "reply=ok reqs=2 msgs=12 noEmpty=true"
+    "detail": "reply=ok reqs=2 msgs=4 noEmpty=true"
   },
   {
     "id": "F18b-empty-error",
@@ -81,13 +81,13 @@
   },
   {
     "id": "F19-reply-note-crosspage-title",
-    "pass": false,
-    "detail": "reply=ok title=\"无\" namedY=false body=false"
+    "pass": true,
+    "detail": "reply=ok title=\"F19跨页目标页Y\" namedY=true body=true"
   },
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mvfgv7nx2kzifjdd reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\"] emojiRule=true"
+    "detail": "task=t_mvse5gyp67vig05l reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\"] emojiRule=true"
   },
   {
     "id": "F6-stop-running",

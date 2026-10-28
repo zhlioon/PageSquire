@@ -1,0 +1,7 @@
+[
+  {
+    "id": "diag-b-picked",
+    "pass": true,
+    "detail": "B=review err= reqs=[{\"at\":1793206847084,\"title\":\"diagH\"},{\"at\":1793206850079,\"title\":\"diagH\"},{\"at\":1793206853241,\"title\":\"diagA\"},{\"at\":1793206856260,\"title\":\"diagA\"},{\"at\":1793206859446,\"title\":\"diagB\"}]"
+  }
+]
