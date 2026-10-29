@@ -1,0 +1,87 @@
+[
+  {
+    "id": "S1-badge-is-button",
+    "pass": true,
+    "detail": "tagName=BUTTON"
+  },
+  {
+    "id": "S1-preview-lines-format",
+    "pass": true,
+    "detail": "rows=40/40 fmtOk=true first={\"ts\":\"[00:00]\",\"tx\":\"字幕第1行：讲解 Coucou 工具的用法\"} last={\"ts\":\"[03:15]\",\"tx\":\"字幕第40行：讲解 Coucou 工具的用法\"}"
+  },
+  {
+    "id": "S1b-meta-lang-lines",
+    "pass": true,
+    "detail": "meta=中文（自动生成） · 40 行"
+  },
+  {
+    "id": "S1c-stream-not-interrupted",
+    "pass": true,
+    "detail": "流式回复完成且预览保持打开"
+  },
+  {
+    "id": "S1d-back-to-sources",
+    "pass": true,
+    "detail": "previewGone=true sourcesBack=true"
+  },
+  {
+    "id": "S1e-escape-layered",
+    "pass": true,
+    "detail": "esc1(sources=false,preview=true) esc2(preview=false,panel=true)"
+  },
+  {
+    "id": "S2-copy-toast",
+    "pass": true,
+    "detail": "toast=字幕已复制"
+  },
+  {
+    "id": "S2-clipboard-equals-preview",
+    "pass": true,
+    "detail": "clipNorm===expected:true clipNorm===SUB_TEXT:true len=1230/1230 换行=CRLF(平台规范化)"
+  },
+  {
+    "id": "S4-unreachable-immediate-toast",
+    "pass": true,
+    "detail": "toast=未保存：Obsidian 未连接。可先复制，或打开 Obsidian 后重试 elapsed=150ms"
+  },
+  {
+    "id": "S4b-button-restored",
+    "pass": true,
+    "detail": "{\"disabled\":false,\"text\":\"存入 Obsidian\"}"
+  },
+  {
+    "id": "S3-save-toast-path",
+    "pass": true,
+    "detail": "toast=字幕已存好：11_Generate/QA字幕测试三件套预览-字幕.md"
+  },
+  {
+    "id": "S3b-vault-file-content",
+    "pass": true,
+    "detail": "exists=true fmOk=true bodyOk=true path=11_Generate/QA字幕测试三件套预览-字幕.md"
+  },
+  {
+    "id": "S5-unique-path-no-overwrite",
+    "pass": true,
+    "detail": "toast5=字幕已存好：11_Generate/QA字幕测试三件套预览-字幕-20261029-124607.md firstUnchanged=true secondOnDisk=true"
+  },
+  {
+    "id": "S6a-inflight-disabled",
+    "pass": true,
+    "detail": "inFlight={\"disabled\":true,\"text\":\"保存中…\"} putsInFlight=1 putsTotal=1 restored={\"disabled\":false,\"text\":\"存入 Obsidian\"}"
+  },
+  {
+    "id": "S6b-task-cache-hit-no-network",
+    "pass": true,
+    "detail": "rows=25 first=任务缓存行1：完整字幕暂存于任务记录 last=任务缓存行25：完整字幕暂存于任务记录 warn=false loadingSeen=false（假bvid重拉必败→非降级即未走重拉）"
+  },
+  {
+    "id": "S6c-refetch-fail-degraded",
+    "pass": true,
+    "detail": "loadingSeen=false rows=8 degraded=true warn=true copyEnabled=true"
+  },
+  {
+    "id": "S6d-refetch-correct-page",
+    "pass": true,
+    "detail": "viewHit=true playerCids=[\"43137565223\"] expect=43137565223 reqs=3"
+  }
+]
