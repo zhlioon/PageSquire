@@ -29,7 +29,8 @@ import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
-import { cleanBiliTitle } from '../shared/util';
+import { composeNote } from '../lib/tagging';
+import { cleanBiliTitle, sanitizeFileName, localDateTime, normalizeDir } from '../shared/util';
 
 setPipelineOwner('sw');
 
@@ -602,6 +603,43 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse({ ok: true, path: finalPath });
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'subtitle.save': {
+        // 字幕预览面板「存入 Obsidian」：零模型的即时动作。
+        // 刻意区别于任务管线 waiting-rest 的挂起语义——Obsidian 未连接时立即失败回执，
+        // 绝不静默、绝不挂起等待（用户在面板前等着结果）；也不建 ps.t 任务、不走任务管线。
+        const { title, url, text } = msg as { title?: string; url?: string; text?: string };
+        if (!text || !text.trim()) {
+          sendResponse({ ok: false, kind: 'error', message: '字幕内容为空' });
+          return;
+        }
+        const s = await getSettings();
+        const conn = restConnFromSettings(s);
+        // 先探测再写入：kind 透传给前端——unreachable 用固定指路文案，其余如实展示原因
+        const probe = await probeRest(conn);
+        if (!probe.ok) {
+          sendResponse({ ok: false, kind: probe.kind, message: probe.message });
+          return;
+        }
+        try {
+          const t = cleanBiliTitle(title ?? '') || title?.trim() || '视频字幕';
+          const dir = normalizeDir(s.noteDir.trim() || '11_Generate/');
+          // 文件名固定带「-字幕」后缀与转写笔记区分；重名经 uniquePath 加序号，永不覆盖既有文件
+          const notePath = await uniquePath(conn, `${dir}${sanitizeFileName(t)}-字幕.md`);
+          const content = composeNote({
+            title: t,
+            url: url ?? '',
+            date: localDateTime(),
+            body: text.trim(),
+            tags: ['字幕'],
+            links: [],
+          });
+          await putNote(conn, notePath, content);
+          sendResponse({ ok: true, path: notePath });
+        } catch (e) {
+          sendResponse({ ok: false, kind: 'error', message: e instanceof Error ? e.message : String(e) });
         }
         return;
       }

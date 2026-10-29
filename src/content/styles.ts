@@ -217,17 +217,20 @@ export const FLOAT_CSS = `
   color: var(--ps-coral-deep);
   font-weight: 600;
 }
-/* C5 字幕源徽标（始终进入上下文，无固定语义） */
+/* C5 字幕源徽标（始终进入上下文，无固定语义）；预览入口改造后是可点按钮 */
 .subtag {
   border: 1px solid #ffc5b9;
   background: var(--ps-coral-soft);
   color: var(--ps-coral-deep);
   border-radius: 999px;
   padding: 4px 10px;
+  font-family: inherit;
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
+  cursor: pointer;
 }
+.subtag:hover { background: #ffe4da; border-color: #ffab98; }
 .empty-src {
   padding: 26px 18px;
   text-align: center;
@@ -235,6 +238,60 @@ export const FLOAT_CSS = `
   font-size: 12.5px;
   line-height: 1.7;
 }
+
+/* 字幕预览面板（subtitle-preview drawer）：带时间戳逐行全文 + 复制/存入动作条 */
+.drawer-head .sub-meta {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ps-muted);
+  white-space: nowrap;
+}
+.sub-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 14px 0;
+}
+.sub-warn {
+  font-size: 11.5px;
+  color: #b45309;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  padding: 5px 9px;
+  line-height: 1.5;
+}
+.sub-lines {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  background: #fff;
+}
+.sub-loading { color: var(--ps-muted); padding: 20px 0; text-align: center; }
+.sub-line { display: flex; gap: 8px; align-items: baseline; word-break: break-word; }
+.sub-ts {
+  flex: 0 0 auto;
+  color: var(--ps-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.sub-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--ps-line);
+}
+.sub-actions button:disabled { opacity: .55; cursor: default; }
 
 /* 1h H2：消息区定位包装——回底悬浮钮的定位基准（absolute 相对它，不随内容滚动） */
 .msg-wrap { position: relative; flex: 1; min-height: 0; display: flex; }

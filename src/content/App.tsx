@@ -1,7 +1,7 @@
 // 浮窗主组件：Tab 壳（对话/任务/历史）+ 多会话 + 页面邮戳 + 流式对话（1b）
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ChatMessage, Session, Task, TaskStatus } from '../shared/types';
+import type { ChatMessage, Session, SessionSubtitleSource, SubtitleLine, Task, TaskStatus } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
 import { QUICK_COMMANDS, taskKey } from '../shared/constants';
 import {
@@ -35,6 +35,7 @@ import { collectSources, type SourceEntry } from '../lib/context';
 import { captureStamp, initSelectionTracker } from './stamp';
 import { renderMarkdown } from '../lib/md';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
+import { formatSubtitleText } from '../lib/bilibili';
 import { uid, localDateTime, cleanBiliTitle } from '../shared/util';
 import {
   clamp,
@@ -86,6 +87,18 @@ export function App({ setHostPos, drainPending }: Props) {
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   /** 引用面板（C3）：当前会话实际进入上下文的页面列表 */
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  /** 字幕预览面板：打开时快照字幕源（src）并解析全文——与当前会话解耦，
+   *  切换会话时关闭，避免展示与当前对话无关的旧字幕 */
+  const [subPreview, setSubPreview] = useState<{
+    src: SessionSubtitleSource;
+    /** 带时间戳字幕全文（[mm:ss] 内容 逐行；未截断时会话里存的就是全文） */
+    text: string;
+    /** partial=true：完整版未能取回（任务缓存与重拉都失败），展示的是进上下文的截断版 */
+    partial: boolean;
+    loading: boolean;
+  } | null>(null);
+  /** 「存入 Obsidian」请求在途（防重复点击） */
+  const [subSaving, setSubSaving] = useState(false);
   /** 原位编辑：编辑中的用户消息（下标+草稿）与丢弃确认弹层（方案b） */
   const [editingMsg, setEditingMsg] = useState<{ index: number; draft: string } | null>(null);
   const [editConfirm, setEditConfirm] = useState<{
@@ -216,6 +229,79 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!active) return;
     const updated = await setSourcePinned(active.id, sourceKey, pinned).catch(() => null);
     if (updated) setActive({ ...updated });
+  }
+
+  /** 打开字幕预览面板（引用面板字幕徽标入口）。
+   *  会话里存的 text 是进上下文的版本：未截断（<96k 字，绝大多数视频）它就是全文，直接展示；
+   *  截断版（>3h 超长视频）需另取完整字幕（取回失败则如实展示截断版并标注）。 */
+  function openSubtitlePreview(sub: SessionSubtitleSource): void {
+    setSubPreview({ src: sub, text: sub.truncated ? '' : sub.text, partial: false, loading: sub.truncated });
+    if (!sub.truncated) return;
+    void (async () => {
+      const full = await fetchFullSubtitleText(sub);
+      // 同源校验：期间用户可能重开面板换了一份字幕，旧结果不得覆盖新面板
+      setSubPreview((cur) =>
+        cur && cur.src === sub ? { ...cur, text: full ?? sub.text, partial: full === null, loading: false } : cur,
+      );
+    })();
+  }
+
+  /** 取完整字幕文本（截断会话专用）：① 优先不重拉——转笔记任务记录里暂存的完整字幕行
+   *  （管线 fetching 阶段落盘，同 bvid 同分 P 才可信）；② 无缓存则按 bvid 重拉
+   *  （与「引入字幕」同链路，分 P 号从来源 URL 解析）。两路都失败返回 null（兜底截断版）。 */
+  async function fetchFullSubtitleText(sub: SessionSubtitleSource): Promise<string | null> {
+    const page = parseBiliUrl(sub.url)?.page ?? 1;
+    try {
+      const map = await getTasks();
+      const hit = Object.values(map).find(
+        (t) => t.kind !== 'chat' && t.bvid === sub.bvid && t.page === page && !!t.subtitle?.length,
+      );
+      if (hit?.subtitle?.length) return formatSubtitleText(hit.subtitle);
+    } catch { /* 读任务缓存失败：落到重拉 */ }
+    const ref = parseBiliUrl(sub.url) ?? (sub.bvid ? { bvid: sub.bvid } : null);
+    if (!ref) return null;
+    try {
+      const r = (await chrome.runtime.sendMessage({ type: 'bili.subtitleForChat', ref, page })) as {
+        ok: boolean;
+        lines?: SubtitleLine[];
+      };
+      if (r?.ok && r.lines && r.lines.length > 0) return formatSubtitleText(r.lines);
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 预览面板「复制全部」：完整字幕（带时间戳）进剪贴板，不依赖 Obsidian/网络 */
+  async function onCopySubtitle(text: string) {
+    const ok = await copyText(text);
+    showToast(ok ? 'ok' : 'err', ok ? '字幕已复制' : '复制失败，请手动选择文本复制');
+  }
+
+  /** 预览面板「存入 Obsidian」：即时动作（SW subtitle.save），不建任务、不走管线。
+   *  未连接时 SW 立即回失败（绝不挂起等待），这里立即 toast 给出路。 */
+  async function onSaveSubtitle(sub: SessionSubtitleSource, text: string) {
+    if (subSaving) return;
+    setSubSaving(true);
+    try {
+      const r = (await chrome.runtime.sendMessage({
+        type: 'subtitle.save',
+        title: sub.title,
+        url: sub.url,
+        text,
+      })) as { ok: boolean; path?: string; kind?: string; message?: string };
+      if (r?.ok && r.path) {
+        showToast('ok', `字幕已存好：${r.path}`);
+      } else if (r?.kind === 'unreachable') {
+        showToast('err', '未保存：Obsidian 未连接。可先复制，或打开 Obsidian 后重试');
+      } else {
+        showToast('err', `未保存：${r?.message ?? '未知错误'}`);
+      }
+    } catch (e) {
+      showToast('err', `未保存：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSubSaving(false);
+    }
   }
 
   const portRef = useRef<chrome.runtime.Port | null>(null);
@@ -1049,6 +1135,7 @@ export function App({ setHostPos, drainPending }: Props) {
     settlePendingStream();
     setStreaming(false);
     resetTaskCards(); // B2：切会话 → 任务卡片消失
+    setSubPreview(null); // 字幕预览是打开时会话的快照，切会话即关（防展示错字幕）
     setPlusOpen(false);
     setCmdForm(false);
     const s = await createSession(captureStamp());
@@ -1073,6 +1160,7 @@ export function App({ setHostPos, drainPending }: Props) {
       settlePendingStream();
       setStreaming(false);
       resetTaskCards(); // B2：切会话 → 任务卡片消失
+      setSubPreview(null); // 字幕预览随会话关（快照属于原会话）
       await setActiveSessionId(id);
       const s = sessions.find((x) => x.id === id) ?? null;
       setActive(s);
@@ -1298,12 +1386,13 @@ export function App({ setHostPos, drainPending }: Props) {
   }, [visible]);
 
   /** 浮窗内快捷键动作（键位可在设置页自定义；见 shared/shortcuts.ts）。
-   *  Escape 为"逐层关闭"（1b 起菜单/历史抽屉已不存在）：引用面板 → 审阅画布 → 停止生成 → 收起浮窗。 */
+   *  Escape 为"逐层关闭"（1b 起菜单/历史抽屉已不存在）：引用面板 → 字幕预览 → 审阅画布 → 停止生成 → 收起浮窗。 */
   function runPanelAction(id: PanelShortcutAction) {
     switch (id) {
       case 'stopOrCollapse':
         if (plusOpen) setPlusOpen(false);
         else if (sourcesOpen) setSourcesOpen(false);
+        else if (subPreview) setSubPreview(null);
         else if (reviewOpen) closeReviewDrawer();
         else if (streamingRef.current) onStopStreaming();
         else toggle();
@@ -2163,7 +2252,18 @@ export function App({ setHostPos, drainPending }: Props) {
                   </div>
                 </div>
                 {s.mode === 'subtitle' ? (
-                  <span class="subtag" title="字幕由用户显式引入，始终进入上下文，不受预算限制">字幕</span>
+                  /* 字幕徽标 = 预览/复制/存盘入口（零模型直达，替代让模型在对话里流式吐原文） */
+                  <button
+                    class="subtag"
+                    title="查看字幕全文（可复制 / 存入 Obsidian）"
+                    onClick={() => {
+                      const sub = active?.subtitleSource;
+                      if (sub) openSubtitlePreview(sub);
+                    }}
+                    data-testid="btn-open-subtitle"
+                  >
+                    字幕
+                  </button>
                 ) : (
                   <button
                     class={`pinbtn${s.pinned ? ' on' : ''}`}
@@ -2177,6 +2277,72 @@ export function App({ setHostPos, drainPending }: Props) {
                 )}
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* 字幕预览面板（引用面板字幕徽标进入）：带时间戳全文逐行展示 + 复制全部 + 存入 Obsidian。
+          零模型的"看一眼、复制走、偶尔存盘"直达路径；打开/关闭是纯 UI 抽屉，不打断后台对话流 */}
+      {subPreview && (
+        <div class="drawer" data-testid="subtitle-preview">
+          <div class="drawer-head">
+            <button
+              class="iconbtn"
+              style="background:#f2f5f3;color:#18303a"
+              title="返回"
+              onClick={() => setSubPreview(null)}
+              data-testid="btn-subtitle-close"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <span>字幕预览</span>
+            <span class="sp" />
+            <span class="sub-meta">
+              {subPreview.src.lang || '未知语言'} ·{' '}
+              {subPreview.text ? subPreview.text.split('\n').length : subPreview.src.lines} 行
+            </span>
+          </div>
+          <div class="sub-head">
+            <div class="rev-title" title={subPreview.src.title}>{subPreview.src.title}</div>
+            {subPreview.partial && (
+              <div class="sub-warn" data-testid="subtitle-partial-warn">
+                未能取回完整字幕，以下为已进入上下文的截断版（复制/保存按此内容进行）
+              </div>
+            )}
+          </div>
+          <div class="sub-lines" data-testid="subtitle-lines">
+            {subPreview.loading ? (
+              <div class="sub-loading">正在取回完整字幕…</div>
+            ) : (
+              subPreview.text.split('\n').map((ln, i) => {
+                // 行格式与 formatSubtitleText 同款：[mm:ss] 内容（小时级视频分钟可达三位数）
+                const m = /^(\[\d{1,3}:\d{2}])\s?(.*)$/.exec(ln);
+                return (
+                  <div class="sub-line" key={i}>
+                    {m && <span class="sub-ts">{m[1]}</span>}
+                    <span class="sub-tx">{m ? m[2] : ln}</span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div class="sub-actions">
+            <button
+              class="minibtn ghost"
+              disabled={subPreview.loading || !subPreview.text}
+              onClick={() => void onCopySubtitle(subPreview.text)}
+              data-testid="btn-copy-subs"
+            >
+              复制全部
+            </button>
+            <button
+              class="minibtn"
+              disabled={subSaving || subPreview.loading || !subPreview.text}
+              onClick={() => void onSaveSubtitle(subPreview.src, subPreview.text)}
+              data-testid="btn-save-subs"
+            >
+              {subSaving ? '保存中…' : '存入 Obsidian'}
+            </button>
           </div>
         </div>
       )}
