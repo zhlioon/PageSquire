@@ -158,6 +158,11 @@ export async function streamChat(
         model: settings.llmModel,
         messages,
         stream: true,
+        // 思考级别取最低档：GLM-5.3-Flash 默认 max（三档 low/high/max），思考与正文共享
+        // max_tokens 输出预算，max 档曾把 65 分钟视频的转写正文截断到 5169 字（2026-10-29）。
+        // low 档实测（coding 端点流式）思考量 66→6，长笔记预算基本全让给正文；
+        // 不支持的旧模型（4.x）服务端忽略未知参数不报错。
+        reasoning_effort: 'low',
       };
       if (cap !== undefined) body.max_tokens = cap;
       if (tools && tools.length > 0) body.tools = tools;
