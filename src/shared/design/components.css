@@ -1,0 +1,346 @@
+/* 书童 PageSquire 共享组件样式 —— 浮窗 Shadow DOM 与扩展页共用
+ *
+ * 类名沿用 A3 原型（design-demos/2026-10-29/a2.css + a3.css），HTML 结构可从原型平移；
+ * 颜色/圆角/阴影一律引用 tokens.css 的语义变量，不在组件处写原值。
+ * 只放跨界面复用的控件；界面专属布局（浮窗会话窗、设置页栅格）在各自样式文件中定义。
+ */
+
+/* ===== 按钮 ===== */
+.primary {
+  background: var(--ps-action-primary);
+  color: var(--ps-action-on);
+  border: 1px solid var(--ps-action-primary);
+  border-radius: var(--ps-radius-control);
+  font-size: var(--ps-font-label);
+  font-weight: 550;
+  min-height: 37px;
+  padding: 8px 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.primary:hover:not(:disabled) {
+  background: var(--ps-action-hover);
+  border-color: var(--ps-action-hover);
+}
+.primary:active:not(:disabled) {
+  background: var(--ps-action-pressed);
+  border-color: var(--ps-action-pressed);
+}
+
+.secondary {
+  background: var(--ps-surface-panel);
+  border: 1px solid var(--ps-border-warm);
+  border-radius: var(--ps-radius-control);
+  font-size: var(--ps-font-label);
+  padding: 8px 13px;
+  min-height: 37px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--ps-text-primary);
+}
+.secondary:hover:not(:disabled) {
+  background: var(--ps-surface-inset);
+}
+
+/* 文字级操作：删除说明、跳转链接等低强调动作 */
+.text-button {
+  font-size: var(--ps-font-caption);
+  color: var(--ps-action-text);
+  padding: 0;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.icon-button {
+  width: var(--ps-control-compact);
+  height: var(--ps-control-compact);
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ps-icon-muted);
+  flex: none;
+}
+.icon-button:hover:not(:disabled) {
+  background: var(--ps-surface-inset);
+  color: var(--ps-text-primary);
+}
+
+/* ===== 表单字段 ===== */
+.field {
+  border: 1px solid var(--ps-border-warm);
+  padding: 10px 11px;
+  border-radius: 8px;
+  width: 100%;
+  background: var(--ps-surface-panel);
+  font-size: var(--ps-font-label);
+  color: var(--ps-text-primary);
+}
+.field:focus-visible {
+  outline: 2px solid var(--ps-focus-ring);
+  outline-offset: 0;
+}
+.field[aria-invalid='true'] {
+  border-color: var(--ps-status-error-strong);
+}
+.field::placeholder {
+  color: var(--ps-text-disabled);
+}
+
+.form-label {
+  display: block;
+  font-size: var(--ps-font-label);
+  font-weight: 500;
+  margin: 18px 0 8px;
+}
+
+/* ===== 开关 ===== */
+.toggle {
+  appearance: none;
+  width: 35px;
+  height: 21px;
+  flex: none;
+  position: relative;
+  border: 0;
+  border-radius: 20px;
+  background: var(--ps-border-strong);
+  cursor: pointer;
+  margin: 0;
+  transition: background var(--ps-duration-fast) ease;
+}
+.toggle::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ps-surface-panel);
+  box-shadow: 0 1px 2px rgba(48, 36, 26, 0.2);
+  transition: transform var(--ps-duration-fast) ease;
+}
+.toggle:checked {
+  background: var(--ps-action-primary);
+}
+.toggle:checked::after {
+  transform: translateX(13px);
+}
+.toggle:focus-visible {
+  outline: 3px solid var(--ps-focus-ring-soft);
+  outline-offset: 2px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 19px 0;
+  border-bottom: 1px solid var(--ps-border-default);
+}
+.toggle-row label {
+  font-weight: 500;
+}
+.toggle-row p {
+  margin: 4px 0 0;
+  font-size: var(--ps-font-caption);
+  color: var(--ps-text-secondary);
+}
+
+/* ===== 徽标与标签 ===== */
+.tag {
+  font-size: var(--ps-font-caption);
+  border-radius: 5px;
+  padding: 3px 8px;
+  color: #8d6b5c;
+  background: #f7f0e9;
+}
+
+/* 引用来源徽标（回答下方/输入区） */
+.citation {
+  margin-top: 10px;
+  color: #8d7568;
+  border: 1px solid #e9dfd7;
+  border-radius: var(--ps-radius-citation);
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--ps-font-caption);
+  padding: 3px 6px;
+  line-height: 1.5;
+}
+
+/* ===== 任务卡（A3：整卡可打开，操作同级不嵌套） ===== */
+.task-card {
+  position: relative;
+  border: 1px solid #e7e1d9;
+  border-radius: 11px;
+  background: var(--ps-surface-panel);
+  padding: 18px 18px 15px;
+  margin-bottom: 12px;
+  isolation: isolate;
+}
+.task-card:has(.task-open:hover) {
+  border-color: var(--ps-border-strong);
+  background: #fdfbf8;
+}
+.task-open,
+.task-open:hover {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  background: transparent !important;
+  padding: 0;
+}
+.task-open:focus-visible {
+  outline: 2px solid var(--ps-focus-ring);
+  outline-offset: 2px;
+}
+.task-card .task-header {
+  align-items: flex-start;
+  gap: 10px;
+  padding-right: 30px;
+  line-height: 1.65;
+  display: flex;
+}
+.task-card .task-header > span:first-child {
+  font-size: var(--ps-font-body);
+  font-weight: 500;
+  max-width: none;
+  color: #46392f;
+  flex: 1;
+}
+.task-status {
+  font-size: var(--ps-font-caption);
+  font-weight: 400;
+  flex: none;
+  color: #786e64;
+  margin-top: 2px;
+}
+.task-status.failed {
+  color: var(--ps-status-error-strong);
+}
+.task-status.success {
+  color: var(--ps-status-success-strong);
+}
+.task-status.draft {
+  color: var(--ps-status-warning-strong);
+}
+.task-card p {
+  font-size: var(--ps-font-caption);
+  color: #7f7063;
+  margin: 7px 0 14px;
+  line-height: 1.7;
+}
+.task-hint {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: var(--ps-font-caption);
+  color: #866b55;
+}
+.task-hint svg {
+  width: 12px;
+  height: 12px;
+}
+.task-card .task-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 0;
+  position: static;
+  width: auto;
+  min-height: 0;
+}
+.task-card .task-actions > button {
+  position: relative;
+  z-index: 2;
+}
+.task-card .task-actions:has(button:only-child) {
+  margin: 0;
+}
+.task-card .task-actions > .text-button {
+  min-height: 27px;
+}
+.task-delete {
+  position: absolute !important;
+  top: 8px;
+  right: 7px;
+  left: auto;
+  width: var(--ps-control-compact);
+  height: var(--ps-control-compact);
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  color: #8a7b6e;
+  z-index: 2;
+}
+.task-delete:hover:not(:disabled) {
+  background: var(--ps-action-soft);
+  color: var(--ps-action-text);
+}
+.task-delete svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ===== 确认弹层（编辑重生成/删除任务） ===== */
+.confirm-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(48, 36, 26, 0.19);
+  display: grid;
+  place-items: center;
+  z-index: 100;
+  padding: 20px;
+}
+.confirm-box {
+  width: min(380px, 100%);
+  padding: 25px;
+  background: var(--ps-surface-panel);
+  border: 1px solid #ddd3c8;
+  border-radius: 14px;
+  box-shadow: var(--ps-shadow-pop);
+}
+.confirm-box h2 {
+  font-size: 18px;
+  font-weight: 500;
+  margin: 0 0 14px;
+}
+.confirm-box p {
+  font-size: var(--ps-font-body);
+  line-height: 1.8;
+  color: var(--ps-text-secondary);
+  margin: 0 0 23px;
+}
+.confirm-box > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* ===== 键位按钮（设置页快捷键录入） ===== */
+.key-button {
+  border: 1px solid #dcd3c8;
+  background: var(--ps-surface-panel);
+  border-radius: 7px;
+  min-width: 95px;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: var(--ps-font-caption);
+  color: #6d5440;
+}
+.key-button.recording {
+  border-color: var(--ps-action-primary);
+  color: var(--ps-action-primary);
+}

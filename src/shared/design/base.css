@@ -1,0 +1,109 @@
+/* 书童 PageSquire 公共基础样式 —— 与 tokens.css 配套
+ *
+ * 覆盖元素 reset、焦点可见性、无障碍工具类与减少动效。
+ * 组件样式（按钮/字段/卡片等）在各界面样式文件中基于 token 展开；
+ * 这里只放「任何界面都成立」的元素级规则。
+ */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--ps-font);
+  font-size: var(--ps-font-body);
+  line-height: var(--ps-line-height-body);
+  color: var(--ps-text-primary);
+  background: var(--ps-surface-canvas);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--ps-focus-ring-soft);
+  outline-offset: 3px;
+}
+
+svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+  flex: none;
+}
+
+button svg {
+  pointer-events: none;
+}
+
+/* 屏幕阅读器专用 */
+.sr,
+.ps-sr {
+  position: absolute;
+  clip: rect(0, 0, 0, 0);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.hidden,
+[hidden] {
+  display: none !important;
+}
+
+button,
+textarea,
+input {
+  transition:
+    background var(--ps-duration-fast) ease,
+    border-color var(--ps-duration-fast) ease,
+    box-shadow var(--ps-duration-fast) ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

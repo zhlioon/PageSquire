@@ -1,0 +1,111 @@
+/* 书童 PageSquire 语义 token —— 单一来源
+ *
+ * 来源：docs/design-system/tokens.draft.json（candidates.a 纸间·朱砂，2026-11-18 验收）
+ * 与 design-demos/2026-10-29/a2.css + a3.css 的实际 CSS 变量对齐。
+ *
+ * 用法：
+ * - 扩展页（options/popup）：import 本文件，变量落在 :root
+ * - 浮窗 Shadow DOM：import '...?raw' 后写入 <style>，:host 选择器生效
+ * 颜色原值只允许出现在本文件；组件一律引用语义变量。
+ * 新增颜色/圆角/字号须先在 tokens.draft.json 登记再同步到这里。
+ */
+:root,
+:host {
+  /* 表面 */
+  --ps-surface-canvas: #f4f3f1;
+  --ps-surface-panel: #ffffff;
+  --ps-surface-raised: #ffffff;
+  --ps-surface-inset: #f8f7f5;
+
+  /* 文字 */
+  --ps-text-primary: #292827;
+  --ps-text-secondary: #77736f;
+  --ps-text-disabled: #908d85;
+
+  /* 边界 */
+  --ps-border-default: #eae7e3;
+  --ps-border-strong: #c4bfb4;
+  --ps-border-warm: #ddd5cb; /* 按钮与输入框的暖调边线（原型 #e1d8cd/#ded5cb/#ddd6ce 归一） */
+
+  /* 主操作（朱砂） */
+  --ps-action-primary: #b83c36;
+  --ps-action-hover: #9d2f2a;
+  --ps-action-pressed: #8d2b27;
+  --ps-action-on: #ffffff;
+  --ps-action-soft: #fcf0ed;
+  --ps-action-text: #a1443c; /* 文字级操作（重试/停止等低强调动作） */
+
+  /* 图标与次要控件色 */
+  --ps-icon-muted: #837b73;
+
+  /* 焦点 */
+  --ps-focus-ring: #b83c36;
+  --ps-focus-ring-soft: rgba(184, 60, 54, 0.44);
+
+  /* 状态（浅色语义对，含强色用于徽标文字） */
+  --ps-status-success-text: #21634b;
+  --ps-status-success-surface: #ecf5ef;
+  --ps-status-success-strong: #37735b;
+  --ps-status-warning-text: #805a16;
+  --ps-status-warning-surface: #fff5de;
+  --ps-status-warning-strong: #98683d;
+  --ps-status-error-text: #a52f3c;
+  --ps-status-error-surface: #fceef0;
+  --ps-status-error-strong: #a33d35;
+  --ps-status-info-text: #385d85;
+  --ps-status-info-surface: #edf3fa;
+
+  /* 圆角（按组件角色） */
+  --ps-radius-citation: 5px;
+  --ps-radius-control: 9px;
+  --ps-radius-input: 13px;
+  --ps-radius-panel: 20px;
+  --ps-radius-pill: 999px;
+
+  /* 阴影（浮窗与宿主页区分的一层阴影） */
+  --ps-shadow-panel: 0 16px 60px rgba(48, 36, 26, 0.07), 0 2px 8px rgba(48, 36, 26, 0.03);
+  --ps-shadow-pop: 0 16px 60px rgba(48, 36, 26, 0.125), 0 0 0 1px rgba(48, 36, 26, 0.04);
+
+  /* 字体 */
+  --ps-font: 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+
+  /* 字号与行高 */
+  --ps-font-caption: 12px;
+  --ps-font-label: 13px;
+  --ps-font-body: 14px;
+  --ps-font-body-lg: 15px;
+  --ps-font-section: 17px;
+  --ps-font-title: 22px;
+  --ps-line-height-body: 1.7;
+  --ps-line-height-reading: 1.85;
+
+  /* 字重 */
+  --ps-weight-regular: 400;
+  --ps-weight-medium: 500;
+  --ps-weight-semibold: 600;
+
+  /* 控件高度 */
+  --ps-control-compact: 32px;
+  --ps-control-default: 36px;
+  --ps-control-primary: 40px;
+
+  /* 间距（4px 基础尺度） */
+  --ps-space-1: 4px;
+  --ps-space-2: 8px;
+  --ps-space-3: 12px;
+  --ps-space-4: 16px;
+  --ps-space-5: 20px;
+  --ps-space-6: 24px;
+  --ps-space-8: 32px;
+  --ps-space-10: 40px;
+  --ps-space-12: 48px;
+
+  /* 动效 */
+  --ps-duration-fast: 120ms;
+  --ps-duration-normal: 180ms;
+
+  /* 浮窗 */
+  --ps-panel-width: 430px;
+  --ps-composer-height-default: 32px;
+  --ps-composer-height-max: 280px;
+}
