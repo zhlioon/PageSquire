@@ -19,4 +19,4 @@ function run(cfg) {
 
 run('vite.content.config.ts');
 run('vite.config.ts');
-console.log('build ok: dist/');
+console.log(`build ok: ${process.env.PS_DIST ?? 'dist-migration'}/`);

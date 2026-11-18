@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const ROOT = path.resolve(import.meta.dirname, '..', '..');
-export const DIST = path.join(ROOT, 'dist');
+// 迁移期与构建默认同口径：PS_DIST 未设置时加载 dist-migration（迁移版构建），
+// 回归旧版/回退验证时显式 PS_DIST=dist
+export const DIST = path.join(ROOT, process.env.PS_DIST ?? 'dist-migration');
 export const PROFILE = path.join(ROOT, 'qa', 'tmp', 'edge-profile');
 export const SHOTS = path.join(ROOT, 'qa', 'shots');
 
