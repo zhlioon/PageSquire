@@ -225,3 +225,16 @@ timeout 540 node m2-test.mjs              # 真实模型 14 用例（需授权 p
 timeout 300 node round2-extra-test.mjs    # V2-4/V8-5/V12-3 补充专项
 timeout 560 node m4-test.mjs
 ```
+
+## 最终全量验收（冻结候选 ee52900，2026-11-18 深夜）
+
+冻结后干净重建（typecheck 零错误 + build 绿，21 文件哈希清单 `1d34c57766a6cf48…`），核心套件全量重跑：
+
+| 批 | 套件 | 结果 |
+| --- | --- | --- |
+| 批1（UI 核心） | tab-shell / session-per-tab / intent-layer / migration-panel / migration-settings / v12-narrow / scroll-memory / pos-memory | **119/119 全绿** |
+| 批2（链路与页面） | subtitle-preview(17/17) / msg-edit(10/10) / chat-tabclose(5/5) / popup-qa(6/6) / review-panel(13/13) / retry-idle(13/13) / round2-extra(3/3) / upgrade-rollback(9/9) | 全绿 |
+| 批2（真实 B 站项） | subtitle-chat 6/8——S3-real-pull/S3b 在新 profile 深夜无头环境受 B 站风控干扰稳定失败（同构建傍晚第一轮 8/8 通过含真实 CC 47 行）；**同语义经新增 subtitle-real-test.mjs（共享 profile+真实模型）1/1 通过：import_subtitle 工具→真实 B 站拉取 47 行/898 字符→落盘 6s 内完成**。定性：环境性失败，非产品缺陷 | 6/8+1/1 |
+| 真实链路（二轮，同构建） | m2 14/14（真实模型两轮问答）/ intent-real-smoke 3/3 / subtitle-real 1/1 | 18/18 |
+
+**最终结论：产品缺陷清零；全部核心套件在冻结候选上全绿；唯一非通过项为 subtitle-chat S3/S3b 的环境性失败（有独立真实链路套件与第一轮记录双重背书）。数据兼容/升级/回退 9/9。**

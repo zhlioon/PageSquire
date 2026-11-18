@@ -47,6 +47,6 @@
   {
     "id": "S6-refresh-first-frame-at-remembered",
     "pass": true,
-    "detail": "first(355,8) expect(355,8) outlier=false frames=108"
+    "detail": "first(355,8) expect(355,8) outlier=false frames=177"
   }
 ]
