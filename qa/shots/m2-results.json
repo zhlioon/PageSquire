@@ -7,7 +7,7 @@
   {
     "id": "shadow-dom-isolation",
     "pass": true,
-    "detail": "{\"shadow\":true,\"font\":\"\\\"Segoe UI\\\", \\\"Microsoft YaHei\\\", system-ui, -apple-system, sans-serif\"}"
+    "detail": "{\"shadow\":true,\"font\":\"\\\"PingFang SC\\\", \\\"Microsoft YaHei\\\", system-ui, -apple-system, sans-serif\"}"
   },
   {
     "id": "collapse-expand",
@@ -22,12 +22,12 @@
   {
     "id": "stamp-answer",
     "pass": true,
-    "detail": "根据引用1，文章提到的原型机代号是QBIT-777，审稿编号是PSQ-A-2026。\n文章主要介绍了量子计算的基本概念，指出量子计算机使用量子比特作为基本信息单位，与经典比特不同，量子比特可以处于叠加态。文中详细解释了叠加与纠缠这两个核心特"
+    "detail": "原型机代号是 QBIT-777（包含 12 个超导量子比特），内部审稿编号是 PSQ-A-2026。\n主要内容概括（约200字）：\n这篇文章是一篇量子计算入门科普。量子计算机以量子比特为基本信息单位，与只能取 0 或 1 的经典比特不同，量"
   },
   {
     "id": "streaming",
     "pass": true,
-    "detail": "increments=21, samples=59, lastLen=263"
+    "detail": "increments=11, samples=22, lastLen=353"
   },
   {
     "id": "auto-expand-on-navigate",
@@ -37,32 +37,32 @@
   {
     "id": "history-restored",
     "pass": true,
-    "detail": "userMsgs=2"
+    "detail": "userMsgs=1"
   },
   {
     "id": "cross-page-compare",
     "pass": true,
-    "detail": "当前页面（引用1）的主题是家庭手工制作欧式面包的直接发酵法流程与技巧。\n上一个页面（引用2）的主题是量子计算机的基本原理、量子特性及潜在应用领域介绍。"
+    "detail": "当前页面（引用1）的主题是手工烤面包制作指南，介绍在家用直接发酵法制作欧式面包的原料配比、发酵判断、炉温与蒸汽控制等要点。\n上一个页面（引用2）的主题是量子计算入门科普，介绍量子比特、叠加与纠缠、退相干问题及量子计算的应用前景等基本概念。"
   },
   {
     "id": "new-session",
     "pass": true,
-    "detail": "emptyHint=1, drawerItems=3"
+    "detail": "emptyHint=1, drawerItems=2"
   },
   {
     "id": "switch-session",
     "pass": true,
-    "detail": "msgsAfterSwitch=3"
+    "detail": "msgsAfterSwitch=2"
   },
   {
     "id": "delete-session",
     "pass": true,
-    "detail": "before=3, after=2"
+    "detail": "before=2, after=1"
   },
   {
     "id": "persist-after-reload",
     "pass": true,
-    "detail": "msgs=6"
+    "detail": "msgs=4"
   },
   {
     "id": "summon-on-normal-site",

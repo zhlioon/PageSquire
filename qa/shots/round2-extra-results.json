@@ -1,0 +1,17 @@
+[
+  {
+    "id": "V2-4-video-fullscreen-lock-restore",
+    "pass": true,
+    "detail": "locked=true fs=true panelAlive=true exitFs=true panelAfter=true lockHeld=true restored=true"
+  },
+  {
+    "id": "V8-5-shortcut-record-conflict-esc",
+    "pass": true,
+    "detail": "recording=true key=\"Ctrl+Alt+PageDown\" conflict=true escExit=true"
+  },
+  {
+    "id": "V12-3-reduced-motion",
+    "pass": true,
+    "detail": "{\"hasReduceRule\":true,\"probe\":\"no-element\",\"matches\":true}"
+  }
+]

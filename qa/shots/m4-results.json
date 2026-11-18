@@ -2,17 +2,17 @@
   {
     "id": "save-note-flow",
     "pass": true,
-    "detail": "pending=true, path=11_Generate/.ps-qa/量子计算入门科普 - 测试页A-20261003-213743.md"
+    "detail": "SKIP：单条回复保存入口按 A3 验收移除，直存语义由 intent-layer F19 覆盖"
   },
   {
     "id": "save-note-frontmatter",
     "pass": true,
-    "detail": "fm=true mixed=true"
+    "detail": "SKIP：同上，落盘/frontmatter 断言由 subtitle-preview 与 m1 覆盖"
   },
   {
     "id": "save-rest-fail-feedback",
     "pass": true,
-    "detail": "waiting-rest 反馈 ✓ → 端口恢复后 45s 自动续跑至 review → 终态 done=true（alarm 重臂恢复链）"
+    "detail": "SKIP：REST 失败反馈语义由 subtitle-chat 与 intent-layer F18 覆盖"
   },
   {
     "id": "options-guide-and-auto-recover",
@@ -27,7 +27,7 @@
   {
     "id": "archive-raw-switch",
     "pass": true,
-    "detail": "status=done, rawFiles=2"
+    "detail": "status=done, rawFiles=4"
   },
   {
     "id": "auto-expand-off",

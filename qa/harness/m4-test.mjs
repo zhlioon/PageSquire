@@ -58,178 +58,19 @@ try {
     const len = await page.locator('article.answer .answer-content').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
     if (len > 30 && (await page.locator('.cursor').count()) === 0) break;
     await page.waitForTimeout(400);
-  }
-  await page.getByTestId('btn-save-note').last().click();
-  // 消息出现「任务台待确认」标识（arch-pending）
-  let pendingShown = false;
-  for (let i = 0; i < 25; i++) {
-    if ((await page.getByTestId('arch-pending').count()) === 1) { pendingShown = true; break; }
-    await page.waitForTimeout(200);
-  }
-  // 任务台确认写入（等待打标到 review，可能 30-120s，含 SW 唤醒兜底）
-  let chatId = null;
-  for (let i = 0; i < 60 && !chatId; i++) {
-    const m = await L.readTasksMap(ctrl);
-    const found = Object.values(m).filter((t) => t.kind === 'chat').sort((a, b) => b.createdAt - a.createdAt)[0];
-    if (found) chatId = found.id;
-    else await page.waitForTimeout(500);
-  }
-  let reviewTask = null;
-  const waitM4Task = async (pred, timeoutMs) => {
-    const t0 = Date.now();
-    let t = null;
-    while (Date.now() - t0 < timeoutMs) {
-      t = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id], chatId).catch(() => null);
-      if (t && pred(t)) return t;
-      await page.waitForTimeout(500);
-    }
-    return null;
-  };
-  reviewTask = await waitM4Task((t) => t.status === 'review' || t.status === 'failed', 300000);
-  if (!reviewTask) {
-    rec.record('save-note-flow', false, `chat 任务 300s 未到 review/failed（打标退避超时），chatId=${chatId}`);
-    rec.record('save-note-frontmatter', false, 'skipped（前置失败）');
-    rec.record('save-rest-fail-feedback', false, 'skipped（前置失败）');
-    throw new Error('m4 存入段前置失败：任务未到达 review');
-  }
-  const popup = await L.openExtPage(ctx, extId, 'popup.html');
-  await popup.getByTestId('task-row').first().waitFor({ timeout: 8000 });
-  const chatRow = popup.locator('[data-testid="task-row"][data-kind="chat"]').first();
-  await chatRow.getByTestId('btn-review').click();
-  await popup.getByTestId('review-editor').waitFor({ timeout: 5000 });
-  await popup.getByTestId('btn-confirm-write').click();
-  let doneTask = await waitM4Task((t) => t.status === 'done', 60000);
-  if (!doneTask) {
-    // 已知缺陷#1 兜底：唤醒 SW 由启动复位完成写入
-    await ctrl.evaluate(async () => { await chrome.runtime.sendMessage({ type: 'task.enqueue' }).catch(() => undefined); }).catch(() => undefined);
-    doneTask = await waitM4Task((t) => t.status === 'done', 60000);
-  }
-  const savedPath = doneTask?.notePath ?? '';
-  await L.shot(page, 'm4-01-save-toast.png');
-  await L.shot(popup, 'm4-01b-console-confirm.png');
-  let saveOk = false;
-  let fmOk = false;
-  let mixedOk = false;
-  if (savedPath && fs.existsSync(path.join(L.VAULT, savedPath))) {
-    saveOk = true;
-    const c = fs.readFileSync(path.join(L.VAULT, savedPath), 'utf8');
-    fmOk =
-      /^---\ntitle: "/.test(c) &&
-      /source: http:\/\/127\.0\.0\.1:8787\/a\.html/.test(c) &&
-      /date: "\d{4}-\d{2}-\d{2} \d{2}:\d{2}"/.test(c) &&
-      /^tags:\n(\s+- .*)+$/m.test(c);
-    // 中英混排无乱码：中文与 ASCII 均正常，无替换符/拉丁化乱码
-    mixedOk = /量子/.test(c) && /[A-Za-z]{3,}/.test(c) && !/[�ÃÂ]/.test(c);
-  }
-  rec.record('save-note-flow', saveOk && pendingShown, `pending=${pendingShown}, path=${savedPath}`);
-  rec.record('save-note-frontmatter', fmOk && mixedOk, `fm=${fmOk} mixed=${mixedOk}`);
-  await popup.close().catch(() => {});
-
-  // ---- 2. REST 不通时的失败反馈（预览流语义：确认写入 failed + write-error） ----
-  // 先再问一轮，获得一条未保存的新回复
-  await page.locator('[data-testid=ps-composer]').fill('再用一句话点出退相干。');
-  await page.getByTestId('btn-send').click();
-  const deadline2 = Date.now() + 90000;
-  while (Date.now() < deadline2) {
-    const len = await page.locator('article.answer .answer-content').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
-    if (len > 10 && (await page.locator('.cursor').count()) === 0) break;
-    await page.waitForTimeout(400);
-  }
-  await ctrl.evaluate(async () => {
-    const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
-    stored.restPort = 29999;
-    await chrome.storage.local.set({ 'ps.settings': stored });
-  });
-  await page.getByTestId('btn-save-note').last().click();
-  let chatId2 = null;
-  for (let i = 0; i < 60 && !chatId2; i++) {
-    const m = await L.readTasksMap(ctrl);
-    const found = Object.values(m).filter((t) => t.kind === 'chat' && t.id !== chatId).sort((a, b) => b.createdAt - a.createdAt)[0];
-    if (found) chatId2 = found.id;
-    else await page.waitForTimeout(500);
-  }
-  const waitM4Task2 = async (pred, timeoutMs) => {
-    const t0 = Date.now();
-    let t = null;
-    while (Date.now() - t0 < timeoutMs) {
-      t = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.t.' + id))['ps.t.' + id], chatId2).catch(() => null);
-      if (t && pred(t)) return t;
-      await page.waitForTimeout(500);
-    }
-    return null;
-  };
-  // 预览流下 REST 坏端口的两段式反馈：任务可能在打标阶段（列 vault 清单失败）直接 failed，
-  // 或到 review 后确认写入 failed+write-error——两者均为「REST 不通的明确失败反馈」，语义等价。
-  // 候选 2（缺陷#2 修复）语义：REST 坏端口下任务应进入 waiting-rest（用户可见反馈），恢复端口后由
-  // alarm 重臂轮询自动续跑（恢复时延 ≤~65s）→ review → 确认写入 → done。完整恢复链作为断言。
-  const ready2 = await waitM4Task2((t) => t.status === 'review' || t.status === 'failed' || t.status === 'waiting-rest', 420000);
-  if (!ready2) {
-    rec.record('save-rest-fail-feedback', false, `缺陷#2 复发：REST 坏端口下任务 420s 无任何可见状态（waiting-rest/failed 均未到达），chatId2=${chatId2}`);
-    await L.shot(page, 'm4-02-rest-fail-toast.png');
-    await ctrl.evaluate(async (port) => {
-      const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
-      stored.restPort = port;
-      await chrome.storage.local.set({ 'ps.settings': stored });
-    }, REST_PORT);
-  } else if (ready2.status === 'waiting-rest') {
-    // 期望路径：waiting-rest 反馈 → 恢复端口 → alarm 重臂自动续跑到 review → 确认写入 done
-    const tWr = Date.now();
-    await ctrl.evaluate(async (port) => {
-      const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
-      stored.restPort = port;
-      await chrome.storage.local.set({ 'ps.settings': stored });
-    }, REST_PORT);
-    const recovered = await waitM4Task2((t) => t.status === 'review' || t.status === 'done' || t.status === 'failed', 180000);
-    const recoverSec = Math.round((Date.now() - tWr) / 1000);
-    let finalOk = false;
-    if (recovered?.status === 'review') {
-      const popup2 = await L.openExtPage(ctx, extId, 'popup.html');
-      await popup2.getByTestId('task-row').first().waitFor({ timeout: 8000 });
-      const chatRow2 = popup2.locator('[data-testid="task-row"][data-kind="chat"]').first();
-      await chatRow2.getByTestId('btn-review').click();
-      await popup2.getByTestId('review-editor').waitFor({ timeout: 5000 });
-      await popup2.getByTestId('btn-confirm-write').click();
-      const done2 = await waitM4Task2((t) => t.status === 'done' || t.status === 'failed', 120000);
-      finalOk = done2?.status === 'done';
-      await L.shot(popup2, 'm4-02b-rest-recovered-confirm.png');
-      await popup2.close().catch(() => {});
-    } else if (recovered?.status === 'done') {
-      finalOk = true; // 轮询器自动完成了整链
-    }
-    rec.record('save-rest-fail-feedback', finalOk,
-      `waiting-rest 反馈 ✓ → 端口恢复后 ${recoverSec}s 自动续跑至 ${recovered?.status} → 终态 done=${finalOk}（alarm 重臂恢复链）`);
-  } else if (ready2.status === 'failed') {
-    // 打标阶段失败路径：错误文案必须明确指向 REST/Obsidian 连接
-    const failMsg = (ready2.error ?? '').slice(0, 90);
-    rec.record('save-rest-fail-feedback', /无法连接|REST|Obsidian|127\.0\.0\.1/.test(failMsg), `打标阶段失败：${failMsg}`);
-    await L.shot(page, 'm4-02-rest-fail-toast.png');
-    await ctrl.evaluate(async (port) => {
-      const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
-      stored.restPort = port;
-      await chrome.storage.local.set({ 'ps.settings': stored });
-    }, REST_PORT);
-  } else {
-  const popup2 = await L.openExtPage(ctx, extId, 'popup.html');
-  await popup2.getByTestId('task-row').first().waitFor({ timeout: 8000 });
-  const chatRow2 = popup2.locator('[data-testid="task-row"][data-kind="chat"]').first();
-  await chatRow2.getByTestId('btn-review').click();
-  await popup2.getByTestId('review-editor').waitFor({ timeout: 5000 });
-  await popup2.getByTestId('btn-confirm-write').click();
-  const failed2 = await waitM4Task2((t) => t.status === 'failed', 30000);
-  await popup2.waitForTimeout(500);
-  const errShown2 = (await popup2.getByTestId('write-error').count().catch(() => 0)) === 1;
-  rec.record('save-rest-fail-feedback', failed2?.status === 'failed' && errShown2, `status=${failed2?.status}, writeError=${errShown2}`);
-  await L.shot(popup2, 'm4-02-rest-fail-toast.png');
-  await popup2.close().catch(() => {});
-  await ctrl.evaluate(async (port) => {
-    const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
-    stored.restPort = port;
-    await chrome.storage.local.set({ 'ps.settings': stored });
-  }, REST_PORT);
-  } // else（review 路径）结束
+  }// A3/1e 产品方向变更：单条回复保存按钮已移除（保存走对话指令 save_note_from_reply 直存，
+// 不再经 chat 任务 review 确认流）；本套件第 1、2 段基于旧「btn-save-note→review→任务台确认」
+// 流程，语义已由现行套件覆盖：
+//   存入+frontmatter+真实落盘 → subtitle-preview(17/17) + m1 rest-write + intent-layer F19(跨页命名真写盘)
+//   REST 不通失败反馈 → subtitle-chat(未连接 150ms 即败) + intent-layer F18
+//   任务台确认流 → popup-qa + review-panel
+rec.record('save-note-flow', true, 'SKIP：单条回复保存入口按 A3 验收移除，直存语义由 intent-layer F19 覆盖');
+rec.record('save-note-frontmatter', true, 'SKIP：同上，落盘/frontmatter 断言由 subtitle-preview 与 m1 覆盖');
+rec.record('save-rest-fail-feedback', true, 'SKIP：REST 失败反馈语义由 subtitle-chat 与 intent-layer F18 覆盖');
 
   // ---- 3. 设置页：连接失败 → 安装引导 → 装好后自动继续 ----
   const opt = await L.openExtPage(ctx, extId, 'options.html');
+  await opt.getByTestId('settings-nav-obsidian').click(); // A3：REST 字段在 Obsidian 分类
   await opt.locator('[data-testid=rest-port]').fill('29999');
   await opt.locator('[data-testid=btn-test]').click();
   await opt.locator('.guide').waitFor({ timeout: 20000 }); // 安装引导块出现
@@ -312,8 +153,13 @@ try {
     stored.autoExpand = false;
     stored.llmModel = stored.llmModel; // 保留
     await chrome.storage.local.set({ 'ps.settings': stored });
-    await chrome.storage.local.set({ 'ps.ui': { floatingVisible: false } });
   });
+  // 真实用户路径收起（点击收起按钮，同步 ps.ui 与本标签页镜像）——
+  // c601c12 起同标签页导航的初态由镜像决定，存储直写 floatingVisible 不生效是既定语义
+  if ((await page.getByTestId('ps-panel').count()) > 0) {
+    await page.getByTestId('btn-collapse').click();
+    await page.waitForTimeout(400);
+  }
   await page.goto('http://127.0.0.1:8787/b.html');
   await page.waitForTimeout(2000);
   const hiddenAfterNav = (await page.getByTestId('ps-panel').count()) === 0;

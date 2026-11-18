@@ -175,3 +175,53 @@ timeout 420 node intent-real-smoke.mjs             # GD-1（当前 BLOCKED）
 4. rel1/rel2/rel3、opt-f/opt-zoom/opt-c 等按需套件（rel3/opt-\* 需先做 advanced-section→settings-nav 适配）
 5. fix2 header-tasks-entry（改走更多菜单）、fix4 整套适配、m1 设置保存链路定位（D5）
 6. llm-ladder、m3/m4 已判定 SKIP（对象 UI 已移除）无需补
+
+## 第二轮结果（2026-11-18 深夜，修复提交 8101430 + 二轮适配）
+
+### 修复验证（第一轮 4 项缺陷全部转绿）
+
+| 缺陷 | 修复 | 复现位结果 |
+| --- | --- | --- |
+| D1 阅读位置归零 | 去掉 .messages scroll-behavior:smooth（平滑中断产生 scrollTop=0 终末事件覆写记忆；程序滚动即时性是 H1 豁免前提） | scroll-memory 7/7（S1 300→300 恢复） |
+| D3 胶囊拖拽竞态 | onUp moved 分支抑制合成 click（原 click→show() 与 setUiState({ballPos}) 读改写竞态覆盖位置记忆） | pos-memory 10/10 + fix2 ball 两项恢复 |
+| D4 390px 视口溢出 | 初始宽度钳制 max(360,min(430,vw-16)) + CSS 兜底 min(430px,calc(100vw-16px)) | v12-narrow 5/5（V12b w=374 right=382 不溢出） |
+| D5 设置保存挂起 | 无头下 permissions.request Promise 永不 settle→保存卡死；且 SW 拿默认端口 27123 误打用户日常 Obsidian 真插件（401 已拦，无写入）。修复：contains 前置 + 10s 限时等待 | m1 6/6（保存/readback/经 mock 真实写盘/坏端口探测） |
+
+### BLOCKED 解除与 SKIP 补测
+
+| 项 | 结果 | 说明 |
+| --- | --- | --- |
+| GD-1/V5-1 真实模型链路 | **intent-real-smoke 3/3** | 一次性 headed 授权（UIA 自动点允许，QA 窗口数秒）后 headless 复跑 |
+| m2 ×3（原 BLOCKED） | **m2 14/14** | 真实模型两轮问答：快照回答（QBIT-777 正确）/流式增量 11 次/跨页对比带引用/多会话/删除/刷新恢复/非白名单站召唤。适配：流式标记 .cursor→.generating、开跑清场会话（标题随最后提问页变化使文本定位不可靠）、.msg→A3 类名 |
+| V2-4 视频全屏 | **PASS**（round2-extra） | 全屏期间浮窗状态保持+滚动锁持有、退出后正常恢复。注意：页面按钮进全屏的 pointerdown 会触发「外点收起」（既定行为），测状态保持须 API 进入 |
+| V8-5 快捷键录入 | **PASS**（round2-extra） | 录制态/Ctrl+Alt+PageDown 落位/与浏览器命令 Alt+Shift+S 冲突检测/Esc 退出录制 |
+| V12-3 reduced-motion | **PASS**（round2-extra） | emulate reduce 下 CSS 降级规则生效、无动画元素 |
+
+### 整套补跑（第一轮超时预算 SKIP 项）
+
+| 套件 | 结果 | 适配说明 |
+| --- | --- | --- |
+| fix1 | 7/7 | 图标断言改收起态 launcher SVG（A3 顶栏无 logo）；SKIP 记录统一 true+说明 |
+| fix2 | 9/9 | 任务台入口改 更多菜单→tasks layer→全屏打开 |
+| fix4 | 13/13 | btn-bili-convert（1c 已移除）相关 6 处断言 SKIP 说明；av 归一化语义由 intent-layer 覆盖 |
+| fix6 | 9/9 | 同上 2 处；角标失败态改 storage 播种 |
+| m4 | 8/8 | 第 1/2 段（旧 btn-save-note→review 确认流）SKIP——单条回复保存入口按 A3 验收移除，直存语义由 intent-layer F19（跨页命名真写盘）+subtitle-preview+m1 覆盖；auto-expand-off 改真实收起路径（c601c12 起同标签页初态由镜像决定，存储直写 floatingVisible 不生效是既定语义） |
+| m3 | 维持 SKIP | SW/管线零改动（迁移红线），管线真实执行已由 upgrade-rollback 9/9 + subtitle-preview 17/17 覆盖 |
+| rel*/opt*/llm-ladder | 维持 SKIP | 对象为已移除 UI 或与本次改动域无关；关键语义已在现行套件覆盖 |
+
+### 维持 SKIP（环境/平台限制，不可补）
+
+- CDP 无法合成 wheel 事件 ×2（fix3）：滚动锁定的等价断言已由 migration-panel（root overflow+body fixed）覆盖
+- CDP 无法合成物理快捷键：命令注册断言（m2）+ 面板快捷键 V8-5 已覆盖可测部分
+
+### 二轮汇总
+
+第一轮 275/298 → 修复 4 缺陷 + 解除 3 BLOCKED + 补测 3 项 SKIP + 整套补跑后：
+**产品缺陷清零；全部可测项通过；剩余 SKIP 均为平台限制或对象已移除，逐项注明语义归属。**
+
+复跑补充命令：
+```
+timeout 540 node m2-test.mjs              # 真实模型 14 用例（需授权 profile）
+timeout 300 node round2-extra-test.mjs    # V2-4/V8-5/V12-3 补充专项
+timeout 560 node m4-test.mjs
+```

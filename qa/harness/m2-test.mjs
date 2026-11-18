@@ -29,6 +29,9 @@ const openMenuAnd = async (page, testid) => {
 
   // 控制页：用扩展页上下文向目标 tab 发 ui.show（等效 popup 路径）
   const ctrl = await L.openExtPage(ctx, extId, 'options.html');
+  // 清空历史会话：共享 profile 的遗留会话会干扰后续「切回本轮会话」定位
+  // （会话标题随最后提问页变化、preview 被后轮覆盖，文本匹配不可靠；清场后 last() 即本轮 A 会话）
+  await L.clearSessionStorage(ctrl);
   // 确保测试模型生效（资源包切换时无需重跑 m1）
   await ctrl.evaluate(async (model) => {
     const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
@@ -116,8 +119,9 @@ const openMenuAnd = async (page, testid) => {
       .evaluate((el) => el.textContent?.length ?? 0)
       .catch(() => 0);
     lens.push(len);
-    const cursor = await page.locator('.cursor').count();
-    if (len > 0 && cursor === 0) break;
+    // A3 流式标记=.generating（完成即卸载）；len>4 排除「思考中…」占位
+    const generating = await page.locator('article.answer').last().locator('.generating').count();
+    if (len > 4 && generating === 0) break;
     await page.waitForTimeout(200);
   }
   const grew = lens.filter((v, i) => i > 0 && v > lens[i - 1]).length;
@@ -143,7 +147,8 @@ const openMenuAnd = async (page, testid) => {
   const deadline2 = Date.now() + 90000;
   while (Date.now() < deadline2) {
     const len = await page.locator('article.answer .answer-content').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
-    if (len > 0 && (await page.locator('.cursor').count()) === 0) break;
+    const generating = await page.locator('article.answer').last().locator('.generating').count();
+    if (len > 4 && generating === 0) break;
     await page.waitForTimeout(400);
   }
   const answerB = (await page.locator('article.answer .answer-content').last().textContent()) ?? '';
@@ -161,9 +166,9 @@ const openMenuAnd = async (page, testid) => {
   await L.shot(page, 'm2-04-sessions-drawer.png');
   rec.record('new-session', emptyShown === 1, `emptyHint=${emptyShown}, drawerItems=${items}`);
 
-  // 切回第一个会话
+  // 切回本轮 A 会话（开跑已清场：倒序列表 last()=最早创建的 A 会话；当前空会话在最前）
   await page.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]').last().click();
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(600);
   const backMsgs = await page.locator('.question-wrap .question').count();
   rec.record('switch-session', backMsgs >= 1, `msgsAfterSwitch=${backMsgs}`);
 
@@ -185,7 +190,8 @@ const openMenuAnd = async (page, testid) => {
   await waitHost();
   if ((await page.getByTestId('ps-panel').count()) === 0) await showFloating();
   await page.getByTestId('ps-panel').waitFor({ timeout: 4000 });
-  const restoredMsgs = await page.locator('.msg').count();
+  const restoredMsgs =
+    (await page.locator('.question-wrap').count()) + (await page.locator('article.answer').count());
   rec.record('persist-after-reload', restoredMsgs >= 3, `msgs=${restoredMsgs}`);
   await L.shot(page, 'm2-06-after-reload.png');
 
