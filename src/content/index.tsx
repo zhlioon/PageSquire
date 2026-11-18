@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { App } from './App';
 import { FLOAT_CSS } from './styles';
-import { hostPosFromMirror } from './ui-layout';
+import { hostPosFromMirror, setPageScrollLocked } from './ui-layout';
 
 const HOST_ID = '__pagesquire_host__';
 
@@ -23,9 +23,13 @@ function mount() {
   // 已存在旧宿主（扩展重载后的孤儿上下文）→ 移除重建，由本上下文接管
   document.getElementById(HOST_ID)?.remove();
 
+  // 孤儿上下文死亡时不会清理它加在 html/body 上的滚动锁内联样式——挂载即先解除，
+  // 随后 App 的 visible effect 会按当前状态重新上锁（见 ui-layout.ts setPageScrollLocked）
+  setPageScrollLocked(false);
+
   const host = document.createElement('div');
   host.id = HOST_ID;
-  // 定位由 App 驱动（悬浮球/面板位置可拖拽记忆）；首帧从标签页镜像同步恢复，
+  // 定位由 App 驱动（launcher/面板位置可拖拽记忆）；首帧从标签页镜像同步恢复，
   // 面板展开态刷新时直接落在上次位置，不经"右下角占位→跳转"
   const initPos = hostPosFromMirror();
   host.style.setProperty('position', 'fixed', 'important');
@@ -48,29 +52,10 @@ function mount() {
   };
   const drainPending = () => pendingCommands.splice(0);
 
-  // 滚动隔离：滚轮在浮窗内时，滚动不穿透到页面。
-  // 可滚动区未到边界 → 放行内部滚动；到边界或处于非滚动区 → 拦截。
-  root.addEventListener(
-    'wheel',
-    (evt: Event) => {
-      const e = evt as WheelEvent;
-      const path = e.composedPath();
-      for (const node of path) {
-        if (node === host) break;
-        if (node instanceof Element) {
-          const st = getComputedStyle(node);
-          if (/(auto|scroll)/.test(st.overflowY) && node.scrollHeight > node.clientHeight) {
-            const atTop = node.scrollTop <= 0;
-            const atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
-            if ((e.deltaY < 0 && atTop) || (e.deltaY > 0 && atBottom)) e.preventDefault();
-            return;
-          }
-        }
-      }
-      e.preventDefault();
-    },
-    { passive: false },
-  );
+  // 宿主页滚动隔离（A3 已验收方案，替换旧的 ShadowRoot wheel 边界拦截）：
+  // 展开时 html/body 锁定 + 浮窗外 wheel/touchmove preventDefault（capture、passive:false、
+  // Ctrl+滚轮放行），内部滚动区 overscroll-behavior:contain。上锁/解锁由 App 的 visible
+  // effect 驱动 setPageScrollLocked；卸载/异常退出兜底恢复见下方 pagehide 监听。
 
   // 键盘隔离（1g G1）：浮窗内按键不冒泡到页面。按键经 Shadow DOM 重定向后事件目标成了
   // 宿主 div，页面脚本会把字母/组合键当作「非输入框按键」触发页面快捷键（GitHub 的
@@ -111,6 +96,11 @@ function mount() {
 
   render(<App setHostPos={setHostPos} drainPending={drainPending} />, container);
 }
+
+// 滚动锁的可靠性兜底：页面卸载（刷新/跳转/关闭）时恢复宿主内联样式与滚动位置。
+// A3 验收用例 V2 的"卸载恢复"；App 卸载 effect 亦会调用，这里覆盖"组件来不及卸载"的路径。
+window.addEventListener('pagehide', () => setPageScrollLocked(false));
+window.addEventListener('beforeunload', () => setPageScrollLocked(false));
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', mount, { once: true });

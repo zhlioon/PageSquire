@@ -1,0 +1,62 @@
+[
+  {
+    "id": "nav-5-categories",
+    "pass": true,
+    "detail": "nav=5 current=page"
+  },
+  {
+    "id": "model-category-fields",
+    "pass": true,
+    "detail": "model=true,true,true restPortHidden=true"
+  },
+  {
+    "id": "obsidian-category-fields",
+    "pass": true,
+    "detail": "obsidian=true,true,true llmHidden=true guide=1"
+  },
+  {
+    "id": "notes-category-fields",
+    "pass": true,
+    "detail": "notes=true,true,true,true prompt folded→open=true→true"
+  },
+  {
+    "id": "conversation-category-fields",
+    "pass": true,
+    "detail": "conv=true,true,true,true"
+  },
+  {
+    "id": "shortcuts-category",
+    "pass": true,
+    "detail": "hkRows=5 browserCommands=1"
+  },
+  {
+    "id": "dirty-and-undo",
+    "pass": true,
+    "detail": "dirty=true undo=true top=待保存 restored=true"
+  },
+  {
+    "id": "invalid-url-inline-validation",
+    "pass": true,
+    "detail": "err=请输入有效的 http(s) 接口地址。 blockedSave=true"
+  },
+  {
+    "id": "rest-fail-guide-open",
+    "pass": true,
+    "detail": "fail=✗ 无法连接 http://127.0.0.1:29999， guideOpen=true"
+  },
+  {
+    "id": "popup-header-and-cards",
+    "pass": true,
+    "detail": "summary=3 进行中 · 1 待确认 rows=[\"transcribing\",\"review\",\"failed\",\"done\"] review0=btn-review done0=btn-open-note"
+  },
+  {
+    "id": "popup-card-open-editor",
+    "pass": true,
+    "detail": "chatTip=1 preview=1"
+  },
+  {
+    "id": "popup-empty-state",
+    "pass": true,
+    "detail": "empty=1"
+  }
+]
