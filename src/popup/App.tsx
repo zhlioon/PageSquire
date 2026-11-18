@@ -1,15 +1,20 @@
-// popup：任务控制台（队列/重试/深链/预览确认编辑器 + 页面问答入口）
+// popup：任务中心（A3 task-card 视觉；队列/重试/深链/预览确认编辑器 + 页面问答入口）
 // 1b：B 站「字幕转笔记」按钮已删（转笔记走浮窗对话指令）；任务台仍是状态视图完整版——
 // 编辑器保留确认按钮，并提示浮窗内也可用对话指令写入。
 // T1：预览编辑草稿防抖落盘到任务记录（重开恢复，与浮窗审阅画布共用 useNoteDraft）；
 // T2：待办置顶不受 30 条截断；T3：chat/bili 任务统一预览确认流 + 打开笔记（obsidian://）/返回来源。
 // 通知回落深链：popup.html?task=<id> 自动展开该任务的编辑器。
+// A3：任务行升级 task-card（整卡可点开编辑器/详情，操作按钮同级不嵌套；不加删除——保持现有操作集）。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Task } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
 import { getTasks, getTaskIndex, getSettings, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
 import { useNoteDraft } from '../shared/review-draft';
 import { renderMarkdown } from '../lib/md';
+import { Icon, Logo } from '../shared/ui/Icon';
+import '../shared/design/tokens.css';
+import '../shared/design/base.css';
+import '../shared/design/components.css';
 import './styles.css';
 
 /** 标签页形态打开时的来源标签页 id（SW open.page 写入 ?summon=；工具栏弹窗形态为 null）。
@@ -99,34 +104,37 @@ export function App() {
     }
   }
 
+  const running = tasks.filter((t) => PENDING_STATUSES.includes(t.status)).length;
+  const reviewCount = tasks.filter((t) => t.status === 'review').length;
+
   return (
     <div class="wrap">
       <div class="head">
-        <img src="/icons/icon48.png" width={20} height={20} alt="" />
+        <Logo size={20} />
         <span class="title">书童 PageSquire</span>
-        <button class="gear" title="设置" onClick={() => chrome.runtime.openOptionsPage()} data-testid="popup-settings">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="summary" data-testid="task-summary">
+          {running} 进行中{reviewCount > 0 && ` · ${reviewCount} 待确认`}
+        </span>
+        <button
+          class="icon-button gear"
+          title="设置"
+          aria-label="设置"
+          onClick={() => chrome.runtime.openOptionsPage()}
+          data-testid="popup-settings"
+        >
+          <Icon name="settings" size={15} />
         </button>
       </div>
 
       {checked && (summonFrom !== null || !selfTab) && (
-        <button class="primary" onClick={summon} data-testid="popup-qa">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2  2 0 0 1 2 2z"/></svg>
+        <button class="primary qa-entry" onClick={summon} data-testid="popup-qa">
+          <Icon name="message" size={16} />
           页面问答
         </button>
       )}
 
       {hint && <div class="hint">{hint}</div>}
 
-      <div class="queue-head">
-        <span>任务队列</span>
-        <span class="dim">
-          {tasks.filter((t) => PENDING_STATUSES.includes(t.status)).length} 进行中
-          {tasks.filter((t) => t.status === 'review').length > 0 && (
-            <span class="review-count"> · {tasks.filter((t) => t.status === 'review').length} 待确认</span>
-          )}
-        </span>
-      </div>
       <div class="queue" data-testid="popup-queue">
         {tasks.length === 0 && <div class="empty-queue">暂无任务</div>}
         {tasks.map((t) => (
@@ -222,12 +230,32 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
               : 'run';
   const isChat = task.kind === 'chat';
   const srcUrl = sourceUrlOf(task);
+  // A3 整卡可点开：review/failed → 编辑器；done → 打开笔记。编辑器展开时移除覆盖层，避免遮挡输入。
+  const cardOpenable =
+    !editing && (task.status === 'review' || task.status === 'failed' || (task.status === 'done' && !!task.notePath));
+  const cardOpenLabel =
+    task.status === 'review'
+      ? '预览并确认'
+      : task.status === 'failed'
+        ? '查看任务详情'
+        : '打开笔记';
+  function onCardOpen() {
+    if (task.status === 'review' || task.status === 'failed') startEdit();
+    else void openNote();
+  }
   return (
-    <div class={`task ${statusCls}`} data-testid="task-row" data-status={task.status} data-kind={task.kind ?? 'bili'}>
-      <div class="t1">
-        <span class="kind-chip" title={isChat ? '网页回复归档' : 'B站字幕转笔记'}>{isChat ? '网页' : 'B站'}</span>
-        <span class="tname" title={task.title}>{task.title}</span>
-        <span class={`st ${statusCls}`}>{TASK_STATUS_LABEL[task.status]}</span>
+    <div class={`task-card ps-task ${statusCls}`} data-testid="task-row" data-status={task.status} data-kind={task.kind ?? 'bili'}>
+      {cardOpenable && (
+        <button type="button" class="task-open" aria-label={cardOpenLabel} title={cardOpenLabel} onClick={onCardOpen} />
+      )}
+      <div class="task-header">
+        <span class="kind-chip" title={isChat ? '网页回复归档' : 'B站字幕转笔记'}>
+          {isChat ? '网页' : 'B站'}
+        </span>
+        <span class="tname" title={task.title}>
+          {task.title}
+        </span>
+        <span class={`task-status ${statusCls}`}>{TASK_STATUS_LABEL[task.status]}</span>
       </div>
       {task.error && (
         <div class="terr" title={task.error}>
@@ -235,9 +263,7 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
         </div>
       )}
       {task.status === 'done' && task.notePath && <div class="tpath">{task.notePath}</div>}
-      {task.status === 'review' && !editing && (
-        <div class="review-hint">草稿就绪，请预览确认后写入</div>
-      )}
+      {task.status === 'review' && !editing && <div class="review-hint">草稿就绪，请预览确认后写入</div>}
       {task.incomplete === 'truncated' && (task.status === 'review' || (task.status === 'failed' && editing)) && (
         <div class="rev-warn">内容已截断：模型输出达到长度上限，正文可能不完整，可编辑补全后写入</div>
       )}
@@ -248,25 +274,25 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
           上次转写超时，点「↻ 重试」重新转写{task.partialBody ? '（超时前的部分内容可在浮窗画布查看）' : ''}
         </div>
       )}
-      <div class="t2">
+      {/* T3 返回来源：全状态统一显示、固定排在按钮行最右（各状态专属按钮在前，列表逐行对齐） */}
+      <div class="t2 task-actions">
         {(task.status === 'failed' && !editing) || task.status === 'waiting-rest' ? (
-          <button class="retry" disabled={busy} onClick={retry} data-testid="btn-retry">
+          <button class="card-btn retry" disabled={busy} onClick={retry} data-testid="btn-retry">
             {busy ? '重试中…' : '↻ 重试'}
           </button>
         ) : null}
         {task.status === 'review' && !editing && (
-          <button class="review-btn" disabled={busy} onClick={startEdit} data-testid="btn-review">
+          <button class="card-btn review-btn" disabled={busy} onClick={startEdit} data-testid="btn-review">
             预览并确认
           </button>
         )}
         {task.status === 'done' && task.notePath && (
-          <button class="review-btn" disabled={busy} onClick={openNote} data-testid="btn-open-note">
+          <button class="card-btn review-btn" disabled={busy} onClick={openNote} data-testid="btn-open-note">
             打开笔记
           </button>
         )}
-        {/* T3 返回来源：全状态统一显示、固定排在按钮行最右（各状态专属按钮在前，列表逐行对齐） */}
         {srcUrl && (
-          <button class="srclink" disabled={busy} onClick={openSource} data-testid="btn-open-source" title={srcUrl}>
+          <button class="card-btn srclink" disabled={busy} onClick={openSource} data-testid="btn-open-source" title={srcUrl}>
             ↗ 返回来源
           </button>
         )}

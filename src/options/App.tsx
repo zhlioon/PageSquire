@@ -1,6 +1,9 @@
-// 设置页：F1 首次配置向导（无 LLM key 时进入）/ 常规设置页
-// F2 高级设置折叠 · F3 未保存脏标记 + 连接验证状态持久化 · F4 数据发送范围说明
-import { useEffect, useState } from 'preact/hooks';
+// 设置页：A3 分类导航 —— AI 模型 / Obsidian / 笔记与归档 / 对话与通知 / 快捷键
+// F1 首次配置向导（无 LLM key 时进入；3 步、跳过路径、完成落 ps.wizardDone）
+// F3 未保存脏标记 + beforeunload + 连接验证状态持久化（ps.verifyState + key 指纹比对）
+// F4 数据发送范围说明；A3：保存条「撤销未保存修改」、无效值就地校验并定位、密钥显示/隐藏
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChild } from 'preact';
 import type { Settings } from '../shared/types';
 import { DEFAULT_SETTINGS, REST_POLL_INTERVAL } from '../shared/constants';
 import {
@@ -22,6 +25,10 @@ import {
   validateCombo,
   type PanelShortcutAction,
 } from '../shared/shortcuts';
+import { Logo, Icon } from '../shared/ui/Icon';
+import '../shared/design/tokens.css';
+import '../shared/design/base.css';
+import '../shared/design/components.css';
 import './styles.css';
 
 type TestState =
@@ -37,10 +44,52 @@ type SaveState = { phase: 'idle' | 'saving' } | { phase: 'ok'; message: string }
  *  保证"输入框变化即刻转待重新验证"；指纹就绪后再做精确比对。 */
 type KeyFp = { key: string; fp: string };
 
+/** A3 分类（左侧导航；窄窗口横向滚动） */
+type CategoryId = 'model' | 'obsidian' | 'notes' | 'conversation' | 'shortcuts';
+const CATEGORIES: ReadonlyArray<readonly [CategoryId, string]> = [
+  ['model', 'AI 模型'],
+  ['obsidian', 'Obsidian'],
+  ['notes', '笔记与归档'],
+  ['conversation', '对话与通知'],
+  ['shortcuts', '快捷键'],
+];
+
+/** 保存时就地校验的字段 → 所属分类（无效值定位到字段与分类） */
+type ErrorField = 'llmBaseUrl' | 'llmModel' | 'restPort' | 'sessionRetentionDays';
+const FIELD_CATEGORY: Record<ErrorField, CategoryId> = {
+  llmBaseUrl: 'model',
+  llmModel: 'model',
+  restPort: 'obsidian',
+  sessionRetentionDays: 'conversation',
+};
+const ERROR_ORDER: ErrorField[] = ['llmBaseUrl', 'llmModel', 'restPort', 'sessionRetentionDays'];
+
 const REST_PLUGIN_MARKET = 'https://obsidian.md/plugins?search=local%20rest%20api';
 const REST_PLUGIN_GITHUB = 'https://github.com/coddingtonbear/obsidian-local-rest-api';
 
-/** F4：数据发送范围说明（向导第③步与设置页 LLM 卡片共用，措辞如实不夸大） */
+/** 保存前就地校验（A3：无效地址/端口/清理天数/空模型名 → 字段级错误，不落盘） */
+function validateSettings(s: Settings): Partial<Record<ErrorField, string>> {
+  const errors: Partial<Record<ErrorField, string>> = {};
+  let u: URL | null = null;
+  try {
+    u = new URL(s.llmBaseUrl.trim());
+  } catch {
+    /* 非法地址 */
+  }
+  if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) {
+    errors.llmBaseUrl = '请输入有效的 http(s) 接口地址。';
+  }
+  if (!s.llmModel.trim()) errors.llmModel = '请输入模型名。';
+  if (!Number.isInteger(s.restPort) || s.restPort < 1 || s.restPort > 65535) {
+    errors.restPort = '端口范围为 1–65535。';
+  }
+  if (!Number.isInteger(s.sessionRetentionDays) || s.sessionRetentionDays < 1 || s.sessionRetentionDays > 365) {
+    errors.sessionRetentionDays = '请填写 1–365 的整数。';
+  }
+  return errors;
+}
+
+/** F4：数据发送范围说明（向导第③步与「AI 模型」分类共用，措辞如实不夸大） */
 function DataScope() {
   return (
     <div class="data-scope" data-testid="data-scope">
@@ -66,6 +115,36 @@ function relTime(at: number): string {
   return `${Math.round(h / 24)} 天前`;
 }
 
+/** 字段组：label + 控件 + 提示 + 就地错误（A3） */
+function FieldGroup({
+  id,
+  label,
+  hint,
+  error,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: string;
+  error?: string;
+  children: ComponentChild;
+}) {
+  return (
+    <div class={`field-group${error ? ' has-error' : ''}`}>
+      <label class="form-label" for={id}>
+        {label}
+      </label>
+      {children}
+      {hint && <p class="hint">{hint}</p>}
+      {error && (
+        <div class="field-error" role="status">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function App() {
   const [s, setS] = useState<Settings | null>(null);
   const [snapshot, setSnapshot] = useState('');
@@ -76,6 +155,11 @@ export function App() {
   const [save, setSave] = useState<SaveState>({ phase: 'idle' });
   const [llmKeyFp, setLlmKeyFp] = useState<KeyFp | null>(null);
   const [restKeyFp, setRestKeyFp] = useState<KeyFp | null>(null);
+  // A3：当前分类 + 字段级校验错误 + 轻提示
+  const [active, setActive] = useState<CategoryId>('model');
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<ErrorField, string>>>({});
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -131,12 +215,29 @@ export function App() {
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
 
-  if (!s) return <div class="page"><p class="sub">加载设置中…</p></div>;
+  if (!s) return <div class="page-loading">加载设置中…</div>;
 
   const patch = (p: Partial<Settings>) => {
     if (s) setS({ ...s, ...p });
     // 相关字段变化 → 验证状态转"待重新验证"由展示层按 verify 记录与当前字段比对得出
   };
+
+  /** A3：修改字段即清除该字段的就地错误 */
+  function patchField<K extends keyof Settings>(key: K, value: Settings[K]) {
+    setS((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setFieldErrors((prev) => {
+      if (prev[key as ErrorField] === undefined) return prev;
+      const next = { ...prev };
+      delete next[key as ErrorField];
+      return next;
+    });
+  }
+
+  function showToast(text: string) {
+    setToast(text);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 2500);
+  }
 
   async function onTestLlm() {
     if (!s || llmTest.phase === 'testing') return;
@@ -179,9 +280,23 @@ export function App() {
     setVerify((v) => ({ ...v, ...next }));
   }
 
-  /** 保存（含 LLM 域名动态权限申请；被拒不阻断其余保存） */
+  /** 保存（A3：先就地校验并定位；含 LLM 域名动态权限申请；被拒不阻断其余保存） */
   async function persistSettings(): Promise<SaveState> {
     if (!s) return { phase: 'idle' };
+    // A3：无效值就地反馈并定位到字段与所属分类，不落盘
+    const errors = validateSettings(s);
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      const first = ERROR_ORDER.find((k) => errors[k]);
+      if (first) {
+        if (wizardStep === 0) setActive(FIELD_CATEGORY[first]);
+        setTimeout(() => {
+          document.getElementById(`setting-${first}`)?.focus();
+        }, 60);
+      }
+      return { phase: 'idle' };
+    }
+    setFieldErrors({});
     setSave({ phase: 'saving' });
     try {
       let warn: string | null = null;
@@ -213,6 +328,15 @@ export function App() {
     setWizardStep(0);
   }
 
+  /** A3：撤销未保存修改（回到最近一次保存的快照） */
+  function undoChanges() {
+    if (!dirty) return;
+    setS(JSON.parse(snapshot));
+    setFieldErrors({});
+    setSave({ phase: 'idle' });
+    showToast('已撤销未保存的修改');
+  }
+
   // ---- F3 验证状态展示（与当前字段比对，含 API Key 指纹） ----
   // key 比对：指纹缓存须对应当前输入值（否则说明刚修改、异步哈希未就绪）、当前 key 非空、
   // 且与验证时记录的指纹一致。旧记录无 apiKeyFp → 不一致 → 待重新验证（兼容，不报错）。
@@ -238,17 +362,47 @@ export function App() {
       : { stale: true, text: '待重新验证（连接参数已修改）' };
   })();
 
+  /** 分类标题区（含验证状态 chip；未测过显示「尚未测试」，测试失败由测试结果行如实展示） */
+  const sectionTitle = (name: string, desc: string, chip?: ComponentChild) => (
+    <div class="section-title">
+      <div>
+        <h1>{name}</h1>
+        <p>{desc}</p>
+      </div>
+      {chip}
+    </div>
+  );
+  const llmChip = !verify.llm ? (
+    <span class="verification idle" data-testid="verify-idle-llm">
+      尚未测试
+    </span>
+  ) : llmVerified ? (
+    <span class={`verification ${llmVerified.stale ? 'stale' : 'ok'}`} data-testid="verify-llm">
+      {llmVerified.text}
+    </span>
+  ) : null;
+  const restChip = !verify.rest ? (
+    <span class="verification idle" data-testid="verify-idle-rest">
+      尚未测试
+    </span>
+  ) : restVerified ? (
+    <span class={`verification ${restVerified.stale ? 'stale' : 'ok'}`} data-testid="verify-rest">
+      {restVerified.text}
+    </span>
+  ) : null;
+
+  // 顶部保存状态（A3 顶栏）
+  const topSaveText = dirty ? '待保存' : save.phase === 'ok' ? '已保存' : '没有未保存的修改';
+
   // ============================ F1 首次配置向导 ============================
   if (wizardStep > 0) {
     const steps = ['连接 AI', '连接 Obsidian', '完成'];
     return (
-      <div class="page" data-testid="opt-wizard">
-        <header class="page-head">
-          <h1>
-            <img src="/icons/icon48.png" alt="" />
-            书童 PageSquire · 首次配置
-          </h1>
-          <p class="sub">连接模型与笔记库，开始在网页中阅读和记录。</p>
+      <div class="wiz-shell" data-testid="opt-wizard">
+        <header class="wiz-head">
+          <Logo size={30} />
+          <h1>书童 PageSquire · 首次配置</h1>
+          <p>连接模型与笔记库，开始在网页中阅读和记录。</p>
         </header>
         <div class="wiz-steps">
           {steps.map((label, i) => (
@@ -259,20 +413,20 @@ export function App() {
         </div>
 
         {wizardStep === 1 && (
-          <section class="card">
-            <h2><span class="no">1</span> 连接 AI 模型（LLM）</h2>
-            <p class="sub" style="margin-bottom:8px">填写 OpenAI 兼容接口信息；填好后点「测试 LLM 连接」，通过即可进入下一步。</p>
-            <LlmFields s={s} patch={patch} llmTest={llmTest} onTestLlm={onTestLlm} />
+          <section class="wiz-card">
+            <h2>1 · 连接 AI 模型（LLM）</h2>
+            <p class="wiz-desc">填写 OpenAI 兼容接口信息；填好后点「测试模型连接」，通过即可进入下一步。</p>
+            <LlmFields s={s} patchField={patchField} errors={fieldErrors} llmTest={llmTest} onTestLlm={onTestLlm} />
             <div class="wiz-actions">
               <button
-                class="btn"
+                class="primary"
                 data-testid="btn-wizard-next"
                 disabled={llmTest.phase !== 'ok'}
                 onClick={() => setWizardStep(2)}
               >
                 下一步 →
               </button>
-              <button class="btn ghost" data-testid="btn-wizard-skip-llm" onClick={() => setWizardStep(2)}>
+              <button class="secondary" data-testid="btn-wizard-skip-llm" onClick={() => setWizardStep(2)}>
                 暂时跳过，稍后配置
               </button>
             </div>
@@ -280,20 +434,20 @@ export function App() {
         )}
 
         {wizardStep === 2 && (
-          <section class="card">
-            <h2><span class="no">2</span> 连接 Obsidian · Local REST API</h2>
-            <p class="sub" style="margin-bottom:8px">笔记写入 Obsidian 需要本机 Local REST API 插件；可先跳过，仅使用 AI 问答。</p>
-            <RestFields s={s} patch={patch} test={test} onTestConnection={onTestConnection} setTest={setTest} />
+          <section class="wiz-card">
+            <h2>2 · 连接 Obsidian · Local REST API</h2>
+            <p class="wiz-desc">笔记写入 Obsidian 需要本机 Local REST API 插件；可先跳过，仅使用 AI 问答。</p>
+            <RestFields s={s} patchField={patchField} errors={fieldErrors} test={test} onTestConnection={onTestConnection} setTest={setTest} />
             <div class="wiz-actions">
               <button
-                class="btn"
+                class="primary"
                 data-testid="btn-wizard-next"
                 disabled={test.phase !== 'ok'}
                 onClick={() => setWizardStep(3)}
               >
                 下一步 →
               </button>
-              <button class="btn ghost" data-testid="btn-wizard-skip-rest" onClick={() => setWizardStep(3)}>
+              <button class="secondary" data-testid="btn-wizard-skip-rest" onClick={() => setWizardStep(3)}>
                 跳过，仅使用 AI 问答
               </button>
             </div>
@@ -301,11 +455,11 @@ export function App() {
         )}
 
         {wizardStep === 3 && (
-          <section class="card">
-            <h2><span class="no">3</span> 完成</h2>
+          <section class="wiz-card">
+            <h2>3 · 完成</h2>
             <DataScope />
             <div class="wiz-actions">
-              <button class="btn" data-testid="btn-wizard-finish" onClick={finishWizard}>
+              <button class="primary" data-testid="btn-wizard-finish" onClick={finishWizard}>
                 开始使用
               </button>
             </div>
@@ -315,173 +469,241 @@ export function App() {
     );
   }
 
-  // ============================ 常规设置页（F2/F3/F4） ============================
+  // ============================ 常规设置页（A3 分类导航） ============================
   return (
-    <div class="page">
-      <header class="page-head">
-        <h1>
-          <img src="/icons/icon48.png" alt="" />
-          书童 PageSquire · 设置
-        </h1>
-        <p class="sub">浏览器 AI 助手 · 答疑 · 笔记落入 Obsidian</p>
-      </header>
-
-      <section class="card">
-        <h2><span class="no">1</span> AI 模型（LLM）</h2>
-        <LlmFields s={s} patch={patch} llmTest={llmTest} onTestLlm={onTestLlm} />
-        {llmVerified && (
-          <div class={`verify${llmVerified.stale ? ' stale' : ''}`} data-testid="verify-llm">
-            {llmVerified.text}
-          </div>
-        )}
-        <DataScope />
-      </section>
-
-      <section class="card">
-        <h2><span class="no">2</span> Obsidian · Local REST API</h2>
-        <RestFields s={s} patch={patch} test={test} onTestConnection={onTestConnection} setTest={setTest} />
-        {restVerified && (
-          <div class={`verify${restVerified.stale ? ' stale' : ''}`} data-testid="verify-rest">
-            {restVerified.text}
-          </div>
-        )}
-      </section>
-
-      <section class="card">
-        <h2><span class="no">3</span> 快捷键</h2>
-        <p class="sub" style="margin-bottom:8px">
-          浮窗内快捷键仅在浮窗展开、且按键发生在浮窗内时生效（不劫持页面与 B 站播放器按键）；
-          浏览器级快捷键在任何页面生效。修改后需点底部「保存设置」。
-        </p>
-        <ShortcutsCard s={s} patch={patch} />
-      </section>
-
-      {/* F2：高级设置折叠区（默认收起；内部 testid 不变） */}
-      <details class="card advanced" data-testid="advanced-section">
-        <summary>高级设置（笔记目录 · 打标 · 归档 · 提示词 · 会话）</summary>
-        <div class="advanced-body">
-          <div class="field">
-            <label>笔记目标目录 <span class="hint">vault 内相对路径</span></label>
-            <input
-              type="text"
-              data-testid="note-dir"
-              value={s.noteDir}
-              placeholder={DEFAULT_SETTINGS.noteDir}
-              onInput={(e) => patch({ noteDir: (e.target as HTMLInputElement).value })}
-            />
-          </div>
-          <div class="field">
-            <label>打标规则文件路径 <span class="hint">可空；为空则跳过打标直接存原文</span></label>
-            <input
-              type="text"
-              data-testid="tag-rules-path"
-              value={s.tagRulesPath}
-              placeholder="例如：00_Rules/打标规则.md"
-              onInput={(e) => patch({ tagRulesPath: (e.target as HTMLInputElement).value })}
-            />
-            <div class="desc">该文件需放在 vault 内，内容为自定义打标/双链规则，将由 AI 读取并执行。</div>
-          </div>
-          <div class="field">
-            <label>Vault 名称 <span class="hint">可空；用于"打开笔记"一键直达</span></label>
-            <input
-              type="text"
-              data-testid="obsidian-vault-name"
-              value={s.obsidianVaultName ?? ''}
-              placeholder="例如：Personal_knowledge_base（Obsidian 左下角显示的库名）"
-              onInput={(e) => patch({ obsidianVaultName: (e.target as HTMLInputElement).value })}
-            />
-            <div class="desc">
-              填写后任务台/浮窗的「打开笔记」会用 obsidian:// 协议直接在 Obsidian 中打开对应笔记；
-              留空则点击时复制笔记路径（需手动到 Obsidian 定位）。仅对本机已安装 Obsidian 有效。
-            </div>
-          </div>
-          <label class="checkline">
-            <input
-              type="checkbox"
-              data-testid="preview-before-write"
-              checked={s.previewBeforeWrite}
-              onChange={(e) => patch({ previewBeforeWrite: (e.target as HTMLInputElement).checked })}
-            />
-            写入前预览确认（转写/归档完成后停在「待确认」，在任务台预览/修改后再写入；关闭则直接写入 Obsidian）
-          </label>
-          <label class="checkline">
-            <input
-              type="checkbox"
-              data-testid="task-notifications"
-              checked={s.taskNotifications}
-              onChange={(e) => patch({ taskNotifications: (e.target as HTMLInputElement).checked })}
-            />
-            任务系统通知（默认关——状态由悬浮球角标显示）
-          </label>
-          <label class="checkline">
-            <input
-              type="checkbox"
-              data-testid="archive-raw"
-              checked={s.archiveRawSubtitle}
-              onChange={(e) => patch({ archiveRawSubtitle: (e.target as HTMLInputElement).checked })}
-            />
-            转笔记时同步归档原始字幕（存为 <code>.ps-raw/</code> 下的附属文件）
-          </label>
-          <div class="field" style="margin-top:8px">
-            <label>转写提示词覆盖 <span class="hint">可空；为空使用内置提示词</span></label>
-            <textarea
-              data-testid="transcribe-prompt"
-              value={s.transcribePromptOverride}
-              placeholder="留空即可。如需自定义“字幕→书面笔记”的转写风格，在此填写完整提示词。"
-              onInput={(e) => patch({ transcribePromptOverride: (e.target as HTMLTextAreaElement).value })}
-            />
-          </div>
-          <div class="row">
-            <div class="field" style="max-width:260px">
-              <label>会话自动清理天数</label>
-              <input
-                type="number"
-                data-testid="retention-days"
-                min={1}
-                max={365}
-                value={s.sessionRetentionDays}
-                onInput={(e) => patch({ sessionRetentionDays: Math.max(1, Number((e.target as HTMLInputElement).value) || 30) })}
-              />
-            </div>
-            <label class="checkline" style="align-self:flex-end">
-              <input
-                type="checkbox"
-                data-testid="auto-expand"
-                checked={s.autoExpand}
-                onChange={(e) => patch({ autoExpand: (e.target as HTMLInputElement).checked })}
-              />
-              浮窗自动展开（切换页面后自动重新呼出）
-            </label>
-          </div>
-          <div>
-            <label class="checkline">
-              <input
-                type="checkbox"
-                data-testid="session-per-tab"
-                checked={s.sessionPerTab}
-                onChange={(e) => patch({ sessionPerTab: (e.target as HTMLInputElement).checked })}
-              />
-              新页面自动开新会话（每个标签页独立会话）
-            </label>
-            <div class="desc" style="margin-left:24px;font-size:12px;color:var(--muted)">
-              开启后新标签页首次打开浮窗为空白会话，同一标签页刷新/站内跳转继续原会话，跨页续聊见空白页「继续最近会话」；关闭则所有页面共用当前会话。
-            </div>
-          </div>
+    <div class="opt-page">
+      <header class="opt-topbar">
+        <div class="opt-brand">
+          <Logo size={22} />
+          <span>书童 PageSquire</span>
         </div>
-      </details>
+        <span class={`opt-save-state${dirty ? ' dirty' : ''}`} role="status" data-testid="opt-save-state">
+          {topSaveText}
+        </span>
+      </header>
+      <div class="settings-layout">
+        <aside class="settings-sidebar">
+          <div class="sidebar-caption">设置</div>
+          <nav aria-label="设置分类">
+            {CATEGORIES.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                class="settings-nav"
+                data-testid={`settings-nav-${id}`}
+                aria-current={active === id ? 'page' : 'false'}
+                onClick={() => setActive(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div class="sidebar-bottom">配置保存在本机浏览器扩展存储中。</div>
+        </aside>
+        <main class="settings-main">
+          <section class="settings-section" aria-label="AI 模型设置" hidden={active !== 'model'}>
+            {sectionTitle('AI 模型', '配置回答问题与整理笔记所使用的模型服务。', llmChip)}
+            <LlmFields s={s} patchField={patchField} errors={fieldErrors} llmTest={llmTest} onTestLlm={onTestLlm} />
+            <details class="info-section">
+              <summary>数据发送范围</summary>
+              <DataScope />
+            </details>
+            <p class="section-note">配置 AI 后即可使用问答。需要保存笔记时，再连接 Obsidian。</p>
+          </section>
 
-      <div class="actions">
-        <button class="btn" data-testid="btn-save" onClick={() => void persistSettings()} disabled={save.phase === 'saving'}>
-          {save.phase === 'saving' ? '保存中…' : '保存设置'}
-        </button>
+          <section class="settings-section" aria-label="Obsidian 设置" hidden={active !== 'obsidian'}>
+            {sectionTitle('Obsidian', '通过本机 Local REST API 连接知识库。', restChip)}
+            <RestFields s={s} patchField={patchField} errors={fieldErrors} test={test} onTestConnection={onTestConnection} setTest={setTest} />
+            <FieldGroup id="setting-obsidianVaultName" label="Vault 名称" hint="选填。填写后可直达笔记；留空时「打开笔记」会复制路径。">
+              <input
+                class="field"
+                type="text"
+                id="setting-obsidianVaultName"
+                data-testid="obsidian-vault-name"
+                value={s.obsidianVaultName ?? ''}
+                placeholder="例如：Personal_knowledge_base（Obsidian 左下角显示的库名）"
+                onInput={(e) => patchField('obsidianVaultName', (e.target as HTMLInputElement).value)}
+              />
+            </FieldGroup>
+            <p class="section-note">
+              填写后任务台/浮窗的「打开笔记」会用 obsidian:// 协议直接在 Obsidian 中打开对应笔记；留空则点击时复制笔记路径（需手动到
+              Obsidian 定位）。仅对本机已安装 Obsidian 有效。
+            </p>
+          </section>
+
+          <section class="settings-section" aria-label="笔记与归档设置" hidden={active !== 'notes'}>
+            {sectionTitle('笔记与归档', '确定笔记写到哪里，以及如何整理和确认。')}
+            <FieldGroup id="setting-noteDir" label="笔记目标目录" hint="知识库内的相对路径，例如 11_Generate/。">
+              <input
+                class="field"
+                type="text"
+                id="setting-noteDir"
+                data-testid="note-dir"
+                value={s.noteDir}
+                placeholder={DEFAULT_SETTINGS.noteDir}
+                onInput={(e) => patchField('noteDir', (e.target as HTMLInputElement).value)}
+              />
+            </FieldGroup>
+            <FieldGroup
+              id="setting-tagRulesPath"
+              label="打标规则文件路径"
+              hint="选填。留空时跳过打标；填写后按知识库内的规则文件生成标签与双链。"
+            >
+              <input
+                class="field"
+                type="text"
+                id="setting-tagRulesPath"
+                data-testid="tag-rules-path"
+                value={s.tagRulesPath}
+                placeholder="例如：00_Rules/打标规则.md"
+                onInput={(e) => patchField('tagRulesPath', (e.target as HTMLInputElement).value)}
+              />
+              <p class="hint">该文件需放在 vault 内，内容为自定义打标/双链规则，将由 AI 读取并执行。</p>
+            </FieldGroup>
+            <div class="toggle-list">
+              <ToggleRow
+                id="setting-previewBeforeWrite"
+                label="写入前预览确认"
+                desc="转写/归档完成后停在「待确认」，在任务台预览/修改后再写入；关闭则直接写入 Obsidian。"
+                testid="preview-before-write"
+                checked={s.previewBeforeWrite}
+                onChange={(v) => patchField('previewBeforeWrite', v)}
+              />
+              <ToggleRow
+                id="setting-archiveRawSubtitle"
+                label="转笔记时同步归档原始字幕"
+                desc="视频转笔记时，将原始字幕作为附属文件保存在 .ps-raw/ 目录。"
+                testid="archive-raw"
+                checked={s.archiveRawSubtitle}
+                onChange={(v) => patchField('archiveRawSubtitle', v)}
+              />
+            </div>
+            <details class="info-section">
+              <summary>自定义转写提示词</summary>
+              <p>留空使用内置规则。需要调整字幕转书面笔记的风格时，在这里填写完整提示词。</p>
+              <textarea
+                class="field prompt-area"
+                id="setting-transcribePromptOverride"
+                data-testid="transcribe-prompt"
+                value={s.transcribePromptOverride}
+                placeholder="留空即可。如需自定义“字幕→书面笔记”的转写风格，在此填写完整提示词。"
+                onInput={(e) => patchField('transcribePromptOverride', (e.target as HTMLTextAreaElement).value)}
+              />
+            </details>
+          </section>
+
+          <section class="settings-section" aria-label="对话与通知设置" hidden={active !== 'conversation'}>
+            {sectionTitle('对话与通知', '按你的浏览习惯，决定会话与提示怎样出现。')}
+            <div class="toggle-list">
+              <ToggleRow
+                id="setting-sessionPerTab"
+                label="新标签页使用独立会话"
+                desc="开启后新标签页首次打开浮窗为空白会话，同一标签页刷新/站内跳转继续原会话，跨页续聊见空白页「继续最近会话」；关闭则所有页面共用当前会话。"
+                testid="session-per-tab"
+                checked={s.sessionPerTab}
+                onChange={(v) => patchField('sessionPerTab', v)}
+              />
+              <ToggleRow
+                id="setting-autoExpand"
+                label="切换页面后自动展开"
+                desc="默认关闭。关闭时由你主动唤出，减少对浏览的打扰。"
+                testid="auto-expand"
+                checked={s.autoExpand}
+                onChange={(v) => patchField('autoExpand', v)}
+              />
+              <ToggleRow
+                id="setting-taskNotifications"
+                label="任务系统通知"
+                desc="提醒草稿就绪、写入完成、失败或等待连接；默认关闭，状态由悬浮球角标显示。"
+                testid="task-notifications"
+                checked={s.taskNotifications}
+                onChange={(v) => patchField('taskNotifications', v)}
+              />
+            </div>
+            <div class="spaced-field">
+              <FieldGroup id="setting-sessionRetentionDays" label="会话自动清理天数" hint="1–365 天。" error={fieldErrors.sessionRetentionDays}>
+                <input
+                  class="field"
+                  type="number"
+                  id="setting-sessionRetentionDays"
+                  data-testid="retention-days"
+                  min={1}
+                  max={365}
+                  aria-invalid={fieldErrors.sessionRetentionDays ? 'true' : undefined}
+                  value={s.sessionRetentionDays}
+                  onInput={(e) => patchField('sessionRetentionDays', Number((e.target as HTMLInputElement).value))}
+                />
+              </FieldGroup>
+            </div>
+          </section>
+
+          <section class="settings-section" aria-label="快捷键设置" hidden={active !== 'shortcuts'}>
+            {sectionTitle('快捷键', '浮窗内操作与浏览器级唤出分别管理。')}
+            <ShortcutsCard s={s} patch={patch} />
+          </section>
+        </main>
+      </div>
+
+      {/* A3 保存条：固定可达（保存 / 撤销未保存修改 / dirty 标记 / 保存结果） */}
+      <footer class="settings-savebar">
         {dirty && (
-          <span class="dirty" data-testid="dirty-mark">● 有未保存的修改</span>
+          <span class="dirty" data-testid="dirty-mark">
+            ● 有未保存的修改
+          </span>
         )}
         <div class={`status ${save.phase === 'ok' ? 'ok' : save.phase === 'fail' ? 'err' : ''}`}>
           {save.phase === 'ok' && `✓ ${save.message}`}
           {save.phase === 'fail' && `✗ ${save.message}`}
         </div>
+        <div class="savebar-actions">
+          <button class="secondary" data-testid="btn-undo" disabled={!dirty} onClick={undoChanges}>
+            撤销未保存修改
+          </button>
+          <button class="primary" data-testid="btn-save" onClick={() => void persistSettings()} disabled={save.phase === 'saving'}>
+            {save.phase === 'saving' ? '保存中…' : '保存设置'}
+          </button>
+        </div>
+      </footer>
+      {toast && (
+        <div class="settings-toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 开关行（A3 .toggle-row；共享样式） */
+function ToggleRow({
+  id,
+  label,
+  desc,
+  testid,
+  checked,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  desc: string;
+  testid: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <div class="toggle-row">
+      <div>
+        <label for={id}>{label}</label>
+        <p>{desc}</p>
       </div>
+      <input
+        class="toggle"
+        id={id}
+        type="checkbox"
+        role="switch"
+        data-testid={testid}
+        checked={checked}
+        onChange={(e) => onChange((e.target as HTMLInputElement).checked)}
+      />
     </div>
   );
 }
@@ -492,11 +714,14 @@ function effectiveCombo(s: Settings, id: PanelShortcutAction): string | null {
   return v === undefined ? DEFAULT_PANEL_SHORTCUTS[id] : v || null;
 }
 
-/** 快捷键卡片：浮窗内键位录制（校验 + 冲突检测）与浏览器级命令展示 */
+/** 快捷键分类：浮窗内键位录制（校验 + 冲突检测）、恢复/禁用与浏览器级命令展示 */
 function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>) => void }) {
   const [recording, setRecording] = useState<PanelShortcutAction | null>(null);
   const [err, setErr] = useState<{ id: PanelShortcutAction; msg: string } | null>(null);
   const [browserCommands, setBrowserCommands] = useState<chrome.commands.Command[]>([]);
+  const [showAddress, setShowAddress] = useState(false);
+  const [copied, setCopied] = useState('');
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     // 展示浏览器级命令的实际绑定（用户可能在浏览器快捷键页改过）
@@ -506,7 +731,7 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
       .catch(() => setBrowserCommands([]));
   }, []);
 
-  // 录制：Esc 取消（Esc 本身用「↺」恢复默认即可绑回），其余组合校验后写入待保存设置
+  // 录制：Esc 取消（Esc 本身用「恢复」默认即可绑回），其余组合校验后写入待保存设置
   useEffect(() => {
     if (!recording) return;
     const onKey = (e: KeyboardEvent) => {
@@ -547,25 +772,40 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
     void chrome.tabs.create({ url }).catch(() => undefined);
   }
 
+  async function copyAddress(addr: string) {
+    try {
+      await navigator.clipboard.writeText(addr);
+      setCopied(addr);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(''), 2000);
+    } catch {
+      /* 剪贴板被拒：地址已可见，手动复制 */
+    }
+  }
+
   return (
     <>
+      <p class="shortcuts-info">
+        浮窗快捷键只在浮窗内生效（不劫持页面与 B 站播放器按键）。点击键位后录入组合键，按 Esc 取消录入；修改后点击底部「保存设置」。
+      </p>
       <div class="hk-list" data-testid="shortcut-list">
         {PANEL_SHORTCUT_META.map((meta) => {
           const cur = effectiveCombo(s, meta.id);
           const rec = recording === meta.id;
           return (
-            <div class="hk-row" key={meta.id} data-testid={`hk-row-${meta.id}`}>
-              <div class="hk-info">
+            <div class="shortcut-row" key={meta.id} data-testid={`hk-row-${meta.id}`}>
+              <div class="shortcut-info">
                 <b>{meta.label}</b>
-                <div class="desc">{meta.desc}</div>
+                <p>{meta.desc}</p>
                 {err?.id === meta.id && (
-                  <div class="hk-err" data-testid="hk-err">
+                  <span class="shortcut-error" role="alert" data-testid="hk-err">
                     ✗ {err.msg}
-                  </div>
+                  </span>
                 )}
               </div>
               <button
-                class={`hk-key${rec ? ' rec' : ''}${cur ? '' : ' off'}`}
+                type="button"
+                class={`key-button${rec ? ' recording' : ''}${cur ? '' : ' off'}`}
                 data-testid={`hk-key-${meta.id}`}
                 title="点击后按下新组合键（Esc 取消；Blur 也会取消）"
                 onClick={() => {
@@ -576,11 +816,13 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
                   if (rec) setRecording(null);
                 }}
               >
-                {rec ? '按下新组合键…' : (cur ?? '未设置')}
+                {rec ? '按下新组合键…' : (cur ?? '已禁用')}
               </button>
               <button
-                class="mini"
+                type="button"
+                class="small-action"
                 title="恢复默认键位"
+                aria-label={`恢复${meta.label}默认快捷键`}
                 onClick={() => {
                   setErr(null);
                   const next = { ...s.panelShortcuts };
@@ -588,25 +830,28 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
                   patch({ panelShortcuts: next });
                 }}
               >
-                ↺
+                恢复
               </button>
               <button
-                class="mini"
+                type="button"
+                class="small-action"
                 title="禁用该动作的快捷键"
+                aria-label={`禁用${meta.label}快捷键`}
                 onClick={() => {
                   setErr(null);
                   patch({ panelShortcuts: { ...s.panelShortcuts, [meta.id]: '' } });
                 }}
               >
-                ✕
+                禁用
               </button>
             </div>
           );
         })}
       </div>
-      <div class="hk-actions">
+      <div class="shortcut-tools">
         <button
-          class="btn ghost small"
+          type="button"
+          class="secondary"
           onClick={() => {
             setErr(null);
             patch({ panelShortcuts: {} });
@@ -614,102 +859,164 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
         >
           全部恢复默认
         </button>
-        <span class="hk-tip">✕ = 禁用；↺ = 恢复默认；要绑 Esc 请用 ↺（录制时 Esc 用于取消）</span>
+        <span>恢复默认可重新启用 Esc（录制时 Esc 用于取消）。</span>
       </div>
-      <div class="hk-browser" data-testid="browser-commands">
-        <b>浏览器级快捷键</b>（任何页面生效；由浏览器统一管理，扩展无法代改）
-        <ul>
+      <div class="browser-shortcuts">
+        <h2>浏览器级快捷键</h2>
+        <p class="shortcuts-info">任何页面均可使用，由浏览器统一管理。</p>
+        <div class="browser-command" data-testid="browser-commands">
           {browserCommands.map((c) => (
-            <li key={c.name}>
-              {c.description ?? c.name} — <kbd>{c.shortcut || '未设置'}</kbd>
-            </li>
+            <div class="browser-command-row" key={c.name}>
+              <span>{c.description ?? c.name}</span>
+              <kbd>{c.shortcut || '未设置'}</kbd>
+            </div>
           ))}
-          {browserCommands.length === 0 && <li>读取命令列表失败，请到浏览器快捷键页查看</li>}
-        </ul>
-        <button class="btn ghost small" data-testid="btn-open-browser-shortcuts" onClick={openBrowserShortcuts}>
-          打开浏览器快捷键设置
+          {browserCommands.length === 0 && <p>读取命令列表失败，请到浏览器快捷键页查看</p>}
+        </div>
+        <button type="button" class="secondary" data-testid="btn-open-browser-shortcuts" onClick={openBrowserShortcuts}>
+          浏览器快捷键设置入口
         </button>
-        <span class="hk-tip">
-          若未自动打开：Edge 访问 edge://extensions/shortcuts，Chrome 访问 chrome://extensions/shortcuts
-        </span>
+        <div class="browser-help" hidden={!showAddress}>
+          <p>在浏览器地址栏打开对应地址，可修改这些快捷键。</p>
+          <div>
+            <code>edge://extensions/shortcuts</code>
+            <button
+              type="button"
+              class="small-action"
+              data-testid="btn-copy-edge-shortcuts"
+              onClick={() => void copyAddress('edge://extensions/shortcuts')}
+            >
+              <Icon name="copy" size={13} /> {copied === 'edge://extensions/shortcuts' ? '已复制' : '复制'}
+            </button>
+          </div>
+          <div>
+            <code>chrome://extensions/shortcuts</code>
+            <button
+              type="button"
+              class="small-action"
+              data-testid="btn-copy-chrome-shortcuts"
+              onClick={() => void copyAddress('chrome://extensions/shortcuts')}
+            >
+              <Icon name="copy" size={13} /> {copied === 'chrome://extensions/shortcuts' ? '已复制' : '复制'}
+            </button>
+          </div>
+        </div>
+        <button type="button" class="text-button toggle-address" onClick={() => setShowAddress((v) => !v)}>
+          {showAddress ? '收起地址' : '未自动打开？查看地址'}
+        </button>
       </div>
     </>
   );
 }
 
-/** LLM 三项 + 测试按钮（向导①与常规页共用，testid 复用） */
+/** LLM 三项 + 测试按钮（向导①与「AI 模型」分类共用，testid 复用；密钥显示/隐藏为 A3 增补） */
 function LlmFields({
   s,
-  patch,
+  patchField,
+  errors,
   llmTest,
   onTestLlm,
 }: {
   s: Settings;
-  patch: (p: Partial<Settings>) => void;
+  patchField: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
+  errors: Partial<Record<ErrorField, string>>;
   llmTest: { phase: 'idle' | 'testing' } | { phase: 'ok' | 'fail'; message: string };
   onTestLlm: () => void;
 }) {
+  const [showKey, setShowKey] = useState(false);
   return (
     <>
-      <div class="field">
-        <label>Base URL <span class="hint">OpenAI 兼容接口地址</span></label>
+      <FieldGroup id="setting-llmBaseUrl" label="Base URL" hint="OpenAI 兼容接口地址。" error={errors.llmBaseUrl}>
         <input
+          class="field"
           type="text"
+          id="setting-llmBaseUrl"
           data-testid="llm-base-url"
+          aria-invalid={errors.llmBaseUrl ? 'true' : undefined}
           value={s.llmBaseUrl}
           placeholder={DEFAULT_SETTINGS.llmBaseUrl}
-          onInput={(e) => patch({ llmBaseUrl: (e.target as HTMLInputElement).value })}
+          onInput={(e) => patchField('llmBaseUrl', (e.target as HTMLInputElement).value)}
         />
+      </FieldGroup>
+      <div class="fields-row">
+        <FieldGroup id="setting-llmApiKey" label="模型 API Key" hint="仅保存在本机浏览器扩展存储中，不会上传给任何第三方。">
+          <div class="input-with-action">
+            <input
+              class="field"
+              type={showKey ? 'text' : 'password'}
+              id="setting-llmApiKey"
+              data-testid="llm-api-key"
+              value={s.llmApiKey}
+              placeholder="在此填入你的 API Key"
+              autocomplete="off"
+              onInput={(e) => patchField('llmApiKey', (e.target as HTMLInputElement).value)}
+            />
+            <button
+              type="button"
+              class="reveal"
+              data-testid="btn-reveal-llm-key"
+              aria-label={showKey ? '隐藏模型 API Key' : '显示模型 API Key'}
+              onClick={() => setShowKey((v) => !v)}
+            >
+              {showKey ? '隐藏' : '显示'}
+            </button>
+          </div>
+        </FieldGroup>
+        <FieldGroup id="setting-llmModel" label="模型名" hint="思考型模型亦可，浮窗仅展示正式回答（不展示思考过程）。" error={errors.llmModel}>
+          <input
+            class="field"
+            type="text"
+            id="setting-llmModel"
+            data-testid="llm-model"
+            aria-invalid={errors.llmModel ? 'true' : undefined}
+            value={s.llmModel}
+            placeholder={DEFAULT_SETTINGS.llmModel}
+            onInput={(e) => patchField('llmModel', (e.target as HTMLInputElement).value)}
+          />
+        </FieldGroup>
       </div>
-      <div class="field">
-        <label>API Key</label>
-        <input
-          type="password"
-          data-testid="llm-api-key"
-          value={s.llmApiKey}
-          placeholder="在此填入你的 API Key"
-          autocomplete="off"
-          onInput={(e) => patch({ llmApiKey: (e.target as HTMLInputElement).value })}
-        />
-        <div class="desc">仅保存在本机浏览器扩展存储中，不会上传给任何第三方。</div>
+      <div class="test-line">
+        <button class="secondary" data-testid="btn-llm-test" onClick={onTestLlm} disabled={llmTest.phase === 'testing'}>
+          {llmTest.phase === 'testing' ? '测试中…' : '测试模型连接'}
+        </button>
+        {llmTest.phase === 'ok' && (
+          <span class="test-result ok" data-testid="llm-test-result">
+            ✓ {llmTest.message}
+          </span>
+        )}
+        {llmTest.phase === 'fail' && (
+          <span class="test-result err" data-testid="llm-test-result">
+            ✗ {llmTest.message}
+          </span>
+        )}
       </div>
-      <div class="field">
-        <label>模型名</label>
-        <input
-          type="text"
-          data-testid="llm-model"
-          value={s.llmModel}
-          placeholder={DEFAULT_SETTINGS.llmModel}
-          onInput={(e) => patch({ llmModel: (e.target as HTMLInputElement).value })}
-        />
-        <div class="desc">思考型模型亦可，浮窗仅展示正式回答（不展示思考过程）。</div>
-      </div>
-      <button class="btn ghost" data-testid="btn-llm-test" onClick={onTestLlm} disabled={llmTest.phase === 'testing'}>
-        {llmTest.phase === 'testing' ? '测试中…' : '测试 LLM 连接'}
-      </button>
-      {llmTest.phase === 'ok' && <div class="test-result ok" data-testid="llm-test-result">✓ {llmTest.message}</div>}
-      {llmTest.phase === 'fail' && (
-        <div class="test-result err" data-testid="llm-test-result">✗ {llmTest.message}</div>
-      )}
     </>
   );
 }
 
-/** REST 两项 + 测试按钮 + 安装引导（向导②与常规页共用，testid 复用） */
+/** REST 两项 + 测试按钮 + 连接准备引导与自动恢复检测（向导②与「Obsidian」分类共用，testid 复用） */
 function RestFields({
   s,
-  patch,
+  patchField,
+  errors,
   test,
   onTestConnection,
   setTest,
 }: {
   s: Settings;
-  patch: (p: Partial<Settings>) => void;
+  patchField: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
+  errors: Partial<Record<ErrorField, string>>;
   test: TestState;
   onTestConnection: () => void;
   setTest: (t: TestState) => void;
 }) {
-  // Local REST 不可达时持续轮询，装好后自动转为可用
+  const [showKey, setShowKey] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  // Local REST 不可达时持续轮询，装好后自动转为可用；同时展开连接准备引导
+  useEffect(() => {
+    if (test.phase === 'fail' && test.kind === 'unreachable') setGuideOpen(true);
+  }, [test]);
   useEffect(() => {
     if (test.phase !== 'fail' || test.kind !== 'unreachable') return;
     const timer = setInterval(async () => {
@@ -721,52 +1028,75 @@ function RestFields({
 
   return (
     <>
-      <div class="row">
-        <div class="field" style="flex:0 0 140px">
-          <label>端口</label>
+      <div class="fields-row port-key">
+        <FieldGroup id="setting-restPort" label="端口" hint="默认 27123。" error={errors.restPort}>
           <input
+            class="field"
             type="number"
+            id="setting-restPort"
             data-testid="rest-port"
+            aria-invalid={errors.restPort ? 'true' : undefined}
             value={s.restPort}
-            onInput={(e) => patch({ restPort: Number((e.target as HTMLInputElement).value) || 27123 })}
+            onInput={(e) => patchField('restPort', Number((e.target as HTMLInputElement).value) || 27123)}
           />
-        </div>
-        <div class="field">
-          <label>API Key</label>
-          <input
-            type="password"
-            data-testid="rest-api-key"
-            value={s.restApiKey}
-            placeholder="Local REST API 插件设置中的 API Key"
-            autocomplete="off"
-            onInput={(e) => patch({ restApiKey: (e.target as HTMLInputElement).value })}
-          />
-        </div>
+        </FieldGroup>
+        <FieldGroup id="setting-restApiKey" label="Local REST API Key" hint="填写插件设置中的密钥。">
+          <div class="input-with-action">
+            <input
+              class="field"
+              type={showKey ? 'text' : 'password'}
+              id="setting-restApiKey"
+              data-testid="rest-api-key"
+              value={s.restApiKey}
+              placeholder="Local REST API 插件设置中的 API Key"
+              autocomplete="off"
+              onInput={(e) => patchField('restApiKey', (e.target as HTMLInputElement).value)}
+            />
+            <button
+              type="button"
+              class="reveal"
+              data-testid="btn-reveal-rest-key"
+              aria-label={showKey ? '隐藏 Local REST API Key' : '显示 Local REST API Key'}
+              onClick={() => setShowKey((v) => !v)}
+            >
+              {showKey ? '隐藏' : '显示'}
+            </button>
+          </div>
+        </FieldGroup>
       </div>
-      <button class="btn ghost" data-testid="btn-test" onClick={onTestConnection} disabled={test.phase === 'testing'}>
-        {test.phase === 'testing' ? '测试中…' : '测试连接'}
-      </button>
-      {test.phase === 'ok' && <div class="test-result ok">✓ {test.message}</div>}
-      {test.phase === 'fail' && (
-        <div>
-          <div class="test-result err">✗ {test.message}</div>
-          {test.kind === 'unreachable' && (
-            <div class="guide">
-              <b>需要先安装并启用 Obsidian 的 Local REST API 插件：</b>
-              <ol>
-                <li>打开 Obsidian → 设置 → 第三方插件，关闭安全模式（如尚未关闭）</li>
-                <li>在社区插件市场搜索 “Local REST API” 并安装、启用（
-                  <a href={REST_PLUGIN_MARKET} target="_blank" rel="noreferrer">市场页面</a> ·{' '}
-                  <a href={REST_PLUGIN_GITHUB} target="_blank" rel="noreferrer">GitHub</a>）
-                </li>
-                <li>进入该插件设置，确认端口为 {s.restPort || 27123}，复制 API Key 填到上方输入框</li>
-                <li>保持 Obsidian 打开（插件随 Obsidian 运行）</li>
-              </ol>
-              <div class="polling">正在自动检测连接，装好后本页会自动提示恢复…</div>
-            </div>
-          )}
-        </div>
-      )}
+      <div class="test-line">
+        <button class="secondary" data-testid="btn-test" onClick={onTestConnection} disabled={test.phase === 'testing'}>
+          {test.phase === 'testing' ? '测试中…' : '测试知识库连接'}
+        </button>
+        {test.phase === 'ok' && <span class="test-result ok">✓ {test.message}</span>}
+        {test.phase === 'fail' && (
+          <span class="test-result err">
+            ✗ {test.message}
+            {test.kind === 'unreachable' && <span class="polling">正在自动检测连接，装好后本页会自动提示恢复…</span>}
+          </span>
+        )}
+      </div>
+      <details class="info-section guide" open={guideOpen} onToggle={(e) => setGuideOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>连接前需要准备什么？</summary>
+        <ol>
+          <li>打开 Obsidian → 设置 → 第三方插件，关闭安全模式（如尚未关闭）</li>
+          <li>
+            在社区插件市场搜索 “Local REST API” 并安装、启用（
+            <a href={REST_PLUGIN_MARKET} target="_blank" rel="noreferrer">
+              市场页面
+            </a>{' '}
+            ·{' '}
+            <a href={REST_PLUGIN_GITHUB} target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+            ）
+          </li>
+          <li>
+            进入该插件设置，确认端口为 {s.restPort || 27123}，复制 API Key 填到上方输入框
+          </li>
+          <li>保持 Obsidian 打开（插件随 Obsidian 运行），再测试连接</li>
+        </ol>
+      </details>
     </>
   );
 }
