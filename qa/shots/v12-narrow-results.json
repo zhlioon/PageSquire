@@ -6,8 +6,8 @@
   },
   {
     "id": "V12b-panel-clamped-390px",
-    "pass": false,
-    "detail": "{\"x\":8,\"w\":430,\"right\":438,\"vw\":390,\"over\":true}"
+    "pass": true,
+    "detail": "{\"x\":8,\"w\":374,\"right\":382,\"vw\":390,\"over\":false}"
   },
   {
     "id": "V3a-keyboard-height",
@@ -22,6 +22,6 @@
   {
     "id": "V3c-long-content-inner-scroll",
     "pass": true,
-    "detail": "inner=true msgsTop=23(<100=focus 联动容差)"
+    "detail": "inner=true msgsTop 6140→6140(应相等=无联动)"
   }
 ]

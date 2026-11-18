@@ -6,13 +6,13 @@
   },
   {
     "id": "S1-mid-position-restored",
-    "pass": false,
-    "detail": "expect 300 got 0"
+    "pass": true,
+    "detail": "expect 300 got 300"
   },
   {
     "id": "S1b-mirror-has-scroll",
     "pass": true,
-    "detail": "mirror={\"v\":0,\"ball\":{\"x\":1159,\"y\":824},\"w\":430,\"scroll\":{\"sid\":\"scrolltest-a\",\"top\":3599,\"bottom\":false}}"
+    "detail": "mirror={\"v\":0,\"ball\":{\"x\":1159,\"y\":824},\"w\":430,\"scroll\":{\"sid\":\"scrolltest-a\",\"top\":300,\"bottom\":false}}"
   },
   {
     "id": "S1c-settled-position-restored",

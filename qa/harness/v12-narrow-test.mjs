@@ -46,13 +46,20 @@ try {
   rec.record('V3a-keyboard-height', h0 === 32 && hUp === 32 + 48 && Number(hEnd) <= Number(maxClamp) && Number(hEnd) > 32,
     `h0=${h0} ↑×3=${hUp} End=${hEnd}(上限${maxClamp}) 双击=${hDbl}`);
   rec.record('V3b-dblclick-reset-32', hDbl === 32, `h=${hDbl}`);
-  // V3c 长内容：输入框自身内滚为主断言；fill 触发 focus 时浏览器会把焦点控件滚入视野，
-  // 消息区出现少量联动位移（实测 23px）属浏览器 focus-scroll 行为，非内容外泄（阈值 <100 容错）
+  // V3c 长内容：输入框自身内滚 + 输入框内滚动不联动消息区。注意 msgs 贴底（钉底程序
+  // 滚动）是正常行为，其 scrollTop 终值随消息高度变化，不能作为「内容外泄」依据
+  // （D1 修复去掉 smooth 后贴底瞬时完成，旧断言 <100 依赖动画中间态，不可靠）
   await p.getByTestId('ps-composer').fill('长'.repeat(600));
   await p.waitForTimeout(300);
   const inner = await p.getByTestId('ps-composer').evaluate((el) => el.scrollHeight > el.clientHeight);
-  const msgsTop = await p.getByTestId('ps-messages').evaluate((el) => Math.round(el.scrollTop));
-  rec.record('V3c-long-content-inner-scroll', inner && msgsTop < 100, `inner=${inner} msgsTop=${msgsTop}(<100=focus 联动容差)`);
+  const msgsTopBefore = await p.getByTestId('ps-messages').evaluate((el) => Math.round(el.scrollTop));
+  await p.getByTestId('ps-composer').evaluate((el) => {
+    el.scrollTop += 40; // 输入框内滚（不触发 focus 联动）
+  });
+  await p.waitForTimeout(150);
+  const msgsTopAfter = await p.getByTestId('ps-messages').evaluate((el) => Math.round(el.scrollTop));
+  rec.record('V3c-long-content-inner-scroll', inner && msgsTopAfter === msgsTopBefore,
+    `inner=${inner} msgsTop ${msgsTopBefore}→${msgsTopAfter}(应相等=无联动)`);
 } catch (e) { rec.record('SUITE-ERROR', false, String(e).slice(0, 150)); }
 finally { await ctx.close(); }
 process.exit(rec.finish() ? 0 : 1);

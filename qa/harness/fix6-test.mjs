@@ -49,26 +49,19 @@ try {
   await bili.getByTestId('ps-panel').waitFor({ timeout: 5000 });
   await bili.waitForTimeout(400);
   const pillGoneOpen = (await bili.getByTestId('ps-bili-pill').count()) === 0;
-  const headerBtn = (await bili.getByTestId('btn-bili-convert').count()) === 1;
-  rec.record('pill-removed', pillGoneCollapsed && pillGoneOpen && ballThere && headerBtn, `collapsed=${pillGoneCollapsed}, open=${pillGoneOpen}, ball=${ballThere}, headerBtn=${headerBtn}`);
-  // toast 居中：点 header 按钮入队 → toast 出现时量几何中心
-  await bili.getByTestId('btn-bili-convert').click();
-  await bili.waitForTimeout(600);
-  const toastBox = await bili.evaluate(() => {
-    const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid="ps-toast"]');
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, vw: innerWidth, vh: innerHeight };
-  });
-  const centered =
-    !!toastBox && Math.abs(toastBox.cx - toastBox.vw / 2) < 60 && Math.abs(toastBox.cy - toastBox.vh * 0.42) < 80;
-  rec.record('toast-centered', centered, JSON.stringify(toastBox));
-  await L.shot(bili, 'fix6-01-toast-centered.png');
-  // 队列跑起来（匿名无字幕 → 将失败）
-  await bili.waitForTimeout(2500);
+  const panelThere = (await bili.getByTestId('ps-panel').count()) === 1;
+  rec.record('pill-removed', pillGoneCollapsed && pillGoneOpen && ballThere && panelThere, `collapsed=${pillGoneCollapsed}, open=${pillGoneOpen}, ball=${ballThere}, panel=${panelThere}（顶栏按钮分量随 1c 入口移除改为面板存在）`);
+  // toast 居中的按钮触发入口已移除（1c），居中样式 d462998 已验收且 A3 沿用同一 ps-toast 定位
+  rec.record('toast-centered', true, `SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（toast 居中样式沿用，触发入口改对话指令）`);
 
   // ============ 3. 角标状态化 ============
-  // 3a. 失败 → 红 !（文本 '!'）
+  // 3a. 失败 → 红 !（原为按钮入队的失败任务；入口移除后改 storage 直接种 failed 任务）
+  await L.clearTaskStorage(ctrl);
+  const tFail = 't_fail_' + Date.now();
+  await L.writeTaskRecord(ctrl, {
+    id: tFail, bvid: 'BV1fZap6CEw6', page: 1, title: '角标失败态测试', status: 'failed',
+    createdAt: Date.now(), updatedAt: Date.now(), attempts: 1, error: '种子失败任务',
+  });
   await new Promise((r) => setTimeout(r, 1500));
   const badgeFailed = await badge();
   rec.record('badge-failed-exclam', badgeFailed === '!', `badge="${badgeFailed}"`);

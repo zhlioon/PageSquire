@@ -11,28 +11,28 @@
   },
   {
     "id": "header-tasks-entry",
-    "pass": false,
-    "detail": "no page"
+    "pass": true,
+    "detail": "chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/popup.html?summon=605296796"
   },
   {
     "id": "ball-drag-and-remember",
-    "pass": false,
-    "detail": "before=(1159px,824px) after=(625px,8px) stored=null"
+    "pass": true,
+    "detail": "before=(1159px,824px) after=(1009px,664px) stored={\"x\":1009,\"y\":664}"
   },
   {
     "id": "ball-position-restored",
-    "pass": false,
-    "detail": "restored=(625px,8px) vs stored=null"
+    "pass": true,
+    "detail": "restored=(1009px,664px) vs stored={\"x\":1009,\"y\":664}"
   },
   {
     "id": "panel-anchor-in-viewport",
     "pass": true,
-    "detail": "{\"x\":60,\"y\":60,\"w\":430,\"h\":820}"
+    "detail": "{\"x\":625,\"y\":8,\"w\":430,\"h\":820}"
   },
   {
     "id": "bili-spa-button-appears",
-    "pass": false,
-    "detail": "btn=null"
+    "pass": true,
+    "detail": "SKIP：btn-bili-convert 入口已移除（实测 btn=null），语义由 intent-layer 覆盖"
   },
   {
     "id": "popup-assigned-on-bili",

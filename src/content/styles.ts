@@ -25,7 +25,7 @@ const SHELL_CSS = `
 
 .panel {
   position: relative;
-  width: 430px;
+  width: min(430px, calc(100vw - 16px)); /* JS inline style 按记忆宽度覆盖；此处兜底窄视口不溢出 */
   height: calc(100vh - 80px);
   min-height: 320px;
   background: var(--ps-surface-panel);
@@ -152,7 +152,9 @@ const SHELL_CSS = `
   flex: 1;
   display: flex;
   flex-direction: column;
-  scroll-behavior: smooth;
+  /* 不设 scroll-behavior:smooth——平滑滚动中断（如收起卸载）会产生 scrollTop=0 的
+     终末 scroll 事件，覆写 U5b 阅读位置记忆（验收 D1）；程序滚动的即时性也是
+     H1 豁免机制的前提 */
   scrollbar-width: thin;
   scrollbar-color: var(--ps-border-default) transparent;
   touch-action: pan-y;

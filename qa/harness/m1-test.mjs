@@ -59,27 +59,34 @@ await page.getByTestId('settings-nav-notes').click(); // A3：noteDir 在「笔�
 
   // 4. 保存（首次会弹出 optional host permission 气泡 → UIA 点击允许；已授权过则直接完成）
   await page.locator('[data-testid=btn-save]').click();
-  await page.waitForTimeout(1000);
-  let savedEarly = false;
-  try {
-    savedEarly = await page.getByText('设置已保存').isVisible({ timeout: 700 });
-  } catch { /* not yet */ }
-  if (!savedEarly) await grantPermissionBubble();
-  await page.waitForTimeout(1200);
-  const permGranted = await page.evaluate(() =>
-    chrome.permissions.contains({ origins: ['https://open.bigmodel.cn/*'] }),
-  );
-  const savedShown = await page.getByText('设置已保存').isVisible().catch(() => false);
+  // 无头环境权限气泡 Promise 可能永不 settle——产品侧 10s 超时后按未授予继续保存
+  // （文案「已保存，但注意：…」），这里轮询两种保存回执，总等待覆盖超时时长
+  let savedShown = false;
+  for (let i = 0; i < 14 && !savedShown; i++) {
+    await page.waitForTimeout(1000);
+    savedShown = await page
+      .getByText('已保存')
+      .first()
+      .isVisible()
+      .catch(() => false);
+  }
+  if (!savedShown) await grantPermissionBubble().catch(() => {});
+  await page.waitForTimeout(500);
   await shot(page, 'm1-04-after-save.png');
-  rec.record('settings-saved', savedShown || permGranted, `saved=${savedShown}, llm-perm=${permGranted}`);
+  rec.record('settings-saved', savedShown, `saved=${savedShown}`);
 
-  // 5. 回读：重开设置页验证全部字段
+  // 5. 回读：重开设置页验证全部字段。ps.settings 未落盘时直接 FAIL——后续 PUT 会
+  // 拿默认端口 27124 段（27123=用户日常 Obsidian 真插件）误打真实库，必须先拦下
   const page2 = await openExtPage(ctx, extId, 'options.html');
   await waitOptionsReady(page2);
   const readback = await page2.evaluate(async () => {
     const v = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
     return v;
   });
+  if (readback?.restPort !== readRestPort()) {
+    rec.record('settings-readback', false, `restPort=${readback?.restPort} 未落盘(期望 ${readRestPort()})，中止 PUT 防误打真实库`);
+    throw new Error(`settings not persisted (restPort=${readback?.restPort})`);
+  }
   const expectFields = {
     llmBaseUrl: llmBase,
     llmModel: 'glm-5.3-flash',

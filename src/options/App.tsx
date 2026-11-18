@@ -304,7 +304,21 @@ export function App() {
       if (s.llmBaseUrl.trim() && !origin) {
         warn = `Base URL「${s.llmBaseUrl}」不是合法的 http(s) 地址，AI 功能将不可用`;
       } else if (origin && origin !== 'http://127.0.0.1') {
-        const granted = await chrome.permissions.request({ origins: [origin + '/*'] });
+        // 拒绝/异常/无人应答都不阻断其余设置保存。已授权时跳过申请（同源重复保存
+        // 不再弹气泡）；未授权时限时等待——无头或无人应答的权限气泡 Promise 可能
+        // 永不 settle，超时按未授予继续保存（用户稍后点允许授权依然生效）
+        let granted = false;
+        try {
+          granted = await chrome.permissions.contains({ origins: [origin + '/*'] });
+          if (!granted) {
+            granted = await Promise.race([
+              chrome.permissions.request({ origins: [origin + '/*'] }),
+              new Promise<boolean>((res) => setTimeout(() => res(false), 10000)),
+            ]);
+          }
+        } catch {
+          granted = false;
+        }
         if (!granted) warn = `未授予访问 LLM 服务（${origin}）的权限，AI 功能将不可用，其余设置已保存`;
       }
       await setSettings(s);

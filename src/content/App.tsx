@@ -141,7 +141,10 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 面板宽度（U1：拖拽左缘调整，持久化 ps.ui.panelWidth） */
   const [panelW, setPanelW] = useState<number>(() => {
     const w = readUiMirror()?.w;
-    return w && w >= PANEL_MIN_W ? clamp(w, PANEL_MIN_W, window.innerWidth - 16) : PANEL_DEFAULT_W;
+    // 无记忆宽度时默认 430，但窄视口先按视口钳制（验收 D4：390px 视口不再溢出 48px）
+    return w && w >= PANEL_MIN_W
+      ? clamp(w, PANEL_MIN_W, window.innerWidth - 16)
+      : Math.max(PANEL_MIN_W, Math.min(PANEL_DEFAULT_W, window.innerWidth - 16));
   });
   const panelWRef = useRef(panelW);
   panelWRef.current = panelW;
@@ -1291,6 +1294,11 @@ export function App({ setHostPos, drainPending }: Props) {
       posBusyRef.current = false;
       if (moved) {
         const p = { x: Math.round(ballPosRef.current.x), y: Math.round(ballPosRef.current.y) };
+        // 抑制随后的合成 click：拖拽松手后浏览器仍会派发 click，若不抑制会误触
+        // show() 展开，且其 setUiState({floatingVisible}) 与本处 setUiState({ballPos})
+        // 的读-改-写竞态会把刚写的位置记忆覆盖掉（验收 D3）
+        ballPointerTapRef.current = true;
+        setTimeout(() => (ballPointerTapRef.current = false), 400);
         void setUiState({ ballPos: p }); // 位置记忆（跨页面/重启恢复）
         updateUiMirror({ ball: p }); // 本页刷新首帧直达
       } else {

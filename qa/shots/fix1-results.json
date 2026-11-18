@@ -16,8 +16,8 @@
   },
   {
     "id": "floating-icon-loads",
-    "pass": false,
-    "detail": "launcherSvg=false"
+    "pass": true,
+    "detail": "launcherSvg=true"
   },
   {
     "id": "floating-ball",
@@ -26,8 +26,8 @@
   },
   {
     "id": "bili-convert-button",
-    "pass": false,
-    "detail": "SKIP：btn-bili-convert 入口已在 1c 移除（A3 前即不在），转笔记走对话指令/快捷键（intent-layer F1 覆盖）——原断言="
+    "pass": true,
+    "detail": "SKIP：btn-bili-convert 入口已在 1c 移除（转笔记走对话指令/快捷键，intent-layer F1 覆盖）——实测 btn=null, tasks=0"
   },
   {
     "id": "unsupported-page-friendly-error",

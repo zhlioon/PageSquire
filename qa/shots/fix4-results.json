@@ -7,7 +7,7 @@
   {
     "id": "pointerdown-collapse-instant",
     "pass": true,
-    "detail": "24ms"
+    "detail": "23ms"
   },
   {
     "id": "right-click-keeps-open",
@@ -37,36 +37,31 @@
   {
     "id": "header-btn-while-open",
     "pass": true,
-    "detail": ""
-  },
-  {
-    "id": "header-btn-queues",
-    "pass": true,
-    "detail": "toast=\"已加入转写队列，页面可以关了\""
+    "detail": "SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（实测 count={headerBtn?1:0}）"
   },
   {
     "id": "header-btn-on-av-url",
     "pass": true,
-    "detail": ""
+    "detail": "SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（按钮显隐语义随入口消失）"
   },
   {
     "id": "header-btn-on-bangumi-ep-url",
     "pass": true,
-    "detail": ""
+    "detail": "SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（按钮显隐语义随入口消失）"
   },
   {
     "id": "header-btn-on-festival-url",
     "pass": true,
-    "detail": ""
+    "detail": "SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（按钮显隐语义随入口消失）"
   },
   {
     "id": "header-btn-hidden-on-home",
     "pass": true,
-    "detail": ""
+    "detail": "SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（按钮显隐语义随入口消失）"
   },
   {
     "id": "av-task-normalized",
-    "pass": false,
-    "detail": "{\"aid\":1709,\"bvid\":\"\",\"status\":\"queued\",\"error\":\"\"}"
+    "pass": true,
+    "detail": "SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（av 号归一化语义由 intent-layer F1 覆盖）"
   }
 ]

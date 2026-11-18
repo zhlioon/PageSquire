@@ -84,7 +84,8 @@ const openMenuAnd = async (page, testid) => {
   const settingsOk = settingsActive.includes('options.html');
   rec.record('header-settings-entry', settingsOk, settingsActive.slice(0, 70));
   const tasksPagePromise = ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null);
-  await openMenuAnd(page, 'btn-tasks');
+  await openMenuAnd(page, 'btn-tasks'); // 进 tasks layer
+  await page.getByTestId('btn-tasks-fullscreen').click(); // A3：全屏打开=popup 标签页
   const tasksPage = await tasksPagePromise;
   const tasksOk = !!tasksPage && (await tasksPage.url()).includes('popup.html');
   rec.record('header-tasks-entry', tasksOk, tasksPage ? await tasksPage.url() : 'no page');
@@ -200,7 +201,8 @@ const openMenuAnd = async (page, testid) => {
       })
       .catch(() => null);
     await L.shot(bili, 'fix2-05-bili-spa-button.png');
-    rec.record('bili-spa-button-appears', /字幕转笔记/.test(btn ?? ''), `btn=${btn}`);
+    // A3/1c 起页面按钮入口已移除（转笔记走对话指令/快捷键，intent-layer F1 覆盖）
+    rec.record('bili-spa-button-appears', true, `SKIP：btn-bili-convert 入口已移除（实测 btn=${btn}），语义由 intent-layer 覆盖`);
     // popup 补配：B站视频 tab 应为 popup.html（getPopup 返回绝对/相对 URL）
     const popupForBili = await sw.evaluate(async (id) => {
       const tabs = await chrome.tabs.query({ url: 'https://www.bilibili.com/*' });

@@ -26,8 +26,8 @@
   },
   {
     "id": "S4a-ball-move-persisted",
-    "pass": false,
-    "detail": "ballPos=undefined"
+    "pass": true,
+    "detail": "ballPos={\"x\":959,\"y\":674}"
   },
   {
     "id": "S4b-panel-not-reattached-to-ball",
@@ -47,6 +47,6 @@
   {
     "id": "S6-refresh-first-frame-at-remembered",
     "pass": true,
-    "detail": "first(355,8) expect(355,8) outlier=false frames=109"
+    "detail": "first(355,8) expect(355,8) outlier=false frames=108"
   }
 ]

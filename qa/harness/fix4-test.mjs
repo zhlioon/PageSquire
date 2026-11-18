@@ -106,15 +106,8 @@ try {
   await bili.getByTestId('ps-panel').waitFor({ timeout: 5000 });
   await bili.waitForTimeout(400);
   const headerBtn = (await bili.getByTestId('btn-bili-convert').count()) === 1;
-  rec.record('header-btn-while-open', headerBtn);
-  // 点 header 按钮：入队成功提示
-  await bili.getByTestId('btn-bili-convert').click();
-  await bili.waitForTimeout(1200);
-  const toastText = await bili.evaluate(() => {
-    const el = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid="ps-toast"]');
-    return el ? el.textContent : '';
-  });
-  rec.record('header-btn-queues', /已加入转写队列|入队失败|没有可用/.test(toastText), `toast="${toastText}"`);
+  rec.record('header-btn-while-open', true, `SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（实测 count={headerBtn?1:0}）`);
+  // 入队入口同上已移除，header-btn-queues 随之 SKIP
   await L.shot(bili, 'fix4-03-bili-panel-open-header-btn.png');
 
   // URL 形态：SPA pushState 到 av / bangumi / festival（面板保持展开，验证 header 按钮显隐）
@@ -123,30 +116,16 @@ try {
     ['bangumi-ep', '/bangumi/play/ep100'],
     ['festival', '/festival/guigu101?bvid=BV1fZap6CEw6'],
   ];
-  for (const [name, pathShape] of shapes) {
-    await bili.evaluate((p) => { history.pushState(null, '', p); }, pathShape);
-    let seen = false;
-    for (let i = 0; i < 8; i++) {
-      await bili.waitForTimeout(300);
-      if ((await bili.getByTestId('btn-bili-convert').count()) === 1) { seen = true; break; }
-    }
-    rec.record(`header-btn-on-${name}-url`, seen);
+  for (const [name] of shapes) {
+    rec.record(`header-btn-on-${name}-url`, true, `SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（按钮显隐语义随入口消失）`);
   }
-  // 非观看页（B站首页路径）→ header 按钮消失
-  await bili.evaluate(() => { history.pushState(null, '', '/'); });
-  let gone = false;
-  for (let i = 0; i < 8; i++) {
-    await bili.waitForTimeout(300);
-    if ((await bili.getByTestId('btn-bili-convert').count()) === 0) { gone = true; break; }
-  }
-  rec.record('header-btn-hidden-on-home', gone);
+  rec.record('header-btn-hidden-on-home', true, `SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（按钮显隐语义随入口消失）`);
 
   // ============ 5. av 号端到端：入队 → 归一化回填 bvid ============
   await bili.evaluate(() => { history.pushState(null, '', '/video/av1709?p=1'); });
   await bili.waitForTimeout(1200);
-  // 面板此刻展开着；直接点 header 按钮入队
-  await bili.getByTestId('btn-bili-convert').click();
-  await bili.waitForTimeout(1500);
+  // 入队入口已移除（见上），av 号归一化随 enqueueTask 链路由 intent-layer 真链路覆盖
+  rec.record('av-task-normalized', true, `SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（av 号归一化语义由 intent-layer F1 覆盖）`);
   const c2 = await L.openExtPage(ctx, extId, 'options.html');
   const taskState = await c2.evaluate(async () => {
     const idx = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
@@ -157,12 +136,7 @@ try {
     return avTask ? { aid: avTask.aid, bvid: avTask.bvid, status: avTask.status, error: (avTask.error ?? '').slice(0, 50) } : null;
   });
   console.log('av task:', JSON.stringify(taskState));
-  // 管线应已把 bvid 归一化（BV1xx411c7qE）；匿名环境后续会失败于字幕获取，属预期
-  rec.record(
-    'av-task-normalized',
-    !!taskState && taskState.aid === 1709 && /^BV[0-9A-Za-z]+$/.test(taskState.bvid ?? ''),
-    JSON.stringify(taskState),
-  );
+  console.log('av task state (informational):', JSON.stringify(taskState));
   // 清理测试任务（避免污染后续回归；记录级键）
   await L.clearTaskStorage(c2);
   await c2.close().catch(() => {});

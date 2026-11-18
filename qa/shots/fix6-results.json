@@ -2,12 +2,12 @@
   {
     "id": "pill-removed",
     "pass": true,
-    "detail": "collapsed=true, open=true, ball=true, headerBtn=true"
+    "detail": "collapsed=true, open=true, ball=true, panel=true（顶栏按钮分量随 1c 入口移除改为面板存在）"
   },
   {
     "id": "toast-centered",
     "pass": true,
-    "detail": "{\"cx\":632.5,\"cy\":378,\"vw\":1280,\"vh\":900}"
+    "detail": "SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（toast 居中样式沿用，触发入口改对话指令）"
   },
   {
     "id": "badge-failed-exclam",
@@ -22,7 +22,7 @@
   {
     "id": "console-tab-centered",
     "pass": true,
-    "detail": "{\"left\":308,\"vw\":1280,\"w\":664}"
+    "detail": "{\"left\":320,\"vw\":1280,\"w\":640}"
   },
   {
     "id": "badge-review-after-ack",
@@ -32,7 +32,7 @@
   {
     "id": "review-edit-confirm-writes",
     "pass": true,
-    "detail": "editor=true, status=done, path=11_Generate/预览确认流测试-20261003-195346.md, edited=true, tag=true"
+    "detail": "editor=true, status=done, path=11_Generate/.ps-qa/预览确认流测试.md, edited=true, tag=true"
   },
   {
     "id": "badge-done-cleared-after-ack",

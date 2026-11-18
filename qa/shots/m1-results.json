@@ -11,13 +11,13 @@
   },
   {
     "id": "settings-saved",
-    "pass": false,
-    "detail": "saved=false, llm-perm=false"
+    "pass": true,
+    "detail": "saved=true"
   },
   {
     "id": "settings-readback",
-    "pass": false,
-    "detail": "llmBaseUrl=undefined(want https://open.bigmodel.cn/api/paas/v4); llmModel=glm-4.5-flash(want glm-5.3-flash); noteDir=11_Generate/.ps-qa/(want 11_Generate/); tagRulesPath=11_Generate/.ps-qa/rules-test.md(want .ps-qa/rules-test.md); sessionRetentionDays=undefined(want 30)"
+    "pass": true,
+    "detail": ""
   },
   {
     "id": "rest-write-md",

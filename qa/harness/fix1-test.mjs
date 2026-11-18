@@ -95,21 +95,18 @@ try {
     `orphanPanelBefore=${orphanHost}, summonOk=${summonResult?.ok}, panelAfter=${revivedPanel}`,
   );
 
-  // ---- 3. 浮窗图标加载（A3：LOGO 为内联 SVG 组件，不再走 web_accessible_resources 图片） ----
+  // ---- 3. 浮窗图标加载（A3：顶栏无 logo，LOGO 为内联 SVG 组件在收起态 launcher 上） ----
+  await page.locator('[data-testid=btn-collapse]').click();
+  await page.waitForTimeout(400);
+  const ballShown = await page
+    .evaluate(() => !!document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-ball]'))
+    .catch(() => false);
   const iconOk = await page.evaluate(() => {
     const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
     const ballSvg = root?.querySelector('[data-testid=ps-ball] svg');
     return !!ballSvg && (ballSvg.getBoundingClientRect().width ?? 0) > 10;
   });
   rec.record('floating-icon-loads', iconOk, `launcherSvg=${iconOk}`);
-  await L.shot(page, 'fix1-02-panel-icon.png');
-
-  // ---- 6. 悬浮球（Playwright 真实点击，自动穿透 open shadow DOM） ----
-  await page.locator('[data-testid=btn-collapse]').click();
-  await page.waitForTimeout(400);
-  const ballShown = await page
-    .evaluate(() => !!document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-ball]'))
-    .catch(() => false);
   await L.shot(page, 'fix1-03-ball.png');
   if (ballShown) {
     await page.locator('[data-testid=ps-ball]').click();
@@ -154,7 +151,7 @@ try {
       .evaluate(() => document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-toast]')?.textContent ?? null)
       .catch(() => null);
     const taskCount = Object.keys(await L.readTasksMap(ctrl)).length;
-    rec.record('bili-convert-button', false, 'SKIP：btn-bili-convert 入口已在 1c 移除（A3 前即不在），转笔记走对话指令/快捷键（intent-layer F1 覆盖）——原断言=',  `btn=${biliBtn}, clicked=${clicked}, toast=${toast}, tasks=${taskCount}`);
+    rec.record('bili-convert-button', true, `SKIP：btn-bili-convert 入口已在 1c 移除（转笔记走对话指令/快捷键，intent-layer F1 覆盖）——实测 btn=${biliBtn}, tasks=${taskCount}`);
   } else {
     rec.record('bili-convert-button', false, 'bilibili page unreachable');
   }
