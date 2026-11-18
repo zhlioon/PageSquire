@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>书童 · 完整设置原型 A3</title><link rel="stylesheet" href="a3-settings.css"></head>
+<body>
+<div class="prototype-bar"><span>A3 设置原型 · 仅使用演示配置，测试连接为模拟</span><label>连接演示 <select id="connection-demo" aria-label="连接演示结果"><option value="success">成功</option><option value="unreachable">无法连接</option><option value="unauthorized">密钥无效</option></select></label></div>
+<div class="settings-layout">
+ <aside class="settings-sidebar"><a class="settings-brand" href="a3.html" target="_blank" rel="noopener"><img src="assets/logo-a2.svg" alt=""><span>书童</span></a><div class="sidebar-caption">设置</div><nav aria-label="设置分类" id="settings-navigation"></nav><div class="sidebar-bottom"><a href="a3.html" target="_blank" rel="noopener">打开问答原型 ↗</a><p>配置保存在本次演示内，<br>不影响正式扩展。</p></div></aside>
+ <main class="settings-main"><header class="settings-head"><span>偏好与连接</span><div id="save-status-top" role="status">演示配置</div></header><form id="settings-form" novalidate><div id="settings-sections"></div></form><footer class="settings-savebar"><span id="dirty-status" role="status">没有未保存的修改</span><div><button class="button secondary" id="undo-settings" disabled>撤销修改</button><button class="button primary" id="save-settings" disabled>保存设置</button></div></footer></main>
+</div>
+<div id="settings-toast" class="settings-toast" role="status" hidden></div>
+<script src="a3-settings-state.js"></script><script src="a3-settings.js"></script>
+</body></html>

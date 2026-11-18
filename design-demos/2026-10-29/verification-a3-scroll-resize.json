@@ -1,0 +1,65 @@
+{
+  "scope": "A3 prototype: real mouse dragging, nested wheel behavior, host scroll restoration and responsive input bounds.",
+  "baseline": {
+    "textareaHeight": 58,
+    "manualResizeHandle": false,
+    "outsideWheelHostDelta": 500
+  },
+  "passed": 13,
+  "total": 13,
+  "errors": [],
+  "checks": [
+    {
+      "name": "默认单行输入为 32px，拖拽条可见",
+      "passed": true
+    },
+    {
+      "name": "实际鼠标拖拽可调高和缩小，释放后结束拖拽状态",
+      "passed": true
+    },
+    {
+      "name": "键入、多行、发送、新会话与收起不会覆盖手动高度",
+      "passed": true
+    },
+    {
+      "name": "双击与键盘调整、上下限均生效",
+      "passed": true
+    },
+    {
+      "name": "对话展开时宿主网页不响应外部滚轮，外层滚动条无活动范围",
+      "passed": true
+    },
+    {
+      "name": "消息区可独立滚动，上下边界不带动网页",
+      "passed": true
+    },
+    {
+      "name": "输入框长内容可独立滚动，不穿透到消息或网页",
+      "passed": true
+    },
+    {
+      "name": "资料详情可独立滚动，其边界不会带动网页",
+      "passed": true
+    },
+    {
+      "name": "收起后恢复网页滚动，再展开/收起保持原阅读位置与原样式",
+      "passed": true
+    },
+    {
+      "name": "视口 1440×900 调整高度后输入与消息仍可用",
+      "passed": true
+    },
+    {
+      "name": "视口 390×844 调整高度后输入与消息仍可用",
+      "passed": true
+    },
+    {
+      "name": "视口 390×580 调整高度后输入与消息仍可用",
+      "passed": true
+    },
+    {
+      "name": "修复没有新增页面脚本错误",
+      "passed": true
+    }
+  ]
+}

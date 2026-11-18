@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN" data-variant="a2">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>书童 · 纸间简化版 A2</title>
+<!-- A 方向迭代：一条会话栏、对话、输入框。仅演示数据，不连接正式扩展、AI 或 Obsidian。 -->
+<link rel="stylesheet" href="a2.css">
+</head>
+<body>
+<div class="demo-bar"><div class="demo-bar-left"><span class="demo-badge">纸间 A2 · 简化稿</span><span class="prototype-label">交互原型 · 回答、播放位置与保存均为模拟</span></div><div class="demo-links"><label class="sr" for="write-mode">写入演示结果</label><select id="write-mode" aria-label="写入演示结果"><option value="success">写入演示：成功</option><option value="fail">写入演示：失败</option></select><a href="revision-a2.html">LOGO 与规范</a><a href="prototype.html?variant=a">对照原 A</a><a href="index.html">总览</a></div></div>
+<template id="brand-symbol"><svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><g fill="currentColor"><path d="M80 100h76c30 0 58 11 80 30v268c-22-19-50-30-80-30H80V100Z"/><path d="M276 130c22-19 50-30 80-30h76v260l-80 60v-52h-76V130Z"/></g></svg></template>
+<main class="host" id="host"></main>
+<nav class="nav-scene" aria-label="切换演示阅读场景"><button data-testid="scene-video" data-scene="video" aria-pressed="true"></button><button data-testid="scene-article" data-scene="article" aria-pressed="false"></button><button data-testid="scene-general" data-scene="general" aria-pressed="false"></button></nav>
+<section class="squire" id="squire" aria-label="书童问答助手">
+ <header class="conversation-bar">
+  <button class="session-name" data-testid="history" aria-label="查看会话历史" title="切换会话"><span id="session-title">显示器选购</span><span id="history-chevron"></span></button>
+  <div class="header-actions"><button class="icon-button" data-testid="new-chat" aria-label="新对话" title="新对话"></button><button class="icon-button more-button" id="more-button" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu" title="更多"></button><button class="icon-button" data-testid="collapse" aria-label="收起书童" title="收起 · Esc"></button></div>
+ </header>
+ <div class="more-menu hidden" id="more-menu" role="menu" aria-label="更多操作"><button role="menuitem" data-testid="tasks" id="tasks-button"><span>笔记与任务</span><span id="task-count" class="menu-count"></span></button><button role="menuitem" data-testid="settings" id="settings-button"><span>设置</span></button></div>
+ <div class="workspace">
+  <div class="messages" data-testid="messages" id="messages" aria-live="off" tabindex="0" aria-label="对话消息"></div>
+  <button class="jump-bottom hidden" id="jump-bottom" aria-label="查看最新回答"></button>
+  <div class="composer-wrap"><div class="composer-box"><label class="sr" for="composer">向书童提问</label><textarea data-testid="composer" id="composer" placeholder="想问什么？" title="Enter 发送 · Shift + Enter 换行" rows="2"></textarea><div class="composer-actions"><button class="source-context" data-testid="sources" id="source-trigger" aria-label="查看参考资料"></button><span class="sr" id="composer-status">Enter 发送 · Shift + Enter 换行</span><button class="send" data-testid="send" id="send" aria-label="发送问题"></button></div></div></div>
+  <section class="layer hidden" id="layer" role="dialog" aria-modal="false" aria-labelledby="layer-heading" tabindex="-1"></section>
+  <div class="toast hidden" role="status" id="toast"></div>
+ </div>
+</section>
+<button class="launcher hidden" data-testid="launcher" aria-label="展开书童" id="launcher"></button>
+<div class="sr" id="announce" role="status" aria-live="polite"></div>
+<script src="a2.js"></script>
+</body>
+</html>

@@ -1,0 +1,173 @@
+{
+  "date": "2026-10-29",
+  "status": "a3-prototype-awaiting-user-feedback",
+  "files": [
+    {
+      "path": "a.html",
+      "bytes": 65080,
+      "sha256": "b79b79e4c03af428866e7eacf3ac62715a0ca4611ebd0c206c22f0798d9a0f9c"
+    },
+    {
+      "path": "b.html",
+      "bytes": 60147,
+      "sha256": "b38fc749929b74bb7d5188d7f51c5b699c6bccbd35172d8cccbe26e0c5f6222a"
+    },
+    {
+      "path": "c.html",
+      "bytes": 50348,
+      "sha256": "9a187d1755ebfae7906d9972e445d1b22173095ca3d6641810f8e83eb00db8b3"
+    },
+    {
+      "path": "prototype.html",
+      "bytes": 3195,
+      "sha256": "239de29c94914e6ea180ed64b35b91ca1d7161c4bf02b414cd7392f5ab0f3739"
+    },
+    {
+      "path": "index.html",
+      "bytes": 10218,
+      "sha256": "197ecf4301677df21a64d584d6753a758e5a9050f6db3c362e1c97f25a27c46e"
+    },
+    {
+      "path": "brand.html",
+      "bytes": 3811,
+      "sha256": "24e88f3e01ee678907943a76bac1956c1dad8724573c3ded2aaab823e1d77801"
+    },
+    {
+      "path": "DESIGN.md",
+      "bytes": 8751,
+      "sha256": "8a5edc865bead239e5c8481e284d7032465ebb215e9fc355a340842d4e77d550"
+    },
+    {
+      "path": "docs/design-system/tokens.draft.json",
+      "bytes": 5728,
+      "sha256": "9dd9403499d1bcf2c568423af07e92f0c379c77f108d5079c90376c33a475831"
+    },
+    {
+      "path": "docs/design-system/COMPONENTS.md",
+      "bytes": 5420,
+      "sha256": "0bd1c8002b68023f9f9a489e98cf43a83b75e3e01207f7910b1ee37750b19e40"
+    },
+    {
+      "path": "docs/design-system/INTERACTIONS.md",
+      "bytes": 5133,
+      "sha256": "a8c616747ed58fac64a85063d597c853682d08e213f77333cbc9ffeab645e4ad"
+    },
+    {
+      "path": "a2.html",
+      "bytes": 3953,
+      "sha256": "45607689f0484493c7c1e8dad86b4f76eab960a4d447741ed9015820fddab0a9"
+    },
+    {
+      "path": "a2.css",
+      "bytes": 33269,
+      "sha256": "82ce158b6e275339a99601fd83e3b0238a9752633a44e5e0def2c0b4f275db8b"
+    },
+    {
+      "path": "a2.js",
+      "bytes": 36102,
+      "sha256": "71a168b0073d111b42688b8941718c4eedd3361f5d2930135ed35c792bc14b16"
+    },
+    {
+      "path": "assets/logo-a2.svg",
+      "bytes": 330,
+      "sha256": "06d119d264b858f747a8dd036f8d309e1cb8fb1c96e61ef9b7aadeaa8deb0b94"
+    },
+    {
+      "path": "revision-a2.html",
+      "bytes": 7484,
+      "sha256": "a8bb82539b044a6e40001f4c3df3df40aca6935931850fe6eb2f2fdf09767dde"
+    },
+    {
+      "path": "README.md",
+      "bytes": 5304,
+      "sha256": "f73b8265ea5a9ce0ad6b391ffcedcce59a108e812a45cc89bfa12bcd0fff570c"
+    },
+    {
+      "path": "VERIFICATION-a2.md",
+      "bytes": 2139,
+      "sha256": "821afdf4f9973cd359deba9f31aedce5168ba143e6d6ad90ad64a77bf0697805"
+    },
+    {
+      "path": "verification-a2.json",
+      "bytes": 1873,
+      "sha256": "de3e010924fcd20d3886ba6e1e8bbe69f3a1fcef811fa2927475d408af72bc5b"
+    },
+    {
+      "path": "docs/design-system/direction-approved.md",
+      "bytes": 2182,
+      "sha256": "bacbfa5ac36602d480100721c1b82add6184463989665ffd05eb5b44ee804351"
+    },
+    {
+      "path": "docs/design-system/revision-a2.md",
+      "bytes": 3249,
+      "sha256": "8d2300dd4066888350c532908a14019c7cd4eb471415a0eb56be8707d45630b7"
+    },
+    {
+      "path": "a3.html",
+      "bytes": 4764,
+      "sha256": "7254586e466c577853dacf0e9c9696e750d9a55015b4ff5b616c448ea568eb7b"
+    },
+    {
+      "path": "a3.css",
+      "bytes": 5808,
+      "sha256": "3f2fbc8f25f0220fc04e3a8f951012d3a604fd77ce19c9ad7eff6de98fe25e13"
+    },
+    {
+      "path": "a3.js",
+      "bytes": 50234,
+      "sha256": "20f6bae87f55888610d9fee3fada3f0066c03cec629e781c3236bda0bac636c1"
+    },
+    {
+      "path": "a3-settings-state.js",
+      "bytes": 3362,
+      "sha256": "7e5b1f902e64159c739f506ff86f3ff0e7c50e6219a5bf6fa05139b144012762"
+    },
+    {
+      "path": "a3-settings.html",
+      "bytes": 1772,
+      "sha256": "0ddcd22175e0dc601ea5252ecf1e0d5d29d277b942212eff97d36252e50e8253"
+    },
+    {
+      "path": "a3-settings.css",
+      "bytes": 10340,
+      "sha256": "24595ee5a961f34b423e9f5b0227a8e356c726a352d13e9265a23756f60b4faa"
+    },
+    {
+      "path": "a3-settings.js",
+      "bytes": 15530,
+      "sha256": "80118fd6d3b037de2a9046e4557e7e616f449c7ca8b954a71b761b8fa0fcd39d"
+    },
+    {
+      "path": "revision-a3.html",
+      "bytes": 7822,
+      "sha256": "66a34d5d0c2b2071ea5270ce1192c40f387bc777f60ed0b31cd6a739f4b3ea0e"
+    },
+    {
+      "path": "VERIFICATION-a3.md",
+      "bytes": 3211,
+      "sha256": "b1772b5d32daede393df707e8dbfd9f927346b4ba077a05988b002e6eee16f00"
+    },
+    {
+      "path": "verification-a3.json",
+      "bytes": 2561,
+      "sha256": "b04549a619a0aa503a186f186a925210428971aab1edce32648f9324862e2a7f"
+    },
+    {
+      "path": "docs/design-system/revision-a3.md",
+      "bytes": 5589,
+      "sha256": "4866b89d11841f6a09e8f9a90aeb5d8f168f7c0f10af4548f680c5fdbd1c3911"
+    },
+    {
+      "path": "checks/scroll-resize.mjs",
+      "bytes": 8463,
+      "sha256": "7702ce743e5a5d8a773c02286a9e811ad30efeaa43c247b0f31f097cff962d7a"
+    },
+    {
+      "path": "verification-a3-scroll-resize.json",
+      "bytes": 1739,
+      "sha256": "2792f93c8af5a4e712841e96338f2c2e3107123eaffc6e77667e001cf053697a"
+    }
+  ],
+  "revision": "a3",
+  "interactionFix": "composer-resize-and-host-scroll-lock"
+}

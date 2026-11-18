@@ -1,0 +1,414 @@
+{
+  "date": "2026-10-29",
+  "environment": "Isolated headless Microsoft Edge; real user flows against prototype demo data; no extension or real services",
+  "results": [
+    {
+      "variant": "a",
+      "name": "initial",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "empty-input-disabled",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "source-and-return",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "collapse-restore",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "shift-enter",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "ask-follow-up",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "stop-generation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "save-draft",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "edit-draft",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "confirm-write",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "failed-write-and-retry",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "settings",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "new-chat-and-history",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "ime-composition",
+      "pass": true,
+      "detail": "合成composition事件期间不发送；未进行系统输入法端到端测试"
+    },
+    {
+      "variant": "a",
+      "name": "ordinary-question-without-page",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "layout-1280",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "layout-390",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "page-errors",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "initial",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "empty-input-disabled",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "source-and-return",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "collapse-restore",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "shift-enter",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "ask-follow-up",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "stop-generation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "save-draft",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "edit-draft",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "confirm-write",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "failed-write-and-retry",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "settings",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "new-chat-and-history",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "ime-composition",
+      "pass": true,
+      "detail": "合成composition事件期间不发送；未进行系统输入法端到端测试"
+    },
+    {
+      "variant": "b",
+      "name": "ordinary-question-without-page",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "layout-1280",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "layout-390",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "page-errors",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "initial",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "empty-input-disabled",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "source-and-return",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "collapse-restore",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "shift-enter",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "ask-follow-up",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "stop-generation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "save-draft",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "edit-draft",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "confirm-write",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "failed-write-and-retry",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "settings",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "new-chat-and-history",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "ime-composition",
+      "pass": true,
+      "detail": "合成composition事件期间不发送；未进行系统输入法端到端测试"
+    },
+    {
+      "variant": "c",
+      "name": "ordinary-question-without-page",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "layout-1280",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "layout-390",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "page-errors",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "token-contract",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "switcher-separation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "a",
+      "name": "wrapped-narrow-layout",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "token-contract",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "switcher-separation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "b",
+      "name": "wrapped-narrow-layout",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "token-contract",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "switcher-separation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "c",
+      "name": "wrapped-narrow-layout",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "gallery",
+      "name": "preview-images",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "variant": "brand",
+      "name": "logo-assets",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "primaryContrast": {
+    "a": {
+      "body": 14.72,
+      "secondary": 4.7,
+      "primaryButton": 5.62
+    },
+    "b": {
+      "body": 12.76,
+      "secondary": 5.25,
+      "primaryButton": 6.15
+    },
+    "c": {
+      "body": 13.67,
+      "secondary": 8.16,
+      "primaryButton": 9.33
+    }
+  }
+}

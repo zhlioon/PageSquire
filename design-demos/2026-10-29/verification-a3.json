@@ -1,0 +1,95 @@
+{
+  "revision": "a3",
+  "passed": 21,
+  "total": 21,
+  "pageErrors": [],
+  "externalRequests": [],
+  "clipboard": "Payload verified with an isolated clipboard stub; system clipboard untouched.",
+  "scope": "Mock prototype only. No live model, real Obsidian or installed extension regression.",
+  "checks": [
+    {
+      "name": "消息动作与现行产品一致：用户复制与编辑，AI 只复制",
+      "passed": true
+    },
+    {
+      "name": "原位编辑可取消确认，并从编辑点重新生成",
+      "passed": true
+    },
+    {
+      "name": "参考资料旁的复制全文复制完整字幕样例",
+      "passed": true
+    },
+    {
+      "name": "文章全文可查看和复制，保留旧会话参考",
+      "passed": true
+    },
+    {
+      "name": "先多轮讨论，再提炼为笔记，内容包含两次提问",
+      "passed": true
+    },
+    {
+      "name": "明确存入后创建整篇笔记任务，整卡可查看",
+      "passed": true
+    },
+    {
+      "name": "任务列表整卡查看，删除可取消且不触发查看",
+      "passed": true
+    },
+    {
+      "name": "草稿编辑与失败任务重试保留内容",
+      "passed": true
+    },
+    {
+      "name": "运行任务停止与删除后不会被计时器重新写回",
+      "passed": true
+    },
+    {
+      "name": "更多中的设置链接进入独立完整设置页",
+      "passed": true
+    },
+    {
+      "name": "正式设置页所有可见配置项和五个快捷键均有对应入口",
+      "passed": true
+    },
+    {
+      "name": "模型测试、配置变更后的重新验证状态",
+      "passed": true
+    },
+    {
+      "name": "知识库测试失败及恢复、显示隐藏密钥",
+      "passed": true
+    },
+    {
+      "name": "笔记与对话设置跨分类保留，撤销后还原",
+      "passed": true
+    },
+    {
+      "name": "无效自动清理天数阻止保存并定位字段",
+      "passed": true
+    },
+    {
+      "name": "快捷键录入、冲突提示、禁用与恢复默认",
+      "passed": true
+    },
+    {
+      "name": "保存后的快捷键与会话偏好同步到问答演示",
+      "passed": true
+    },
+    {
+      "name": "浏览器快捷键入口与地址复制",
+      "passed": true
+    },
+    {
+      "name": "问答与设置布局 1280×800 可用",
+      "passed": true
+    },
+    {
+      "name": "问答与设置布局 390×844 可用",
+      "passed": true
+    },
+    {
+      "name": "旧 A2 原型保留，所有页面无脚本错误、无外部请求与重复 id",
+      "passed": true
+    }
+  ]
+}

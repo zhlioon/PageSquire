@@ -1,0 +1,264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "name": "PageSquire design candidates",
+  "version": "0.1.0",
+  "status": "candidate-a-accepted-2026-11-18",
+  "description": "候选视觉参数与原型中实际CSS变量对齐；非映射的语义参数为后续正式组件的候选值。用户选择后定稿并迁移到单一共享token来源。",
+  "base": {
+    "spacing": [
+      4,
+      8,
+      12,
+      16,
+      20,
+      24,
+      32,
+      40,
+      48
+    ],
+    "fontSize": {
+      "caption": 12,
+      "label": 13,
+      "body": 15,
+      "section": 17,
+      "title": 22
+    },
+    "fontWeight": {
+      "regular": 400,
+      "medium": 500,
+      "semibold": 600
+    },
+    "lineHeight": {
+      "compact": 1.4,
+      "body": 1.7
+    },
+    "controlHeight": {
+      "compact": 32,
+      "default": 36,
+      "primary": 40,
+      "touch": 44
+    },
+    "durationMs": {
+      "fast": 120,
+      "normal": 180,
+      "reduced": 0
+    },
+    "layer": {
+      "host": 0,
+      "launcher": 10,
+      "panel": 20,
+      "popover": 30,
+      "dialog": 40,
+      "toast": 50
+    }
+  },
+  "candidates": {
+    "a": {
+      "name": "纸间 · 朱砂",
+      "surface": {
+        "canvas": "#F4F3F1",
+        "panel": "#FFFFFF",
+        "raised": "#FFFFFF",
+        "inset": "#F8F7F5"
+      },
+      "text": {
+        "primary": "#292827",
+        "secondary": "#77736F",
+        "disabled": "#908D85"
+      },
+      "border": {
+        "default": "#EAE7E3",
+        "strong": "#C4BFB4"
+      },
+      "action": {
+        "primary": "#B83C36",
+        "hover": "#9D2F2A",
+        "pressed": "#8D2B27",
+        "onPrimary": "#FFFFFF",
+        "soft": "#FCF0ED"
+      },
+      "focus": {
+        "ring": "#B83C36"
+      },
+      "radius": {
+        "citation": 5,
+        "control": 9,
+        "input": 13,
+        "panel": 20,
+        "pill": 999
+      },
+      "typography": {
+        "body": 15,
+        "compactBody": 14,
+        "lineHeight": 1.85,
+        "caption": 12
+      },
+      "status": {
+        "success": "#37735B"
+      }
+    },
+    "b": {
+      "name": "清隙 · 青绿",
+      "surface": {
+        "canvas": "#F2F6F7",
+        "panel": "#FFFFFF",
+        "raised": "#FFFFFF",
+        "inset": "#EFF5F4"
+      },
+      "text": {
+        "primary": "#18373A",
+        "secondary": "#5A7073",
+        "disabled": "#879899"
+      },
+      "border": {
+        "default": "#D8E3E3",
+        "strong": "#A6BFC0"
+      },
+      "action": {
+        "primary": "#176D66",
+        "hover": "#115B56",
+        "pressed": "#0D4A46",
+        "onPrimary": "#FFFFFF",
+        "soft": "#E7F2EF"
+      },
+      "focus": {
+        "ring": "#176D66"
+      },
+      "radius": {
+        "control": 6,
+        "input": 10,
+        "panel": 14,
+        "pill": 999
+      },
+      "typography": {
+        "body": 15,
+        "compactBody": 14,
+        "lineHeight": 1.75,
+        "caption": 12
+      },
+      "status": {
+        "success": "#176D66",
+        "error": "#A43E39",
+        "warning": "#86632B"
+      }
+    },
+    "c": {
+      "name": "夜航 · 琥珀",
+      "surface": {
+        "canvas": "#222526",
+        "panel": "#222526",
+        "raised": "#363B3C",
+        "inset": "#2C3031"
+      },
+      "text": {
+        "primary": "#F4F1E9",
+        "secondary": "#B8BEB9",
+        "disabled": "#828680"
+      },
+      "border": {
+        "default": "#4B5051",
+        "strong": "#6E7775"
+      },
+      "action": {
+        "primary": "#EBC477",
+        "hover": "#F3D394",
+        "pressed": "#D7AF61",
+        "onPrimary": "#222526",
+        "soft": "#40382A"
+      },
+      "focus": {
+        "ring": "#EBC477"
+      },
+      "radius": {
+        "control": 8,
+        "input": 12,
+        "card": 12,
+        "panel": 20,
+        "pill": 999
+      },
+      "typography": {
+        "body": 14,
+        "lineHeight": 1.9,
+        "caption": 12
+      },
+      "status": {
+        "success": "#A6D6B1",
+        "error": "#FFB8A9",
+        "warning": "#EBC477"
+      }
+    }
+  },
+  "semanticStatus": {
+    "light": {
+      "success": {
+        "text": "#21634B",
+        "surface": "#ECF5EF"
+      },
+      "warning": {
+        "text": "#805A16",
+        "surface": "#FFF5DE"
+      },
+      "error": {
+        "text": "#A52F3C",
+        "surface": "#FCEEF0"
+      },
+      "info": {
+        "text": "#385D85",
+        "surface": "#EDF3FA"
+      }
+    },
+    "dark": {
+      "success": {
+        "text": "#9BD4B5",
+        "surface": "#243C32"
+      },
+      "warning": {
+        "text": "#EBC477",
+        "surface": "#40382A"
+      },
+      "error": {
+        "text": "#F0A6AE",
+        "surface": "#472D32"
+      },
+      "info": {
+        "text": "#ADC9EB",
+        "surface": "#29394B"
+      }
+    }
+  },
+  "prototypeMappings": {
+    "a": {
+      "text.primary": "--ink",
+      "text.secondary": "--muted",
+      "action.primary": "--red",
+      "action.hover": "--red-hover",
+      "action.soft": "--red-soft",
+      "surface.canvas": "--page",
+      "surface.inset": "--soft",
+      "border.default": "--line",
+      "status.success": "--green"
+    },
+    "b": {
+      "text.primary": "--ink",
+      "text.secondary": "--muted",
+      "action.primary": "--accent",
+      "action.soft": "--soft",
+      "surface.canvas": "--wash",
+      "surface.panel": "--paper",
+      "border.default": "--line",
+      "status.error": "--error",
+      "status.warning": "--amber"
+    },
+    "c": {
+      "text.primary": "--text",
+      "text.secondary": "--muted",
+      "action.primary": "--amber",
+      "surface.panel": "--ink",
+      "surface.inset": "--panel",
+      "surface.raised": "--raised",
+      "border.default": "--line",
+      "status.success": "--success",
+      "status.error": "--danger"
+    }
+  }
+}

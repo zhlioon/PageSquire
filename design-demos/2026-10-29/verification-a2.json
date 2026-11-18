@@ -1,0 +1,74 @@
+{
+  "revision": "a2",
+  "scope": "Independent mock prototype; desktop Edge, 1280×800, 390×844; no production regression or real player integration",
+  "passed": 16,
+  "total": 16,
+  "errors": [],
+  "externalRequests": [],
+  "checks": [
+    {
+      "name": "首屏仅一条会话栏，引用位于输入框内",
+      "passed": true
+    },
+    {
+      "name": "更多菜单键盘切换及 Esc 恢复焦点",
+      "passed": true
+    },
+    {
+      "name": "设置通过更多进入并返回对话",
+      "passed": true
+    },
+    {
+      "name": "新对话仅保留一个最近会话入口，可接续原会话",
+      "passed": true
+    },
+    {
+      "name": "会话标题可打开历史并选择会话",
+      "passed": true
+    },
+    {
+      "name": "模拟新标签后手动接续视频会话，保留参考资料",
+      "passed": true
+    },
+    {
+      "name": "播放位置模拟随提问记录，生成中可停止",
+      "passed": true
+    },
+    {
+      "name": "资料详情不出现固定与片段切换，全文可展开",
+      "passed": true
+    },
+    {
+      "name": "字幕直接模拟保存，Esc 先回来源列表",
+      "passed": true
+    },
+    {
+      "name": "回答草稿编辑保留，写入失败后可从任务重试",
+      "passed": true
+    },
+    {
+      "name": "收起后恢复未发送输入与会话",
+      "passed": true
+    },
+    {
+      "name": "布局 1280×800 无横向溢出，输入可达",
+      "passed": true
+    },
+    {
+      "name": "布局 390×844 无横向溢出，输入可达",
+      "passed": true
+    },
+    {
+      "name": "品牌规范页与小尺寸 LOGO 加载",
+      "passed": true
+    },
+    {
+      "name": "总览突出新版，旧原型保留且内容未改",
+      "passed": true
+    },
+    {
+      "name": "页面无脚本错误、无外部请求及重复 id",
+      "passed": true
+    }
+  ]
+}
