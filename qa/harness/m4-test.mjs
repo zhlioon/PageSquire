@@ -51,11 +51,11 @@ try {
   // 阶段二 T3 语义适配：存入=预览确认流（入队 chat 任务 → arch-pending → 任务台确认 → 落盘）。
   // 原直写等「已存入」toast 的断言基于 fix6 时代默认；打标+写盘期间 SW 可能被回收（已知缺陷#1），
   // 确认后等待带 SW 唤醒兜底。
-  await page.locator('.ps-input').fill('请用中文和 English 混排、约120字总结这篇文章。');
+  await page.locator('[data-testid=ps-composer]').fill('请用中文和 English 混排、约120字总结这篇文章。');
   await page.getByTestId('btn-send').click();
   const deadline1 = Date.now() + 90000;
   while (Date.now() < deadline1) {
-    const len = await page.locator('.msg.ai .bubble').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
+    const len = await page.locator('article.answer .answer-content').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
     if (len > 30 && (await page.locator('.cursor').count()) === 0) break;
     await page.waitForTimeout(400);
   }
@@ -127,11 +127,11 @@ try {
 
   // ---- 2. REST 不通时的失败反馈（预览流语义：确认写入 failed + write-error） ----
   // 先再问一轮，获得一条未保存的新回复
-  await page.locator('.ps-input').fill('再用一句话点出退相干。');
+  await page.locator('[data-testid=ps-composer]').fill('再用一句话点出退相干。');
   await page.getByTestId('btn-send').click();
   const deadline2 = Date.now() + 90000;
   while (Date.now() < deadline2) {
-    const len = await page.locator('.msg.ai .bubble').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
+    const len = await page.locator('article.answer .answer-content').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
     if (len > 10 && (await page.locator('.cursor').count()) === 0) break;
     await page.waitForTimeout(400);
   }

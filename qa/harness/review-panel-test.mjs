@@ -98,19 +98,23 @@ try {
     `collapsed dot=${dot0} panel=${panel0}（收起态由悬浮球红点承担提醒）`);
   await p.getByTestId('ps-ball').click();
   await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
-  const badge = p.getByTestId('tab-tasks-badge');
-  await badge.waitFor({ timeout: 5000 });
-  const badgeText = await badge.innerText();
-  rec.record('T1b-task-tab-badge', badgeText.trim() === '2', `badge="${badgeText}"`);
-  await p.getByTestId('tab-tasks').click();
-  await p.getByTestId('pane-tasks').waitFor({ timeout: 5000 });
-  const rows = await p.locator('[data-testid="panel-task-row"][data-status="review"]').count();
+  await p.getByTestId('btn-menu').click();
+  await p.getByTestId('ps-menu').waitFor({ timeout: 5000 });
+  const badgeText = await p.getByTestId('ps-menu').locator('.menu-count').innerText();
+  await p.getByTestId('btn-menu').click(); // 确定性关菜单
+  await p.waitForTimeout(200);
+  rec.record('T1b-menu-count', badgeText.trim() === '2', `menuCount="${badgeText}"`);
+  await p.getByTestId('btn-menu').click();
+  await p.getByTestId('ps-menu').waitFor({ timeout: 5000 });
+  await p.getByTestId('btn-tasks').click();
+  await p.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
+  const rows = await p.locator('[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-status="review"]').count();
   rec.record('T1c-task-rows', rows === 2, `review rows=${rows}`);
   await shot(p, 'review-panel-01-tasks-tab.png');
 
   // ---------- T2. 待确认行点开 → 编辑器就位 ----------
   // 1f F4：列表纯 createdAt 倒序——TASK2（较新）现在是首行，按 task-id 点 TASK1
-  await p.locator(`[data-testid="panel-task-row"][data-task-id="${TASK1}"]`).click();
+  await p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${TASK1}"]`).click();
   const body = p.getByTestId('review-body');
   await body.waitFor({ timeout: 5000 });
   const v2 = await body.inputValue();
@@ -123,8 +127,9 @@ try {
   const revHead = p.locator('[data-testid="review-editor"] .rev-head');
   const headCount = await revHead.count();
   const titleInHead = await revHead.locator('.rev-title').count();
-  const hintInHead = await revHead.locator('.rev-hint').count();
-  const hintDisplay = await revHead.locator('.rev-hint').evaluate((el) => getComputedStyle(el).position);
+  // A3：review 态提示行类名为 note-state ok（failed/writing 态才是 .rev-hint）——按 testid 定位
+  const hintInHead = await revHead.locator('[data-testid="rev-hint"]').count();
+  const hintDisplay = await revHead.locator('[data-testid="rev-hint"]').evaluate((el) => getComputedStyle(el).position);
   rec.record('T9-canvas-head-stacked',
     headCount === 1 && titleInHead === 1 && hintInHead === 1 && hintDisplay === 'static',
     `head=${headCount} title=${titleInHead} hint=${hintInHead} hintPosition=${hintDisplay}`);
@@ -147,8 +152,12 @@ try {
       await p.getByTestId('btn-review-close').click();
       await p.waitForTimeout(250);
     }
-    await p.getByTestId('tab-chat').click(); // 对话指令在对话页输入框
-    await p.locator('.ps-input').fill('存进去《浮窗确认》');
+    // A3：note layer 已由 btn-review-close 关闭（origin=task-row → 回 tasks layer）；关层回主界面
+    if ((await p.getByTestId('ps-tasks-layer').count()) === 1) {
+      await p.locator('[data-testid="ps-tasks-layer"] .layer-top .icon-button').click();
+      await p.waitForTimeout(250);
+    }
+    await p.locator('[data-testid=ps-composer]').fill('存进去《浮窗确认》');
     await p.keyboard.press('Enter');
     await p.waitForTimeout(1500);
     let doneTask = null;
@@ -174,9 +183,12 @@ try {
     rec.record('T4b-note-in-vault', noteOk && fmOk, `edit-in-note=${noteOk} frontmatter=${fmOk}`);
     await p.waitForTimeout(600);
     // 1b：入口计数回落断言迁移到任务 Tab 徽标（badge 常驻 header，任何 Tab 下都可读）
-    const badgeAfter = p.getByTestId('tab-tasks-badge');
-    const badgeAfterText = (await badgeAfter.count()) ? await badgeAfter.innerText() : '';
-    rec.record('T4c-count-falls-back', badgeAfterText.trim() === '1', `badge="${badgeAfterText}"`);
+    await p.getByTestId('btn-menu').click();
+    await p.getByTestId('ps-menu').waitFor({ timeout: 5000 });
+    const badgeAfterText = await p.getByTestId('ps-menu').locator('.menu-count').innerText().catch(() => '');
+    await p.getByTestId('btn-menu').click();
+    await p.waitForTimeout(200);
+    rec.record('T4c-count-falls-back', badgeAfterText.trim() === '1', `menuCount="${badgeAfterText}"`);
     await shot(p, 'review-panel-03-after-confirm.png');
   }
 
@@ -237,8 +249,11 @@ try {
   if (!restOk) {
     rec.record('T8-canvas-confirm-write', true, 'SKIP：测试库 REST 离线');
   } else {
-    await p.getByTestId('tab-tasks').click();
-    await p.locator('[data-testid="panel-task-row"][data-status="review"]').first().click();
+    await p.getByTestId('btn-menu').click();
+    await p.getByTestId('ps-menu').waitFor({ timeout: 5000 });
+    await p.getByTestId('btn-tasks').click();
+    await p.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
+    await p.locator('[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-status="review"]').first().click();
     await p.getByTestId('review-body').waitFor({ timeout: 5000 });
     await p.getByTestId('btn-confirm-write').click();
     let t8 = null;
@@ -250,8 +265,8 @@ try {
     await p.waitForTimeout(400); // 等 storage 事件驱动画布关闭与卡片定格
     const drawerClosed = (await p.getByTestId('ps-review-drawer').count()) === 0;
     // E2：本任务行进入画布 → 存入成功后回任务 Tab（上一页）；frozenCard 需切回对话核验
-    const backOnTasks = await p.getByTestId('pane-tasks').evaluate((el) => el.classList.contains('on'));
-    await p.getByTestId('tab-chat').click();
+    const backOnTasks = (await p.getByTestId('ps-tasks-layer').count()) === 1;
+    await p.locator('[data-testid="ps-tasks-layer"] .layer-top .icon-button').click();
     await p.waitForTimeout(300);
     const frozenCard = await p.getByTestId('task-card').count();
     rec.record('T8-canvas-confirm-write',

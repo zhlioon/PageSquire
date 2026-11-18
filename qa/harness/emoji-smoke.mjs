@@ -32,13 +32,13 @@ try {
   rec.record('plus-pop-texts-no-emoji', coreOk, `texts=${JSON.stringify(popTexts)}`);
   await shot(p, 'emoji-smoke-01-plus-pop.png');
   await p.getByTestId('btn-plus').click(); // 收起弹出层
-  await p.getByTestId('tab-history').click();
-  await p.getByTestId('pane-history').waitFor({ timeout: 3000 });
-  await p.locator('.session-item').first().waitFor({ timeout: 3000 });
-  const delSvg = await p.locator('.session-item .del svg').count();
+  await p.getByTestId('btn-history').click();
+  await p.getByTestId('ps-history-layer').waitFor({ timeout: 3000 });
+  await p.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]').first().waitFor({ timeout: 3000 });
+  // A3：删除按钮 = .history-del（内含 Icon svg）
+  const delSvg = await p.locator('[data-testid="ps-history-layer"] .history-del svg').count();
   rec.record('history-del-svg', delSvg >= 1, `svg count=${delSvg}`);
-  // 删除按钮 hover 才可见（既有设计）：悬停后截图供视觉核验
-  await p.locator('.session-item').first().hover();
+  await p.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]').first().hover();
   await p.waitForTimeout(300);
   await shot(p, 'emoji-smoke-02-history.png');
 

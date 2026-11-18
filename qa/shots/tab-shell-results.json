@@ -1,23 +1,23 @@
 [
   {
-    "id": "TS1a-chat-tab-default",
+    "id": "TS1a-main-view-default",
     "pass": true,
-    "detail": "chat=true tasks=false history=false messages=1 input=1 badgeHidden=true"
+    "detail": "layers=0 messages=1 input=1 pendingDot=false"
   },
   {
-    "id": "TS1b-tasks-tab-list",
+    "id": "TS1b-tasks-layer-list",
     "pass": true,
-    "detail": "tasksOn=true doneRows=1 openNote=1 fullscreenBtn=1 notePathInRow=true"
+    "detail": "doneCards=1 openNote=1 fullscreenBtn=1 notePathInLayer=true"
   },
   {
-    "id": "TS1c-history-tab-sessions",
+    "id": "TS1c-history-layer-sessions",
     "pass": true,
-    "detail": "historyOn=true rows=2 active=1 newChatBtn=1"
+    "detail": "rows=2 active=1 topbarNewChat=1"
   },
   {
     "id": "TS4-legacy-entries-gone",
     "pass": true,
-    "detail": "testids={\"btn-bili-convert\":0,\"btn-menu\":0,\"btn-pull-subtitle\":0,\"btn-review-entry\":0,\"btn-open-settings\":0} classes={\".session-bar\":0,\".header-menu\":0,\".menu-backdrop\":0,\".bili-convert\":0} headerSettings=1"
+    "detail": "testids={\"btn-bili-convert\":0,\"btn-pull-subtitle\":0,\"btn-review-entry\":0,\"btn-open-settings\":0} classes={\".session-bar\":0,\".header-menu\":0,\".menu-backdrop\":0,\".bili-convert\":0} menuSettings=1"
   },
   {
     "id": "TS3a-plus-pop-items",
@@ -35,19 +35,19 @@
     "detail": "form=1 input=1"
   },
   {
-    "id": "TS3d-sources-panel-opens",
+    "id": "TS3d-sources-layer-opens",
     "pass": true,
-    "detail": "drawer=1"
+    "detail": "layer=1"
   },
   {
     "id": "TS5-switch-session",
     "pass": true,
-    "detail": "backOnChat=true bMsg=1 activeId=tabshell-b"
+    "detail": "backOnMain=true bMsg=1 activeId=tabshell-b"
   },
   {
-    "id": "TS2a-badge-counts-review",
+    "id": "TS2a-pending-dot-and-count",
     "pass": true,
-    "detail": "badge=\"1\""
+    "detail": "hasPending=true menuCount=\"1\""
   },
   {
     "id": "TS2a2-ready-card-in-chat",
@@ -55,42 +55,42 @@
     "detail": "readyCard=1 runningCards=0"
   },
   {
-    "id": "TS6-tab-click-hides-drawer",
+    "id": "TS6-note-layer-and-esc-back",
     "pass": true,
-    "detail": "below=true chatOnDuring=true drawerHiddenOnTab=true"
+    "detail": "coversWorkspace=true escBackToTasks=true drawerGone=true"
   },
   {
-    "id": "TS10a-return-to-tasks-tab",
+    "id": "TS10a-return-to-tasks-layer",
     "pass": true,
-    "detail": "tasksOn=true drawerGone=true reappearAfterTabBack=true"
+    "detail": "tasksLayer=true drawerGone=true"
   },
   {
-    "id": "TS10b-return-to-chat-tab",
+    "id": "TS10b-return-to-chat",
     "pass": true,
-    "detail": "chatOn=true drawerGone=true"
+    "detail": "layers=0 drawerGone=true"
   },
   {
-    "id": "TS11-canvas-keeps-edit-across-tabs",
+    "id": "TS11-canvas-keeps-edit-across-reopen",
     "pass": true,
     "detail": "hidden=true bodyKept=true recordKept=true"
   },
   {
-    "id": "TS2b-confirm-clears-badge",
+    "id": "TS2b-confirm-clears-pending-dot",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261022-104037.md vault=true badge=\"\" frozenCard=1 rest=online"
+    "detail": "status=failed notePath= vault=false pendingAfter=false frozenCard=1 rest=offline降级"
   },
   {
-    "id": "TS8-task-row-delete",
+    "id": "TS8-task-card-delete",
     "pass": true,
     "detail": "rows=2→1 recs=2→1 chatCards=0"
   },
   {
-    "id": "TS9a-running-row-detail-view",
+    "id": "TS9a-running-card-detail-view",
     "pass": true,
     "detail": "stage=true stop=1 trail=true"
   },
   {
-    "id": "TS9b-done-row-result-view",
+    "id": "TS9b-done-card-result-view",
     "pass": true,
     "detail": "path=true openNote=1 dotWhileRunning=1"
   },
@@ -107,7 +107,7 @@
   {
     "id": "TS14-stream-finish-stick-bottom",
     "pass": true,
-    "detail": "midStick=true frameH=232px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
+    "detail": "midStick=true frameH=324px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
   },
   {
     "id": "TS15-unpin-repin-bottom-btn",
@@ -122,12 +122,12 @@
   {
     "id": "TS16-reload-birth-session-only",
     "pass": true,
-    "detail": "cards=1 onlyBorn=true pinnedMid=true badge3=true"
+    "detail": "cards=1 onlyBorn=true pinnedMid=true menuCount3=3"
   },
   {
     "id": "TS16-new-chat-no-adoption",
     "pass": true,
-    "detail": "newChatCards=0（应0） badge=true"
+    "detail": "newChatCards=0（应0） menuCount=3"
   },
   {
     "id": "TS16-back-to-birth-session",

@@ -218,8 +218,10 @@ try {
   await p.waitForTimeout(1200);
   await p.getByTestId('ps-ball').click();
   await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
-  await p.getByTestId('tab-tasks').click();
-  await p.getByTestId('pane-tasks').waitFor({ timeout: 5000 });
+  await p.getByTestId('btn-menu').click();
+  await p.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+  await p.getByTestId('btn-tasks').click();
+  await p.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
 
   const wake = () => ctrl.evaluate(() => chrome.runtime.sendMessage({ type: 'sw.wake' }).catch(() => undefined));
   /** 诊断看门狗：每 500ms 采样 ps.queue.lock（owner@年龄）与任务索引长度，打印变化行 */
@@ -281,7 +283,7 @@ try {
     if (!r?.ok) console.log(`[seed] ${id} retry kick 未生效: ${JSON.stringify(r)}`);
   }
   const openCanvas = async (id) => {
-    await p.locator(`[data-testid="panel-task-row"][data-task-id="${id}"]`).click();
+    await p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${id}"]`).click();
     await p.getByTestId('ps-review-drawer').waitFor({ timeout: 6000 });
   };
   const closeCanvas = async () => {
@@ -442,7 +444,7 @@ try {
   const t5bPicked = await waitTask(T3, ['transcribing', 'review', 'failed', 'cancelled'], 75000);
   const t5bDripLive = t5bPicked?.status === 'transcribing';
   // 任务行「停止」仍可用（重跑期间）
-  const stopBtn = p.locator(`[data-testid="panel-task-row"][data-task-id="${T3}"]`).getByTestId('btn-task-stop');
+  const stopBtn = p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${T3}"]`).getByTestId('btn-task-stop');
   const stopBtnThere = (await stopBtn.count()) > 0 && !(await stopBtn.isDisabled());
 
   // ---- T6. retryTask 白名单（趁串行执行器被 T5b 慢流占用，播种任务状态静止） ----

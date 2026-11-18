@@ -66,7 +66,7 @@ try {
   await pA.waitForTimeout(1200);
   await pA.getByTestId('ps-ball').click();
   await pA.getByTestId('ps-panel').waitFor({ timeout: 5000 });
-  await pA.locator('.ps-input').fill('关页续答测试');
+  await pA.locator('[data-testid=ps-composer]').fill('关页续答测试');
   await pA.getByTestId('btn-send').click();
   for (let i = 0; i < 50 && reqs.length < 1; i++) await sleep(200);
   await sleep(600); // 流式中
@@ -80,7 +80,7 @@ try {
   let reply = null;
   for (let i = 0; i < 40 && !reply; i++) {
     await sleep(300);
-    reply = await pB.locator('.msg.ai .bubble', { hasText: '结尾结论' }).count().catch(() => 0);
+    reply = await pB.locator('article.answer .answer-content', { hasText: '结尾结论' }).count().catch(() => 0);
   }
   rec.record('S1-reply-recovered-on-B', reply === 1,
     `req=${JSON.stringify(reqs[0])} replyBubbles=${reply}`);
@@ -89,7 +89,7 @@ try {
 
   // ---------- S2. 主动停止语义不被续答破坏 ----------
   mode = { kind: 'hang' };
-  await pB.locator('.ps-input').fill('停止语义测试');
+  await pB.locator('[data-testid=ps-composer]').fill('停止语义测试');
   await pB.getByTestId('btn-send').click();
   for (let i = 0; i < 50 && reqs.length < 2; i++) await sleep(200);
   await pB.getByTestId('btn-stop').waitFor({ timeout: 5000 });
@@ -101,7 +101,7 @@ try {
     `badge=${badge} req=${JSON.stringify(reqs[1])}`);
   await sleep(2000); // 确认不被后续覆盖
   const badge2 = await pB.getByTestId('badge-incomplete-stopped').count();
-  const full = await pB.locator('.msg.ai .bubble', { hasText: '结尾结论' }).count();
+  const full = await pB.locator('article.answer .answer-content', { hasText: '结尾结论' }).count();
   rec.record('S2b-stopped-not-overwritten', badge2 >= 1 && full === 1, `badge=${badge2} full=${full}`);
 
   // ---------- S3. 关页后续跑失败 → 错误落盘兜底 ----------
@@ -111,14 +111,14 @@ try {
   await pA2.goto('https://example.com/', { waitUntil: 'load' });
   await pA2.waitForTimeout(1500); // floatingVisible=true → 面板自动展开
   await pA2.getByTestId('ps-panel').waitFor({ timeout: 5000 });
-  await pA2.locator('.ps-input').fill('失败兜底测试');
+  await pA2.locator('[data-testid=ps-composer]').fill('失败兜底测试');
   await pA2.getByTestId('btn-send').click();
   for (let i = 0; i < 50 && reqs.length < 3; i++) await sleep(200);
   await pA2.close(); // 2s 后 mock 毁连接 → SW onError（已 detached）→ 落错误消息
   let errBubble = null;
   for (let i = 0; i < 40 && !errBubble; i++) {
     await sleep(300);
-    errBubble = await pB.locator('.bubble.error-bubble').count().catch(() => 0);
+    errBubble = await pB.locator('[data-testid=answer-error]').count().catch(() => 0);
   }
   const store = await ctrl.evaluate(async () => {
     const id = (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'];

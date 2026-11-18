@@ -79,17 +79,17 @@ async function openTab(url) {
 }
 /** 发送一条消息并等 mock 回执渲染完成（marker 同时用于回执与落盘断言） */
 async function sendAndWait(p, text, timeout = 15000) {
-  await p.locator('.ps-input').fill(text);
+  await p.locator('[data-testid=ps-composer]').fill(text);
   await p.getByTestId('btn-send').click();
   for (let i = 0; i < timeout / 250; i++) {
-    if ((await p.locator('.msg.ai .bubble', { hasText: text.match(/MRK-[A-Z0-9-]+/)?.[0] ?? '回执' }).count().catch(() => 0)) >= 1) return true;
+    if ((await p.locator('article.answer .answer-content', { hasText: text.match(/MRK-[A-Z0-9-]+/)?.[0] ?? '回执' }).count().catch(() => 0)) >= 1) return true;
     await sleep(250);
   }
   return false;
 }
-const msgTotal = (p) => p.getByTestId('ps-messages').locator('.msg').count();
-const userBubble = (p, marker) => p.locator('.msg.user .bubble', { hasText: marker }).count();
-const aiBubble = (p, marker) => p.locator('.msg.ai .bubble', { hasText: marker }).count();
+const msgTotal = (p) => p.getByTestId('ps-messages').locator('.question-wrap, article.answer').count();
+const userBubble = (p, marker) => p.locator('.question-wrap .question', { hasText: marker }).count();
+const aiBubble = (p, marker) => p.locator('article.answer .answer-content', { hasText: marker }).count();
 const chipsCount = (p) => p.getByTestId('continue-chips').count();
 
 try {
@@ -217,7 +217,7 @@ try {
     const focused = await pD.evaluate(() => {
       const h = document.getElementById('__pagesquire_host__');
       const a = h?.shadowRoot?.activeElement;
-      return !!(a && (a.matches?.('.ps-input') || a.classList?.contains('ps-input')));
+      return !!(a && a.dataset?.testid === 'ps-composer');
     });
     const stillBlank = (await msgTotal(pD)) === 0 && (await chipsCount(pD)) === 1;
     rec.record('T5-plus-guard-blank', nAfterPlus === nBeforePlus && focused && stillBlank,
@@ -257,18 +257,14 @@ try {
     const bound = (await userBubble(pE, 'MRK-T7S1')) === 1;
     rec.record('T7a-tab-bound-to-s1', bound, `chip点击后显示S1消息=${bound}`);
 
-    await pE.getByTestId('tab-history').click();
-    await pE.getByTestId('pane-history').waitFor({ timeout: 3000 });
-    const row = pE.locator('[data-testid="pane-history"] .session-item', { hasText: 'T7-S1-绑定会话' });
-    await row.hover(); // 删除按钮 hover 才可见（既有设计）
-    await pE.waitForTimeout(200);
-    const dlgPromise = pE.waitForEvent('dialog', { timeout: 5000 }); // 先挂监听（否则竞态被自动 dismiss）
-    const clickPromise = row.locator('.del').click(); // confirm 阻塞渲染进程：不 await 点击，先接弹窗
-    const dlg = await dlgPromise;
-    await dlg.accept();
-    await clickPromise.catch(() => {});
-    await pE.waitForTimeout(300);
-    await pE.getByTestId('tab-chat').click();
+    await pE.getByTestId('btn-history').click();
+    await pE.getByTestId('ps-history-layer').waitFor({ timeout: 3000 });
+    const row = pE.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]', { hasText: 'T7-S1-绑定会话' });
+    await row.locator('.history-del').click(); // A3：删除 → 应用内确认弹层（ask-confirm-*）
+    await pE.getByTestId('ask-confirm-overlay').waitFor({ timeout: 3000 });
+    await pE.getByTestId('ask-confirm-ok').click();
+    await pE.waitForTimeout(500);
+    await pE.keyboard.press('Escape'); // 关历史层回主界面
     await pE.waitForTimeout(500);
     const t7Blank = (await msgTotal(pE)) === 0 && (await chipsCount(pE)) === 1;
     const t7NotS2 = (await userBubble(pE, 'MRK-T7S2')) === 0;
@@ -386,23 +382,33 @@ try {
     // 任务 Tab 列表/角标不受收养门槛影响：四任务全列出。角标=运行中+review 数
     //（注：③queued 是真实后台任务形态——SW 会自行接手处理（无网/无字幕→failed），
     //  角标期望从观测到的行状态推算，不写死数字；列表完整性才是断言核心）
-    await p9.getByTestId('tab-tasks').click();
-    await p9.getByTestId('pane-tasks').waitFor({ timeout: 3000 });
+    await p9.getByTestId('btn-menu').click();
+    await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+    await p9.getByTestId('btn-tasks').click();
+    await p9.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
     await p9.waitForTimeout(400); // 列表渲染落定
-    const rows9a = await p9.getByTestId('panel-task-row').evaluateAll((els) => els.map((e) => `${e.dataset.taskId}:${e.dataset.status}`));
+    const rows9a = await p9.getByTestId('ps-tasks-layer').getByTestId('task-card').evaluateAll((els) => els.map((e) => `${e.dataset.taskId}:${e.dataset.status}`));
     const rowIds = rows9a.map((r) => r.split(':')[0]);
     const listedAll = ['t9_orphan', 't9_nullborn', 't9_sid', 't9_born'].every((id) => rowIds.includes(id));
+    // A3 角标语义迁移：tab-tasks-badge → 更多按钮 has-pending 状态点 + 菜单计数（review+failed）
     const RUNNING = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
-    const expectBadge = rows9a.filter((r) => RUNNING.includes(r.split(':')[1]) || r.split(':')[1] === 'review').length;
-    let badge9a = '';
-    for (let i = 0; i < 10; i++) { // 角标与列表同源，短暂轮询防读到中间帧
-      badge9a = await p9.getByTestId('tab-tasks-badge').textContent().catch(() => '');
-      if (badge9a === String(expectBadge)) break;
+    const expectCount = rows9a.filter((r) => ['review', 'failed'].includes(r.split(':')[1])).length;
+    const expectDot = rows9a.some((r) => RUNNING.includes(r.split(':')[1]) || r.split(':')[1] === 'review');
+    let count9a = '';
+    let dot9a = false;
+    for (let i = 0; i < 10; i++) { // 计数与列表同源，短暂轮询防读到中间帧
+      await p9.getByTestId('btn-menu').click();
+      await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+      count9a = await p9.getByTestId('ps-menu').locator('.menu-count').textContent().catch(() => '');
+      await p9.getByTestId('btn-menu').click(); // 确定性关菜单
+      await p9.waitForTimeout(200);
+      dot9a = await p9.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
+      if (count9a === String(expectCount) && dot9a === expectDot) break;
       await sleep(200);
     }
-    rec.record('T9a-tasks-tab-lists-all', listedAll && badge9a === String(expectBadge),
-      `rows=[${rows9a.join(',')}] badge=${badge9a}/${expectBadge}（四任务全列出，角标=运行中+review，不受收养门槛影响）`);
-    await p9.getByTestId('tab-chat').click();
+    rec.record('T9a-tasks-layer-lists-all', listedAll && count9a === String(expectCount) && dot9a === expectDot,
+      `rows=[${rows9a.join(',')}] count=${count9a}/${expectCount} dot=${dot9a}/${expectDot}（四任务全列出，菜单计数=review+failed，状态点=运行中或review，不受收养门槛影响）`);
+    await p9.locator('[data-testid="ps-tasks-layer"] .layer-top .icon-button').click(); // 返回主界面
     await p9.waitForTimeout(300);
 
     // ---------- T9b：空白页挂着时 ③ 实时转入 failed → 仍不入对话流 ----------
@@ -418,9 +424,19 @@ try {
     await p9.waitForTimeout(1500); // storage.onChanged → refreshTasks 实时帧落定
     const bCards = await p9.getByTestId('task-cards').count();
     const bCardN = await p9.getByTestId('task-card').count();
-    const badge9b = await p9.getByTestId('tab-tasks-badge').textContent().catch(() => '');
-    rec.record('T9b-live-flip-still-excluded', bCards === 0 && bCardN === 0 && badge9b === '2',
-      `flip=${flipPath} task-cards容器=${bCards} task-card=${bCardN} badge=${badge9b}（实时翻转帧仍不入流；review①④=2）`);
+    // A3 计数语义：review①④ + failed②③ = 4
+    let count9b = '';
+    for (let i = 0; i < 10; i++) {
+      await p9.getByTestId('btn-menu').click();
+      await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+      count9b = await p9.getByTestId('ps-menu').locator('.menu-count').textContent().catch(() => '');
+      await p9.getByTestId('btn-menu').click();
+      await p9.waitForTimeout(200);
+      if (count9b === '4') break;
+      await sleep(200);
+    }
+    rec.record('T9b-live-flip-still-excluded', bCards === 0 && bCardN === 0 && count9b === '4',
+      `flip=${flipPath} task-cards容器=${bCards} task-card=${bCardN} count=${count9b}（实时翻转帧仍不入流；review+failed=4）`);
 
     // ---------- T10：空白态挂载 + 实时翻转后，出生登记不再被盖章成 null ----------
     const m10 = await readTasksMap(ctrl);

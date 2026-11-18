@@ -7,37 +7,37 @@
   {
     "id": "header-settings-entry",
     "pass": true,
-    "detail": "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/options.html"
+    "detail": "chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/options.html"
   },
   {
     "id": "header-tasks-entry",
-    "pass": true,
-    "detail": "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/popup.html?summon=272608601"
+    "pass": false,
+    "detail": "no page"
   },
   {
     "id": "ball-drag-and-remember",
-    "pass": true,
-    "detail": "before=(1214px,834px) after=(1064px,674px) stored={\"x\":1064,\"y\":674}"
+    "pass": false,
+    "detail": "before=(1159px,824px) after=(625px,8px) stored=null"
   },
   {
     "id": "ball-position-restored",
-    "pass": true,
-    "detail": "restored=(1064px,674px) vs stored={\"x\":1064,\"y\":674}"
+    "pass": false,
+    "detail": "restored=(625px,8px) vs stored=null"
   },
   {
     "id": "panel-anchor-in-viewport",
     "pass": true,
-    "detail": "{\"x\":710,\"y\":100,\"w\":400,\"h\":620}"
+    "detail": "{\"x\":60,\"y\":60,\"w\":430,\"h\":820}"
   },
   {
     "id": "bili-spa-button-appears",
-    "pass": true,
-    "detail": "btn=字幕转笔记"
+    "pass": false,
+    "detail": "btn=null"
   },
   {
     "id": "popup-assigned-on-bili",
     "pass": true,
-    "detail": "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/popup.html"
+    "detail": "chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/popup.html"
   },
   {
     "id": "popup-empty-on-normal",

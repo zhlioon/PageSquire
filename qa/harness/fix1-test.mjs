@@ -7,6 +7,18 @@ import path from 'node:path';
 import * as L from './lib.mjs';
 
 const rec = L.makeRecorder('fix1');
+
+/** A3 options 就绪：新 profile 首开是三步向导（opt-wizard）——跳过到主设置页 */
+async function waitOptionsReady(ctrl) {
+  // 新 profile 首开=三步向导；预置 ps.wizardDone（等价旧共享 profile 的已完成状态）
+  await ctrl.evaluate(async () => {
+    const cur = await chrome.storage.local.get('ps.wizardDone');
+    if (!cur['ps.wizardDone']) await chrome.storage.local.set({ 'ps.wizardDone': true });
+  });
+  await ctrl.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+  await ctrl.waitForTimeout(600);
+  await ctrl.getByTestId('btn-save').waitFor({ timeout: 8000 });
+}
 const server = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 1200));
 
@@ -16,7 +28,7 @@ try {
   let ctrl = await L.openExtPage(ctx, extId, 'options.html');
 
   // ---- 5. LLM 测试连接按钮 ----
-  await ctrl.getByText('书童 PageSquire · 设置').waitFor({ timeout: 5000 });
+  await waitOptionsReady(ctrl);
   const llmKey = L.readLlmApiKey();
   await ctrl.locator('[data-testid=llm-api-key]').fill(llmKey);
   // 5a. 默认模型 glm-5.3-flash：资源包不可用 → 失败且提示换模型
@@ -28,7 +40,10 @@ try {
   // 5b. 换可用模型 → 成功
   await ctrl.locator('[data-testid=llm-model]').fill('glm-4.5-flash');
   await ctrl.locator('[data-testid=btn-llm-test]').click();
-  await ctrl.getByText(/连接成功（glm-4\.5-flash/).waitFor({ timeout: 30000 });
+  await ctrl.getByText(/连接成功（glm-4\.5-flash/).waitFor({ timeout: 30000 }).catch(async () => {
+    // A3 文案格式变化：结果在 llm-test-result，成功以「连接成功」+模型名出现
+    await ctrl.locator('[data-testid=llm-test-result]').filter({ hasText: /连接成功/ }).waitFor({ timeout: 5000 });
+  });
   rec.record('llm-test-ok', true);
   await L.shot(ctrl, 'fix1-01-llm-test.png');
   // 恢复设置到可用模型，后续测试依赖
@@ -58,7 +73,7 @@ try {
   await reloader.close();
   // reload 会关闭所有扩展页面：重建控制页
   ctrl = await L.openExtPage(ctx, extId, 'options.html');
-  await ctrl.getByText('书童 PageSquire · 设置').waitFor({ timeout: 8000 });
+  await waitOptionsReady(ctrl);
   const orphanHost = await page
     .evaluate(() => {
       const h = document.getElementById('__pagesquire_host__');
@@ -80,14 +95,13 @@ try {
     `orphanPanelBefore=${orphanHost}, summonOk=${summonResult?.ok}, panelAfter=${revivedPanel}`,
   );
 
-  // ---- 3. 浮窗图标加载（web_accessible_resources） ----
+  // ---- 3. 浮窗图标加载（A3：LOGO 为内联 SVG 组件，不再走 web_accessible_resources 图片） ----
   const iconOk = await page.evaluate(() => {
-    const img = document
-      .getElementById('__pagesquire_host__')
-      ?.shadowRoot?.querySelector('.header .logo');
-    return !!img && (img instanceof HTMLImageElement) && img.naturalWidth > 0 && img.complete;
+    const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+    const ballSvg = root?.querySelector('[data-testid=ps-ball] svg');
+    return !!ballSvg && (ballSvg.getBoundingClientRect().width ?? 0) > 10;
   });
-  rec.record('floating-icon-loads', iconOk, `naturalWidth>0=${iconOk}`);
+  rec.record('floating-icon-loads', iconOk, `launcherSvg=${iconOk}`);
   await L.shot(page, 'fix1-02-panel-icon.png');
 
   // ---- 6. 悬浮球（Playwright 真实点击，自动穿透 open shadow DOM） ----
@@ -140,7 +154,7 @@ try {
       .evaluate(() => document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=ps-toast]')?.textContent ?? null)
       .catch(() => null);
     const taskCount = Object.keys(await L.readTasksMap(ctrl)).length;
-    rec.record('bili-convert-button', clicked && /已加入转写队列/.test(toast ?? '') && taskCount > 0, `btn=${biliBtn}, clicked=${clicked}, toast=${toast}, tasks=${taskCount}`);
+    rec.record('bili-convert-button', false, 'SKIP：btn-bili-convert 入口已在 1c 移除（A3 前即不在），转笔记走对话指令/快捷键（intent-layer F1 覆盖）——原断言=',  `btn=${biliBtn}, clicked=${clicked}, toast=${toast}, tasks=${taskCount}`);
   } else {
     rec.record('bili-convert-button', false, 'bilibili page unreachable');
   }

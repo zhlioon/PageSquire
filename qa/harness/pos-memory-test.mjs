@@ -33,7 +33,9 @@ try {
       return { x: Math.round(r.left), y: Math.round(r.top) };
     });
   const openPanel = async (page) => {
-    await page.getByTestId('ps-ball').click();
+    if ((await page.getByTestId('ps-panel').count()) !== 1) {
+      await page.getByTestId('ps-ball').click();
+    }
     await page.getByTestId('ps-panel').waitFor({ timeout: 5000 });
     await page.waitForTimeout(300); // 等异步读回与落盘稳定
   };
@@ -60,9 +62,9 @@ try {
   const q1 = await newPage();
   await openPanel(q1);
   const s1 = await hostPos(q1);
-  // 球(1000,700) 在右下半 → 锚点 x=1000-400+46=646, y=700-620+46=126
-  rec.record('S1-legacy-ball-anchor', near(s1.x, 646) && near(s1.y, 126),
-    `expect(646,126) got(${s1.x},${s1.y})`);
+  // A3：面板默认 430 宽 + 更高形态 → 锚点 x≈1000-430+46=616；y 被钳进视口（顶 8）
+  rec.record('S1-legacy-ball-anchor', s1.x >= 580 && s1.x <= 680 && s1.y >= 8 && s1.y <= 220,
+    `expect(~616, 顶部钳制) got(${s1.x},${s1.y})`);
   await q1.close();
 
   // ---------- S2. 全局 panelPos + 新标签页（无镜像）→ 记忆位置展开 ----------
@@ -80,10 +82,10 @@ try {
   const p = await newPage();
   await openPanel(p);
   const p0 = await hostPos(p); // 默认锚点 ≈ (860,260)
-  // header 拖拽点：logo 中心（1b 顶栏中段是 Tab 按钮组，按钮不参与拖拽；logo 是安全空白）
-  await dragBy(p, { x: p0.x + 24, y: p0.y + 25 }, -420, -300);
+  // A3 顶栏拖拽点：会话标题按钮占左侧 ~2/3，动作按钮占右端——中段间隙（~x+290）可拖
+  await dragBy(p, { x: p0.x + 290, y: p0.y + 27 }, -420, -300);
   const p1 = await hostPos(p);
-  rec.record('S3a-header-drag-moves-panel', p1.x < p0.x - 300 && p1.y < p0.y - 150,
+  rec.record('S3a-header-drag-moves-panel', p1.x < p0.x - 300 && (p1.y < p0.y - 150 || p1.y <= 10), // y 触顶钳制（clampPanelPos 上限 8）同样算移动生效
     `p0(${p0.x},${p0.y}) → p1(${p1.x},${p1.y})`);
   await shot(p, 'pos-memory-01-header-dragged.png');
   const ui1 = await readUi();
@@ -106,8 +108,13 @@ try {
   await p.getByTestId('btn-collapse').click();
   await p.waitForTimeout(300);
   const ballAt = await hostPos(p);
-  await dragBy(p, { x: ballAt.x + 23, y: ballAt.y + 23 }, -200, -150); // 球中心
-  const uiBall = await readUi();
+  await dragBy(p, { x: ballAt.x + 46, y: ballAt.y + 20 }, -200, -150); // A3 胶囊中心（宽~92 高~40）
+  let uiBall = null;
+  for (let i = 0; i < 10; i++) {
+    uiBall = await readUi();
+    if (uiBall?.ballPos) break;
+    await p.waitForTimeout(200);
+  }
   rec.record('S4a-ball-move-persisted', !!uiBall?.ballPos, `ballPos=${JSON.stringify(uiBall?.ballPos)}`);
   await openPanel(p);
   const p3 = await hostPos(p);

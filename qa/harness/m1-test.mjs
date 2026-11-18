@@ -4,6 +4,18 @@ import path from 'node:path';
 import { launchEdge, getExtId, openExtPage, shot, makeRecorder, readRestApiKey, readRestPort, readLlmApiKey, VAULT, QA_DIR } from './lib.mjs';
 
 const rec = makeRecorder('m1');
+
+/** A3 options 就绪：新 profile 首开是三步向导（opt-wizard）——跳过到主设置页 */
+async function waitOptionsReady(ctrl) {
+  // 新 profile 首开=三步向导；预置 ps.wizardDone（等价旧共享 profile 的已完成状态）
+  await ctrl.evaluate(async () => {
+    const cur = await chrome.storage.local.get('ps.wizardDone');
+    if (!cur['ps.wizardDone']) await chrome.storage.local.set({ 'ps.wizardDone': true });
+  });
+  await ctrl.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+  await ctrl.waitForTimeout(600);
+  await ctrl.getByTestId('btn-save').waitFor({ timeout: 8000 });
+}
 const restKey = readRestApiKey();
 const llmKey = readLlmApiKey();
 
@@ -14,27 +26,32 @@ try {
   const page = await openExtPage(ctx, extId, 'options.html');
 
   // 1. 设置页打开
-  await page.getByText('书童 PageSquire · 设置').waitFor({ timeout: 5000 });
+  await waitOptionsReady(page);
   await shot(page, 'm1-01-options-initial.png');
   rec.record('options-open', true);
 
   // 2. 填写全部配置
   const llmBase = 'https://open.bigmodel.cn/api/paas/v4';
+  await page.getByTestId('settings-nav-model').click(); // A3：LLM 字段在「AI 模型」分类
   await page.locator('[data-testid=llm-base-url]').fill(llmBase);
   await page.locator('[data-testid=llm-api-key]').fill(llmKey);
   await page.locator('[data-testid=llm-model]').fill('glm-5.3-flash');
+  await page.getByTestId('settings-nav-obsidian').click(); // A3：REST 配置在 Obsidian 分类
   await page.locator('[data-testid=rest-port]').fill(String(readRestPort()));
   await page.locator('[data-testid=rest-api-key]').fill(restKey);
   // 阶段三适配：目录/规则字段在「高级设置」折叠区内，先展开（语义不变）
-  await page.getByTestId('advanced-section').locator('summary').click();
+  await page.getByTestId('settings-nav-obsidian').click(); // A3：REST 配置在 Obsidian 分类
   await page.waitForTimeout(300);
+await page.getByTestId('settings-nav-notes').click(); // A3：noteDir 在「笔记与归档」分类
   await page.locator('[data-testid=note-dir]').fill('11_Generate/');
   await page.locator('[data-testid=tag-rules-path]').fill('.ps-qa/rules-test.md');
+  await page.getByTestId('settings-nav-conversation').click(); // A3：保留天数在「对话与通知」分类
   await page.locator('[data-testid=retention-days]').fill('30');
   await page.locator('[data-testid=auto-expand]').check();
   await shot(page, 'm1-02-options-filled.png');
 
   // 3. 连接测试（冷启动浏览器首个 fetch 可能需要数秒，放宽等待）
+  await page.getByTestId('settings-nav-obsidian').click(); // btn-test 在 Obsidian 分类
   await page.locator('[data-testid=btn-test]').click();
   await page.getByText('连接成功').waitFor({ timeout: 20000 });
   await shot(page, 'm1-03-test-connection-ok.png');
@@ -58,7 +75,7 @@ try {
 
   // 5. 回读：重开设置页验证全部字段
   const page2 = await openExtPage(ctx, extId, 'options.html');
-  await page2.getByText('书童 PageSquire · 设置').waitFor({ timeout: 5000 });
+  await waitOptionsReady(page2);
   const readback = await page2.evaluate(async () => {
     const v = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
     return v;

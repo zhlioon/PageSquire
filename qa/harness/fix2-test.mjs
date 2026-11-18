@@ -6,6 +6,18 @@ import path from 'node:path';
 import * as L from './lib.mjs';
 
 const rec = L.makeRecorder('fix2');
+
+/** A3 options 就绪：新 profile 首开是三步向导（opt-wizard）——跳过到主设置页 */
+async function waitOptionsReady(ctrl) {
+  // 新 profile 首开=三步向导；预置 ps.wizardDone（等价旧共享 profile 的已完成状态）
+  await ctrl.evaluate(async () => {
+    const cur = await chrome.storage.local.get('ps.wizardDone');
+    if (!cur['ps.wizardDone']) await chrome.storage.local.set({ 'ps.wizardDone': true });
+  });
+  await ctrl.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+  await ctrl.waitForTimeout(600);
+  await ctrl.getByTestId('btn-save').waitFor({ timeout: 8000 });
+}
 const server = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 1200));
 
@@ -22,7 +34,7 @@ const openMenuAnd = async (page, testid) => {
 
   const extId = await L.getExtId(ctx);
   let ctrl = await L.openExtPage(ctx, extId, 'options.html');
-  await ctrl.getByText('书童 PageSquire · 设置').waitFor({ timeout: 5000 });
+  await waitOptionsReady(ctrl);
 
   // ---- 1. 注入后立即 sendMessage（竞态直测：制造无 content script 的页面）----
   const page = await ctx.newPage();
@@ -39,7 +51,7 @@ const openMenuAnd = async (page, testid) => {
   await reloader.waitForTimeout(1500);
   await reloader.close();
   ctrl = await L.openExtPage(ctx, extId, 'options.html');
-  await ctrl.getByText('书童 PageSquire · 设置').waitFor({ timeout: 8000 });
+  await waitOptionsReady(ctrl);
   await page.evaluate(() => document.getElementById('__pagesquire_host__')?.remove());
   const sw = ctx.serviceWorkers().find((w) => w.url().includes('background.js'));
   const race = await sw.evaluate(async (id) => {

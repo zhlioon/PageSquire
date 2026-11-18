@@ -51,14 +51,28 @@ try {
   const getMax = (page) => msgs(page).evaluate((el) => Math.round(el.scrollHeight - el.clientHeight));
   const setTop = async (page, v) => {
     await msgs(page).evaluate((el, x) => {
-      el.scrollTop = x;
+      el.scrollTop = x; // A3：.messages 带 scroll-behavior:smooth，赋值启动平滑动画
     }, v);
-    await page.waitForTimeout(500); // 滚动事件异步派发
+    await page.waitForTimeout(500); // 滚动事件异步派发（动画可能仍在途——S1/S2 保留此原始时序）
+  };
+  /** 等平滑动画落定（top 稳定 2 帧且等于目标或钳制值） */
+  const waitSettle = async (page, want, timeoutMs = 4000) => {
+    const t0 = Date.now();
+    let prev = -1;
+    while (Date.now() - t0 < timeoutMs) {
+      const cur = await getTop(page);
+      if (cur === prev && Math.abs(cur - want) <= 2) return cur;
+      prev = cur;
+      await page.waitForTimeout(150);
+    }
+    return await getTop(page);
   };
   const openPanel = async (page) => {
     await page.getByTestId('ps-ball').click();
     await page.getByTestId('ps-panel').waitFor({ timeout: 5000 });
     await page.waitForTimeout(400); // 等 restore effect + 异步读回稳定
+    // A3：恢复/贴底滚动带平滑动画——等位置落定后再量（业务断言=最终位置，不变）
+    await waitSettle(page, await getMax(page));
   };
 
   const p = await ctx.newPage();
@@ -85,9 +99,18 @@ try {
     !!mirror1 && mirror1.includes('"scroll"') && mirror1.includes('scrolltest-a'),
     `mirror=${mirror1}`);
 
+  // S1c（A3 对照）：等平滑动画落定后再收起 → 重开应恢复 300（隔离 D1 在途场景，效果本身应工作）
+  await setTop(p, 300);
+  await waitSettle(p, 300);
+  await p.getByTestId('btn-collapse').click();
+  await p.waitForTimeout(300);
+  await openPanel(p);
+  const s1c = await getTop(p);
+  rec.record('S1c-settled-position-restored', Math.abs(s1c - 300) <= 2, `expect 300 got ${s1c}`);
+
   // ---------- S2. 在底部收起 → 重开贴底 ----------
   await setTop(p, maxA);
-  await p.waitForTimeout(200);
+  await waitSettle(p, maxA); // 动画落定后再收起（隔离 D1 的在途场景）
   await p.getByTestId('btn-collapse').click();
   await p.waitForTimeout(300);
   await openPanel(p);
@@ -97,7 +120,8 @@ try {
 
   // ---------- S3. 展开态 F5：恢复刷新前位置 ----------
   await setTop(p, 200);
-  await p.waitForTimeout(600); // 防抖 400ms 落镜像
+  await waitSettle(p, 200); // A3 smooth：先落定，防抖 400ms 落镜像（动画在途时镜像不更新）
+  await p.waitForTimeout(600);
   await p.bringToFront();
   await p.reload({ waitUntil: 'load' });
   await p.waitForTimeout(1500);
@@ -106,15 +130,14 @@ try {
   await shot(p, 'scroll-memory-01-restored.png');
 
   // ---------- S5. 切换会话：不误恢复，落新会话底部 ----------
-  // 1b：历史抽屉已平移为「历史」Tab（btn-menu/btn-history 已删），入口改走 tab-history；
-  // 选中会话后自动回到对话 Tab（原抽屉关闭语义）
-  await p.getByTestId('tab-history').click();
-  await p.getByTestId('pane-history').waitFor({ timeout: 3000 });
+  // A3：历史入口 = 顶栏标题按钮 btn-history → history layer；选中会话自动回主界面
+  await p.getByTestId('btn-history').click();
+  await p.getByTestId('ps-history-layer').waitFor({ timeout: 3000 });
   // 历史列表按 updatedAt 倒序，不能用位置选择；按标题定位会话 B
-  await p.locator('.session-item', { hasText: '滚动测试 14 条' }).click();
+  await p.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]', { hasText: '滚动测试 14 条' }).click();
   await p.waitForTimeout(500);
   const maxB = await getMax(p);
-  const s5 = await getTop(p);
+  const s5 = await waitSettle(p, maxB);
   rec.record('S5-switch-session-bottom', maxB > 200 && Math.abs(s5 - maxB) <= 2,
     `top=${s5} max=${maxB}`);
   await shot(p, 'scroll-memory-02-switched.png');

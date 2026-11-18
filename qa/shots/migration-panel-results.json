@@ -1,0 +1,67 @@
+[
+  {
+    "id": "topbar-four-elements",
+    "pass": true,
+    "detail": "{\"history\":true,\"newChat\":true,\"menu\":true,\"collapse\":true,\"panel\":true,\"messages\":true}"
+  },
+  {
+    "id": "source-trigger-in-composer",
+    "pass": true,
+    "detail": "{\"trigger\":true,\"inComposer\":true,\"plus\":true,\"status\":true,\"send\":true,\"statusText\":\"Enter 发送 · Shift + Enter 换行\"}"
+  },
+  {
+    "id": "composer-drag-height",
+    "pass": true,
+    "detail": "before={\"h\":32,\"now\":\"32\"} after={\"h\":92,\"now\":\"92\"}"
+  },
+  {
+    "id": "host-scroll-locked-when-expanded",
+    "pass": true,
+    "detail": "{\"rootOverflow\":\"hidden\",\"bodyPosition\":\"fixed\",\"bodyTop\":\"0px\"}"
+  },
+  {
+    "id": "esc-layer-then-collapse",
+    "pass": true,
+    "detail": "layerOpen=true layerClosed=true stillOpen=true"
+  },
+  {
+    "id": "host-scroll-restored-when-collapsed",
+    "pass": true,
+    "detail": "{\"launcher\":true,\"panelGone\":true,\"rootOverflow\":\"\",\"bodyPosition\":\"static\"}"
+  },
+  {
+    "id": "launcher-reexpand-and-relock",
+    "pass": true,
+    "detail": "{\"panel\":true,\"againLocked\":true}"
+  },
+  {
+    "id": "more-menu-three-items",
+    "pass": true,
+    "detail": "{\"open\":true,\"tasks\":true,\"summarize\":true,\"settings\":true}"
+  },
+  {
+    "id": "summarize-fills-composer",
+    "pass": true,
+    "detail": "{\"text\":\"请将我们刚才的讨论提炼成一篇笔记。\",\"menuClosed\":true}"
+  },
+  {
+    "id": "tasks-layer-open",
+    "pass": true,
+    "detail": "{\"layer\":true,\"fullscreen\":true,\"empty\":true}"
+  },
+  {
+    "id": "history-layer-open-and-esc",
+    "pass": true,
+    "detail": "open=true closed=true"
+  },
+  {
+    "id": "plus-pop-entries",
+    "pass": true,
+    "detail": "{\"open\":true,\"chips\":3,\"custom\":true,\"sources\":true}"
+  },
+  {
+    "id": "reload-scroll-lock-consistent",
+    "pass": true,
+    "detail": "{\"rootOverflow\":\"hidden\",\"bodyPosition\":\"fixed\",\"hasHost\":true,\"panelVisible\":true}"
+  }
+]

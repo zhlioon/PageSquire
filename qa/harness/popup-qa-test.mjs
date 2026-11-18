@@ -34,7 +34,10 @@ try {
   await p.waitForTimeout(300);
 
   const popPromise = ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null);
-  await p.getByTestId('tab-tasks').click();
+  await p.getByTestId('btn-menu').click();
+  await p.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+  await p.getByTestId('btn-tasks').click();
+  await p.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
   await p.getByTestId('btn-tasks-fullscreen').click();
   const pop = await popPromise;
   const popUrl = pop ? pop.url() : '';

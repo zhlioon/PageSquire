@@ -203,10 +203,11 @@ try {
   }
   /** 引用面板 → 点字幕徽标 → 预览出现（焦点落在徽标按钮上，供后续 Escape） */
   async function openPreview(p) {
-    await p.getByTestId('btn-plus').click();
-    await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
-    await p.getByTestId('btn-sources').click();
-    await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
+    // A3：来源入口双路（＋弹出层引用管理 / 输入区 source-trigger），后者更直接
+    if ((await p.getByTestId('ps-sources-drawer').count()) === 0) {
+      await p.getByTestId('btn-source-trigger').click();
+      await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
+    }
     await p.getByTestId('btn-open-subtitle').click();
     await p.getByTestId('subtitle-preview').waitFor({ timeout: 3000 });
   }
@@ -226,10 +227,10 @@ try {
     await p.getByTestId('subtitle-preview').waitFor({ timeout: 3000 });
     await p.waitForTimeout(200);
     // 行内容与格式：[mm:ss] 内容（sub-ts 时间戳 + sub-tx 正文）
-    const rows = await p.locator('[data-testid="subtitle-lines"] .sub-line').evaluateAll((els) =>
+    const rows = await p.locator('[data-testid="subtitle-lines"] .transcript-row').evaluateAll((els) =>
       els.map((el) => {
-        const ts = el.querySelector('.sub-ts')?.textContent ?? '';
-        const tx = el.querySelector('.sub-tx')?.textContent ?? '';
+        const ts = el.querySelector('time')?.textContent ?? '';
+        const tx = el.querySelector('span')?.textContent ?? '';
         return { ts, tx };
       }),
     );
@@ -239,24 +240,24 @@ try {
     const lastOk = rows[rows.length - 1]?.ts === LAST_TS && rows[rows.length - 1]?.tx.includes(`字幕第${SUB_LINES}行`);
     rec.record('S1-preview-lines-format', countOk && fmtOk && firstOk && lastOk,
       `rows=${rows.length}/${SUB_LINES} fmtOk=${fmtOk} first=${JSON.stringify(rows[0])} last=${JSON.stringify(rows[rows.length - 1])}`);
-    const meta = await p.locator('.drawer-head .sub-meta').textContent().catch(() => '');
+    const meta = await p.getByTestId('subtitle-preview').locator('.layer-top .layer-detail').textContent().catch(() => '');
     rec.record('S1b-meta-lang-lines', !!meta && meta.includes('中文（自动生成）') && meta.includes(`${SUB_LINES} 行`), `meta=${meta}`);
     await shot(p, 'subtitle-preview-01-open.png');
 
     // 打开期间流式回复不被打断：慢流进行中发问题 → 重开预览 → 流式完成时预览仍开
     await p.getByTestId('btn-subtitle-close').click(); // 返回引用面板
     await p.waitForTimeout(200);
-    await p.locator('[data-testid="ps-sources-drawer"] .iconbtn').first().click(); // 关引用面板露出输入框
+    await p.locator('[data-testid="ps-sources-drawer"] .layer-top .icon-button').first().click(); // 关引用面板露出输入框
     await p.waitForTimeout(200);
     mockMode = 'slow';
-    await p.locator('.ps-input').fill('视频第三分钟讲了什么？');
+    await p.locator('[data-testid=ps-composer]').fill('视频第三分钟讲了什么？');
     await p.getByTestId('btn-send').click();
     await openPreview(p); // 流式进行中（~2.8s）打开预览
     let replyDone = false;
     let streamPass = null;
     for (let i = 0; i < 24; i++) {
       await p.waitForTimeout(500);
-      const bubble = await p.locator('.msg.ai .bubble').last().textContent().catch(() => '');
+      const bubble = await p.locator('article.answer .answer-content').last().textContent().catch(() => '');
       const previewStill = (await p.getByTestId('subtitle-preview').count()) === 1;
       if (!previewStill) { streamPass = false; break; }
       if (bubble.includes('Coucou')) { replyDone = true; streamPass = (await p.getByTestId('subtitle-preview').count()) === 1; break; }
@@ -275,25 +276,34 @@ try {
     // Escape 逐层：预览+引用面板同开 → Esc1 关引用面板（预览在）→ Esc2 关预览
     await p.getByTestId('btn-open-subtitle').click();
     await p.getByTestId('subtitle-preview').waitFor({ timeout: 3000 });
-    await p.keyboard.press('Escape'); // 焦点仍在徽标按钮（浮窗内）
-    await p.waitForTimeout(300);
-    const afterEsc1 = {
-      sources: (await p.getByTestId('ps-sources-drawer').count()) === 1,
-      preview: (await p.getByTestId('subtitle-preview').count()) === 1,
-      panel: (await p.getByTestId('ps-panel').count()) === 1,
-    };
-    // 焦点适配：徽标随引用面板 DOM 卸载，焦点弹回页面（按设计页面按键不被劫持）→
-    // 把焦点放回浮窗内按钮（无点击副作用）再测第二层
-    await p.getByTestId('btn-copy-subs').focus();
+    await p.waitForTimeout(400);
+    // A3 Esc 逐层：transcript → sources（先回来源层，不直接关）→ 主界面
     await p.keyboard.press('Escape');
-    await p.waitForTimeout(300);
+    await p.waitForTimeout(700); // 层切换 + 焦点转移异步
+    const cnt = (tid) => p.evaluate((t) => document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelectorAll(`[data-testid=${t}]`).length ?? 0, tid);
+    const afterEsc1 = {
+      sources: (await cnt('ps-sources-drawer')) === 1,
+      preview: (await cnt('subtitle-preview')) === 0,
+      panel: (await cnt('ps-panel')) === 1,
+    };
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(200);
+    const seq2 = await p.evaluate(() => new Promise((resolve) => {
+      const out = [];
+      const iv = setInterval(() => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const layer = root?.querySelector('.layer')?.dataset.testid ?? '无';
+        out.push(layer);
+        if (out.length >= 10) { clearInterval(iv); resolve(out); }
+      }, 120);
+    }));
     const afterEsc2 = {
-      preview: (await p.getByTestId('subtitle-preview').count()) === 1,
-      panel: (await p.getByTestId('ps-panel').count()) === 1,
+      sources: (await cnt('ps-sources-drawer')) === 0,
+      panel: (await cnt('ps-panel')) === 1,
     };
     rec.record('S1e-escape-layered',
-      !afterEsc1.sources && afterEsc1.preview && !afterEsc2.preview && afterEsc2.panel,
-      `esc1(sources=${afterEsc1.sources},preview=${afterEsc1.preview}) esc2(preview=${afterEsc2.preview},panel=${afterEsc2.panel})`);
+      afterEsc1.sources && afterEsc1.preview && afterEsc1.panel && afterEsc2.sources && afterEsc2.panel,
+      `esc1(sources=${afterEsc1.sources},previewGone=${afterEsc1.preview},panel=${afterEsc1.panel}) esc2(sourcesGone=${afterEsc2.sources},panel=${afterEsc2.panel})`);
     await p.close();
   }
 
@@ -301,18 +311,34 @@ try {
   {
     const p = await openPanel();
     await openPreview(p);
-    await p.waitForTimeout(200);
-    await p.getByTestId('btn-copy-subs').click();
+    // A3：transcript 层先取完整字幕（loading 态按钮禁用）——等按钮可用
+    await p.getByTestId('btn-copy-subs').waitFor({ timeout: 8000 });
+    for (let i = 0; i < 30; i++) {
+      if (!(await p.getByTestId('btn-copy-subs').isDisabled())) break;
+      await p.waitForTimeout(250);
+    }
+    try {
+      await p.getByTestId('btn-copy-subs').click({ timeout: 8000 });
+    } catch (e) {
+      const st = await p.getByTestId('subtitle-preview').evaluate((el) => ({
+        disabledCopy: el.querySelector('[data-testid=btn-copy-subs]')?.disabled,
+        disabledSave: el.querySelector('[data-testid=btn-save-subs]')?.disabled,
+        loading: !!el.querySelector('.sub-loading'),
+        html: el.innerHTML.slice(0, 200),
+      })).catch((e2) => 'layer缺失:' + String(e2).slice(0, 80));
+      console.log('S2 转储:', JSON.stringify(st));
+      throw e;
+    }
     let toast = '';
     for (let i = 0; i < 12 && !toast; i++) {
       await p.waitForTimeout(250);
       toast = await p.getByTestId('ps-toast').textContent().catch(() => '');
     }
     rec.record('S2-copy-toast', toast === '字幕已复制', `toast=${toast}`);
-    const expected = await p.locator('[data-testid="subtitle-lines"] .sub-line').evaluateAll((els) =>
+    const expected = await p.locator('[data-testid="subtitle-lines"] .transcript-row').evaluateAll((els) =>
       els.map((el) => {
-        const ts = el.querySelector('.sub-ts')?.textContent ?? '';
-        const tx = el.querySelector('.sub-tx')?.textContent ?? '';
+        const ts = el.querySelector('time')?.textContent ?? '';
+        const tx = el.querySelector('span')?.textContent ?? '';
         return `${ts} ${tx}`;
       }).join('\n'),
     );
@@ -327,6 +353,11 @@ try {
 
     // ============ S4 Obsidian 未连接（restPort=27899 无人监听）→ 立即失败 ============
     const t0 = Date.now();
+    await p.getByTestId('btn-save-subs').waitFor({ timeout: 8000 });
+    for (let i = 0; i < 30; i++) {
+      if (!(await p.getByTestId('btn-save-subs').isDisabled())) break;
+      await p.waitForTimeout(250);
+    }
     await p.getByTestId('btn-save-subs').click();
     let failToast = '';
     for (let i = 0; i < 40 && !failToast; i++) {
@@ -347,6 +378,11 @@ try {
       const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
       await chrome.storage.local.set({ 'ps.settings': { ...cur, restPort: port } });
     }, restMockPort);
+    await p.getByTestId('btn-save-subs').waitFor({ timeout: 8000 });
+    for (let i = 0; i < 30; i++) {
+      if (!(await p.getByTestId('btn-save-subs').isDisabled())) break;
+      await p.waitForTimeout(250);
+    }
     await p.getByTestId('btn-save-subs').click();
     let okToast = '';
     for (let i = 0; i < 60 && !okToast.includes('已存好'); i++) {
@@ -372,6 +408,11 @@ try {
 
     // ============ S5 重名不覆盖：再保存 → 时间戳后缀 + 首份未变 ============
     await p.waitForTimeout(300);
+    await p.getByTestId('btn-save-subs').waitFor({ timeout: 8000 });
+    for (let i = 0; i < 30; i++) {
+      if (!(await p.getByTestId('btn-save-subs').isDisabled())) break;
+      await p.waitForTimeout(250);
+    }
     await p.getByTestId('btn-save-subs').click();
     let toast5 = '';
     for (let i = 0; i < 60 && !toast5; i++) {
@@ -398,6 +439,11 @@ try {
       await chrome.storage.local.set({ 'ps.settings': { ...cur, restPort: port } });
     }, DELAY_PORT);
     delayLog.length = 0;
+    await p.getByTestId('btn-save-subs').waitFor({ timeout: 8000 });
+    for (let i = 0; i < 30; i++) {
+      if (!(await p.getByTestId('btn-save-subs').isDisabled())) break;
+      await p.waitForTimeout(250);
+    }
     await p.getByTestId('btn-save-subs').click();
     await p.waitForTimeout(250); // 已发出请求、在 1.5s 在途窗口内
     const inFlight = await p.getByTestId('btn-save-subs').evaluate((el) => ({ disabled: el.disabled, text: el.textContent }));
@@ -413,7 +459,7 @@ try {
     const restored = await p.getByTestId('btn-save-subs').evaluate((el) => ({ disabled: el.disabled, text: el.textContent }));
     const putsTotal = delayLog.filter((l) => l.method === 'PUT').length;
     rec.record('S6a-inflight-disabled',
-      inFlight.disabled === true && inFlight.text.includes('保存中') && putsInFlight === 1 && putsTotal === 1 &&
+      inFlight.disabled === true && inFlight.text.includes('正在存入') && putsInFlight === 1 && putsTotal === 1 &&
       restored.disabled === false && restored.text.includes('存入 Obsidian'),
       `inFlight=${JSON.stringify(inFlight)} putsInFlight=${putsInFlight} putsTotal=${putsTotal} restored=${JSON.stringify(restored)}`);
     await shot(p, 'subtitle-preview-05-saving.png');
@@ -440,8 +486,8 @@ try {
       if ((await p.locator('.sub-loading').count()) === 1) loadingSeen = true;
       warn = (await p.getByTestId('subtitle-partial-warn').count()) === 1;
       const loading = (await p.locator('.sub-loading').count()) === 1;
-      rows = await p.locator('[data-testid="subtitle-lines"] .sub-line').evaluateAll((els) =>
-        els.map((el) => el.querySelector('.sub-tx')?.textContent ?? ''));
+      rows = await p.locator('[data-testid="subtitle-lines"] .transcript-row').evaluateAll((els) =>
+        els.map((el) => el.querySelector('span')?.textContent ?? ''));
       if (!loading && rows.length > 0) break;
     }
     const cacheHit = rows.length === 25 && rows.some((t) => t.includes('任务缓存行1')) && rows.some((t) => t.includes('任务缓存行25'));
@@ -462,8 +508,8 @@ try {
       await p.waitForTimeout(300);
       if ((await p.locator('.sub-loading').count()) === 1) loadingSeen = true;
       warn = (await p.getByTestId('subtitle-partial-warn').count()) === 1;
-      rows = await p.locator('[data-testid="subtitle-lines"] .sub-line').evaluateAll((els) =>
-        els.map((el) => el.querySelector('.sub-tx')?.textContent ?? ''));
+      rows = await p.locator('[data-testid="subtitle-lines"] .transcript-row').evaluateAll((els) =>
+        els.map((el) => el.querySelector('span')?.textContent ?? ''));
       const loading = (await p.locator('.sub-loading').count()) === 1;
       if (!loading && rows.length > 0 && warn) break;
     }

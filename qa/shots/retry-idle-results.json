@@ -12,7 +12,7 @@
   {
     "id": "T2-slow-stream-not-killed",
     "pass": true,
-    "detail": "status=review reqs=1 elapsed=11308ms(需≥9000) partial=无 incomplete=无 body=550字"
+    "detail": "status=review reqs=1 elapsed=11338ms(需≥9000) partial=无 incomplete=无 body=550字"
   },
   {
     "id": "T3-mid-stream-stall",
@@ -27,12 +27,12 @@
   {
     "id": "T4-first-hang-retry-ok",
     "pass": true,
-    "detail": "status=review reqs=2 retryGap=3001ms(应≈3000挂死即重发,无30s退避) elapsed=3353ms partial=无 incomplete=无"
+    "detail": "status=review reqs=2 retryGap=3006ms(应≈3000挂死即重发,无30s退避) elapsed=3489ms partial=无 incomplete=无"
   },
   {
     "id": "T4b-success-cleans-partial",
     "pass": true,
-    "detail": "fold=0 warn=\"打标提示：未配置打标规则\" retryBtn=0 hint=\"编辑后点「存入」，或回到对话说“存进去”\""
+    "detail": "fold=0 warn=\"打标提示：未配置打标规则\" retryBtn=0 hint=\"草稿已保存 · 尚未存入知识库\""
   },
   {
     "id": "T5a-canvas-retry-to-review",

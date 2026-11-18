@@ -63,7 +63,7 @@ try {
   await L.shot(page, 'fix4-01-panel-open.png');
 
   // 1c. 面板内点击输入框不收起（回归）
-  await page.locator('.ps-input').click();
+  await page.locator('[data-testid=ps-composer]').click();
   await page.waitForTimeout(250);
   rec.record('click-inside-keeps-open', (await page.getByTestId('ps-panel').count()) === 1);
 

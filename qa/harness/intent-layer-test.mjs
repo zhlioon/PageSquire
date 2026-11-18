@@ -164,7 +164,7 @@ async function waitLastAi(p, substr, timeoutMs = 20000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     const txt = await p
-      .locator('.msg.ai .bubble')
+      .locator('article.answer') // A3：正文 .answer-content / 错误 .answer-error 均在 answer 内
       .last()
       .evaluate((el) => el.textContent ?? '')
       .catch(() => '');
@@ -285,7 +285,7 @@ try {
   await p.getByTestId('ps-ball').click();
   await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
   const ask = async (q) => {
-    await p.locator('.ps-input').fill(q);
+    await p.locator('[data-testid=ps-composer]').fill(q);
     await p.getByTestId('btn-send').click();
   };
 
@@ -308,13 +308,16 @@ try {
         ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(el.dataset.status),
       ).length,
   );
-  await p.getByTestId('tab-tasks').click();
+  await p.getByTestId('btn-menu').click();
+  await p.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+  await p.getByTestId('btn-tasks').click();
+  await p.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
   let f1Rows = 0;
   for (let i = 0; i < 20 && f1Rows === 0; i++) {
     await p.waitForTimeout(300);
-    f1Rows = await p.locator('[data-testid="panel-task-row"]').count();
+    f1Rows = await p.locator('[data-testid="ps-tasks-layer"] [data-testid="task-card"]').count();
   }
-  await p.getByTestId('tab-chat').click();
+  await p.locator('[data-testid="ps-tasks-layer"] .layer-top .icon-button').click(); // 返回主界面
   rec.record('F1-model-convert', !!f1Reply && f1Bili.length === 1 && f1Rows >= 1 && f1ChatRunningCards === 0 && f1TitleClean,
     `reply=${f1Reply ? 'ok' : '缺失'} tasks(bili)=${f1Bili.length} taskRow=${f1Rows} chatRunningCard=${f1ChatRunningCards} title="${f1Title}" 入队step=${f1Steps}`);
   await shot(p, 'intent-layer-01-convert.png');
@@ -709,7 +712,7 @@ try {
     mode = 'agent-refresh';
     f17FirstSeen = false;
     const f17Cap0 = captured.length;
-    await p17.locator('.ps-input').fill('再看看这个页面现在写了什么');
+    await p17.locator('[data-testid=ps-composer]').fill('再看看这个页面现在写了什么');
     await p17.getByTestId('btn-send').click();
     // 等首轮请求到达 mock（提问快照已采集）再改 DOM——改写只影响 refresh_page 重抓的结果
     for (let i = 0; i < 40 && !f17FirstSeen; i++) await p17.waitForTimeout(50);
@@ -892,8 +895,11 @@ if (settled) {
   // 运行中卡片不渲染（对话页 DOM 常驻，切 Tab 不影响 count）
   const f6ChatCard = await p.getByTestId('task-card').count();
   // 停止按钮在任务 Tab 的运行中行内（R4 从卡片移入）
-  await p.getByTestId('tab-tasks').click();
-  const rowSel = `[data-testid="panel-task-row"][data-task-id="${TASK_F6}"]`;
+  await p.getByTestId('btn-menu').click();
+  await p.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+  await p.getByTestId('btn-tasks').click();
+  await p.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
+  const rowSel = `[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${TASK_F6}"]`;
   const stopBtn = p.locator(rowSel).getByTestId('btn-task-stop');
   let stopVisible = (await stopBtn.count()) > 0;
   if (f6Status === 'transcribing' && stopVisible) {

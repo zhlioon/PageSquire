@@ -1,0 +1,47 @@
+[
+  {
+    "id": "E1-旧版造数据",
+    "pass": true,
+    "detail": "{\"sessions\":1,\"tasks\":3}"
+  },
+  {
+    "id": "E2a-扩展ID不变",
+    "pass": true,
+    "detail": "ahoefdagdfogakmpkbnndkaclolpfmff → ahoefdagdfogakmpkbnndkaclolpfmff"
+  },
+  {
+    "id": "E2b-会话延续",
+    "pass": true,
+    "detail": "{\"sessions\":1,\"msgs\":4,\"sub\":true,\"stamp\":true}"
+  },
+  {
+    "id": "E2c-任务三态完整",
+    "pass": true,
+    "detail": "{\"tasks\":3,\"review\":\"review\",\"done\":\"done\",\"failed\":\"failed\",\"donePath\":\"11_Generate/.ps-qa/升级前完成任务.md\",\"err\":\"旧错误：无法连接\"}"
+  },
+  {
+    "id": "E2d-设置与密钥保留",
+    "pass": true,
+    "detail": "{\"keyKept\":true,\"model\":\"glm-4.5-flash\",\"noteDir\":\"11_Generate/.ps-qa\",\"panelW\":420,\"panelPos\":{\"x\":200,\"y\":150}}"
+  },
+  {
+    "id": "E2e-新版浮窗消费旧数据",
+    "pass": true,
+    "detail": "旧问=1 旧答=1 菜单计数=2(应2=review+failed)"
+  },
+  {
+    "id": "E3a-回退后ID不变",
+    "pass": true,
+    "detail": "ahoefdagdfogakmpkbnndkaclolpfmff"
+  },
+  {
+    "id": "E3b-回退后数据可用",
+    "pass": true,
+    "detail": "{\"msgs\":4,\"tasks\":3,\"key\":true,\"panelW\":420}"
+  },
+  {
+    "id": "E3c-旧版浮窗读同一数据",
+    "pass": true,
+    "detail": "旧版UI旧问=1"
+  }
+]

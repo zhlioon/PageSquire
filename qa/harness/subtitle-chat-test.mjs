@@ -137,20 +137,20 @@ try {
   await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
   await p.getByTestId('btn-sources').click();
   await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
-  const srcTexts = await p.locator('.source-item').allTextContents();
+  const srcTexts = await p.locator('[data-testid=source-item]').allTextContents();
   const ok1 = srcTexts.some((t) => t.includes('测试视频（视频字幕）') && t.includes('40 条') && t.includes('进入上下文'));
   const notTruncated = srcTexts.some((t) => t.includes('40 条') && !t.includes('已截断'));
   rec.record('S1-drawer-shows-subtitle', ok1 && notTruncated,
     `items=${JSON.stringify(srcTexts)} notTruncated=${notTruncated}`);
-  const headCount = await p.locator('[data-testid="ps-sources-drawer"] .drawer-head span').last().textContent();
+  const headCount = await p.locator('[data-testid="ps-sources-drawer"] .layer-caption').textContent();
   rec.record('S1b-count-included', !!headCount && headCount.includes('1/1'), `head=${headCount}`);
   await shot(p, 'subtitle-chat-01-drawer.png');
   // 返回按钮关抽屉（比 Escape 稳：不依赖焦点路径）
-  await p.locator('[data-testid="ps-sources-drawer"] .iconbtn').first().click();
+  await p.locator('[data-testid="ps-sources-drawer"] .layer-top .icon-button').first().click();
   await p.waitForTimeout(200);
 
   // ---------- S2. mock LLM 全链路：system 含字幕引用块（末行在内 = 小字幕全量不截断） ----------
-  await p.locator('.ps-input').fill('视频第三分钟讲了什么？');
+  await p.locator('[data-testid=ps-composer]').fill('视频第三分钟讲了什么？');
   await p.getByTestId('btn-send').click();
   await p.waitForTimeout(2500); // SW → mock → SSE 回流
   const lastReq = captured[captured.length - 1];
@@ -166,7 +166,7 @@ try {
   const lastUser = lastReq?.messages?.[lastReq.messages.length - 1];
   rec.record('S2b-user-question-passed', lastUser?.content?.includes('视频第三分钟讲了什么'),
     `user=${lastUser?.content}`);
-  const reply = await p.locator('.msg.ai .bubble').last().textContent();
+  const reply = await p.locator('article.answer .answer-content').last().textContent();
   rec.record('S2c-reply-rendered', !!reply && reply.includes('Coucou'), `reply=${reply?.slice(0, 60)}`);
 
   // ---------- S4. 仅字幕空会话不被「新对话」清理 ----------
@@ -192,7 +192,7 @@ try {
     await p3.getByTestId('ps-ball').click();
     await p3.getByTestId('ps-panel').waitFor({ timeout: 5000 });
     await p3.waitForTimeout(500);
-    const input3 = p3.locator('.ps-input');
+    const input3 = p3.locator('[data-testid=ps-composer]');
     const inputThere = await input3.count();
     if (!inputThere) {
       rec.record('S3-real-pull', false, '输入框未出现（面板未展开）');
@@ -224,7 +224,7 @@ try {
       }
       mockMode = 'chat';
       const receipt = stored
-        ? await p3.locator('.msg.ai .bubble').last().textContent().catch(() => '')
+        ? await p3.locator('article.answer .answer-content').last().textContent().catch(() => '')
         : '';
       rec.record('S3-real-pull', !!stored,
         `subtitle=${stored ? `${stored.lines}条/${stored.lang}` : '未落盘'} receipt=${receipt?.slice(0, 30) ?? ''}`);

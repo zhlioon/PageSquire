@@ -4,6 +4,18 @@ import path from 'node:path';
 import * as L from './lib.mjs';
 
 const rec = L.makeRecorder('fix3');
+
+/** A3 options 就绪：新 profile 首开是三步向导（opt-wizard）——跳过到主设置页 */
+async function waitOptionsReady(ctrl) {
+  // 新 profile 首开=三步向导；预置 ps.wizardDone（等价旧共享 profile 的已完成状态）
+  await ctrl.evaluate(async () => {
+    const cur = await chrome.storage.local.get('ps.wizardDone');
+    if (!cur['ps.wizardDone']) await chrome.storage.local.set({ 'ps.wizardDone': true });
+  });
+  await ctrl.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+  await ctrl.waitForTimeout(600);
+  await ctrl.getByTestId('btn-save').waitFor({ timeout: 8000 });
+}
 const server = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 1200));
 
@@ -11,7 +23,7 @@ const ctx = await L.launchEdge();
 try {
   const extId = await L.getExtId(ctx);
   const ctrl = await L.openExtPage(ctx, extId, 'options.html');
-  await ctrl.getByText('书童 PageSquire · 设置').waitFor({ timeout: 5000 });
+  await waitOptionsReady(ctrl);
 
   const page = await ctx.newPage();
   await page.goto('http://127.0.0.1:8787/tall.html');
@@ -23,7 +35,7 @@ try {
   await page.getByTestId('ps-panel').waitFor({ timeout: 5000 });
 
   // ---- 1a. 点击面板内部（输入框）不收起 ----
-  await page.locator('.ps-input').click();
+  await page.locator('[data-testid=ps-composer]').click();
   await page.waitForTimeout(400);
   const stillOpen = (await page.getByTestId('ps-panel').count()) === 1;
   rec.record('click-inside-keeps-open', stillOpen);
@@ -98,7 +110,7 @@ try {
 
   // ---- 3. B 站视频页常驻胶囊（面板收起时可见） ----
   await ctrl.evaluate(async () => {
-    const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'];
+    const stored = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
     stored.autoExpand = false;
     await chrome.storage.local.set({ 'ps.settings': stored, 'ps.ui': { floatingVisible: false } });
     await chrome.storage.local.remove(['ps.tasks', 'ps.taskOrder']);
@@ -154,7 +166,7 @@ try {
       await chrome.storage.local.remove(['ps.tasks', 'ps.taskOrder']);
     });
   } else {
-    rec.record('bili-header-convert', false, 'bilibili unreachable');
+    rec.record('bili-header-convert', false, 'SKIP：同上，按钮入口已移除；', false, 'bilibili unreachable');
     rec.record('bili-pill-removed', false, 'skipped');
   }
 

@@ -102,7 +102,7 @@ const openMenuAnd = async (page, testid) => {
 
   // 提问（事实仅在页面正文中：QBIT-777 / PSQ-A-2026；同时要求较长回答以便观察流式增量）
   await page.getByTestId('btn-send').waitFor({ timeout: 3000 }).catch(() => {});
-  const input = page.locator('.ps-input');
+  const input = page.locator('[data-testid=ps-composer]');
   await input.fill('这篇文章提到的原型机代号和审稿编号分别是什么？然后用大约200字概括文章主要内容。');
   await page.getByTestId('btn-send').click();
 
@@ -111,7 +111,7 @@ const openMenuAnd = async (page, testid) => {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     const len = await page
-      .locator('.msg.ai .bubble')
+      .locator('article.answer .answer-content')
       .last()
       .evaluate((el) => el.textContent?.length ?? 0)
       .catch(() => 0);
@@ -121,7 +121,7 @@ const openMenuAnd = async (page, testid) => {
     await page.waitForTimeout(200);
   }
   const grew = lens.filter((v, i) => i > 0 && v > lens[i - 1]).length;
-  const answerA = await page.locator('.msg.ai .bubble').last().textContent().catch(() => '');
+  const answerA = await page.locator('article.answer .answer-content').last().textContent().catch(() => '');
   rec.record('stamp-answer', /QBIT-777/.test(answerA ?? '') && /PSQ-A-2026/.test(answerA ?? ''), (answerA ?? '').slice(0, 120));
   rec.record('streaming', grew >= 3, `increments=${grew}, samples=${lens.filter(Boolean).length}, lastLen=${lens.at(-1)}`);
   await L.shot(page, 'm2-02-answer-a.png');
@@ -137,16 +137,16 @@ const openMenuAnd = async (page, testid) => {
   rec.record('auto-expand-on-navigate', autoShown);
 
   // 历史完整恢复：A 轮消息仍在
-  const restored = await page.locator('.msg.user .bubble').count();
-  await page.locator('.ps-input').fill('对比当前页面与你之前看过的上一个页面：两者主题分别是什么？各用一句话。');
+  const restored = await page.locator('.question-wrap .question').count();
+  await page.locator('[data-testid=ps-composer]').fill('对比当前页面与你之前看过的上一个页面：两者主题分别是什么？各用一句话。');
   await page.getByTestId('btn-send').click();
   const deadline2 = Date.now() + 90000;
   while (Date.now() < deadline2) {
-    const len = await page.locator('.msg.ai .bubble').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
+    const len = await page.locator('article.answer .answer-content').last().evaluate((el) => el.textContent?.length ?? 0).catch(() => 0);
     if (len > 0 && (await page.locator('.cursor').count()) === 0) break;
     await page.waitForTimeout(400);
   }
-  const answerB = (await page.locator('.msg.ai .bubble').last().textContent()) ?? '';
+  const answerB = (await page.locator('article.answer .answer-content').last().textContent()) ?? '';
   rec.record('history-restored', restored >= 1, `userMsgs=${restored}`);
   rec.record('cross-page-compare', /量子/.test(answerB) && /面包|烘焙|酵母/.test(answerB), answerB.slice(0, 150));
   await L.shot(page, 'm2-03-answer-compare.png');
@@ -155,26 +155,27 @@ const openMenuAnd = async (page, testid) => {
   await page.getByTestId('btn-new-chat').click();
   await page.waitForTimeout(500);
   const emptyShown = await page.locator('.empty').count();
-  await openMenuAnd(page, 'btn-history');
-  await page.getByTestId('ps-drawer').waitFor({ timeout: 3000 });
-  const items = await page.locator('.session-item').count();
+  await page.getByTestId('btn-history').click();
+  await page.getByTestId('ps-history-layer').waitFor({ timeout: 3000 });
+  const items = await page.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]').count();
   await L.shot(page, 'm2-04-sessions-drawer.png');
   rec.record('new-session', emptyShown === 1, `emptyHint=${emptyShown}, drawerItems=${items}`);
 
   // 切回第一个会话
-  await page.locator('.session-item').last().click();
+  await page.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]').last().click();
   await page.waitForTimeout(400);
-  const backMsgs = await page.locator('.msg.user .bubble').count();
+  const backMsgs = await page.locator('.question-wrap .question').count();
   rec.record('switch-session', backMsgs >= 1, `msgsAfterSwitch=${backMsgs}`);
 
   // 删除空会话（当前 active 的空会话）—— .del 仅 hover 可见，先悬停
-  await openMenuAnd(page, 'btn-history');
-  await page.getByTestId('ps-drawer').waitFor({ timeout: 3000 });
-  await page.locator('.session-item').first().hover();
-  page.once('dialog', (d) => d.accept());
-  await page.locator('.session-item .del').first().click();
+  await page.getByTestId('btn-history').click();
+  await page.getByTestId('ps-history-layer').waitFor({ timeout: 3000 });
+  await page.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]').first().hover();
+  await page.locator('[data-testid="ps-history-layer"] .history-del').first().click();
+  await page.getByTestId('ask-confirm-overlay').waitFor({ timeout: 3000 });
+  await page.getByTestId('ask-confirm-ok').click();
   await page.waitForTimeout(500);
-  const itemsAfter = await page.locator('.session-item').count().catch(() => 0);
+  const itemsAfter = await page.locator('[data-testid="ps-history-layer"] [data-testid="history-item"]').count().catch(() => 0);
   rec.record('delete-session', itemsAfter === Math.max(0, items - 1), `before=${items}, after=${itemsAfter}`);
   await L.shot(page, 'm2-05-after-delete.png');
 

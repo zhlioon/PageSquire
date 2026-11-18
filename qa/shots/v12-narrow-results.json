@@ -1,0 +1,27 @@
+[
+  {
+    "id": "V12a-launcher-in-viewport-390px",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "V12b-panel-clamped-390px",
+    "pass": false,
+    "detail": "{\"x\":8,\"w\":430,\"right\":438,\"vw\":390,\"over\":true}"
+  },
+  {
+    "id": "V3a-keyboard-height",
+    "pass": true,
+    "detail": "h0=32 ↑×3=80 End=280(上限280) 双击=32"
+  },
+  {
+    "id": "V3b-dblclick-reset-32",
+    "pass": true,
+    "detail": "h=32"
+  },
+  {
+    "id": "V3c-long-content-inner-scroll",
+    "pass": true,
+    "detail": "inner=true msgsTop=23(<100=focus 联动容差)"
+  }
+]

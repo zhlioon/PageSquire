@@ -42,7 +42,7 @@ try {
   // 展开浮窗，输入模糊说法（「做成笔记」不命中 /转(成|为)?笔记/ 快速通道）
   await p.getByTestId('ps-ball').click();
   await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
-  await p.locator('.ps-input').fill('帮我把当前视频做成笔记可以吗，谢谢');
+  await p.locator('[data-testid=ps-composer]').fill('帮我把当前视频做成笔记可以吗，谢谢');
   await p.keyboard.press('Enter');
 
   // 模型通道判定需要真实往返（思考型 3~30s），轮询任务入队
@@ -56,7 +56,7 @@ try {
 
   // 回执消息落会话（最终 assistant 消息含「已开始转写」或失败说明）
   await p.waitForTimeout(2000);
-  const bubbles = await p.locator('.msg.ai .bubble').allTextContents();
+  const bubbles = await p.locator('article.answer .answer-content').allTextContents();
   const last = (bubbles[bubbles.length - 1] ?? '').trim();
   rec.record('S2-receipt-in-session', /转写|任务|笔记/.test(last), `last="${last.slice(0, 60)}"`);
 

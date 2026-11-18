@@ -5,9 +5,9 @@
     "detail": "collapsed dot=1 panel=0（收起态由悬浮球红点承担提醒）"
   },
   {
-    "id": "T1b-task-tab-badge",
+    "id": "T1b-menu-count",
     "pass": true,
-    "detail": "badge=\"2\""
+    "detail": "menuCount=\"2\""
   },
   {
     "id": "T1c-task-rows",
@@ -32,7 +32,7 @@
   {
     "id": "T4a-done-with-path",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261029-124745.md"
+    "detail": "status=done notePath=11_Generate/.ps-qa/QA审阅链路-浮窗确认-20261118-164853.md"
   },
   {
     "id": "T4b-note-in-vault",
@@ -42,7 +42,7 @@
   {
     "id": "T4c-count-falls-back",
     "pass": true,
-    "detail": "badge=\"1\""
+    "detail": "menuCount=\"1\""
   },
   {
     "id": "T5-openReview-direct",
@@ -62,6 +62,6 @@
   {
     "id": "T8-canvas-confirm-write",
     "pass": true,
-    "detail": "status=done path=11_Generate/.ps-qa/QA审阅链路-归档直达-20261029-124751.md drawerClosed=true backOnTasks=true frozenCard=1"
+    "detail": "status=done path=11_Generate/.ps-qa/QA审阅链路-归档直达-20261118-164901.md drawerClosed=true backOnTasks=true frozenCard=1"
   }
 ]

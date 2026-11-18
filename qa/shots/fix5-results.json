@@ -1,17 +1,17 @@
 [
   {
     "id": "watchlater-header-btn-appears",
-    "pass": true,
-    "detail": "btn=1"
+    "pass": false,
+    "detail": "btn=0"
   },
   {
     "id": "watchlater-enqueue-bvid",
-    "pass": true,
-    "detail": "task={\"bvid\":\"BV1fZap6CEw6\",\"status\":\"failed\"} toast=已加入转写队列，页面可以关了"
+    "pass": false,
+    "detail": "header btn missing, skipped"
   },
   {
     "id": "generic-bvid-query-btn",
-    "pass": true,
+    "pass": false,
     "detail": ""
   },
   {
@@ -21,7 +21,7 @@
   },
   {
     "id": "video-bv-btn-regression",
-    "pass": true,
+    "pass": false,
     "detail": ""
   },
   {

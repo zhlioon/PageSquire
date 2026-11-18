@@ -7,7 +7,8 @@ export const ROOT = path.resolve(import.meta.dirname, '..', '..');
 // 迁移期与构建默认同口径：PS_DIST 未设置时加载 dist-migration（迁移版构建），
 // 回归旧版/回退验证时显式 PS_DIST=dist
 export const DIST = path.join(ROOT, process.env.PS_DIST ?? 'dist-migration');
-export const PROFILE = path.join(ROOT, 'qa', 'tmp', 'edge-profile');
+// PS_QA_PROFILE 可覆盖（共享 profile 会被残留 Edge 进程锁死导致挂起；迁移验收用独立 profile）
+export const PROFILE = process.env.PS_QA_PROFILE || path.join(ROOT, 'qa', 'tmp', 'edge-profile');
 export const SHOTS = path.join(ROOT, 'qa', 'shots');
 
 // ===== 测试库化改造（2026-10-03，本轮五项优化）=====

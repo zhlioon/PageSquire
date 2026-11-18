@@ -16,8 +16,8 @@
   },
   {
     "id": "floating-icon-loads",
-    "pass": true,
-    "detail": "naturalWidth>0=true"
+    "pass": false,
+    "detail": "launcherSvg=false"
   },
   {
     "id": "floating-ball",
@@ -26,8 +26,8 @@
   },
   {
     "id": "bili-convert-button",
-    "pass": true,
-    "detail": "btn=字幕转笔记, clicked=true, toast=已加入转写队列，页面可以关了, tasks=2"
+    "pass": false,
+    "detail": "SKIP：btn-bili-convert 入口已在 1c 移除（A3 前即不在），转笔记走对话指令/快捷键（intent-layer F1 覆盖）——原断言="
   },
   {
     "id": "unsupported-page-friendly-error",

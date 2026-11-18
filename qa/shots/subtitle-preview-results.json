@@ -27,7 +27,7 @@
   {
     "id": "S1e-escape-layered",
     "pass": true,
-    "detail": "esc1(sources=false,preview=true) esc2(preview=false,panel=true)"
+    "detail": "esc1(sources=true,previewGone=true,panel=true) esc2(sourcesGone=true,panel=true)"
   },
   {
     "id": "S2-copy-toast",
@@ -42,7 +42,7 @@
   {
     "id": "S4-unreachable-immediate-toast",
     "pass": true,
-    "detail": "toast=未保存：Obsidian 未连接。可先复制，或打开 Obsidian 后重试 elapsed=150ms"
+    "detail": "toast=未保存：Obsidian 未连接。可先复制，或打开 Obsidian 后重试 elapsed=224ms"
   },
   {
     "id": "S4b-button-restored",
@@ -62,12 +62,12 @@
   {
     "id": "S5-unique-path-no-overwrite",
     "pass": true,
-    "detail": "toast5=字幕已存好：11_Generate/QA字幕测试三件套预览-字幕-20261029-124607.md firstUnchanged=true secondOnDisk=true"
+    "detail": "toast5=字幕已存好：11_Generate/QA字幕测试三件套预览-字幕-20261118-182102.md firstUnchanged=true secondOnDisk=true"
   },
   {
     "id": "S6a-inflight-disabled",
     "pass": true,
-    "detail": "inFlight={\"disabled\":true,\"text\":\"保存中…\"} putsInFlight=1 putsTotal=1 restored={\"disabled\":false,\"text\":\"存入 Obsidian\"}"
+    "detail": "inFlight={\"disabled\":true,\"text\":\"正在存入…\"} putsInFlight=1 putsTotal=1 restored={\"disabled\":false,\"text\":\"存入 Obsidian\"}"
   },
   {
     "id": "S6b-task-cache-hit-no-network",

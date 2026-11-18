@@ -116,9 +116,9 @@ try {
     confText.includes('3') && confText.includes('已归档') && confText.includes('1'),
     `text=${confText}`);
   await pA.getByTestId('edit-confirm-ok').click();
-  const regen = await waitText(pA, '.msg.ai .bubble', '第二问（改）');
-  const gone = (await pA.locator('.msg.user .bubble', { hasText: '第三问' }).count()) === 0;
-  const users = await pA.locator('.msg.user .bubble').count();
+  const regen = await waitText(pA, 'article.answer .answer-content', '第二问（改）');
+  const gone = (await pA.locator('.question-wrap .question', { hasText: '第三问' }).count()) === 0;
+  const users = await pA.locator('.question-wrap .question').count();
   rec.record('S2b-regenerated-and-truncated', regen && gone && users === 2,
     `regen=${regen} thirdGone=${gone} userBubbles=${users}`);
 
@@ -130,7 +130,7 @@ try {
   await pA.getByTestId('edit-confirm').waitFor({ timeout: 3000 });
   await pA.getByTestId('edit-confirm-noask').check();
   await pA.getByTestId('edit-confirm-ok').click();
-  const r1 = await waitText(pA, '.msg.ai .bubble', '第一问（改）');
+  const r1 = await waitText(pA, 'article.answer .answer-content', '第一问（改）');
   const flag = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.ui'))['ps.ui']?.editNoConfirm === true);
   rec.record('S3a-noask-persisted', r1 && flag, `regen=${r1} editNoConfirm=${flag}`);
   // 再次编辑：不再弹确认，直接重生成
@@ -140,12 +140,12 @@ try {
   await pA.getByTestId('msg-edit-save').click();
   await sleep(1200);
   const confAgain = await pA.getByTestId('edit-confirm').count();
-  const r2 = await waitText(pA, '.msg.ai .bubble', '第一问（再改）');
+  const r2 = await waitText(pA, 'article.answer .answer-content', '第一问（再改）');
   rec.record('S3b-no-confirm-second-time', confAgain === 0 && r2, `confirm=${confAgain} regen=${r2}`);
 
   // ---------- S4. 流式中禁编辑 ----------
   mode = { kind: 'hang' };
-  await pA.locator('.ps-input').fill('流式禁编辑测试');
+  await pA.locator('[data-testid=ps-composer]').fill('流式禁编辑测试');
   await pA.getByTestId('btn-send').click();
   await pA.getByTestId('btn-stop').waitFor({ timeout: 5000 });
   const editDuring = await pA.locator('[data-testid^="btn-edit-user-"]').count();
@@ -168,7 +168,7 @@ try {
   const pB = await ctx.newPage();
   await pB.bringToFront();
   await pB.goto('https://example.org/', { waitUntil: 'load', timeout: 45000 });
-  const recovered = await waitText(pB, '.msg.ai .bubble', '流式禁编辑测试（改）', 15000);
+  const recovered = await waitText(pB, 'article.answer .answer-content', '流式禁编辑测试（改）', 15000);
   rec.record('S5-edit-regen-survives-tabclose', recovered,
     recovered ? '页B自动出现按改后问题的完整回复' : '未恢复');
 
@@ -187,16 +187,16 @@ try {
   await p6.getByTestId('btn-new-chat').click(); // 干净会话，保证消息索引从 0 起
   await p6.waitForTimeout(500);
   mode = { kind: 'finish', after: 200 };
-  await p6.locator('.ps-input').fill('键盘测试问');
+  await p6.locator('[data-testid=ps-composer]').fill('键盘测试问');
   await p6.getByTestId('btn-send').click();
   // 注意：发给模型的用户消息带「（本条提问时页面：引用N）」指针后缀，mock 回显后 ] 不紧跟——用前缀匹配
-  const baseOk = await waitText(p6, '.msg.ai .bubble', '回答[键盘测试问', 10000);
+  const baseOk = await waitText(p6, 'article.answer .answer-content', '回答[键盘测试问', 10000);
   // Enter 提交：编辑首条用户消息 → 改文 → 按 Enter → 直接重生成（editNoConfirm 已在 S3 落库）
   await p6.getByTestId('btn-edit-user-0').hover();
   await p6.getByTestId('btn-edit-user-0').click();
   await p6.getByTestId('msg-edit-input').fill('键盘测试问（Enter改）');
   await p6.getByTestId('msg-edit-input').press('Enter');
-  const enterOk = await waitText(p6, '.msg.ai .bubble', '回答[键盘测试问（Enter改）', 10000);
+  const enterOk = await waitText(p6, 'article.answer .answer-content', '回答[键盘测试问（Enter改）', 10000);
   const editClosed = (await p6.getByTestId('msg-edit-box').count()) === 0;
   // Shift+Enter 换行：再进编辑 → 输入 → Shift+Enter → 编辑框仍在且内容含换行（未提交）
   await p6.getByTestId('btn-edit-user-0').hover();
@@ -211,7 +211,7 @@ try {
     .catch(() => false);
   // 收尾：Enter 提交离开编辑态
   await p6.getByTestId('msg-edit-input').press('Enter');
-  await waitText(p6, '.msg.ai .bubble', '键盘测试问（Shift行', 10000).catch(() => undefined);
+  await waitText(p6, 'article.answer .answer-content', '键盘测试问（Shift行', 10000).catch(() => undefined);
   rec.record('S6-edit-keyboard', baseOk && enterOk && editClosed && stillEditing && hasNewline,
     `base=${baseOk} enter=${enterOk} editClosed=${editClosed} shiftStillEditing=${stillEditing} newline=${hasNewline}`);
   await shot(p6, 'msg-edit-06-keyboard.png');

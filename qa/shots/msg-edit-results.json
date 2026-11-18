@@ -12,7 +12,7 @@
   {
     "id": "S2a-confirm-shows-counts",
     "pass": true,
-    "detail": "text=此消息之后还有 3 条内容（含 1 条已归档回复——Obsidian 笔记不会被删，但面板将失去关联），保存后将全部丢弃，并按修改后的问题重新生成回答。不再提醒取消丢弃并重生成"
+    "detail": "text=从这里重新回答？此消息之后还有 3 条内容（含 1 条已归档回复——Obsidian 笔记不会被删，但面板将失去关联），保存后将全部丢弃，并按修改后的问题重新生成回答。不再提醒取消丢弃并重生成"
   },
   {
     "id": "S2b-regenerated-and-truncated",
