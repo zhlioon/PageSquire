@@ -1,5 +1,5 @@
 // 零依赖图标生成：SVG 与 PNG 共用同一组几何参数。
-// 图形：深墨色底、暖白网页卡片、珊瑚橙对话气泡。
+// 图形：朱砂双页（书童 LOGO，2026-11-18 验收，源 design-demos/2026-10-29/assets/logo-a2.svg）。
 import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,19 +7,41 @@ import path from 'node:path';
 const OUT_DIR = path.resolve(import.meta.dirname, '..', 'public', 'icons');
 const SIZES = [16, 48, 128];
 const SS = 8;
-const INK = [0x18, 0x30, 0x3a];
-const PAPER = [0xff, 0xf8, 0xf0];
-const CORAL = [0xff, 0x79, 0x63];
+const VERMILION = [0xb8, 0x3c, 0x36]; // 朱砂 #B83C36
 
-const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="书童 PageSquire 页面问答图标">
-  <g id="icon">
-    <rect x="24" y="24" width="464" height="464" rx="112" fill="#18303A"/>
-    <rect x="86" y="88" width="340" height="308" rx="42" fill="#FFF8F0"/>
-    <rect x="122" y="130" width="268" height="32" rx="16" fill="#18303A"/>
-    <path d="M244 224h154c25 0 44 19 44 44v70c0 25-19 44-44 44h-72l-54 43v-43h-28c-25 0-44-19-44-44v-70c0-25 19-44 44-44Z" fill="#FF7963"/>
-  </g>
+const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="书童 PageSquire 图标">
+  <g id="icon" fill="#B83C36"><path d="M80 100h76c30 0 58 11 80 30v268c-22-19-50-30-80-30H80V100Z"/><path d="M276 130c22-19 50-30 80-30h76v260l-80 60v-52h-76V130Z"/></g>
 </svg>
 `;
+
+// ---- 几何：把两条页形 path 离散成多边形 ----
+function cubic(p0, p1, p2, p3, t) {
+  const u = 1 - t;
+  return [
+    u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
+    u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1],
+  ];
+}
+
+// 左页：M80 100 h76 c30 0 58 11 80 30 v268 c-22-19 -50-30 -80-30 H80 V100 Z
+const LEFT_PAGE = (() => {
+  const pts = [[80, 100], [156, 100]];
+  const SEGS = 24;
+  for (let i = 1; i <= SEGS; i++) pts.push(cubic([156, 100], [186, 100], [214, 111], [236, 130], i / SEGS));
+  pts.push([236, 398]);
+  for (let i = 1; i <= SEGS; i++) pts.push(cubic([236, 398], [214, 379], [186, 368], [156, 368], i / SEGS));
+  pts.push([80, 368]);
+  return pts;
+})();
+
+// 右页（右下折角）：M276 130 c22-19 50-30 80-30 h76 v260 l-80 60 v-52 h-76 V130 Z
+const RIGHT_PAGE = (() => {
+  const pts = [[276, 130]];
+  const SEGS = 24;
+  for (let i = 1; i <= SEGS; i++) pts.push(cubic([276, 130], [298, 111], [326, 100], [356, 100], i / SEGS));
+  pts.push([432, 100], [432, 360], [352, 420], [352, 368], [276, 368]);
+  return pts;
+})();
 
 function inPoly(pts, x, y) {
   let inside = false;
@@ -31,38 +53,27 @@ function inPoly(pts, x, y) {
   return inside;
 }
 
-function roundedRectCover(x, y, left, top, width, height, r) {
-  if (x < left || x > left + width || y < top || y > top + height) return false;
-  const cx = Math.min(Math.max(x, left + r), left + width - r);
-  const cy = Math.min(Math.max(y, top + r), top + height - r);
-  const dx = x - cx, dy = y - cy;
-  return dx * dx + dy * dy <= r * r;
+function cover(x, y) {
+  return inPoly(LEFT_PAGE, x, y) || inPoly(RIGHT_PAGE, x, y);
 }
 
 function render(size) {
   const rgba = new Uint8Array(size * size * 4);
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
-      let covered = 0, red = 0, green = 0, blue = 0;
+      let covered = 0;
       for (let sy = 0; sy < SS; sy++) {
         for (let sx = 0; sx < SS; sx++) {
           const x = ((px * SS + sx + 0.5) * 512) / (size * SS);
           const y = ((py * SS + sy + 0.5) * 512) / (size * SS);
-          if (!roundedRectCover(x, y, 24, 24, 464, 464, 112)) continue;
-          let color = INK;
-          if (roundedRectCover(x, y, 86, 88, 340, 308, 42)) color = PAPER;
-          if (roundedRectCover(x, y, 122, 130, 268, 32, 16)) color = INK;
-          if (roundedRectCover(x, y, 200, 224, 242, 158, 44) ||
-              inPoly([[272, 382], [272, 425], [326, 382]], x, y)) color = CORAL;
-          covered++;
-          red += color[0]; green += color[1]; blue += color[2];
+          if (cover(x, y)) covered++;
         }
       }
-      const i = (py * size + px) * 4;
       if (!covered) continue;
-      rgba[i] = Math.round(red / covered);
-      rgba[i + 1] = Math.round(green / covered);
-      rgba[i + 2] = Math.round(blue / covered);
+      const i = (py * size + px) * 4;
+      rgba[i] = VERMILION[0];
+      rgba[i + 1] = VERMILION[1];
+      rgba[i + 2] = VERMILION[2];
       rgba[i + 3] = Math.round((covered / (SS * SS)) * 255);
     }
   }
