@@ -3,7 +3,7 @@
 // 可见性与布局（F5 后仍在），刷新零闪现；跨页面/重启的持久记忆仍在 ps.ui。
 //
 // A3 迁移（2026-11）：面板改为 430px 宽、上下留边近全高形态（top:58/bottom:22 量级）；
-// 收起态从 46px 悬浮球改为「Logo+书童」胶囊 launcher，夹紧按胶囊尺寸。
+// 收起态采用紧凑的纯图标 launcher，位置夹紧与展开锚点均按实际尺寸计算。
 // 本文件新增宿主页滚动锁定（A3 已验收方案，自原型 a3.js setPageScrollLocked 逐行移植）。
 
 export interface Pos {
@@ -41,9 +41,9 @@ export const PANEL_MIN_W = 360;
 /** 面板默认宽度（A3：--ps-panel-width 430px） */
 export const PANEL_DEFAULT_W = 430;
 
-/** launcher 胶囊尺寸（Logo+「书童」文字；与 styles.ts .launcher 的 padding/内容一致） */
-export const LAUNCHER_W = 94;
-export const LAUNCHER_H = 47;
+/** 纯图标入口尺寸（与 styles.ts .launcher 的 --ps-control-default 一致） */
+export const LAUNCHER_W = 36;
+export const LAUNCHER_H = 36;
 
 /** 面板显示高度（与 styles.ts .panel 的 height/min-height 一致）：A3 上下留边近全高
  *  （top:58 + bottom:22 量级 = 100vh-80px），极矮窗口保底 320px */
@@ -51,7 +51,7 @@ function panelHeight(): number {
   return Math.max(320, window.innerHeight - 80);
 }
 
-/** launcher 胶囊位置（左上角）夹紧到当前视口 */
+/** launcher 图标位置（左上角）夹紧到当前视口 */
 export function clampBall(p: Pos): Pos {
   return {
     x: clamp(p.x, 8, window.innerWidth - LAUNCHER_W - 8),
@@ -72,8 +72,8 @@ export function clampPanelPos(p: Pos, pw: number): Pos {
 /** 无记忆位置时的展开锚点：以球为锚点朝屏幕中心方向展开，并按实际宽度夹进视口 */
 export function anchorForPanel(b: Pos, pw: number): Pos {
   const ph = panelHeight();
-  const x = b.x > window.innerWidth / 2 ? b.x - pw + 46 : b.x;
-  const y = b.y > window.innerHeight / 2 ? b.y - ph + 46 : b.y;
+  const x = b.x > window.innerWidth / 2 ? b.x - pw + LAUNCHER_W : b.x;
+  const y = b.y > window.innerHeight / 2 ? b.y - ph + LAUNCHER_H : b.y;
   return clampPanelPos({ x, y }, pw);
 }
 

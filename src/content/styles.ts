@@ -867,7 +867,7 @@ const SHELL_CSS = `
 .toast.ok { color: var(--ps-status-success-strong); border-color: color-mix(in srgb, var(--ps-status-success-strong) 35%, transparent); }
 .toast.err { color: var(--ps-status-error-strong); border-color: color-mix(in srgb, var(--ps-status-error-strong) 35%, transparent); }
 
-/* ===== 收起态：launcher 胶囊（Logo+书童） ===== */
+/* ===== 收起态：紧凑的纯图标入口 ===== */
 .launcher {
   all: unset;
   box-sizing: border-box;
@@ -878,26 +878,26 @@ const SHELL_CSS = `
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 11px 15px 11px 12px;
+  justify-content: center;
+  width: var(--ps-control-default);
+  height: var(--ps-control-default);
+  padding: 0;
   border: 1px solid var(--ps-border-warm);
-  border-radius: 16px;
+  border-radius: var(--ps-radius-input);
   background: var(--ps-surface-panel);
   box-shadow: var(--ps-shadow-panel);
-  font-size: var(--ps-font-label);
   color: var(--ps-text-primary);
 }
 .launcher:hover { background: var(--ps-surface-inset); }
 .launcher:focus-visible { outline: 3px solid var(--ps-focus-ring-soft); outline-offset: 3px; }
-.launcher .logo { width: 25px; height: 25px; }
-.launcher-text { font-weight: 500; letter-spacing: 1px; }
+.launcher .logo { width: var(--ps-space-5); height: var(--ps-space-5); }
 /* B2/D6：收起期间有活跃任务（运行中或待确认）→ 红点常亮；E8：运行中呼吸脉动 */
 .ball-dot {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  width: 12px;
-  height: 12px;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--ps-status-error-strong);
   border: 2px solid var(--ps-surface-panel);

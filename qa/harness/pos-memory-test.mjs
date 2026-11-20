@@ -107,8 +107,8 @@ try {
   // ---------- S4. 收起状态下挪球 → 重开仍在记忆位置（不被球重新锚定） ----------
   await p.getByTestId('btn-collapse').click();
   await p.waitForTimeout(300);
-  const ballAt = await hostPos(p);
-  await dragBy(p, { x: ballAt.x + 46, y: ballAt.y + 20 }, -200, -150); // A3 胶囊中心（宽~92 高~40）
+  const ballBox = await p.getByTestId('ps-ball').boundingBox();
+  await dragBy(p, { x: ballBox.x + ballBox.width / 2, y: ballBox.y + ballBox.height / 2 }, -200, -150);
   let uiBall = null;
   for (let i = 0; i < 10; i++) {
     uiBall = await readUi();

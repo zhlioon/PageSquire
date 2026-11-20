@@ -171,7 +171,7 @@ try {
   );
   await shot(page, 'smoke-04-launcher.png');
 
-  // ---- 6. launcher 点击展开（胶囊带「书童」文字）+ 更多菜单三入口 ----
+  // ---- 6. launcher 纯图标点击展开 + 更多菜单三入口 ----
   await page.getByTestId('ps-ball').click();
   await page.waitForTimeout(600);
   const reopened = await page.evaluate(() => {

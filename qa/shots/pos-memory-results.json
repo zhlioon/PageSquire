@@ -2,7 +2,7 @@
   {
     "id": "S1-legacy-ball-anchor",
     "pass": true,
-    "detail": "expect(~616, 顶部钳制) got(646,8)"
+    "detail": "expect(~616, 顶部钳制) got(636,8)"
   },
   {
     "id": "S2-storage-panelpos-restore",
@@ -12,41 +12,41 @@
   {
     "id": "S3a-header-drag-moves-panel",
     "pass": true,
-    "detail": "p0(775,50) → p1(355,8)"
+    "detail": "p0(823,51) → p1(403,8)"
   },
   {
     "id": "S3b-panelpos-persisted",
     "pass": true,
-    "detail": "storage={\"x\":355,\"y\":8} mirror={\"v\":1,\"ball\":{\"x\":1159,\"y\":824},\"w\":430,\"panel\":{\"x\":355,\"y\":8}} p1(355,8)"
+    "detail": "storage={\"x\":403,\"y\":8} mirror={\"v\":1,\"ball\":{\"x\":1217,\"y\":835},\"w\":430,\"panel\":{\"x\":403,\"y\":8}} p1(403,8)"
   },
   {
     "id": "S3c-reopen-at-remembered-pos",
     "pass": true,
-    "detail": "p1(355,8) reopen(355,8)"
+    "detail": "p1(403,8) reopen(403,8)"
   },
   {
     "id": "S4a-ball-move-persisted",
     "pass": true,
-    "detail": "ballPos={\"x\":959,\"y\":674}"
+    "detail": "ballPos={\"x\":1017,\"y\":685}"
   },
   {
     "id": "S4b-panel-not-reattached-to-ball",
     "pass": true,
-    "detail": "p1(355,8) reopen(355,8)"
+    "detail": "p1(403,8) reopen(403,8)"
   },
   {
     "id": "S5a-resize-keeps-pos",
     "pass": true,
-    "detail": "pos(355,8)→(355,8) w=510 storageW=510"
+    "detail": "pos(403,8)→(403,8) w=510 storageW=510"
   },
   {
     "id": "S5b-reopen-after-resize-same-pos",
     "pass": true,
-    "detail": "(355,8) reopen(355,8)"
+    "detail": "(403,8) reopen(403,8)"
   },
   {
     "id": "S6-refresh-first-frame-at-remembered",
     "pass": true,
-    "detail": "first(355,8) expect(355,8) outlier=false frames=177"
+    "detail": "first(403,8) expect(403,8) outlier=false frames=105"
   }
 ]

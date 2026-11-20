@@ -1255,7 +1255,7 @@ export function App({ setHostPos, drainPending }: Props) {
     setCustoms(next);
   }
 
-  /** launcher（收起态胶囊）：按住拖动（>5px 视为拖拽并记忆位置）；轻点展开。
+  /** launcher（收起态图标）：按住拖动（>5px 视为拖拽并记忆位置）；轻点展开。
    *  轻点分支由 pointerup 消化并置抑制标志——onClick 只兜键盘 Enter/Space 与合成 click，
    *  不与指针路径双触发。 */
   const ballPointerTapRef = useRef(false);
@@ -1761,8 +1761,7 @@ export function App({ setHostPos, drainPending }: Props) {
           onPointerDown={onBallPointerDown}
           onClick={onBallClick}
         >
-          <Logo class="logo" size={25} />
-          <span class="launcher-text">书童</span>
+          <Logo class="logo" size={20} />
           {/* B2/D6：收起期间有活跃任务（运行中或待确认）→ 红点常亮（点开面板即清除）；
               E8：有运行中任务时呼吸脉动（prefers-reduced-motion 下 CSS 降级为静态） */}
           {hasPendingDot && (
