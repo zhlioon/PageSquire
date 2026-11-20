@@ -1,10 +1,12 @@
 // 页面邮戳：发送时提取当前页快照（标题/URL/正文或选区）
 // C3：如实记录提取方式（page/selection/failed）、实际字符数、是否截断；
-// C4：发送时若页面存在非平凡选区（≥SELECTION_MIN_CHARS），正文以选区为主。
+// C4：发送时若页面存在非平凡选区（≥SELECTION_MIN_CHARS），正文以选区为主；
+// B 站观看页正文取焦点视频内容（标题/UP/简介），播放清单不进正文（见 biliFocusBodyText）。
 import { Readability } from '@mozilla/readability';
 import type { PageStamp } from '../shared/types';
 import { STAMP_TEXT_LIMIT, SELECTION_MIN_CHARS, SELECTION_TTL_MS } from '../shared/constants';
 import { clampText } from '../shared/util';
+import { isBiliWatchUrl } from '../lib/bili-url';
 
 /** 浮窗宿主 id（选区跟踪时用于排除面板内文本选择） */
 const HOST_ID = '__pagesquire_host__';
@@ -63,6 +65,28 @@ function effectiveSelection(): string | null {
   return null;
 }
 
+/** B 站观看页的焦点视频正文：标题 + UP 主名 + 完整简介。
+ *  背景：稍后再看等列表内嵌播放页（/list/watchlater?bvid=…）上 Readability 会把左侧
+ *  播放清单（24 条标题+播放量）当正文，当前视频的标题/UP/完整简介整丢，AI 把播放页
+ *  误判成"列表页"。改为直读播放页信息区 DOM，播放清单不进正文。
+ *  选择器实测（无头+登录态）：标题 .video-info-title（h1 兜底）、简介 .desc-info-text
+ *  （折叠是 CSS 效果，DOM 里全文完整）、UP 主名 .up-name。
+ *  全缺失（移动版/番剧页/DOM 改版）→ 返回 null，回退 Readability 老路。 */
+function biliFocusBodyText(): string | null {
+  const title =
+    document.querySelector('.video-info-title')?.textContent?.trim() ||
+    document.querySelector('h1')?.textContent?.trim() ||
+    '';
+  const up = document.querySelector('.up-name')?.textContent?.trim() || '';
+  const desc = document.querySelector('.desc-info-text')?.textContent?.trim() || '';
+  if (!title && !up && !desc) return null;
+  return [
+    ...(title ? [`标题：${title}`] : []),
+    ...(up ? [`UP 主：${up}`] : []),
+    ...(desc ? [`简介：${desc}`] : []),
+  ].join('\n');
+}
+
 /** 页面正文提取：克隆文档并剔除浮窗宿主与 script/style，避免面板文字/代码文本混入邮戳 */
 function pageBodyText(): string {
   try {
@@ -95,7 +119,8 @@ export function captureStamp(): PageStamp {
     };
   }
 
-  const text = pageBodyText();
+  // B 站观看页：正文取焦点视频内容（播放清单不进正文）；选择器全缺失回退 Readability
+  const text = (isBiliWatchUrl(url) ? biliFocusBodyText() : null) ?? pageBodyText();
   // C3：两种途径都拿不到正文 → 如实标记 failed，不再伪装成有正文
   if (!text) {
     return { title, url, text: '', mode: 'failed', chars: 0, truncated: false };
