@@ -35,7 +35,8 @@ export interface ChatPageCtx {
   url: string;
 }
 
-/** 模型通道工具定义（Phase2 起五个，均无参数——绑定当前标签页/会话上下文；动作识别全部交给模型） */
+/** 模型通道工具定义（Phase2 起五个 + WP4 inspect_page；除 inspect_page 带参数外均无参数——
+ *  绑定当前标签页/会话上下文，动作识别全部交给模型） */
 const CHAT_TOOLS: LlmToolDef[] = [
   {
     type: 'function',
@@ -82,6 +83,21 @@ const CHAT_TOOLS: LlmToolDef[] = [
       parameters: { type: 'object', properties: {} },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'inspect_page',
+      description:
+        '查询当前B站播放页的结构化信息。target=playlist 返回播放列表全部条目（标题+播放量，标记当前播放项）；target=stats 返回当前视频互动数据（播放/点赞/投币/收藏/转发）。回答涉及这些页面数据而上下文中没有时调用；当前页非B站播放页时不调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: { type: 'string', enum: ['playlist', 'stats'] },
+        },
+        required: ['target'],
+      },
+    },
+  },
 ];
 
 /** 工具执行结果（E5 两类工具 + Phase2 refresh_page）：
@@ -96,6 +112,8 @@ interface ToolOutcome {
   session?: ChatStartSession;
   /** refresh_page 成功：现场重抓的页面快照——回喂轮追加为标注「刚重新扫描」的新引用块 */
   freshStamp?: { title: string; url: string; text: string };
+  /** inspect_page 成功：现场查得的页面结构化信息——回喂轮追加「页面查询结果」引用块（不落会话） */
+  inspectBlock?: string;
 }
 
 /** page.recapture 响应体：content 侧 captureStamp 现场重抓的结果（ok:false = 提取失败） */
@@ -127,6 +145,32 @@ async function recapturePage(tabId: number): Promise<RecaptureResult | null> {
   }
 }
 
+/** page.inspect 响应体（WP4）：content 侧 stamp.ts 现场读取的结果（ok:false = 无该数据/非播放页） */
+interface InspectResult {
+  ok: boolean;
+  target?: 'playlist' | 'stats';
+  items?: Array<{ title: string; play: string; active: boolean }>;
+  stats?: { view: string; like: string; coin: string; fav: string; share: string };
+}
+
+/** inspect_page：向发起对话的标签页内容脚本请求页面结构化信息（模式同 recapturePage）。
+ *  3s 超时；无接收端/超时/异常一律返回 null，由调用方分层回执。 */
+async function inspectPage(tabId: number, target: 'playlist' | 'stats'): Promise<InspectResult | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return (await Promise.race([
+      chrome.tabs.sendMessage(tabId, { type: 'page.inspect', target }),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 3000);
+      }),
+    ])) as InspectResult | null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** SW 侧执行模型通道工具（复用任务管线/字幕抓取/会话写入的现成函数，不绕消息路由）。 */
 async function executeChatTool(
   name: string,
@@ -134,8 +178,10 @@ async function executeChatTool(
     session?: ChatStartSession;
     sessionId?: string;
     pageCtx?: ChatPageCtx;
-    /** 发起 chat.start 的标签页（port.sender.tab）——refresh_page 重抓快照的路由目标 */
+    /** 发起 chat.start 的标签页（port.sender.tab）——refresh_page/inspect_page 的路由目标 */
     senderTabId?: number;
+    /** 本轮工具调用的 arguments 原文（JSON 字符串；带参工具如 inspect_page 解析用） */
+    toolArgs?: string;
   },
 ): Promise<ToolOutcome> {
   const pc = ctx.pageCtx;
@@ -287,6 +333,53 @@ async function executeChatTool(
       freshStamp: { title: r.title, url: r.url, text: r.text },
     };
   }
+  if (name === 'inspect_page') {
+    // WP4 页面查询：首个带参工具，arguments 为 JSON 字符串，须解析并校验非法值
+    let target: 'playlist' | 'stats' | null = null;
+    try {
+      const a = JSON.parse(ctx.toolArgs || '{}') as { target?: unknown };
+      if (a.target === 'playlist' || a.target === 'stats') target = a.target;
+    } catch {
+      /* 非法 JSON 按无效参数处理 */
+    }
+    if (!target) return { receipt: '页面查询失败：target 参数无效（应为 playlist 或 stats）' };
+    if (ctx.senderTabId == null) return { receipt: '页面查询失败：无法定位发起对话的标签页' };
+    const r = await inspectPage(ctx.senderTabId, target);
+    if (!r) return { receipt: '页面查询失败：无法访问当前页面的内容脚本，请刷新页面后重试' };
+    if (!r.ok) {
+      // 非B站播放页/页面无播放清单等：如实回执收尾，不伪装成功
+      return target === 'playlist'
+        ? { receipt: '页面查询失败：当前页面没有可读取的播放列表' }
+        : { receipt: '页面查询失败：未能从当前页面读取互动数据' };
+    }
+    // 查询结果回喂续答（模式同 freshStamp）：receipt 轻量一行，数据以「页面查询结果」
+    // 引用块进回喂轮 system 末尾（不落会话，单轮有效）
+    if (target === 'playlist') {
+      const items = r.items ?? [];
+      const lines = items.map((it, i) => {
+        const marks = [it.play, it.active ? '当前播放' : ''].filter(Boolean).join('，');
+        return `${i + 1}. ${it.title}${marks ? `（${marks}）` : ''}`;
+      });
+      return {
+        receipt: `已获取播放列表（${items.length} 条）`,
+        continue: true,
+        inspectBlock: `【页面查询结果｜播放列表】（刚从页面获取，共 ${items.length} 条）\n${lines.join('\n')}`,
+      };
+    }
+    const s = r.stats!;
+    const parts = [
+      ['播放', s.view],
+      ['点赞', s.like],
+      ['投币', s.coin],
+      ['收藏', s.fav],
+      ['转发', s.share],
+    ].filter(([, v]) => !!v);
+    return {
+      receipt: '已获取当前视频互动数据',
+      continue: true,
+      inspectBlock: `【页面查询结果｜互动数据】（刚从页面获取）\n${parts.map(([k, v]) => `${k}：${v}`).join('｜')}`,
+    };
+  }
   return { receipt: `未知工具：${name}` };
 }
 
@@ -360,22 +453,27 @@ export function buildLlmMessages(session: ChatStartSession): LlmChatMessage[] {
 
 /** refresh_page 回喂：把现场重抓的快照作为新引用块追加到 system 引用块末尾。
  *  格式与现有引用块一致（【引用N+1｜标题｜URL】+ 正文），头部标注「（刚重新扫描）」
- *  让模型明确这是提问后最新版的页面内容；编号在现有引用集之后顺延。 */
+ *  让模型明确这是提问后最新版的页面内容；编号在现有引用集之后顺延。
+ *  extraBlocks：inspect_page 等产出的现成引用块（自带标注，不参与编号），随后追加。 */
 function appendFreshStamps(
   messages: LlmChatMessage[],
   session: ChatStartSession | undefined,
   freshStamps: Array<{ title: string; url: string; text: string }>,
+  extraBlocks: string[] = [],
 ): LlmChatMessage[] {
-  if (freshStamps.length === 0 || messages.length === 0) return messages;
+  if ((freshStamps.length === 0 && extraBlocks.length === 0) || messages.length === 0) return messages;
   // 引用编号顺延依据：与 buildLlmMessages 同源计算当前进入上下文的引用条数
   const included = collectSources(
     session?.messages ?? [],
     session?.pinnedSources ?? [],
     session?.subtitleSource,
   ).filter((s) => s.included).length;
-  const blocks = freshStamps.map(
-    (s, i) => `【${sourceRefLabel(included + i)}｜${s.title}｜${s.url}】（刚重新扫描）\n${s.text}`,
-  );
+  const blocks = [
+    ...freshStamps.map(
+      (s, i) => `【${sourceRefLabel(included + i)}｜${s.title}｜${s.url}】（刚重新扫描）\n${s.text}`,
+    ),
+    ...extraBlocks,
+  ];
   return messages.map((m, i) =>
     i === 0 ? { ...m, content: `${m.content}\n\n${blocks.join('\n\n')}` } : m, // 首条恒为 system
   );
@@ -500,11 +598,13 @@ export function registerChatPort(): void {
           let emptyRetried = false;
           // refresh_page 抓到的新快照（不落会话，仅回喂轮 system 追加「刚重新扫描」引用块）
           const freshStamps: Array<{ title: string; url: string; text: string }> = [];
+          // inspect_page 查得的结构化信息（同上不落会话，回喂轮追加「页面查询结果」引用块）
+          const inspectBlocks: string[] = [];
           for (let round = 0; ; round++) {
             toolCalls = null; // 重置本轮累积（onDone 据此区分文字/工具路径）
             let doneMeta: { full: string; meta: StreamDoneMeta } | null = null; // 文字路径完成信息（收尾判定挪到流返回后，空返守卫需要）
             const messages = [
-              ...appendFreshStamps(buildLlmMessages(base ?? { messages: [] }), base, freshStamps),
+              ...appendFreshStamps(buildLlmMessages(base ?? { messages: [] }), base, freshStamps, inspectBlocks),
               ...tail,
             ];
             await streamChat(
@@ -590,15 +690,24 @@ export function registerChatPort(): void {
             try {
               outcomes = [];
               for (const c of calls) {
-                outcomes.push(await executeChatTool(c.function.name, { session, sessionId, pageCtx, senderTabId }));
+                outcomes.push(
+                  await executeChatTool(c.function.name, {
+                    session,
+                    sessionId,
+                    pageCtx,
+                    senderTabId,
+                    toolArgs: c.function.arguments,
+                  }),
+                );
               }
             } catch (e) {
               finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);
               return;
             }
-            // refresh_page 成功的现场快照：留待回喂轮进入 system 引用块末尾
+            // refresh_page/inspect_page 成功的现场数据：留待回喂轮进入 system 引用块末尾
             for (const o of outcomes) {
               if (o.freshStamp) freshStamps.push(o.freshStamp);
+              if (o.inspectBlock) inspectBlocks.push(o.inspectBlock);
             }
             const cont = outcomes.find((o) => o.continue);
             if (!cont || round >= 1) {

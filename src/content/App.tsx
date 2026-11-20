@@ -42,7 +42,7 @@ import {
   editUserMessageAndRegenerate,
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
-import { captureStamp, initSelectionTracker } from './stamp';
+import { captureStamp, initSelectionTracker, inspectPlaylist, inspectVideoStats } from './stamp';
 import { renderMarkdown } from '../lib/md';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { formatSubtitleText } from '../lib/bilibili';
@@ -483,14 +483,15 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }, []);
 
-  // 快捷键 / popup 消息；Phase2 起兼答 SW 的 page.recapture（refresh_page 工具要现场快照）
+  // 快捷键 / popup 消息；Phase2 起兼答 SW 的 page.recapture（refresh_page 工具要现场快照）；
+  // WP4 起兼答 page.inspect（inspect_page 工具要页面结构化数据）
   useEffect(() => {
     const listener = (
       msg: unknown,
       _sender: unknown,
       sendResponse: (response?: unknown) => void,
     ) => {
-      const m = msg as { type?: string; taskId?: string };
+      const m = msg as { type?: string; taskId?: string; target?: string };
       if (m?.type === 'ui.toggle') toggle();
       if (m?.type === 'ui.show') show();
       if (m?.type === 'ui.newChat') void onSummonNewChat();
@@ -502,6 +503,25 @@ export function App({ setHostPos, drainPending }: Props) {
           try {
             const st = captureStamp();
             sendResponse(st.mode === 'failed' || !st.text ? { ok: false } : { ok: true, ...st });
+          } catch {
+            sendResponse({ ok: false });
+          }
+        }, 0);
+        return true;
+      }
+      if (m?.type === 'page.inspect') {
+        // inspect_page：按 target 读播放清单/互动数据（提取失败 → ok:false，SW 侧如实回执）
+        setTimeout(() => {
+          try {
+            if (m.target === 'playlist') {
+              const items = inspectPlaylist();
+              sendResponse(items.length > 0 ? { ok: true, target: 'playlist', items } : { ok: false });
+            } else if (m.target === 'stats') {
+              const stats = inspectVideoStats();
+              sendResponse(stats ? { ok: true, target: 'stats', stats } : { ok: false });
+            } else {
+              sendResponse({ ok: false });
+            }
           } catch {
             sendResponse({ ok: false });
           }

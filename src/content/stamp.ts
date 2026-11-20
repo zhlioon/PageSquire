@@ -134,6 +134,47 @@ function pageBodyText(): string {
   }
 }
 
+/** inspect_page（WP4）：播放清单条目（标题+播放量+当前播放标记）。
+ *  稍后再看等列表内嵌播放页实测为 .action-list-item（内部 .singlep-list-item-inner，
+ *  当前项带 siglep-active 类；标题在 .info .title 的 title 属性里含全文，播放量 .views）；
+ *  普通播放页另有 .play-list-item 形态，取不到前者时兼容。
+ *  注意不能用 [class*="play"] 找播放量——会先命中条目内 .playing-gif（空文本）。 */
+export function inspectPlaylist(): Array<{ title: string; play: string; active: boolean }> {
+  let els = [...document.querySelectorAll('.action-list-item')];
+  if (els.length === 0) els = [...document.querySelectorAll('.play-list-item')];
+  const items: Array<{ title: string; play: string; active: boolean }> = [];
+  for (const el of els) {
+    const titleEl = el.querySelector('.info .title, .title');
+    const title = (titleEl?.getAttribute('title') || titleEl?.textContent || '').trim();
+    if (!title) continue; // 结构不符的条目跳过，不让残缺条目混进结果
+    const play = (el.querySelector('.views')?.textContent ?? '').replace(/\s+/g, '').replace(/播放$/, '');
+    const active =
+      !!el.querySelector('.siglep-active') || /(^|\s)(active|selected)(\s|$)/i.test(String(el.className));
+    items.push({ title, play, active });
+  }
+  return items;
+}
+
+/** inspect_page（WP4）：当前视频互动数据（播放/点赞/投币/收藏/转发，页面展示原文如"1.2万"）。
+ *  选择器实测：播放 .video-info-detail-list .view-text（.view 兜底）；点赞/投币/收藏/转发
+ *  .video-like/.video-coin/.video-fav/.video-share。全部取不到返回 null（非B站播放页）。 */
+export function inspectVideoStats(): {
+  view: string;
+  like: string;
+  coin: string;
+  fav: string;
+  share: string;
+} | null {
+  const txt = (sel: string) => document.querySelector(sel)?.textContent?.replace(/\s+/g, '').trim() ?? '';
+  const view = txt('.video-info-detail-list .view-text') || txt('.video-info-detail-list .view');
+  const like = txt('.video-like');
+  const coin = txt('.video-coin');
+  const fav = txt('.video-fav');
+  const share = txt('.video-share');
+  if (!view && !like && !coin && !fav && !share) return null;
+  return { view, like, coin, fav, share };
+}
+
 export function captureStamp(): PageStamp {
   const url = location.href;
   const title = (document.title || location.hostname || '未知页面').trim();
