@@ -1,0 +1,24 @@
+{
+  "verdict": "SKIP",
+  "reason": "账号稍后再看列表（尾部 40 个）在扩展视角下全部有 AI 中文字幕，未找到真无 CC 视频可测",
+  "detail": "探测（player/v2 try_look，扩展同源未签名端点+E4 式空重试）3 个 subs=0 候选，问答后扩展经 wbi 端点全部实际拉到字幕（import_subtitle 成功作答），目标误选自动轮换 3 次后判定 SKIP",
+  "misPicked": [
+    {
+      "bvid": "BV14i421i75o",
+      "title": "零代码创建本地知识库，与任意文档本地对话；一站式本地大模型+RAG",
+      "subLines": 55
+    },
+    {
+      "bvid": "BV1RPcderEj6",
+      "title": "毛选：人生的至暗时刻，毛泽东又是如何熬过的？读懂《毛泽东的思想之路》！",
+      "subLines": 214
+    },
+    {
+      "bvid": "BV16XG2z2ESD",
+      "title": "彻底释放AI优势，Markdown写作全面教程",
+      "subLines": 2
+    }
+  ],
+  "incidentalFinding": "3 次误选均为 import_subtitle 在 watchlater 页对任意列表视频引入字幕并作答的成功路径（A1 允许的作答分支的重复验证）",
+  "date": "2026-11-20T13:54:32.981Z"
+}

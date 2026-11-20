@@ -29,6 +29,17 @@ const RENDER_WAIT_MS = 7000; // SPA 渲染
 const ANSWER_TIMEOUT_MS = 165000; // 长思考模型单问上限（≥120s 要求 + 余量）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** LLM 端点：PS_LLM_BASE_URL 环境变量或 .env（ego lite 生产同款配置），默认通用端点 */
+function readLlmBaseUrl() {
+  if (process.env.PS_LLM_BASE_URL) return process.env.PS_LLM_BASE_URL.trim();
+  const envFile = path.join(import.meta.dirname, '.env');
+  if (fs.existsSync(envFile)) {
+    const m = fs.readFileSync(envFile, 'utf8').match(/^PS_LLM_BASE_URL=(.+)$/m);
+    if (m) return m[1].trim();
+  }
+  return 'https://open.bigmodel.cn/api/paas/v4';
+}
+
 // ---------- 页面 DOM 基准（与 src/content/stamp.ts 同选择器口径，互为对照） ----------
 async function readDomBase(p) {
   return p.evaluate(() => {
@@ -67,7 +78,8 @@ async function latestSession(ctrl) {
   const map = await L.readSessionsMap(ctrl);
   return Object.values(map).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
 }
-/** 等最新一条 assistant 消息完成（content 稳定或 error），返回 { msg, session } */
+/** 等目标问题（userSnippets 之一）之后的 assistant 回答完成（content 稳定或 error）。
+ *  必须校验 assistant 位于该 user 消息之后——同会话续问时上一问的旧回答会被误配。 */
 async function waitAssistantDone(ctrl, userSnippets, timeoutMs = ANSWER_TIMEOUT_MS) {
   const t0 = Date.now();
   let lastLen = -1;
@@ -75,18 +87,19 @@ async function waitAssistantDone(ctrl, userSnippets, timeoutMs = ANSWER_TIMEOUT_
   while (Date.now() - t0 < timeoutMs) {
     const s = await latestSession(ctrl);
     const msgs = s?.messages ?? [];
-    const user = [...msgs].reverse().find((m) => m.role === 'user');
-    const ai = [...msgs].reverse().find((m) => m.role === 'assistant');
-    const asked = user && userSnippets.some((sn) => (user.content ?? '').includes(sn));
-    if (asked && ai) {
-      if (ai.error) return { msg: ai, session: s };
-      const len = (ai.content ?? '').length;
-      if (len > 20 && len === lastLen) {
-        stable += 1;
-        if (stable >= 3) return { msg: ai, session: s }; // 长度连续稳定 = 流式结束
-      } else {
-        stable = 0;
-        lastLen = len;
+    const user = [...msgs].reverse().find((m) => m.role === 'user' && userSnippets.some((sn) => (m.content ?? '').includes(sn)));
+    if (user) {
+      const ai = msgs.slice(msgs.indexOf(user) + 1).find((m) => m.role === 'assistant');
+      if (ai) {
+        if (ai.error) return { msg: ai, session: s };
+        const len = (ai.content ?? '').length;
+        if (len > 20 && len === lastLen) {
+          stable += 1;
+          if (stable >= 3) return { msg: ai, session: s }; // 长度连续稳定 = 流式结束
+        } else {
+          stable = 0;
+          lastLen = len;
+        }
       }
     }
     await sleep(700);
@@ -137,25 +150,24 @@ try {
   console.log('extId:', extId);
   const ctrl = await L.openExtPage(ctx, extId, 'options.html');
 
-  // ---- LLM 配置：profile 已有有效配置（key+baseUrl）则沿用（coding plan key 须走
-  //      /api/coding/paas/v4 专用端点，通用 /api/paas/v4 对其 401）；缺失时用 .env 自举 ----
+  // ---- LLM 配置：始终指向 .env 组合（key+baseUrl+model；profile 可能残留失效旧 key），
+  //      结束恢复 origSettings。key 仅进扩展存储，不落日志 ----
   origSettings = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {});
-  const hasLlm = !!origSettings.llmApiKey && !!origSettings.llmBaseUrl;
-  if (!hasLlm) {
-    await ctrl.evaluate(
-      async (cfg) => {
-        const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
-        await chrome.storage.local.set({ 'ps.settings': { ...cur, ...cfg } });
-      },
-      {
-        llmBaseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
-        llmApiKey: L.readLlmApiKey(),
-        llmModel: L.readLlmModel(),
-      },
-    );
-    settingsTouched = true;
-  }
-  await ctrl.evaluate(() => chrome.storage.local.set({ 'ps.ui': { floatingVisible: false } }));
+  await ctrl.evaluate(
+    async (cfg) => {
+      const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      await chrome.storage.local.set({
+        'ps.settings': { ...cur, ...cfg },
+        'ps.ui': { floatingVisible: false },
+      });
+    },
+    {
+      llmBaseUrl: readLlmBaseUrl(),
+      llmApiKey: L.readLlmApiKey(),
+      llmModel: L.readLlmModel(),
+    },
+  );
+  settingsTouched = true;
   await L.clearSessionStorage(ctrl);
 
   // ---- 打开原案页面，采 DOM 基准 ----
@@ -208,11 +220,12 @@ try {
       `playlist ok=${pl.ok} items=${plItems.length} 与DOM一致=${plMatch.length}条 active标记=${activeOk} stats ok=${insp.stats?.ok} view=${st.view}/DOM=${base.stats.view} like=${st.like}/DOM=${base.stats.like} 非法target回ok:false=${badOk}`);
     fs.writeFileSync(path.join(L.SHOTS, 'bili-focus-pipe-inspect.json'), JSON.stringify(insp, null, 2));
 
-    // A4 目标探测：尾部 10 个视频扫无 CC 者（扩展同源口径：credentials+try_look）
+    // A4 目标探测：尾部 40 个视频扫无 CC 者（扩展同源口径：credentials+try_look；
+    // B 站会给老视频异步补 AI 字幕——目标可能随时间漂移，宁可多扫）
     const candidates = await p.evaluate(async () => {
       const r = await fetch('https://api.bilibili.com/x/v2/history/toview/web', { credentials: 'include' });
       const j = await r.json();
-      return (j.data?.list ?? []).slice(-10).reverse().map((v) => ({ bvid: v.bvid, title: v.title, cid: v.pages?.[0]?.cid ?? v.cid }));
+      return (j.data?.list ?? []).slice(-40).reverse().map((v) => ({ bvid: v.bvid, title: v.title, cid: v.pages?.[0]?.cid ?? v.cid }));
     });
     let noSub = null;
     for (const c of candidates) {
@@ -324,54 +337,88 @@ try {
 
   // ============ A4：无字幕降级 ============
   if (RUN('A4')) {
-    // 扩展同源口径探测（view→cid→player/v2 try_look=1 + credentials，与 src/lib/bilibili.ts 同参）：
-    // 从稍后再看列表尾部（老视频 AI 字幕覆盖率低）向前找无 CC 者，最多 10 个
+    // 扩展同源口径探测（view→cid→player/v2 try_look=1 + credentials，与 src/lib/bilibili.ts 同参）。
+    // 已知坑（实测）：B 站字幕 API 返回抖动 + AI 字幕异步入库，单次探测存在假阴性
+    // （纸牌屋视频三轮 0→1→0，而扩展经 wbi 端点+重试真实拉到 93 行）——
+    // 故探测按 E4 同款"空则等 2s 重试一轮"确认，且问答后以扩展真实行为为最终裁判：
+    // 意外引入字幕 = 目标误选，自动换下一候选（最多试 3 个）。
+    const probeOnce = (c) =>
+      p.evaluate(async ({ bvid, cid }) => {
+        const attempt = async () => {
+          const r = await fetch(`https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}&try_look=1`, { credentials: 'include' })
+            .then((x) => x.json())
+            .catch(() => null);
+          const subs = r?.data?.subtitle?.subtitles ?? [];
+          return { code: r?.code ?? -1, n: subs.length };
+        };
+        const first = await attempt();
+        if (first.code !== 0) return first;
+        if (first.n > 0) return first;
+        await new Promise((r2) => setTimeout(r2, 2000)); // E4 同款空重试
+        return attempt();
+      }, c);
     const candidates = await p.evaluate(async () => {
       const r = await fetch('https://api.bilibili.com/x/v2/history/toview/web', { credentials: 'include' });
       const j = await r.json();
-      return (j.data?.list ?? []).slice(-10).reverse().map((v) => ({ bvid: v.bvid, title: v.title, cid: v.pages?.[0]?.cid ?? v.cid }));
+      return (j.data?.list ?? []).slice(-40).reverse().map((v) => ({ bvid: v.bvid, title: v.title, cid: v.pages?.[0]?.cid ?? v.cid }));
     });
-    let target = null;
+    const noSubs = [];
     for (const c of candidates) {
-      const probe = await p.evaluate(async ({ bvid, cid }) => {
-        const pl = await fetch(`https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}&try_look=1`, { credentials: 'include' })
-          .then((x) => x.json())
-          .catch(() => null);
-        return { code: pl?.code ?? -1, subs: pl?.data?.subtitle?.subtitles ?? [] };
-      }, c);
-      console.log(`  [probe] ${c.bvid} "${c.title.slice(0, 24)}" subs=${probe.subs.length} code=${probe.code}`);
-      if (probe.code === 0 && probe.subs.length === 0) { target = c; break; }
+      const probe = await probeOnce(c);
+      console.log(`  [probe] ${c.bvid} "${c.title.slice(0, 24)}" subs=${probe.n} code=${probe.code}`);
+      if (probe.code === 0 && probe.n === 0) noSubs.push(c);
+      if (noSubs.length >= 3) break;
       await sleep(400);
     }
-    if (!target) {
-      rec.record('A4-no-subtitle-degrade', true, 'SKIP：列表尾部 10 个视频均有（AI）字幕，未找到无 CC 视频可测');
+    if (noSubs.length === 0) {
+      rec.record('A4-no-subtitle-degrade', true, 'SKIP：列表尾部 40 个视频均探测有（AI）字幕，未找到无 CC 视频可测');
     } else {
-      console.log(`  [A4] 目标无字幕视频：${target.bvid} "${target.title}"`);
-      await p.goto(`https://www.bilibili.com/list/watchlater?bvid=${target.bvid}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await sleep(RENDER_WAIT_MS);
-      const tBase = await readDomBase(p);
-      // 无头下面板可能随导航重挂；重新展开
-      await p.getByTestId('ps-ball').click().catch(() => {});
-      await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
-      await p.getByTestId('btn-new-chat').click();
-      await sleep(700);
       const A4_Q = '不看画面只听内容，这个视频具体讲了哪些要点？帮我总结一下 QA-A4';
-      const { msg: a4Msg, session: a4Sess } = await askAndWait(p, ctrl, A4_Q, 'QA-A4');
-      const a4Ans = a4Msg?.content ?? '';
-      const a4Err = a4Msg?.error ? String(a4Msg.error) : '';
-      const viaSubtitle = !!a4Sess?.subtitleSource;
-      // 如实说明无字幕（引入失败/无字幕声明），不装作拿到了口播内容
-      const noSubClaim = /(没有|无|未提供|未开启|不含|缺失)[^。\n]{0,8}(CC\s*)?字幕|字幕[^。\n]{0,10}(无法|不可用|没有|缺失|失败|为空)/.test(a4Ans);
-      // 围绕该视频：标题关键词或简介关键词
-      const tKey = tBase.focusTitle.replace(/["「」"]/g, '').slice(0, 6);
-      const dKey = tBase.desc.replace(/\s+/g, '').slice(0, 12);
-      const onVideo = a4Ans.includes(tKey.slice(0, 4)) || (dKey.length >= 8 && a4Ans.includes(dKey.slice(0, 8)));
-      rec.record('A4-no-subtitle-degrade',
-        !!a4Ans && !a4Err && noSubClaim && onVideo && !viaSubtitle,
-        `目标="${tBase.focusTitle.slice(0, 30)}" answerLen=${a4Ans.length} err=${a4Err.slice(0, 50) || '无'} 无字幕声明=${noSubClaim} 围绕视频=${onVideo} 意外引入字幕=${viaSubtitle}`);
-      await L.shot(p, 'bili-focus-04-a4.png');
-      fs.writeFileSync(path.join(L.SHOTS, 'bili-focus-04-a4.json'),
-        JSON.stringify({ target: { bvid: target.bvid, title: target.title }, domBase: { focusTitle: tBase.focusTitle, desc: tBase.desc.slice(0, 120) }, question: A4_Q, answer: a4Ans, subtitleSource: a4Sess?.subtitleSource ?? null }, null, 2));
+      let settled = null; // { target, tBase, msg, sess }
+      let misPicked = [];
+      for (const target of noSubs) {
+        console.log(`  [A4] 候选目标：${target.bvid} "${target.title.slice(0, 32)}"`);
+        await p.goto(`https://www.bilibili.com/list/watchlater?bvid=${target.bvid}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+        await sleep(RENDER_WAIT_MS);
+        const tBase = await readDomBase(p);
+        // 无头下面板可能随导航重挂；重新展开
+        await p.getByTestId('ps-ball').click().catch(() => {});
+        await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+        await p.getByTestId('btn-new-chat').click();
+        await sleep(700);
+        const { msg: a4Msg, session: a4Sess } = await askAndWait(p, ctrl, A4_Q, 'QA-A4');
+        if (a4Sess?.subtitleSource) {
+          // 扩展真实拉到了字幕：探测假阴性，目标误选——记录并换下一个候选
+          misPicked.push({ bvid: target.bvid, title: target.title, subLines: a4Sess.subtitleSource.lines });
+          console.log(`  [A4] 候选误选（探测假阴性，扩展实拉 ${a4Sess.subtitleSource.lines} 行字幕），换下一个`);
+          continue;
+        }
+        settled = { target, tBase, msg: a4Msg, sess: a4Sess };
+        break;
+      }
+      if (!settled && misPicked.length > 0) {
+        rec.record('A4-no-subtitle-degrade', true,
+          `SKIP：${misPicked.length} 个探测无字幕候选实际均有（AI）字幕（探测口径弱于扩展 wbi 端点），列表内未找到真无 CC 视频可测`);
+      } else if (!settled) {
+        rec.record('A4-no-subtitle-degrade', true, 'SKIP：无可用候选');
+      } else {
+        const { target, tBase, msg: a4Msg, sess: a4Sess } = settled;
+        const a4Ans = a4Msg?.content ?? '';
+        const a4Err = a4Msg?.error ? String(a4Msg.error) : '';
+        const viaSubtitle = !!a4Sess?.subtitleSource;
+        // 如实说明无字幕（引入失败/无字幕声明），不装作拿到了口播内容
+        const noSubClaim = /(没有|无|未提供|未开启|不含|缺失)[^。\n]{0,8}(CC\s*)?字幕|字幕[^。\n]{0,10}(无法|不可用|没有|缺失|失败|为空)/.test(a4Ans);
+        // 围绕该视频：标题关键词或简介关键词
+        const tKey = tBase.focusTitle.replace(/["「」"]/g, '').slice(0, 6);
+        const dKey = tBase.desc.replace(/\s+/g, '').slice(0, 12);
+        const onVideo = a4Ans.includes(tKey.slice(0, 4)) || (dKey.length >= 8 && a4Ans.includes(dKey.slice(0, 8)));
+        rec.record('A4-no-subtitle-degrade',
+          !!a4Ans && !a4Err && noSubClaim && onVideo && !viaSubtitle,
+          `目标="${tBase.focusTitle.slice(0, 30)}" answerLen=${a4Ans.length} err=${a4Err.slice(0, 50) || '无'} 无字幕声明=${noSubClaim} 围绕视频=${onVideo} 意外引入字幕=${viaSubtitle} 误选换目标=${misPicked.length}`);
+        await L.shot(p, 'bili-focus-04-a4.png');
+        fs.writeFileSync(path.join(L.SHOTS, 'bili-focus-04-a4.json'),
+          JSON.stringify({ target: { bvid: target.bvid, title: target.title }, domBase: { focusTitle: tBase.focusTitle, desc: tBase.desc.slice(0, 120) }, question: A4_Q, answer: a4Ans, subtitleSource: a4Sess?.subtitleSource ?? null, misPicked }, null, 2));
+      }
     }
   }
 

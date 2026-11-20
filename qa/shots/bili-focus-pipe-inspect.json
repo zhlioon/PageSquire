@@ -1,5 +1,5 @@
 {
-  "tabId": 272666173,
+  "tabId": 272666975,
   "playlist": {
     "ok": true,
     "target": "playlist",
@@ -11,22 +11,22 @@
       },
       {
         "title": "VibeCoding审美积累｜0基础做出高级感网站设计",
-        "play": "965",
+        "play": "973",
         "active": false
       },
       {
         "title": "3个世界顶流语音合成大模型实测对比",
-        "play": "407",
+        "play": "408",
         "active": false
       },
       {
         "title": "Anthropic崛起史：最强AI背后的矛与盾，布道者与伪君子【硅谷101】",
-        "play": "7.9万",
+        "play": "8.1万",
         "active": false
       },
       {
         "title": "2027年AI应用将迎来爆发",
-        "play": "1510",
+        "play": "1537",
         "active": false
       },
       {
@@ -36,7 +36,7 @@
       },
       {
         "title": "为什么Personal Agent不是伪需求",
-        "play": "8852",
+        "play": "8864",
         "active": false
       },
       {
@@ -81,7 +81,7 @@
       },
       {
         "title": "本体驱动的AI-PaaS一体化平台演示",
-        "play": "5115",
+        "play": "5117",
         "active": false
       },
       {
@@ -95,13 +95,13 @@
         "active": false
       },
       {
-        "title": "「精讲」十月月榜 Github 开源热榜：连人生攻略都开源了！AI 帮你做短片、改游戏，这7个项目有点意思",
-        "play": "6171",
+        "title": "14分钟揭秘Palantir一堆文件如何变成Ontology",
+        "play": "3万",
         "active": false
       },
       {
-        "title": "14分钟揭秘Palantir一堆文件如何变成Ontology",
-        "play": "3万",
+        "title": "企业级AI赋能：别急着堆智能体，先想清楚精确代码、大模型与人的边界",
+        "play": "1548",
         "active": false
       }
     ]

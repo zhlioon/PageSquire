@@ -1,0 +1,126 @@
+{
+  "answer": "当前「稍后再看」列表共 20 个视频：\n\n1. Semantica：被称为\"开源版 Palantir\" 长什么样？（1.2万播放，当前播放中）\n2. VibeCoding审美积累｜0基础做出高级感网站设计（973）\n3. 3个世界顶流语音合成大模型实测对比（408）\n4. Anthropic崛起史：最强AI背后的矛与盾，布道者与伪君子【硅谷101】（8.1万）\n5. 2027年AI应用将迎来爆发（1537）\n6. 复盘Personal Agent集体诞生背后：和蔡伟聊AI产品史、需求真伪、入口与未来想象（2.2万）\n7. 为什么Personal Agent不是伪需求（8864）\n8. 《侠》｜对影之刃零制作人梁其伟6小时访谈（32.2万）\n9. 拯救注意力！Karpathy爆火项目HackerTube，我用Qoder做了一个中文版（1.4万）\n10. AI撞上美国\"新世界\"：暴跌、监管、政治博弈，数据中心何去何从？【101视频播客】（11.3万）\n11. 在红果做AI漫剧的人，是骆驼祥子吗？一个人、16亿播放、七位数收入（1.9万）\n12. 聊聊中国版MUSE：蚂蚁灵光2.0，支付宝，超级App的生态优势与挑战｜对话蚂蚁灵光CTO【101视频播客】（6.3万）\n13. 字节拿大结果，你拿大红果（65.6万）\n14. 翻车到高质感，不懂建模用Codex做3D RPG游戏（1.3万）\n15. 【往期】黄仁勋：英伟达的护城河还守得住吗？（7.6万）\n16. 本体驱动的AI-PaaS一体化平台演示（5117）\n17. 本体论和本体建模_从哲学到工程（1334）\n18. Vibe Coding 术语课：前端 UI 外观篇，11 个词让 AI 听懂你要什么（5988）\n19. 14分钟揭秘Palantir一堆文件如何变成Ontology（3万）\n20. 企业级AI赋能：别急着堆智能体，先想清楚精确代码、大模型与人的边界（1548）\n\n除当前播放的第 1 条外，还有 19 条待看，其中不少和 AI Agent、本体建模、Palantir 相关，和当前视频主题比较呼应。",
+  "domPlaylist": [
+    {
+      "title": "Semantica：被称为\"开源版 Palantir\" 长什么样？",
+      "views": "1.2万",
+      "active": true
+    },
+    {
+      "title": "VibeCoding审美积累｜0基础做出高级感网站设计",
+      "views": "973",
+      "active": false
+    },
+    {
+      "title": "3个世界顶流语音合成大模型实测对比",
+      "views": "408",
+      "active": false
+    },
+    {
+      "title": "Anthropic崛起史：最强AI背后的矛与盾，布道者与伪君子【硅谷101】",
+      "views": "8.1万",
+      "active": false
+    },
+    {
+      "title": "2027年AI应用将迎来爆发",
+      "views": "1537",
+      "active": false
+    },
+    {
+      "title": "复盘Personal Agent集体诞生背后：和蔡伟聊AI产品史、需求真伪、入口与未来想象",
+      "views": "2.2万",
+      "active": false
+    },
+    {
+      "title": "为什么Personal Agent不是伪需求",
+      "views": "8864",
+      "active": false
+    },
+    {
+      "title": "《侠》｜对影之刃零制作人梁其伟6小时访谈",
+      "views": "32.2万",
+      "active": false
+    },
+    {
+      "title": "拯救注意力！Karpathy爆火项目HackerTube，我用Qoder做了一个中文版",
+      "views": "1.4万",
+      "active": false
+    },
+    {
+      "title": "AI撞上美国“新世界”：暴跌、监管、政治博弈，数据中心何去何从？【101视频播客】",
+      "views": "11.3万",
+      "active": false
+    },
+    {
+      "title": "在红果做AI漫剧的人，是骆驼祥子吗？一个人、16亿播放、七位数收入",
+      "views": "1.9万",
+      "active": false
+    },
+    {
+      "title": "聊聊中国版MUSE：蚂蚁灵光2.0，支付宝，超级App的生态优势与挑战｜对话蚂蚁灵光CTO【101视频播客】",
+      "views": "6.3万",
+      "active": false
+    },
+    {
+      "title": "字节拿大结果，你拿大红果",
+      "views": "65.6万",
+      "active": false
+    },
+    {
+      "title": "翻车到高质感，不懂建模用Codex做3D RPG游戏",
+      "views": "1.3万",
+      "active": false
+    },
+    {
+      "title": "【往期】黄仁勋：英伟达的护城河还守得住吗？",
+      "views": "7.6万",
+      "active": false
+    },
+    {
+      "title": "本体驱动的AI-PaaS一体化平台演示",
+      "views": "5117",
+      "active": false
+    },
+    {
+      "title": "本体论和本体建模_从哲学到工程",
+      "views": "1334",
+      "active": false
+    },
+    {
+      "title": "Vibe Coding 术语课：前端 UI 外观篇，11 个词让 AI 听懂你要什么",
+      "views": "5988",
+      "active": false
+    },
+    {
+      "title": "14分钟揭秘Palantir一堆文件如何变成Ontology",
+      "views": "3万",
+      "active": false
+    },
+    {
+      "title": "企业级AI赋能：别急着堆智能体，先想清楚精确代码、大模型与人的边界",
+      "views": "1548",
+      "active": false
+    }
+  ],
+  "hits": [
+    "VibeCoding审美积累｜0基础做出高级感网站设计",
+    "3个世界顶流语音合成大模型实测对比",
+    "Anthropic崛起史：最强AI背后的矛与盾，布道者与伪君子【硅谷101】",
+    "2027年AI应用将迎来爆发",
+    "复盘Personal Agent集体诞生背后：和蔡伟聊AI产品史、需求真伪、入口与未来想象",
+    "为什么Personal Agent不是伪需求",
+    "《侠》｜对影之刃零制作人梁其伟6小时访谈",
+    "拯救注意力！Karpathy爆火项目HackerTube，我用Qoder做了一个中文版",
+    "在红果做AI漫剧的人，是骆驼祥子吗？一个人、16亿播放、七位数收入",
+    "聊聊中国版MUSE：蚂蚁灵光2.0，支付宝，超级App的生态优势与挑战｜对话蚂蚁灵光CTO【101视频播客】",
+    "字节拿大结果，你拿大红果",
+    "翻车到高质感，不懂建模用Codex做3D RPG游戏",
+    "【往期】黄仁勋：英伟达的护城河还守得住吗？",
+    "本体驱动的AI-PaaS一体化平台演示",
+    "本体论和本体建模_从哲学到工程",
+    "Vibe Coding 术语课：前端 UI 外观篇，11 个词让 AI 听懂你要什么",
+    "14分钟揭秘Palantir一堆文件如何变成Ontology",
+    "企业级AI赋能：别急着堆智能体，先想清楚精确代码、大模型与人的边界"
+  ],
+  "error": null
+}

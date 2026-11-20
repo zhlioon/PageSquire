@@ -12,6 +12,31 @@
   {
     "id": "PIPE-no-subtitle-target-found",
     "pass": true,
-    "detail": "目标：BV17C4y1q7om \"一口气看完高分美剧《纸牌屋》全季！美国白宫版的“甄嬛传”，台词太有深度！\"（A4 可用）"
+    "detail": "目标：BV1RPcderEj6 \"毛选：人生的至暗时刻，毛泽东又是如何熬过的？读懂《毛泽东的思想之路》！\"（A4 可用）"
+  },
+  {
+    "id": "A1a-stamp-focus-body",
+    "pass": true,
+    "detail": "mode=page title=true up=true desc=true 清单条目未混入=true chars=588"
+  },
+  {
+    "id": "A1b-answer-on-focus-video",
+    "pass": true,
+    "detail": "answerLen=532 err=无 围绕焦点=true 字幕引入=false 清单命中=0条 无列表页判读=true"
+  },
+  {
+    "id": "A2-biliState-captured",
+    "pass": true,
+    "detail": "title=\"Semantica：被称为\"开源版 Palantir\" 长什\" bvid=BV1bztn65ETc P1 playing=true pos=111/694"
+  },
+  {
+    "id": "A3a-playlist-entries",
+    "pass": true,
+    "detail": "answerLen=892 err=无 DOM命中=18/19 样例=[\"VibeCoding审美积累｜0\",\"3个世界顶流语音合成大模型实测对\",\"Anthropic崛起史：最强A\"]"
+  },
+  {
+    "id": "A3b-stats-numbers",
+    "pass": true,
+    "detail": "DOM(view=1.2万/前=1.2万 like=221/前=221) answer含view=true 含like=true err=无"
   }
 ]
