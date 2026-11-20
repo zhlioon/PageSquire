@@ -41,6 +41,22 @@ export interface Settings {
 /** 页面邮戳提取方式 */
 export type StampMode = 'page' | 'selection' | 'failed';
 
+/** B 站观看页播放状态：captureStamp 时随邮戳采集（video 元素 + parseBiliUrl），
+ *  SW 组装上下文时据此注入 system「页面状态块」；随消息持久化，天然随问题走 */
+export interface BiliStampState {
+  /** 当前视频标题（播放页 DOM 提取） */
+  title: string;
+  bvid: string;
+  /** 分 P 号 */
+  page: number;
+  /** true=播放中，false=已暂停 */
+  playing: boolean;
+  /** 当前播放位置（秒） */
+  position: number;
+  /** 视频总时长（秒） */
+  duration: number;
+}
+
 export interface PageStamp {
   title: string;
   url: string;
@@ -52,6 +68,8 @@ export interface PageStamp {
   chars?: number;
   /** 是否被 STAMP_TEXT_LIMIT（12000）截断 */
   truncated?: boolean;
+  /** B 站观看页播放状态（非观看页/取不到播放器时不填） */
+  biliState?: BiliStampState;
 }
 
 export interface ChatMessage {

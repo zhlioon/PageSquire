@@ -2,7 +2,7 @@
 // 含 SW 存活心跳：流式期间定期调用扩展 API 重置 idle 计时
 // 模型通道：请求携带 tools；模型走工具路径时执行工具——终态动作类（转笔记/存草稿）回执即
 // 本轮回复；取上下文类（引入字幕/页面重看）把工具结果回喂模型续答（E5 agent loop，循环上限 2 轮）
-import type { ChatMessage, Session } from '../shared/types';
+import type { BiliStampState, ChatMessage, Session } from '../shared/types';
 import { getSettings, getTasks } from '../shared/storage';
 import { SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
 import { streamChat, LlmConfigError, type LlmChatMessage, type LlmToolDef, type LlmToolCall, type StreamDoneMeta } from '../lib/llm';
@@ -289,8 +289,36 @@ async function executeChatTool(
   return { receipt: `未知工具：${name}` };
 }
 
+/** 秒 → m:ss（≥1 小时用 h:mm:ss）；页面状态块的进度展示 */
+function fmtPlayPos(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${p(m)}:${p(s % 60)}` : `${p(m)}:${p(s % 60)}`;
+}
+
+/** 页面状态块：最新一条带邮戳的用户消息的 B 站播放状态（提问时刻快照，随消息持久化）。
+ *  最新邮戳不带播放状态（非观看页提问）或无邮戳 → 整体省略，不回溯旧视频状态、不输出残缺行。 */
+function biliStateBlock(session: ChatStartSession): string {
+  const msgs = session.messages ?? [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i]!;
+    if (m.role !== 'user' || !m.stamp) continue;
+    return m.stamp.biliState ? `【页面状态】${formatBiliState(m.stamp.biliState)}` : '';
+  }
+  return '';
+}
+
+function formatBiliState(st: BiliStampState): string {
+  const pos = `${fmtPlayPos(st.position)}/${fmtPlayPos(st.duration)}`;
+  return st.playing
+    ? `当前页面：B站播放页｜正在播放《${st.title}》（第 ${st.page} 分P，播放中，进度 ${pos}）`
+    : `当前页面：B站播放页｜已暂停《${st.title}》（第 ${st.page} 分P，进度 ${pos}）`;
+}
+
 /** 组装 LLM messages（C1 引用块结构）：
- *  system = 提示词 + 按预算选出的引用块（字幕与固定页必进，其余按最近使用优先）；
+ *  system = 提示词 + 页面状态块（B 站观看页提问时）+ 按预算选出的引用块（字幕与固定页必进，其余按最近使用优先）；
  *  用户消息只含问题文本 +（提问时页面的）引用编号指针，正文不再逐条内嵌。 */
 export function buildLlmMessages(session: ChatStartSession): LlmChatMessage[] {
   const sources = collectSources(
@@ -302,11 +330,14 @@ export function buildLlmMessages(session: ChatStartSession): LlmChatMessage[] {
   const blocks = included.map(
     (s, i) => `【${sourceRefLabel(i)}｜${s.title}｜${s.url}】\n${s.text}`,
   );
+  const stateBlock = biliStateBlock(session);
   const refSection =
     included.length > 0
       ? `\n\n【引用资料】以下是用户浏览过页面的正文摘录（${included.length} 条，同页多轮提问只保留最新一份）：\n\n${blocks.join('\n\n')}`
       : '';
-  const msgs: LlmChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT + refSection }];
+  const msgs: LlmChatMessage[] = [
+    { role: 'system', content: SYSTEM_PROMPT + (stateBlock ? `\n\n${stateBlock}` : '') + refSection },
+  ];
   const keyToRef = new Map(included.map((s, i) => [s.key, sourceRefLabel(i)]));
 
   for (const m of session.messages ?? []) {

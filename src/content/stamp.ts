@@ -3,10 +3,10 @@
 // C4：发送时若页面存在非平凡选区（≥SELECTION_MIN_CHARS），正文以选区为主；
 // B 站观看页正文取焦点视频内容（标题/UP/简介），播放清单不进正文（见 biliFocusBodyText）。
 import { Readability } from '@mozilla/readability';
-import type { PageStamp } from '../shared/types';
+import type { BiliStampState, PageStamp } from '../shared/types';
 import { STAMP_TEXT_LIMIT, SELECTION_MIN_CHARS, SELECTION_TTL_MS } from '../shared/constants';
 import { clampText } from '../shared/util';
-import { isBiliWatchUrl } from '../lib/bili-url';
+import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 
 /** 浮窗宿主 id（选区跟踪时用于排除面板内文本选择） */
 const HOST_ID = '__pagesquire_host__';
@@ -87,6 +87,38 @@ function biliFocusBodyText(): string | null {
   ].join('\n');
 }
 
+/** 播放器元素的运行时形状：bwp-video 是 B 站自研播放器的 custom element，
+ *  DOM 类型上不是 HTMLVideoElement，但同样暴露 paused/currentTime/duration（实测可读） */
+interface PlayableLike {
+  paused: boolean;
+  currentTime: number;
+  duration: number;
+}
+
+/** B 站观看页播放状态：URL 解析视频定位（bvid/分P）+ video 元素读播放进度。
+ *  只在 bvid 与可用的 video 元素（时长有限值）齐备时返回，否则字段整体不填——
+ *  SW 侧页面状态块按"字段缺失即省略"处理，不输出残缺行。 */
+function biliWatchState(url: string): BiliStampState | null {
+  const ref = parseBiliUrl(url);
+  if (!ref?.bvid) return null; // 番剧 ep/ss 入口无 bvid：状态块从简（不填，正文仍走焦点提取/回退）
+  const video = document.querySelector('video, bwp-video') as PlayableLike | null;
+  // 直播/播放器未就绪：duration 非有限值或为 0，无可靠进度可言
+  if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return null;
+  const title =
+    document.querySelector('.video-info-title')?.textContent?.trim() ||
+    document.querySelector('h1')?.textContent?.trim() ||
+    '';
+  if (!title) return null;
+  return {
+    title,
+    bvid: ref.bvid,
+    page: ref.page,
+    playing: !video.paused,
+    position: Math.floor(video.currentTime || 0),
+    duration: Math.floor(video.duration),
+  };
+}
+
 /** 页面正文提取：克隆文档并剔除浮窗宿主与 script/style，避免面板文字/代码文本混入邮戳 */
 function pageBodyText(): string {
   try {
@@ -105,6 +137,8 @@ function pageBodyText(): string {
 export function captureStamp(): PageStamp {
   const url = location.href;
   const title = (document.title || location.hostname || '未知页面').trim();
+  // B 站观看页播放状态（WP2）：非观看页/取不到播放器为 null，字段整体不填
+  const biliState = biliWatchState(url) ?? undefined;
 
   // C4：选区优先
   const selText = effectiveSelection();
@@ -116,6 +150,7 @@ export function captureStamp(): PageStamp {
       mode: 'selection',
       chars: selText.length,
       truncated: selText.length > STAMP_TEXT_LIMIT,
+      ...(biliState ? { biliState } : {}),
     };
   }
 
@@ -123,7 +158,7 @@ export function captureStamp(): PageStamp {
   const text = (isBiliWatchUrl(url) ? biliFocusBodyText() : null) ?? pageBodyText();
   // C3：两种途径都拿不到正文 → 如实标记 failed，不再伪装成有正文
   if (!text) {
-    return { title, url, text: '', mode: 'failed', chars: 0, truncated: false };
+    return { title, url, text: '', mode: 'failed', chars: 0, truncated: false, ...(biliState ? { biliState } : {}) };
   }
   return {
     title,
@@ -132,5 +167,6 @@ export function captureStamp(): PageStamp {
     mode: 'page',
     chars: text.length,
     truncated: text.length > STAMP_TEXT_LIMIT,
+    ...(biliState ? { biliState } : {}),
   };
 }
