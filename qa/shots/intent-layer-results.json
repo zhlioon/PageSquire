@@ -17,7 +17,7 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261118-234008.md file=true doneCard=0"
+    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261120-205800.md file=true doneCard=0"
   },
   {
     "id": "F7-relaxed-write-no-archive",
@@ -87,7 +87,7 @@
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mwmafrthk646v1rv reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\"] emojiRule=true"
+    "detail": "task=t_mwoziy5hq8agenu8 reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
   },
   {
     "id": "F6-stop-running",

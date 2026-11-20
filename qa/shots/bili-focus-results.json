@@ -1,0 +1,17 @@
+[
+  {
+    "id": "ENV-prereq",
+    "pass": true,
+    "detail": "焦点=\"Semantica：被称为\"开源版 Palantir\" 长什么样？\" 清单=20条 登录态=ok"
+  },
+  {
+    "id": "PIPE-page-inspect-data",
+    "pass": true,
+    "detail": "playlist ok=true items=20 与DOM一致=19条 active标记=true stats ok=true view=1.2万/DOM=1.2万 like=221/DOM=221 非法target回ok:false=true"
+  },
+  {
+    "id": "PIPE-no-subtitle-target-found",
+    "pass": true,
+    "detail": "目标：BV17C4y1q7om \"一口气看完高分美剧《纸牌屋》全季！美国白宫版的“甄嬛传”，台词太有深度！\"（A4 可用）"
+  }
+]

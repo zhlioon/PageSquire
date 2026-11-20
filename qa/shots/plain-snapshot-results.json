@@ -1,0 +1,27 @@
+[
+  {
+    "id": "R5-ext-loaded-sw-alive",
+    "pass": true,
+    "detail": "sw=alive extId=edfknkkimfbfdkjbgnfcpafkikpfnpho manifestVersion=0.1.0"
+  },
+  {
+    "id": "R1-plain-page-readability",
+    "pass": true,
+    "detail": "mode=page body=true noNav=true chars=94 title=普通文章页·回归"
+  },
+  {
+    "id": "R2-selection-first-unchanged",
+    "pass": true,
+    "detail": "mode=selection hasSel=true"
+  },
+  {
+    "id": "R3-blank-failed-unchanged",
+    "pass": true,
+    "detail": "mode=failed textLen=0 chars=0"
+  },
+  {
+    "id": "R4-bili-fallback-readability",
+    "pass": true,
+    "detail": "mode=page body=true chars=119"
+  }
+]

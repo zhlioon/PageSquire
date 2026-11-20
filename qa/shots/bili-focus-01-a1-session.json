@@ -1,0 +1,22 @@
+{
+  "question": "我需要为这篇内容做一篇简短的笔记，你认为该怎么记？QA-A1",
+  "stamp": {
+    "biliState": {
+      "bvid": "BV1bztn65ETc",
+      "duration": 694,
+      "page": 1,
+      "playing": true,
+      "position": 7,
+      "title": "Semantica：被称为\"开源版 Palantir\" 长什么样？"
+    },
+    "chars": 588,
+    "mode": "page",
+    "text": "标题：Semantica：被称为\"开源版 Palantir\" 长什么样？\nUP 主：全球AI科技不费眼\n简介：原视频地址：https://www.youtube.com/watch?v=TfD0sMJGt2M\n发布时间：2026-08-17\n频道：DevsKingdom\n\n【内容提炼】\n- 定位：Semantica 是\"图原生\"的上下文基础设施，也被称作\"开源版 Palantir for AI Agents\"\n- 数据流：摄取原始数据 → 抽取关键信息 → 构建上下文图(Context Graph)与知识图谱(KG)\n- 推理层：在图谱上跑图分析(Graph Analytics)与因果推理(Causal Reasoning)\n- 可追溯性：把决策的全过程 provenance 内建进系统，设计上就可解释、可追踪、可信赖\n- 开源可部署：代码已在 GitHub(semantica-agi/semantica)公开，可自建自托管\n- 适用场景：需要\"accountable AI\"的企业级 Agent，而非黑箱问答\n\n核心洞察：想让 AI Agent 可信，关键不是更大的模型，而是把\"上下文+决策来路\"建成可被图谱追溯的结构\n\n【标签】\n#Semantica #知识图谱 #图原生 #上下文工程 #因果推理 #可溯源AI #开源 #AIAgent #Palantir",
+    "title": "Semantica：被称为\"开源版 Palantir\" 长什么样？-Yzti-稍后再看-哔哩哔哩视频",
+    "truncated": false,
+    "url": "https://www.bilibili.com/list/watchlater?bvid=BV1bztn65ETc&oid=117184709793804&vd_source=ec10f0e6649f0bfd30879549e9d68183"
+  },
+  "answer": "",
+  "subtitleSource": null,
+  "error": "请求失败：LLM 返回 HTTP 401：身份验证失败。"
+}
