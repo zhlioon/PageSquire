@@ -4,7 +4,7 @@
 // 本轮回复；取上下文类（引入字幕/页面重看）把工具结果回喂模型续答（E5 agent loop，循环上限 2 轮）
 import type { BiliStampState, ChatMessage, Session } from '../shared/types';
 import { getSettings, getTasks } from '../shared/storage';
-import { SUBTITLE_CONTEXT_LIMIT } from '../shared/constants';
+import { SUBTITLE_IMPORT_LIMIT } from '../shared/constants';
 import { streamChat, LlmConfigError, type LlmChatMessage, type LlmToolDef, type LlmToolCall, type StreamDoneMeta } from '../lib/llm';
 import { llmOrigin } from '../lib/origin';
 import { collectSources, normalizeSourceUrl, sourceRefLabel } from '../lib/context';
@@ -21,7 +21,7 @@ const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览�
 回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。
 输出使用纯文字，不使用任何 emoji/图标符号（如 📋🎉 等）。
 用户想执行动作（视频转笔记、把就绪草稿存入、把对话中的回复内容存成笔记、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。
-用户要求总结/分析视频内容时，若上下文中尚无该视频字幕且当前页面是B站视频，先调用 import_subtitle 引入字幕，再基于引入结果作答。
+当前页面是B站视频（见页面状态块）且用户提问需要视频实际内容时，若上下文中尚无该视频字幕，先调用 import_subtitle 引入字幕，再基于字幕作答；视频无字幕或引入失败时，基于简介与页面状态如实说明后作答。
 仅当用户明确要求重新查看页面（如「再看看这个页面」「重新看一下」）或当前页面快照提取失败/明显缺失时，才调用 refresh_page 重扫；一般追问不调用——每条用户消息自带提问时刻的页面快照。`;
 
 export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource'>;
@@ -59,7 +59,8 @@ const CHAT_TOOLS: LlmToolDef[] = [
     type: 'function',
     function: {
       name: 'import_subtitle',
-      description: '用户明确要求把当前视频的CC字幕引入为对话上下文时调用',
+      description:
+        '获取当前正在观看的B站视频的完整字幕并加入对话上下文。当回答需要视频的实际内容（总结、做笔记、找重点、回答细节等）而上下文中尚无该视频字幕时调用；闲聊或仅用页面可见信息即可回答时不必调用。',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -191,8 +192,8 @@ async function executeChatTool(
       const sub = await fetchSubtitle(info.bvid, info.cid, pc.bili.epId);
       if (!sub.lines || sub.lines.length === 0) return { receipt: '该视频没有可用的 CC 字幕' };
       const full = formatSubtitleText(sub.lines);
-      const capped = full.length > SUBTITLE_CONTEXT_LIMIT;
-      const text = capped ? full.slice(0, SUBTITLE_CONTEXT_LIMIT) : full;
+      const capped = full.length > SUBTITLE_IMPORT_LIMIT;
+      const text = capped ? full.slice(0, SUBTITLE_IMPORT_LIMIT) : full;
       const updated = await setSessionSubtitle(ctx.sessionId, {
         url: pc.url,
         bvid: info.bvid,

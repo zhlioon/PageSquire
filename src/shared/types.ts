@@ -110,7 +110,7 @@ export interface SessionSubtitleSource {
   title: string;
   /** 字幕语言显示名（lan_doc，如"中文（自动生成）"） */
   lang: string;
-  /** 带时间戳字幕全文（[mm:ss] 内容，已截断到 SUBTITLE_CONTEXT_LIMIT） */
+  /** 带时间戳字幕全文（[mm:ss] 内容，已截断到 SUBTITLE_IMPORT_LIMIT） */
   text: string;
   /** 字幕行数 */
   lines: number;

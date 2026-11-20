@@ -1450,8 +1450,8 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** 打开字幕 transcript 层。
-   *  会话里存的 text 是进上下文的版本：未截断（<96k 字，绝大多数视频）它就是全文，直接展示；
-   *  截断版（>3h 超长视频）需另取完整字幕（取回失败则如实展示截断版并标注）。 */
+   *  会话里存的 text 是进上下文的版本：未截断（<2 万字，短视频）它就是全文，直接展示；
+   *  截断版（长视频）需另取完整字幕（取回失败则如实展示截断版并标注）。 */
   function openSubtitlePreview(sub: SessionSubtitleSource): void {
     setSubPreview({ src: sub, text: sub.truncated ? '' : sub.text, partial: false, loading: sub.truncated });
     setLayer('transcript');
