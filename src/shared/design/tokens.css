@@ -1,13 +1,13 @@
 /* 书童 PageSquire 语义 token —— 单一来源
  *
- * 来源：docs/design-system/tokens.draft.json（candidates.a 纸间·朱砂，2026-11-18 验收）
- * 与 design-demos/2026-10-29/a2.css + a3.css 的实际 CSS 变量对齐。
+ * 本文件是生产视觉参数的唯一维护来源，使用规则见根目录 DESIGN.md。
+ * docs/design-system/tokens.draft.json 与 design-demos/ 仅保留历史探索信息。
  *
  * 用法：
  * - 扩展页（options/popup）：import 本文件，变量落在 :root
  * - 浮窗 Shadow DOM：import '...?raw' 后写入 <style>，:host 选择器生效
- * 颜色原值只允许出现在本文件；组件一律引用语义变量。
- * 新增颜色/圆角/字号须先在 tokens.draft.json 登记再同步到这里。
+ * 新增公共配色使用本文件的语义变量；既有局部值不自动成为全局色板。
+ * 新增共享视觉角色在本文件登记；组件局部值不自动提升为全局 token。
  */
 :root,
 :host {

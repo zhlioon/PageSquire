@@ -57,7 +57,7 @@ node design-demos/2026-10-29/serve.mjs
 
 ## 规范
 
-项目主入口为根目录 `DESIGN.md`；细则在 `docs/design-system/`。A 的视觉方向已选定，当前 A3 等待体验确认。`direction-approved.md` 记录用户选择，`revision-a2.md` 为布局基线，`revision-a3.md` 校准业务语义与正式设置字段。候选 HTML 是体验样张，不应直接复制成生产实现。
+产品设计统一见根目录 [DESIGN.md](../../DESIGN.md)。本目录与 `docs/design-system/` 的探索文件记录原型方案、修订过程和核验结果，供追溯使用。
 
 Pinterest 参考直接查阅 [设计分析](https://getdesign.md/pinterest/design-md) 与其预览，没有安装 getdesign，无新增工具依赖需要卸载。
 

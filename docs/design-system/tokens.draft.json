@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "name": "PageSquire design candidates",
   "version": "0.1.0",
-  "status": "candidate-a-accepted-2026-11-18",
-  "description": "候选视觉参数与原型中实际CSS变量对齐；非映射的语义参数为后续正式组件的候选值。用户选择后定稿并迁移到单一共享token来源。",
+  "status": "archived-exploration",
+  "description": "历史设计候选，仅供追溯，不作为生产参数来源，也不要求与生产同步。正式规范见根目录 DESIGN.md；生产视觉参数统一维护于 src/shared/design/tokens.css。",
   "base": {
     "spacing": [
       4,
