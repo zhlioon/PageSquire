@@ -1130,7 +1130,12 @@ export function App({ setHostPos, drainPending }: Props) {
     // 把 scrollTop 夹紧、钉底跟随被打断，收尾就跳回提问处。
     setStreaming(false);
     setStreamText('');
-    forceFollowRef.current = true; // 收尾帧强制贴底（复用 H1 强制跟随通道；完成/停止/出错同口径）
+    // 收尾帧跟随以用户最新阅读意图为准（DESIGN.md 5.3：上滚即暂停自动跟随，收尾不能把阅读
+    // 位置拉回底部）：此刻仍钉底才复用 H1 强制跟随通道——钉底用户的收尾照旧强制贴底，上面的
+    // G2 同帧提交通道不变；已上滚则不置位，交给 H1 的未钉底分支（只刷新回底钮，不拉动）。
+    // 完成/停止/出错/断连同口径。必须读实时 ref：pinnedRef 只随用户滚动即时变化，state 镜像
+    // 可能滞后一帧。
+    forceFollowRef.current = pinnedRef.current;
     if (updated) setActive({ ...updated });
     else await refreshSessions(false);
     pendingMidRef.current = null;
