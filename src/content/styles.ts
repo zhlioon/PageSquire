@@ -891,7 +891,7 @@ const SHELL_CSS = `
 .launcher:hover { background: var(--ps-surface-inset); }
 .launcher:focus-visible { outline: 3px solid var(--ps-focus-ring-soft); outline-offset: 3px; }
 .launcher .logo { width: var(--ps-space-5); height: var(--ps-space-5); }
-/* B2/D6：收起期间有活跃任务（运行中或待确认）→ 红点常亮；E8：运行中呼吸脉动 */
+/* D6：有新事项（生成完成未读或任务待确认/失败）→ 红点常亮，点开面板清除（静止属性，无脉动） */
 .ball-dot {
   position: absolute;
   top: -2px;
@@ -903,12 +903,17 @@ const SHELL_CSS = `
   border: 2px solid var(--ps-surface-panel);
   pointer-events: none;
 }
-.ball-dot.pulse { animation: ps-dot-pulse 2s ease-in-out infinite; }
+/* E8：活动中（生成中或后台任务运行中）→ 朱砂光晕明暗呼吸；只动 box-shadow（每帧叠加并保留
+   基础面板阴影），禁止 transform 缩放/位移——球贴屏幕角落，位移会被误感知 */
+.launcher.is-generating { animation: ps-arrive 0.2s ease, ps-ball-glow 2.4s ease-in-out infinite; }
 
 @keyframes ps-breathe { 50% { opacity: 0.3; } }
-@keyframes ps-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.5; transform: scale(1.25); }
+@keyframes ps-ball-glow {
+  0%, 100% { box-shadow: var(--ps-shadow-panel); }
+  50% {
+    box-shadow: var(--ps-shadow-panel),
+      0 0 10px 2px color-mix(in srgb, var(--ps-action-primary) 40%, transparent);
+  }
 }
 @keyframes ps-arrive {
   from { opacity: 0.2; transform: translateY(5px); }
@@ -917,9 +922,8 @@ const SHELL_CSS = `
 .launcher { animation: ps-arrive 0.2s ease; }
 
 @media (prefers-reduced-motion: reduce) {
-  .launcher { animation: none; }
+  .launcher, .launcher.is-generating { animation: none; } /* is-generating 降级为常态无光晕 */
   .breathing, .stream-cursor::after { animation: none; }
-  .ball-dot.pulse { animation: none; }
 }
 
 /* 窄面板自适应（V12 量级） */

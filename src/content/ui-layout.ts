@@ -19,17 +19,25 @@ export interface ScrollMemo {
 }
 
 /** 标签页 UI 快照：v=面板是否展开；ball/panel/w 为布局记忆，scroll 为阅读位置记忆；
- *  sid 为会话绑定标签页时本标签页绑定的会话 id */
+ *  sids 为按页面 URL 绑定的会话 id（见字段注释） */
 export interface UiMirror {
   v: 0 | 1;
   ball?: Pos;
   panel?: Pos;
   w?: number;
   scroll?: ScrollMemo;
-  /** 本标签页当前绑定的会话 id（perTab 开=当前会话解析依据；关=仅作"本页上次会话"记录）。
-   *  借 sessionStorage 按 tab+origin 隔离：同标签页刷新/站内跳转继续原会话，
-   *  跨 origin 整页跳转自然换新会话、跳回即恢复；undefined 经 JSON.stringify 自然清除该键 */
+  /** @deprecated 已废弃，只为旧格式迁移保留读取——新代码一律用 sids 与 pageKey/sidForPage/bindSidToPage。
+   *  旧版把整个标签页绑到单一会话，同站跳转续用同一会话，上一个页面的上下文会串进下一个页面；
+   *  现改为按页面 URL 绑定。升级后首次挂载由 migrateLegacySid 把它归到当前页面名下并清掉本键 */
   sid?: string;
+  /** 按页面 URL 绑定的会话 id 列表（perTab 开=当前会话解析依据）。
+   *  u=规范化 URL（href 去 hash），sid=绑定的会话 id；按绑定时间顺序，最近在尾；
+   *  超 MAX_PAGE_BINDINGS 页清最旧。借 sessionStorage 按 tab 隔离：同标签页同 URL（刷新）续原会话，
+   *  站内/跨站换 URL 即新会话，返回看过的页面恢复该页会话。 */
+  sids?: Array<{ u: string; sid: string }>;
+  /** 生成完成未读标记（D6：收起期间回答收尾时置位，点开面板清除——只表示"打开面板有新事项"，
+   *  不区分来源）。借 sessionStorage 在刷新/站内跳转后保留：会话还在、事实没变，用户点开才清 */
+  unread?: boolean;
 }
 
 const MIRROR_KEY = '__pagesquire_ui__';
@@ -110,6 +118,55 @@ export function writeUiMirror(m: UiMirror): void {
 /** 增量更新镜像（读-改-写；sessionStorage 同步，无并发问题） */
 export function updateUiMirror(patch: Partial<UiMirror>): void {
   writeUiMirror({ ...(readUiMirror() ?? { v: 0 }), ...patch });
+}
+
+// ===================== 会话按页面绑定（镜像 sids） =====================
+
+/** 按页面绑定条目上限（bindSidToPage 超出删最旧）：一个标签页的浏览过程里通常远达不到，
+ *  封顶只为防 sessionStorage 无限增长；被挤掉的是最久没重新绑定的页面 */
+export const MAX_PAGE_BINDINGS = 30;
+
+/** 页面标识：href 去 hash（锚点跳转不算新内容，同一 key）；站内路由、换页即不同 key */
+export function pageKey(href: string = location.href): string {
+  const i = href.indexOf('#');
+  return i >= 0 ? href.slice(0, i) : href;
+}
+
+/** 取某页面绑定的会话 id（无绑定或无镜像 → undefined） */
+export function sidForPage(m: UiMirror | null, key: string): string | undefined {
+  return m?.sids?.find((e) => e.u === key)?.sid;
+}
+
+/** 把会话绑到页面（写镜像）：sid=undefined 删该页条目；否则去重更新——同页先删旧条目再追加到尾
+ *  （最近绑定在尾），超 MAX_PAGE_BINDINGS 删最旧 */
+export function bindSidToPage(key: string, sid: string | undefined): void {
+  const rest = (readUiMirror()?.sids ?? []).filter((e) => e.u !== key);
+  const next = sid === undefined ? rest : [...rest, { u: key, sid }];
+  updateUiMirror({
+    sids: next.length > MAX_PAGE_BINDINGS ? next.slice(next.length - MAX_PAGE_BINDINGS) : next,
+  });
+}
+
+/** 旧格式迁移（纯函数，幂等）：旧镜像用单值 sid 把整个标签页绑到一个会话。有旧 sid 就把它归到
+ *  指定页面（默认当前页）名下并清掉旧键——老用户升级后，正开着的页面照旧续原会话，此后换页才开新会话。
+ *  sids 已存在时仍以旧 sid 为准：新代码不再写 sid，两者并存只可能是降级到旧版后又升级，旧键是更晚的绑定。
+ *  无旧 sid 时原样返回（调用方据此决定是否回写）。 */
+export function migrateLegacySid(m: UiMirror, key: string = pageKey()): UiMirror {
+  if (m.sid === undefined) return m;
+  const next: UiMirror = {
+    ...m,
+    sids: [...(m.sids ?? []).filter((e) => e.u !== key), { u: key, sid: m.sid }],
+  };
+  delete next.sid; // undefined 经 JSON.stringify 自然清除该键；显式删是为让内存对象与新格式一致
+  return next;
+}
+
+/** 挂载时调用一次：读镜像 → migrateLegacySid → 有变化才回写。须早于任何按页面解析会话的读取 */
+export function migrateMirrorSid(): void {
+  const m = readUiMirror();
+  if (!m) return;
+  const next = migrateLegacySid(m);
+  if (next !== m) writeUiMirror(next);
 }
 
 /** 首帧宿主位置：镜像优先（刷新后零位移闪现）；无镜像 → 右下角占位 */

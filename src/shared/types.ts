@@ -17,7 +17,8 @@ export interface Settings {
   sessionRetentionDays: number;
   /** 浮窗自动展开（切页后自动重新呼出） */
   autoExpand: boolean;
-  /** 会话绑定标签页——开=每标签页独立会话（新标签页空白会话、同标签页续聊），关=全局共享当前会话 */
+  /** 会话按页面绑定（设置项名沿用 sessionPerTab 以兼容旧存储）——开=每个页面独立会话：换页面
+   *  （含站内跳转）开新会话、同一页面刷新续原会话、返回看过的页面恢复该页会话；关=全局共享当前会话 */
   sessionPerTab: boolean;
   /** 原始字幕归档开关 */
   archiveRawSubtitle: boolean;

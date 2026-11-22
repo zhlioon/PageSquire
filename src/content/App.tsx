@@ -55,6 +55,10 @@ import {
   defaultBallPos,
   readUiMirror,
   updateUiMirror,
+  pageKey,
+  sidForPage,
+  bindSidToPage,
+  migrateMirrorSid,
   setPageScrollLocked,
   PANEL_MIN_W,
   PANEL_DEFAULT_W,
@@ -93,6 +97,9 @@ export function App({ setHostPos, drainPending }: Props) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState<Session | null>(null);
   const [streaming, setStreaming] = useState(false);
+  /** D6 未读红点：收起期间回答收尾时置位（finishAssistant 统一收尾），点开面板清除；
+   *  初始从镜像恢复——刷新/站内跳转回来红点仍在，用户点开才清 */
+  const [unread, setUnread] = useState<boolean>(() => readUiMirror()?.unread === true);
   const [streamText, setStreamText] = useState('');
   const [input, setInput] = useState('');
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
@@ -101,6 +108,9 @@ export function App({ setHostPos, drainPending }: Props) {
   /** A3 layer：顶栏标题→history；source-trigger/引用管理→sources；字幕→transcript；
    *  页面全文→pagefull；更多菜单→tasks；任务卡→note。null=主对话 */
   const [layer, setLayer] = useState<LayerName | null>(null);
+  /** layer 的实时镜像（URL 变化切会话由轮询闭包调用，读不到最新 state，须经 ref） */
+  const layerStateRef = useRef(layer);
+  layerStateRef.current = layer;
   /** pagefull 层当前展示的来源条目 */
   const [pagefullSrc, setPagefullSrc] = useState<SourceEntry | null>(null);
   /** 输入区「＋」弹出层（快捷指令/自定义指令/引用管理） */
@@ -163,14 +173,20 @@ export function App({ setHostPos, drainPending }: Props) {
   );
   const shortcutsRef = useRef<PanelShortcutMap>(shortcuts);
   shortcutsRef.current = shortcuts;
-  /** 会话绑定标签页（开=每标签页独立会话，关=全局共享）。初值取默认 true，挂载读回
-   *  实际设置后纠正；ps.settings 变更热更新。ref 供事件回调读最新值（含挂载初始化路径） */
+  /** 会话按页面绑定（设置项 sessionPerTab，开=每个页面（标签页内按 URL）独立会话，关=全局共享）。
+   *  初值取默认 true，挂载读回实际设置后纠正；ps.settings 变更热更新。ref 供事件回调读最新值
+   *  （含挂载初始化路径与轮询闭包） */
   const [perTab, setPerTab] = useState(true);
   const perTabRef = useRef(perTab);
   perTabRef.current = perTab;
   /** 当前页面 URL（轮询捕捉 SPA 站内跳转，B 站按钮据此显隐） */
   const [pageUrl, setPageUrl] = useState(location.href);
   const pageUrlRef = useRef(pageUrl);
+  /** 会话所属页面的 key（pageKey=去 hash 的 URL）：轮询发现它与当前 URL 不同即切会话。
+   *  只在切换提交时推进——切换中途作废（发送在途等）时保持旧值，下个 tick 自然重试 */
+  const pageKeyRef = useRef(pageKey());
+  /** 切会话序号：URL 连续变化时旧的那次切换据此作废（见 switchSessionForPage） */
+  const switchSeqRef = useRef(0);
   /** H1 stick-to-bottom：是否钉底跟随（原 U4 nearBottomRef 语义升级）——只由用户真实
    *  滚动行为改变（滚轮/触摸回看上方、非程序触发的 scroll 上滚或滚回底部附近），
    *  内容增长永不改变它（大帧流式误停跟的根因即旧的"量距底"判定） */
@@ -244,11 +260,17 @@ export function App({ setHostPos, drainPending }: Props) {
   activeRef.current = active;
   const streamingRef = useRef(false);
   streamingRef.current = streaming;
+  /** 面板可见性实时镜像（finishAssistant 收尾时读取：收尾那一刻处于收起态才置未读红点） */
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   /** 发送锁：在任何 await 之前同步置位，杜绝双发竞态 */
   const sendingRef = useRef(false);
   /** 当前流式占位 mid 与完成标志 */
   const pendingMidRef = useRef<string | null>(null);
   const finishedRef = useRef(true);
+  /** 收尾落盘在途时非空（见 finishAssistant）：切会话前须等它结束——其末尾 setActive(旧会话)
+   *  若晚于切换提交落地，会把旧会话设回当前 */
+  const finishingRef = useRef<Promise<void> | null>(null);
   /** 已流式输出的累计文本（停止/切换会话时保留部分内容用） */
   const accRef = useRef('');
   /** layer/菜单关闭后的焦点恢复目标 */
@@ -260,6 +282,9 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // 初始化：恢复可见性 + 会话 + 悬浮球记忆位置；完成后消化注入早期排队的命令
   useEffect(() => {
+    // 旧格式迁移（会话绑定由"整个标签页一个 sid"改为"按页面 URL 映射"）：同步跑在任何按页面解析
+    // 会话之前（含下方 storage 监听的注册），老用户升级后当前页面照旧续原会话
+    migrateMirrorSid();
     initSelectionTracker(); // C4：跟踪页面非平凡选区（点击输入框后原选区会丢失）
     (async () => {
       void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
@@ -271,7 +296,7 @@ export function App({ setHostPos, drainPending }: Props) {
       const ui = await getUiState();
       // 布局记忆恢复：镜像（本标签页快照）字段级优先——另一标签页的改动不牵连本页；
       // 镜像缺失的字段（首进本标签页）用全局 ps.ui 补齐
-      const m = readUiMirror();
+      const m = readUiMirror(); // 旧 sid 已在本 effect 开头迁移成 sids，这里读到的即新格式
       scrollMemoRef.current = m?.scroll ?? null; // U5b：接续本标签页上次的阅读位置
       if (ui.ballPos && !m?.ball) {
         const p = clampBall(ui.ballPos);
@@ -294,6 +319,7 @@ export function App({ setHostPos, drainPending }: Props) {
       // 读回后回写完整快照：autoExpand 用户从未点过球/收起，不回写则每次加载都要"球→面板"纠偏一次
       const showInitial = settings.autoExpand ? true : (m ? m.v === 1 : ui.floatingVisible);
       setVisible(showInitial);
+      if (showInitial) clearUnread(); // D6：挂载即展开（镜像展开态/autoExpand）→ 面板可见视为已读
       updateUiMirror({
         v: showInitial ? 1 : 0,
         ball: ballPosRef.current,
@@ -314,12 +340,20 @@ export function App({ setHostPos, drainPending }: Props) {
     })();
   }, []);
 
-  // SPA 站内跳转：轮询 URL 变化触发重渲染（对话指令按当前页判定是否 B 站视频——转笔记/引入字幕）
+  // SPA 站内跳转：轮询 URL 变化触发重渲染（对话指令按当前页判定是否 B 站视频——转笔记/引入字幕）；
+  // 会话按页面绑定开启时，换页（去 hash 后的 URL 变化）同时切到该页绑定的会话。整页导航会重载
+  // 内容脚本、由挂载初始化按新 URL 解析，不经这里；全局共享（perTab 关）时换页不切会话，只推进基线
   useEffect(() => {
     const timer = setInterval(() => {
-      if (location.href !== pageUrlRef.current) {
-        pageUrlRef.current = location.href;
-        setPageUrl(location.href);
+      const href = location.href;
+      if (href !== pageUrlRef.current) {
+        pageUrlRef.current = href;
+        setPageUrl(href);
+      }
+      const key = pageKey(href);
+      if (key !== pageKeyRef.current) {
+        if (perTabRef.current) void switchSessionForPage(key);
+        else pageKeyRef.current = key;
       }
     }, 800);
     return () => clearInterval(timer);
@@ -745,11 +779,12 @@ export function App({ setHostPos, drainPending }: Props) {
     setSessions(list);
     if (followActive) {
       if (perTabRef.current) {
-        // 会话绑定标签页：当前会话只认本页镜像 sid（挂载恢复/删除后解析都走这里）——
-        // sid 已被删/被清理则清掉留空白新鲜态，绝不跟全局 active（另一标签页切会话不牵连本页）
-        const sid = readUiMirror()?.sid;
+        // 会话按页面绑定：当前会话只认本页（当前 URL）在镜像里的绑定 sid（挂载恢复/删除后解析都走这里）——
+        // 绑定的会话已被删/被清理则清掉该页绑定、留空白新鲜态，绝不跟全局 active（另一标签页切会话不牵连本页）
+        const key = pageKey();
+        const sid = sidForPage(readUiMirror(), key);
         const found = sid ? list.find((s) => s.id === sid) ?? null : null;
-        if (sid && !found) updateUiMirror({ sid: undefined });
+        if (sid && !found) bindSidToPage(key, undefined);
         setActive(found);
       } else {
         const aid = await getActiveSessionId();
@@ -888,11 +923,18 @@ export function App({ setHostPos, drainPending }: Props) {
     }, 400);
   }
 
+  /** D6：打开面板即清未读红点（收起→展开的所有入口调用；与任务红点语义一致，ref+镜像双写） */
+  function clearUnread(): void {
+    setUnread(false);
+    updateUiMirror({ unread: false });
+  }
+
   function toggle() {
     captureScrollNow(); // U5b：收起前记录阅读位置（展开方向球态无容器，自动 no-op）
     resetTaskCards(); // B2：收起面板 → 任务卡片消失
     setMenuOpen(false);
     setLayer(null);
+    if (!visible) clearUnread(); // D6：收起→展开即清未读红点
     setVisible((v) => {
       const nv = !v;
       updateUiMirror({ v: nv ? 1 : 0 });
@@ -903,6 +945,7 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }
   function show(focusInput = true) {
+    clearUnread(); // D6：展开入口即清未读红点（已展开时重复清除无害）
     setVisible(true);
     updateUiMirror({ v: 1 });
     setUiState({ floatingVisible: true });
@@ -973,8 +1016,8 @@ export function App({ setHostPos, drainPending }: Props) {
   async function ensureSession(): Promise<Session> {
     if (activeRef.current) return activeRef.current;
     const s = await createSession(captureStamp());
-    // 钉住规则：懒建首建即绑定本标签页（perTab 关时照写，作"本页上次会话"记录，无害）
-    updateUiMirror({ sid: s.id });
+    // 钉住规则：懒建首建即绑定本页面（perTab 关时照写，作"本页上次会话"记录，无害）
+    bindSidToPage(pageKey(), s.id);
     return s;
   }
 
@@ -1106,7 +1149,25 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }
 
-  async function finishAssistant(
+  /** 回答收尾的唯一入口（函数体见 finishAssistantNow）：done／stopped／error／断连／停止各路共用。
+   *  登记在途收尾供 stopStreamingAndWait 等待；已收尾或在途时返回在途 Promise 而不另起一次
+   *  （done 与 onDisconnect 双触发防护不变）。 */
+  function finishAssistant(
+    mid: string,
+    sessionId: string,
+    content: string,
+    error?: string,
+    incomplete?: ChatMessage['incomplete'],
+  ): Promise<void> {
+    if (finishedRef.current) return finishingRef.current ?? Promise.resolve();
+    const p = finishAssistantNow(mid, sessionId, content, error, incomplete).finally(() => {
+      if (finishingRef.current === p) finishingRef.current = null;
+    });
+    finishingRef.current = p;
+    return p;
+  }
+
+  async function finishAssistantNow(
     mid: string,
     sessionId: string,
     content: string,
@@ -1140,15 +1201,38 @@ export function App({ setHostPos, drainPending }: Props) {
     else await refreshSessions(false);
     pendingMidRef.current = null;
     accRef.current = '';
+    // D6：收尾那一刻面板处于收起态 → 置未读红点（完成/错误/断连/停止同口径；点开面板清除）。
+    // 必须读实时 ref：上面 await 期间用户可能已点开面板，state 闭包可能滞后一帧。
+    if (!visibleRef.current) {
+      setUnread(true);
+      updateUiMirror({ unread: true });
+    }
   }
 
-  /** 用户点击「停止」：保留已生成部分并标记 incomplete='stopped'（非错误气泡，R3）。
+  /** 停止当前流式：保留已生成部分并标记 incomplete='stopped'（非错误气泡，R3），返回这次收尾的 Promise；
+   *  无流可停（未在生成／已收尾）时返回在途的那次收尾（可为 null）。
    *  finishAssistant 首行即置 finishedRef，随后断开端口触发的 onDisconnect 不会误报"连接断开"。 */
-  function onStopStreaming() {
+  function stopStream(): Promise<void> | null {
     const mid = pendingMidRef.current;
     const s = activeRef.current;
-    if (!mid || !s || finishedRef.current) return;
-    void finishAssistant(mid, s.id, accRef.current, undefined, 'stopped');
+    if (!mid || !s || finishedRef.current) return finishingRef.current;
+    return finishAssistant(mid, s.id, accRef.current, undefined, 'stopped');
+  }
+
+  /** 用户点击「停止」 */
+  function onStopStreaming() {
+    void stopStream();
+  }
+
+  /** 停止的可等待版（URL 变化切会话专用，见 switchSessionForPage）：等收尾落盘完成——
+   *  finishAssistant 末尾的 setActive(旧会话) 必须先落地，切换提交才不会被它覆盖回旧会话。
+   *  收尾已由别人发起（done／error／断连／刚点过停止）时等的是那次在途收尾，不重复发起。
+   *  返回是否真的等了一次收尾（无流可停且无在途收尾 → false，调用方据此决定是否回读会话列表）。 */
+  async function stopStreamingAndWait(): Promise<boolean> {
+    const p = stopStream();
+    if (!p) return false;
+    await p.catch(() => undefined);
+    return true;
   }
 
   /** 原位编辑（方案b）：保存→丢弃确认（可"不再提醒"）→截断重生成。保留原邮戳，只改文本与时间。 */
@@ -1226,8 +1310,8 @@ export function App({ setHostPos, drainPending }: Props) {
     const s = await createSession(captureStamp());
     await refreshSessions(false);
     setActive(s);
-    // 钉住规则：真正新建即绑定本标签页（perTab 关时照写，作"本页上次会话"记录，无害）
-    updateUiMirror({ sid: s.id });
+    // 钉住规则：真正新建即绑定本页面（perTab 关时照写，作"本页上次会话"记录，无害）
+    bindSidToPage(pageKey(), s.id);
     setTimeout(() => inputRef.current?.focus(), 50);
   }
 
@@ -1241,7 +1325,10 @@ export function App({ setHostPos, drainPending }: Props) {
 
   async function onSwitch(id: string) {
     if (id !== active?.id) {
-      settlePendingStream();
+      // 生成中：先停流并等收尾落盘。收尾末尾的 setActive(旧会话) 必须早于下面的 setActive(目标) 落地——
+      // 收尾要 3 次存储往返而切换只要 1 次，发后不管的 settlePendingStream 会让旧会话被设回当前
+      //（存储与页面绑定已是目标会话，面板却停在旧会话）
+      await stopStreamingAndWait();
       setStreaming(false);
       resetTaskCards(); // B2：切会话 → 任务卡片消失
       setSubPreview(null); // 字幕预览随会话关（快照属于原会话）
@@ -1249,18 +1336,74 @@ export function App({ setHostPos, drainPending }: Props) {
       const s = sessions.find((x) => x.id === id) ?? null;
       setActive(s);
     }
-    // 钉住规则：历史层/空白首屏 chips 切换即绑定本标签页（perTab 关时照写，无害）
-    updateUiMirror({ sid: id });
+    // 钉住规则：历史层/空白首屏 chips 切换即绑定本页面（perTab 关时照写，无害）
+    bindSidToPage(pageKey(), id);
     setLayer(null); // 选中会话 → 回主对话查看
     setTimeout(() => inputRef.current?.focus(), 0);
   }
 
+  /** 换页后切到该页面绑定的会话（perTab 开时由 SPA 轮询调用；整页导航会重载内容脚本，走挂载初始化，
+   *  不经此处）。全程经 ref 读实时值——轮询闭包停留在首次渲染，读不到最新 state。
+   *  三步：先取会话列表 → 确实要换会话时停掉进行中的回答并**等它落盘** → 同步提交。
+   *  - 停流必须等：finishAssistant 末尾 setActive(旧会话)，不等它落地就切，旧会话会被设回当前
+   *   （onSwitch 用的 settlePendingStream 发后不管，这里不能用）；
+   *  - 列表先取：取列表与收尾同帧提交，不出现"旧会话收尾帧 → 新会话"的中间帧。
+   *  目标会话与当前相同（同一会话绑在多个页面上，或两边都是空白）不算切换：不停止生成、不清卡片，
+   *  只推进基线。提交前复核，任一不成立即本轮作废、不推进 pageKeyRef，下个 tick 重试：
+   *  - 发送在途（send 的建会话／落盘 await 中，尚未进入流式）：此刻切走，随后 beginStream 的
+   *    setActive 会把旧会话设回当前；
+   *  - 期间 URL 又变（序号失效）；
+   *  - 本页绑定在等待期间被改写（用户刚手动切了会话或发了消息），按最新绑定重新解析。
+   *  静默切换：不改面板开合、不弹层、不抢焦点；设置已被关（全局共享）则换页不切会话。 */
+  async function switchSessionForPage(newKey: string): Promise<void> {
+    if (sendingRef.current) return;
+    const seq = ++switchSeqRef.current;
+    const list = await listSessions().catch(() => null);
+    if (!list || seq !== switchSeqRef.current) return;
+    if (!perTabRef.current) {
+      pageKeyRef.current = newKey; // 全局共享：换页不切会话
+      return;
+    }
+    const bound = sidForPage(readUiMirror(), newKey);
+    const target = bound ? list.find((s) => s.id === bound) ?? null : null;
+    if ((target?.id ?? null) === (activeRef.current?.id ?? null)) {
+      if (bound && !target) bindSidToPage(newKey, undefined); // 指向已删会话的失效绑定 → 清掉
+      pageKeyRef.current = newKey;
+      return;
+    }
+    const settled = await stopStreamingAndWait();
+    if (seq !== switchSeqRef.current) return;
+    if (sendingRef.current || sidForPage(readUiMirror(), newKey) !== bound) return;
+    // 走到这里已无在途流（停流在上方等完了，发送在途已作废重试）
+    setStreaming(false);
+    resetTaskCards(); // B2：切会话 → 任务卡片消失
+    setSubPreview(null); // 字幕预览随会话关（快照属于原会话）
+    // 原位编辑按下标定位消息、丢弃确认的 onOk 直接作用于"当前会话"：不随切换清掉会改到新会话的消息上
+    setEditingMsg(null);
+    setEditConfirm(null);
+    if (layerStateRef.current === 'transcript') {
+      // 字幕层展示的就是 subPreview，清掉后不能留它开着（否则 Esc 链会从一个不存在的字幕层跳去参考资料）。
+      // 焦点原在浮窗内时回到输入框——层卸载不得让焦点掉到网页（DESIGN.md 9.1）；不在浮窗内则不动
+      const refocus = document.activeElement === document.getElementById('__pagesquire_host__');
+      setLayer(null);
+      if (refocus) setTimeout(() => inputRef.current?.focus(), 0);
+    }
+    setSessions(list);
+    if (bound && !target) bindSidToPage(newKey, undefined); // 绑定的会话已被删/被清理 → 空白
+    // ref 直写：提交后、重渲染前若有 refreshSessions(false) 读 activeRef，拿到的须是新会话而非旧的
+    activeRef.current = target;
+    setActive(target);
+    pageKeyRef.current = newKey;
+    // 收尾改写了旧会话记录，而上面的列表取于收尾之前：回读刷新（历史层／续聊 chips 的数据源）
+    if (settled) void refreshSessions(false);
+  }
+
   async function onDeleteSession(id: string) {
     await deleteSession(id);
-    // perTab 开且删的正是本页绑定的会话 → 清镜像 sid，本页回空白新鲜态
+    // perTab 开且删的正是本页绑定的会话 → 清掉本页的绑定，本页回空白新鲜态
     //（不被 deleteSession 对全局 active 的重指带去别的会话）；perTab 关时维持原行为
-    if (perTabRef.current && readUiMirror()?.sid === id) updateUiMirror({ sid: undefined });
-    await refreshSessions(true); // perTab 感知：开=按镜像 sid 解析（已清 → 空白），关=跟全局
+    if (perTabRef.current && sidForPage(readUiMirror(), pageKey()) === id) bindSidToPage(pageKey(), undefined);
+    await refreshSessions(true); // perTab 感知：开=按本页绑定解析（已清 → 空白），关=跟全局
   }
 
   async function saveCustomCmd() {
@@ -1767,31 +1910,35 @@ export function App({ setHostPos, drainPending }: Props) {
     if (askConfirm || editConfirm) askCancelRef.current?.focus();
   }, [askConfirm, editConfirm]);
 
-  // E8：是否存在运行中任务（launcher 红点呼吸脉动/更多按钮状态点共用判定；仅待确认时静态）
+  // E8：是否存在运行中任务（launcher 活动态呼吸/更多按钮状态点共用判定）
   const hasRunning = tasks.some((t) => RUNNING_STAGES.includes(t.status));
-  /** 状态点共用判定：运行中（呼吸）或待确认（常亮）——与 launcher 红点一致 */
+  /** 面板内更多按钮状态点判定（展开态，行为不变）：运行中（呼吸）或待确认（常亮）。
+   *  launcher 已改用 D6 两态模型，不再复用本判定 */
   const hasPendingDot = hasRunning || tasks.some((t) => t.status === 'review');
   /** 菜单内「笔记与任务」计数：待处理（待确认 + 失败待重试） */
   const menuTaskCount = tasks.filter((t) => t.status === 'review' || t.status === 'failed').length;
+  /** D6 两态（仅收起态 launcher）：活动中 = 回答生成中或后台任务运行中（光晕呼吸，不渲染红点差异） */
+  const ballActive = streaming || hasRunning;
+  /** D6 两态：有新事项 = 生成完成未读或任务待确认/失败（红点常亮，点开面板清除） */
+  const hasBallDot = unread || tasks.some((t) => t.status === 'review' || t.status === 'failed');
 
   if (!visible) {
     return (
       <>
         <button
-          class="launcher"
+          class={`launcher${ballActive ? ' is-generating' : ''}`}
           ref={launcherRef}
           title="书童（点击展开，按住可拖动）"
           aria-label="展开书童"
           data-testid="ps-ball"
+          {...(ballActive ? { 'data-generating': '1' } : {})}
           onPointerDown={onBallPointerDown}
           onClick={onBallClick}
         >
           <Logo class="logo" size={20} />
-          {/* B2/D6：收起期间有活跃任务（运行中或待确认）→ 红点常亮（点开面板即清除）；
-              E8：有运行中任务时呼吸脉动（prefers-reduced-motion 下 CSS 降级为静态） */}
-          {hasPendingDot && (
-            <span class={`ball-dot${hasRunning ? ' pulse' : ''}`} data-testid="ball-dot" />
-          )}
+          {/* D6：有新事项（生成完成未读或任务待确认/失败）→ 红点常亮，点开面板清除（无脉动）；
+              E8：活动中（生成中或任务运行中）→ is-generating 光晕呼吸（reduced-motion 下 CSS 降级为常态） */}
+          {hasBallDot && <span class="ball-dot" data-testid="ball-dot" />}
         </button>
         {toast && <div class={`toast ${toast.kind}`} data-testid="ps-toast">{toast.text}</div>}
       </>

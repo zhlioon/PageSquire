@@ -1,0 +1,62 @@
+[
+  {
+    "id": "A0-boot-collapsed-plain",
+    "pass": true,
+    "detail": "collapsed=true generating=null dot=false unread=null"
+  },
+  {
+    "id": "A1-generating-while-collapsed",
+    "pass": true,
+    "detail": "collapsed=true data-generating=1 dot=false unread=false tasks=0（慢流进行中）"
+  },
+  {
+    "id": "A2-done-dot-appears",
+    "pass": true,
+    "detail": "data-generating=null dot=true mirror.unread=true slowDone=1（完成时刻面板收起→未读写镜像）"
+  },
+  {
+    "id": "A4a-f5-keeps-dot",
+    "pass": true,
+    "detail": "刷新后 collapsed=true dot=true mirror.unread=true"
+  },
+  {
+    "id": "A4b-open-clears-dot",
+    "pass": true,
+    "detail": "展开后 dot=false mirror.unread=false 球不渲染=true"
+  },
+  {
+    "id": "A3-recollapse-no-dot",
+    "pass": true,
+    "detail": "再收起后 dot=false mirror.unread=false data-generating=null"
+  },
+  {
+    "id": "A5-generating-and-dot-coexist",
+    "pass": true,
+    "detail": "review置红点=true 并存帧: data-generating=1 dot=true unread=false（红点由 review 任务供，呼吸由生成供）"
+  },
+  {
+    "id": "A6-running-task-generating-no-dot",
+    "pass": true,
+    "detail": "data-generating=1 dot=false unread=false 任务态=waiting-rest（任务运行中也算活动态，不产红点）"
+  },
+  {
+    "id": "A7-plain-when-idle",
+    "pass": true,
+    "detail": "collapsed=true data-generating=null dot=false unread=false"
+  },
+  {
+    "id": "A8-error-dot-appears",
+    "pass": true,
+    "detail": "dot=true mirror.unread=true data-generating=null（500 收尾于收起态→未读）展开态错误块=false"
+  },
+  {
+    "id": "A9-menu-has-pending-with-review",
+    "pass": true,
+    "detail": "展开态 btn-menu.has-pending=true（旧状态点语义不因 D6 改动回归）"
+  },
+  {
+    "id": "A10-autoexpand-clears-unread",
+    "pass": true,
+    "detail": "挂载自动展开后 collapsed=false dot=false mirror.unread=false（挂载即展开视为已读）"
+  }
+]

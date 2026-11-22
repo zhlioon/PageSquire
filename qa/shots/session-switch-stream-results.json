@@ -1,0 +1,67 @@
+[
+  {
+    "id": "T1a-streaming-before-switch",
+    "pass": true,
+    "detail": "stream-answer=1"
+  },
+  {
+    "id": "T1b-switch-lands-on-target",
+    "pass": true,
+    "detail": "目标提问=1 目标回复=1 旧会话提问=0 流式气泡=0"
+  },
+  {
+    "id": "T1c-target-stable-not-reverted-to-old",
+    "pass": true,
+    "detail": "切换后连续 3 秒面板始终是目标会话"
+  },
+  {
+    "id": "T1d-title-is-target",
+    "pass": true,
+    "detail": "title=SSS-切换目标会话"
+  },
+  {
+    "id": "T1e-old-session-preserved-stopped",
+    "pass": true,
+    "detail": "msgs=2 role=assistant incomplete=stopped 保留已生成部分=true 模型请求中止 0→1"
+  },
+  {
+    "id": "T1f-binding-follows-target",
+    "pass": true,
+    "detail": "页面绑定=[\"/a→sss-target\"] 全局active=sss-target"
+  },
+  {
+    "id": "T1g-f5-keeps-target",
+    "pass": true,
+    "detail": "reload后 目标提问=1 旧会话提问=0"
+  },
+  {
+    "id": "T1h-old-session-untouched-after-switch",
+    "pass": true,
+    "detail": "msgs=2 incomplete=stopped"
+  },
+  {
+    "id": "T2a-streaming-before-new-chat",
+    "pass": true,
+    "detail": "stream-answer=1"
+  },
+  {
+    "id": "T2b-new-chat-lands-on-blank",
+    "pass": true,
+    "detail": "ps-empty=1 流式气泡=0"
+  },
+  {
+    "id": "T2c-blank-stable-not-reverted-to-old",
+    "pass": true,
+    "detail": "新对话后连续 3 秒面板始终是空白新会话"
+  },
+  {
+    "id": "T2d-old-session-preserved-stopped",
+    "pass": true,
+    "detail": "msgs=4 role=assistant incomplete=stopped 保留已生成部分=true 模型请求中止 1→2"
+  },
+  {
+    "id": "T2e-binding-follows-new-session",
+    "pass": true,
+    "detail": "页面绑定=[\"/a→s_mws25845o43jpjgc\"]"
+  }
+]

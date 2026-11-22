@@ -611,8 +611,8 @@ export function App() {
             <div class="toggle-list">
               <ToggleRow
                 id="setting-sessionPerTab"
-                label="新标签页使用独立会话"
-                desc="开启后新标签页首次打开浮窗为空白会话，同一标签页刷新/站内跳转继续原会话，跨页续聊见空白页「继续最近会话」；关闭则所有页面共用当前会话。"
+                label="换页面后使用新会话"
+                desc="开启后，换页面（含站内跳转、不刷新页面的站内路由）自动开新会话；同一页面刷新继续原会话，返回看过的页面恢复该页会话；跨页续聊用空白页「继续最近会话」。关闭则所有页面共用当前会话。"
                 testid="session-per-tab"
                 checked={s.sessionPerTab}
                 onChange={(v) => patchField('sessionPerTab', v)}

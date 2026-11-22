@@ -1,0 +1,172 @@
+[
+  {
+    "id": "F1-mid-stream-pinned",
+    "pass": true,
+    "detail": "streamStarted=true settledSamples=85 worstTopMinusMax=0 max=2446"
+  },
+  {
+    "id": "F1-finish-bottom",
+    "pass": true,
+    "detail": "finished=true top=2471 max=2471"
+  },
+  {
+    "id": "F1-stream-answer-gone",
+    "pass": true,
+    "detail": "stream=false stop=false"
+  },
+  {
+    "id": "F1-final-content-matches-mock",
+    "pass": true,
+    "detail": "storedLen=2425 expectLen=2425(含段间空行) domTextLen=2403 expectTextLen=2403 error=none"
+  },
+  {
+    "id": "F1-pinned-after-finish",
+    "pass": true,
+    "detail": "nb=1"
+  },
+  {
+    "id": "F1-no-collapse-frame",
+    "pass": true,
+    "detail": "pollCollapse=0/159 moCollapse=0/12 observerAttached=true"
+  },
+  {
+    "id": "F2-pre-unpinned-while-streaming",
+    "pass": true,
+    "detail": "streamStarted=true via=mouse.wheel scrollOk=true stream=true nb=0 top=2938 max=3388 gap=450 seg=3"
+  },
+  {
+    "id": "F2-stream-growth-no-pull",
+    "pass": true,
+    "detail": "samples=108 maxDrift=0 lastSeg=12"
+  },
+  {
+    "id": "F2-finish-keeps-reading-position",
+    "pass": true,
+    "detail": "finished=true topBefore=2938 topAfter=2938 delta=0 max=5546 nb=0"
+  },
+  {
+    "id": "F2-final-content-saved",
+    "pass": true,
+    "detail": "storedLen=2425 expectLen=2425 error=none"
+  },
+  {
+    "id": "F2-jump-bottom-visible",
+    "pass": true,
+    "detail": "nb=0 btn=1 visible=true"
+  },
+  {
+    "id": "F2-no-collapse-frame",
+    "pass": true,
+    "detail": "pollCollapse=0/129 moCollapse=0/12 observerAttached=true"
+  },
+  {
+    "id": "F3-pre-unpinned-while-streaming",
+    "pass": true,
+    "detail": "streamStarted=true via=mouse.wheel scrollOk=true stream=true nb=0 top=6014 max=6464 gap=450 seg=3"
+  },
+  {
+    "id": "F3-stop-keeps-reading-position",
+    "pass": true,
+    "detail": "finished=true topBefore=6014 topAfter=6014 delta=0 max=6523 nb=0"
+  },
+  {
+    "id": "F3-stopped-badge-shown",
+    "pass": true,
+    "detail": "badgeInTurn=true badgeCount=1"
+  },
+  {
+    "id": "F3-partial-content-kept",
+    "pass": true,
+    "detail": "storedSegs=3/12 storedLen=606 domLen=600 incomplete=stopped error=none"
+  },
+  {
+    "id": "F3-no-collapse-frame",
+    "pass": true,
+    "detail": "pollCollapse=0/21 moCollapse=0/3 observerAttached=true"
+  },
+  {
+    "id": "F4-pre-unpinned-while-streaming",
+    "pass": true,
+    "detail": "streamStarted=true via=mouse.wheel scrollOk=true stream=true nb=0 top=6280 max=6730 gap=450 seg=0"
+  },
+  {
+    "id": "F4-error-keeps-reading-position",
+    "pass": true,
+    "detail": "finished=true topBefore=6280 topAfter=6280 delta=0 max=6758 nb=0"
+  },
+  {
+    "id": "F4-answer-error-has-mockerr",
+    "pass": true,
+    "detail": "domError=\"请求失败：LLM 返回 HTTP 500：MOCKERR-模拟服务故障\" storedError=\"请求失败：LLM 返回 HTTP 500：MOCKERR-模拟服务故障\" errorCount=1"
+  },
+  {
+    "id": "F4-question-kept",
+    "pass": true,
+    "detail": "question=\"第四问：服务故障 MOCKERR 演示\""
+  },
+  {
+    "id": "F4-no-collapse-frame",
+    "pass": true,
+    "detail": "pollCollapse=0/95 moCollapse=0/1 observerAttached=true"
+  },
+  {
+    "id": "F5-pre-unpinned-while-streaming",
+    "pass": true,
+    "detail": "streamStarted=true via=mouse.wheel scrollOk=true stream=true nb=0 top=7226 max=7676 gap=450 seg=3 btn=1 visible=true"
+  },
+  {
+    "id": "F5-latest-answer-repins-bottom",
+    "pass": true,
+    "detail": "repinned=true top=7676 max=7676 nb=1 btn=0"
+  },
+  {
+    "id": "F5-follow-after-repin",
+    "pass": true,
+    "detail": "settledSamples=77 worstTopMinusMax=0 lastSeg=12"
+  },
+  {
+    "id": "F5-finish-still-bottom",
+    "pass": true,
+    "detail": "finished=true top=9834 max=9834 nb=1"
+  },
+  {
+    "id": "F5-no-collapse-frame",
+    "pass": true,
+    "detail": "pollCollapse=0/128 moCollapse=0/12 observerAttached=true"
+  },
+  {
+    "id": "F6-pre-round1-unpinned-while-streaming",
+    "pass": true,
+    "detail": "streamStarted=true via=mouse.wheel scrollOk=true stream=true nb=0 top=10302 max=10752 gap=450 seg=3"
+  },
+  {
+    "id": "F6a-no-collapse-frame",
+    "pass": true,
+    "detail": "pollCollapse=0/130 moCollapse=0/12 observerAttached=true"
+  },
+  {
+    "id": "F6-new-question-enters-view",
+    "pass": true,
+    "detail": "rescrolled=false nbAtSend=0 gapAtSend=450 repinned=true top=13353 max=13353 nb=1 btn=0 settledAtBottom=18/0"
+  },
+  {
+    "id": "F6-pre-rescroll-unpinned-while-streaming",
+    "pass": true,
+    "detail": "streamStarted=true via=mouse.wheel scrollOk=true stream=true nb=0 top=13377 max=13827 gap=450 seg=3"
+  },
+  {
+    "id": "F6-later-deltas-no-pull",
+    "pass": true,
+    "detail": "samples=24 laterSegs=3 maxDrift=0 topAtScroll=13377 topAfterFinish=13377"
+  },
+  {
+    "id": "F6b-no-collapse-frame",
+    "pass": true,
+    "detail": "pollCollapse=0/102 moCollapse=0/12 observerAttached=true"
+  },
+  {
+    "id": "G-poll-interval-le-80ms",
+    "pass": true,
+    "detail": "finish窗口 p95=33ms avg=31.1ms max=36ms >80ms:0/757"
+  }
+]
