@@ -3,7 +3,7 @@
 // 浮窗内快捷键仅在浮窗展开且按键发生在浮窗内时拦截（不劫持页面与 B 站播放器按键）。
 
 export type PanelShortcutAction =
-  | 'stopOrCollapse' // 停止生成；无生成时逐层关闭浮窗内覆盖层，最外层收起
+  | 'stopOrCollapse' // 先逐层关闭弹层与详情；回到主对话后，生成中停止回答，否则收起浮窗
   | 'newChat' // 新对话
   | 'copyLastReply' // 复制最后一条 AI 回复
   | 'historyDrawer' // 历史会话抽屉
@@ -20,7 +20,7 @@ export const PANEL_SHORTCUT_META: PanelShortcutMeta[] = [
   {
     id: 'stopOrCollapse',
     label: '停止 / 收起',
-    desc: '流式生成中先停止（保留已生成部分）；否则依次关闭菜单 → 历史抽屉 → 引用面板，最外层时收起浮窗',
+    desc: '优先关闭弹层或详情；回到主对话后，生成中停止回答，否则收起浮窗',
   },
   { id: 'newChat', label: '新对话', desc: '新建会话并聚焦输入框' },
   { id: 'copyLastReply', label: '复制最后一条回复', desc: '复制最近一条 AI 回复到剪贴板' },
