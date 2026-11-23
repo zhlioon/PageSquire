@@ -5,6 +5,9 @@
 // A3 迁移（2026-11）：面板改为 430px 宽、上下留边近全高形态（top:58/bottom:22 量级）；
 // 收起态采用紧凑的纯图标 launcher，位置夹紧与展开锚点均按实际尺寸计算。
 // 本文件新增宿主页滚动锁定（A3 已验收方案，自原型 a3.js setPageScrollLocked 逐行移植）。
+import type { BallAnchor } from '../shared/types';
+
+export type { BallAnchor };
 
 export interface Pos {
   x: number;
@@ -18,11 +21,17 @@ export interface ScrollMemo {
   bottom: boolean;
 }
 
-/** 标签页 UI 快照：v=面板是否展开；ball/panel/w 为布局记忆，scroll 为阅读位置记忆；
+/** 标签页 UI 快照：v=面板是否展开；ballA/panel/w 为布局记忆，scroll 为阅读位置记忆；
  *  sids 为按页面 URL 绑定的会话 id（见字段注释） */
 export interface UiMirror {
   v: 0 | 1;
+  /** @deprecated 已废弃，只为旧格式迁移保留读取——新代码一律写 ballA（距边锚点）。
+   *  旧版存视口左上坐标，挂载时被各页 clampBall 夹过的显示值回写覆盖，每经过一个更窄
+   *  页面球单向缩一点、回宽页面不恢复（漂移根因）；读取处经 ballAnchorFromStored 归一兼容，
+   *  ballA 优先 */
   ball?: Pos;
+  /** 球位锚点记忆（距边锚点，见 BallAnchor）：挂载/拖拽只写锚点不写夹紧后的显示坐标 */
+  ballA?: BallAnchor;
   panel?: Pos;
   w?: number;
   scroll?: ScrollMemo;
@@ -91,6 +100,48 @@ export function defaultBallPos(): Pos {
     x: Math.max(8, window.innerWidth - LAUNCHER_W - 27),
     y: Math.max(8, window.innerHeight - LAUNCHER_H - 29),
   };
+}
+
+// ===================== 球位锚点（距边记忆，根治视口坐标记忆的逐页夹紧漂移） =====================
+// 旧方案存视口左上坐标 {x,y}：每页挂载按当前视口 clampBall（贴右缘的球在带滚动条的窄页面
+// 被往里夹），夹过的显示值回写镜像/存储覆盖原记忆——同标签页每经过一个更窄页面球单向缩一点。
+// 锚点改为每轴记「距较近边的距离 + 靠哪条边」：滚动条出现/消失（宽度 ±15px）、窗口尺寸变化
+// 时贴边距离不变，球贴边不动，天然不漂。
+
+/** 屏幕坐标 → 距边锚点：每轴取坐标 ≤ 视口中线 ? 近左/上 : 近右/下（边界归近侧，右下默认位恒落 r/b） */
+export function toBallAnchor(p: Pos): BallAnchor {
+  return {
+    ax: p.x <= window.innerWidth / 2 ? p.x : window.innerWidth - p.x,
+    axEdge: p.x <= window.innerWidth / 2 ? 'l' : 'r',
+    ay: p.y <= window.innerHeight / 2 ? p.y : window.innerHeight - p.y,
+    ayEdge: p.y <= window.innerHeight / 2 ? 't' : 'b',
+  };
+}
+
+/** 距边锚点 → 当前视口的屏幕坐标（不夹紧，越界由调用方 clampBall 兜底——锚点跨视口还原
+ *  时近边距离在小视口可能放不下球，夹紧只为显示，不得回写记忆） */
+export function fromBallAnchor(a: BallAnchor): Pos {
+  return {
+    x: a.axEdge === 'l' ? a.ax : window.innerWidth - a.ax,
+    y: a.ayEdge === 't' ? a.ay : window.innerHeight - a.ay,
+  };
+}
+
+/** 归一化已存储的球位：接受锚点格式或旧 {x,y} 坐标格式（老用户升级后首次读取按当前视口
+ *  一次性换算成锚点，下次拖拽自然落新格式，不做存储迁移写入）；形状异常返回 null */
+export function ballAnchorFromStored(v: unknown): BallAnchor | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const ax = num(o.ax);
+  const ay = num(o.ay);
+  if (ax !== null && ay !== null && (o.axEdge === 'l' || o.axEdge === 'r') && (o.ayEdge === 't' || o.ayEdge === 'b')) {
+    return { ax, axEdge: o.axEdge, ay, ayEdge: o.ayEdge };
+  }
+  const x = num(o.x);
+  const y = num(o.y);
+  if (x !== null && y !== null) return toBallAnchor({ x, y }); // 旧坐标格式：按当前视口换算
+  return null;
 }
 
 // ===================== 标签页镜像（sessionStorage，同步 API） =====================
@@ -169,6 +220,13 @@ export function migrateMirrorSid(): void {
   if (next !== m) writeUiMirror(next);
 }
 
+/** 镜像球位字段 → 锚点（ballA 优先，旧 ball 坐标归一兼容；均无 → null）。
+ *  归一后以锚点还原屏幕坐标再夹紧：锚点是记忆真源，clamp 只作用于显示 */
+function ballPosFromMirror(m: UiMirror): Pos | null {
+  const a = m.ballA ?? (m.ball ? ballAnchorFromStored(m.ball) : null);
+  return a ? clampBall(fromBallAnchor(a)) : null;
+}
+
 /** 首帧宿主位置：镜像优先（刷新后零位移闪现）；无镜像 → 右下角占位 */
 export function hostPosFromMirror(): Pos {
   const m = readUiMirror();
@@ -179,9 +237,9 @@ export function hostPosFromMirror(): Pos {
       ? clamp(m.w, PANEL_MIN_W, Math.max(PANEL_MIN_W, window.innerWidth - 16))
       : PANEL_DEFAULT_W;
     if (m.panel) return clampPanelPos(m.panel, w);
-    return anchorForPanel(m.ball ?? fallback, w);
+    return anchorForPanel(ballPosFromMirror(m) ?? fallback, w);
   }
-  return m.ball ? clampBall(m.ball) : fallback;
+  return ballPosFromMirror(m) ?? fallback;
 }
 
 // ===================== 宿主页滚动锁定（A3 已验收方案） =====================

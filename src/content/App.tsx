@@ -53,6 +53,9 @@ import {
   clampPanelPos,
   anchorForPanel,
   defaultBallPos,
+  toBallAnchor,
+  fromBallAnchor,
+  ballAnchorFromStored,
   readUiMirror,
   updateUiMirror,
   pageKey,
@@ -63,6 +66,7 @@ import {
   PANEL_MIN_W,
   PANEL_DEFAULT_W,
   type Pos,
+  type BallAnchor,
   type ScrollMemo,
 } from './ui-layout';
 import {
@@ -141,11 +145,25 @@ export function App({ setHostPos, drainPending }: Props) {
   } | null>(null);
   /** 通用确认弹层（A3 confirm-overlay）：任务删除/会话删除等（替换 window.confirm） */
   const [askConfirm, setAskConfirm] = useState<{ title: string; text: string; onOk: () => void } | null>(null);
-  /** 悬浮球/launcher 位置（视口坐标，拖拽后记忆；首帧从标签页镜像同步恢复） */
+  /** 球位记忆解析链（初始化与挂载 effect 统一走这条）：镜像 ballA → 镜像旧 ball
+   *  （ballAnchorFromStored 归一，老用户升级一次性按当前视口换算）→ ps.ui.ballPos（同上归一，
+   *  异步补齐，见挂载 effect）→ null（显示用 defaultBallPos） */
+  const resolveBallAnchor = (): BallAnchor | null => {
+    const m = readUiMirror();
+    return m?.ballA ?? (m?.ball ? ballAnchorFromStored(m.ball) : null);
+  };
+  /** 悬浮球/launcher 显示位置（视口坐标）：由锚点派生 clampBall(fromBallAnchor(anchor))，
+   *  无记忆时 defaultBallPos。只作渲染与拖拽，不再是记忆真源 */
   const [ballPos, setBallPosState] = useState<Pos>(() => {
-    const b = readUiMirror()?.ball;
-    return b ? clampBall(b) : defaultBallPos();
+    const a = resolveBallAnchor();
+    return a ? clampBall(fromBallAnchor(a)) : defaultBallPos();
   });
+  /** 球位记忆真源：距边锚点（见 BallAnchor）。滚动条出现/消失、窗口尺寸变化时贴边距离不变
+   *  → 球贴边不动；旧方案存视口坐标，挂载时被各页 clampBall 夹过的显示值回写记忆，同标签页
+   *  每经过一个更窄页面球单向缩一点、回宽页面不恢复（漂移根因，已废除该写入路径）。
+   *  undefined=首帧尚未解析的哨兵（避免每次渲染重读镜像），首帧与显示坐标同帧就位 */
+  const ballAnchorRef = useRef<BallAnchor | null | undefined>(undefined);
+  if (ballAnchorRef.current === undefined) ballAnchorRef.current = resolveBallAnchor();
   const ballPosRef = useRef(ballPos);
   ballPosRef.current = ballPos;
   /** 面板宽度（U1：拖拽左缘调整，持久化 ps.ui.panelWidth） */
@@ -298,10 +316,16 @@ export function App({ setHostPos, drainPending }: Props) {
       // 镜像缺失的字段（首进本标签页）用全局 ps.ui 补齐
       const m = readUiMirror(); // 旧 sid 已在本 effect 开头迁移成 sids，这里读到的即新格式
       scrollMemoRef.current = m?.scroll ?? null; // U5b：接续本标签页上次的阅读位置
-      if (ui.ballPos && !m?.ball) {
-        const p = clampBall(ui.ballPos);
-        ballPosRef.current = p;
-        setBallPosState(p);
+      if (ui.ballPos && !m?.ballA && !m?.ball) {
+        // 镜像缺球位字段（首进本标签页）→ 全局 ps.ui 补齐：ballPos 现为锚点格式，
+        // 旧记录残留 {x,y} 经归一按当前视口一次性换算（升级兼容，不做迁移写入）
+        const a = ballAnchorFromStored(ui.ballPos);
+        if (a) {
+          const p = clampBall(fromBallAnchor(a));
+          ballAnchorRef.current = a;
+          ballPosRef.current = p;
+          setBallPosState(p);
+        }
       }
       if (ui.panelWidth && ui.panelWidth >= PANEL_MIN_W && !m?.w) {
         // U1：恢复记忆宽度并夹紧到当前视口
@@ -320,9 +344,16 @@ export function App({ setHostPos, drainPending }: Props) {
       const showInitial = settings.autoExpand ? true : (m ? m.v === 1 : ui.floatingVisible);
       setVisible(showInitial);
       if (showInitial) clearUnread(); // D6：挂载即展开（镜像展开态/autoExpand）→ 面板可见视为已读
+      // 挂载回写镜像（布局快照）：球位写锚点不写显示坐标——显示值经 clampBall（带滚动条的窄
+      // 页面把贴右缘的球往里夹），旧实现把夹过的值回写镜像，同标签页每经过一个更窄页面球单向
+      // 缩一点、回宽页面不恢复（漂移污染源，本行即根治点）。有真实记忆写原锚点（严禁从夹紧后
+      // 的显示坐标反推）；无记忆写默认位锚点并同步进 ref，使 resize 期间也贴角跟随。
+      // 旧 ball 字段不再写：读取归一后 ballA 优先，镜像残留旧 ball 无妨
+      const ballA = ballAnchorRef.current ?? toBallAnchor(defaultBallPos());
+      ballAnchorRef.current = ballA;
       updateUiMirror({
         v: showInitial ? 1 : 0,
-        ball: ballPosRef.current,
+        ballA,
         panel: panelPosRef.current ?? undefined,
         w: Math.round(panelWRef.current),
       });
@@ -375,7 +406,11 @@ export function App({ setHostPos, drainPending }: Props) {
   // 也不给下次展开留下屏外记忆（否则"上次位置"在改变窗口后彻底找不到）
   useEffect(() => {
     const onResize = () => {
-      const b = clampBall(ballPosRef.current);
+      // 从锚点重算显示坐标再夹紧：锚点（距边距离）不变 → 球贴边不动，滚动条出现/消失、
+      // 窗口尺寸变化只纠正显示，不落盘（记忆真源仍是锚点，不给下次留下漂移过的值）；
+      // 锚点未就位（挂载极早期）退回夹紧当前显示值
+      const a = ballAnchorRef.current;
+      const b = clampBall(a ? fromBallAnchor(a) : ballPosRef.current);
       if (b.x !== ballPosRef.current.x || b.y !== ballPosRef.current.y) {
         ballPosRef.current = b;
         setBallPosState(b);
@@ -498,10 +533,16 @@ export function App({ setHostPos, drainPending }: Props) {
         void getUiState()
           .then((ui) => {
             if (ui.ballPos) {
-              const b = clampBall(ui.ballPos);
-              if (b.x !== ballPosRef.current.x || b.y !== ballPosRef.current.y) {
-                ballPosRef.current = b;
-                setBallPosState(b);
+              // 其他标签页拖出的球位记忆（锚点格式；旧 {x,y} 归一兼容）→ 同步锚点真源，
+              // 显示坐标由锚点还原后夹紧（行为与旧实现等价，数据源由坐标变锚点）
+              const a = ballAnchorFromStored(ui.ballPos);
+              if (a) {
+                ballAnchorRef.current = a;
+                const b = clampBall(fromBallAnchor(a));
+                if (b.x !== ballPosRef.current.x || b.y !== ballPosRef.current.y) {
+                  ballPosRef.current = b;
+                  setBallPosState(b);
+                }
               }
             }
             if (ui.panelPos) {
@@ -1462,13 +1503,15 @@ export function App({ setHostPos, drainPending }: Props) {
       posBusyRef.current = false;
       if (moved) {
         const p = { x: Math.round(ballPosRef.current.x), y: Math.round(ballPosRef.current.y) };
+        const a = toBallAnchor(p); // 落盘记忆是锚点（距较近边的距离），非视口坐标
+        ballAnchorRef.current = a; // 记忆真源同步，resize/后续还原都以新锚点为准
         // 抑制随后的合成 click：拖拽松手后浏览器仍会派发 click，若不抑制会误触
         // show() 展开，且其 setUiState({floatingVisible}) 与本处 setUiState({ballPos})
         // 的读-改-写竞态会把刚写的位置记忆覆盖掉（验收 D3）
         ballPointerTapRef.current = true;
         setTimeout(() => (ballPointerTapRef.current = false), 400);
-        void setUiState({ ballPos: p }); // 位置记忆（跨页面/重启恢复）
-        updateUiMirror({ ball: p }); // 本页刷新首帧直达
+        void setUiState({ ballPos: a }); // 位置记忆（锚点格式，跨页面/重启恢复）
+        updateUiMirror({ ballA: a }); // 本页刷新首帧直达
       } else {
         ballPointerTapRef.current = true; // 抑制随后的合成 click，防双 show
         setTimeout(() => (ballPointerTapRef.current = false), 400);

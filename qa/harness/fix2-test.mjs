@@ -121,10 +121,20 @@ const openMenuAnd = async (page, testid) => {
     before.left !== after.left &&
     Math.abs(parseInt(after.left) - parseInt(before.left)) > 100 &&
     Math.abs(parseInt(after.top) - parseInt(before.top)) > 100;
+  // 锚点适配（2026-11，ball-anchor-pos）：记忆落盘为距边锚点 {ax,axEdge,ay,ayEdge}（无 x/y），
+  // 断言 = 锚点形状 + 锚点按当前视口还原的坐标与球 DOM 位置差 ≤2px
+  const vw = await page.evaluate(() => window.innerWidth);
+  const vh = await page.evaluate(() => window.innerHeight);
+  const isAnchor =
+    !!stored && Number.isFinite(stored.ax) && (stored.axEdge === 'l' || stored.axEdge === 'r')
+    && Number.isFinite(stored.ay) && (stored.ayEdge === 't' || stored.ayEdge === 'b')
+    && stored.x === undefined && stored.y === undefined;
+  const expX = isAnchor ? (stored.axEdge === 'l' ? stored.ax : vw - stored.ax) : NaN;
+  const expY = isAnchor ? (stored.ayEdge === 't' ? stored.ay : vh - stored.ay) : NaN;
   rec.record(
     'ball-drag-and-remember',
-    moved && !!stored && Math.abs(stored.x - parseInt(after.left)) < 4,
-    `before=(${before.left},${before.top}) after=(${after.left},${after.top}) stored=${JSON.stringify(stored)}`,
+    moved && isAnchor && Math.abs(expX - parseInt(after.left)) <= 2 && Math.abs(expY - parseInt(after.top)) <= 2,
+    `before=(${before.left},${before.top}) after=(${after.left},${after.top}) stored(anchor)=${JSON.stringify(stored)} 还原期望(${expX},${expY})`,
   );
   // 重开页面 → 位置恢复（关掉 autoExpand 让悬浮球显示）
   await ctrl.evaluate(async () => {
@@ -142,10 +152,16 @@ const openMenuAnd = async (page, testid) => {
     return { left: h.style.left, top: h.style.top, hasBall: !!h.shadowRoot?.querySelector('[data-testid=ps-ball]') };
   });
   await L.shot(page, 'fix2-04-ball-restored.png');
+  // 锚点适配（2026-11，ball-anchor-pos）：恢复坐标按锚点 + 当前视口还原，与球 DOM 位置差 ≤2px
+  const vwR = await page.evaluate(() => window.innerWidth);
+  const vhR = await page.evaluate(() => window.innerHeight);
+  const expXR = stored && Number.isFinite(stored.ax) ? (stored.axEdge === 'l' ? stored.ax : vwR - stored.ax) : NaN;
+  const expYR = stored && Number.isFinite(stored.ay) ? (stored.ayEdge === 't' ? stored.ay : vhR - stored.ay) : NaN;
   rec.record(
     'ball-position-restored',
-    restored.hasBall && Math.abs(parseInt(restored.left) - (stored?.x ?? -999)) < 6,
-    `restored=(${restored.left},${restored.top}) vs stored=${JSON.stringify(stored)}`,
+    restored.hasBall && Number.isFinite(expXR) && Number.isFinite(expYR)
+      && Math.abs(parseInt(restored.left) - expXR) <= 2 && Math.abs(parseInt(restored.top) - expYR) <= 2,
+    `restored=(${restored.left},${restored.top}) vs anchor${JSON.stringify(stored)}→还原期望(${expXR},${expYR})`,
   );
   // 恢复默认位置与 autoExpand（避免影响后续测试的浮窗布局）
   await ctrl.evaluate(async () => {

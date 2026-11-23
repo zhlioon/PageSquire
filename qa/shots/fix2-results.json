@@ -12,22 +12,22 @@
   {
     "id": "header-tasks-entry",
     "pass": true,
-    "detail": "chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/popup.html?summon=605296796"
+    "detail": "chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/popup.html?summon=272670168"
   },
   {
     "id": "ball-drag-and-remember",
     "pass": true,
-    "detail": "before=(1159px,824px) after=(1009px,664px) stored={\"x\":1009,\"y\":664}"
+    "detail": "before=(1217px,835px) after=(1067px,675px) stored(anchor)={\"ax\":213,\"axEdge\":\"r\",\"ay\":225,\"ayEdge\":\"b\"} 还原期望(1067,675)"
   },
   {
     "id": "ball-position-restored",
     "pass": true,
-    "detail": "restored=(1009px,664px) vs stored={\"x\":1009,\"y\":664}"
+    "detail": "restored=(1067px,675px) vs anchor{\"ax\":213,\"axEdge\":\"r\",\"ay\":225,\"ayEdge\":\"b\"}→还原期望(1067,675)"
   },
   {
     "id": "panel-anchor-in-viewport",
     "pass": true,
-    "detail": "{\"x\":625,\"y\":8,\"w\":430,\"h\":820}"
+    "detail": "{\"x\":673,\"y\":8,\"w\":430,\"h\":820}"
   },
   {
     "id": "bili-spa-button-appears",

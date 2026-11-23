@@ -2,15 +2,16 @@
 // 会话/任务为记录级键（R5）：索引键存 id 有序数组，单条记录各占一个键。
 // chrome.storage.local 对不同键的 set 天然原子——多标签页并发写不同会话/任务互不覆盖。
 import { KEYS, sessionKey, taskKey, DEFAULT_SETTINGS } from './constants';
-import type { Settings, Session, Task } from './types';
+import type { Settings, Session, Task, BallAnchor } from './types';
 
 export { KEYS };
 
 export interface UiState {
   /** 浮窗是否展开（用户上次手动操作的结果） */
   floatingVisible: boolean;
-  /** 悬浮球位置（视口左上原点 px；拖拽后记忆，跨页面/重启恢复） */
-  ballPos?: { x: number; y: number };
+  /** 悬浮球位置记忆（距边锚点：每轴「距较近边的距离 + 靠哪条边」；拖拽后记忆，跨页面/重启恢复）。
+   *  旧记录残留视口坐标 {x,y}，读取处经 ballAnchorFromStored 按当前视口归一兼容，不做迁移写入 */
+  ballPos?: BallAnchor;
   /** 面板宽度（U1：拖拽左缘调整后记忆，重开恢复并夹紧视口） */
   panelWidth?: number;
   /** 面板位置（U5：拖拽 header 后记忆，收起重开回到此处；无则按球位锚定展开） */

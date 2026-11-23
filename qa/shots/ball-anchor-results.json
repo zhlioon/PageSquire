@@ -1,0 +1,52 @@
+[
+  {
+    "id": "D1-same-viewport-roundtrip",
+    "pass": true,
+    "detail": "drag后(1170,700) F5后(1170,700) Δ(0,0) ballA={\"ax\":110,\"axEdge\":\"r\",\"ay\":200,\"ayEdge\":\"b\"}"
+  },
+  {
+    "id": "D2a-right-edge-drag",
+    "pass": true,
+    "detail": "gap=27 ballPos={\"ax\":63,\"axEdge\":\"r\",\"ay\":200,\"ayEdge\":\"b\"}"
+  },
+  {
+    "id": "D2b-narrow-roundtrip-no-drift",
+    "pass": true,
+    "detail": "gap0=27 →@1265=27(vw=1265) →回1280=27；锚点 ax: mirror(63/r) storage(63/r) 期望(63/r)"
+  },
+  {
+    "id": "D3-legacy-xy-normalized",
+    "pass": true,
+    "detail": "球(1000,700) 右间隙 1280前=244@1265=244回1280=244；ps.ui.ballPos 仍旧格式={\"x\":1000,\"y\":700}"
+  },
+  {
+    "id": "D4-left-anchor",
+    "pass": true,
+    "detail": "拖后左距=8 →@1400 左距=8 顶=400 ballA={\"ax\":8,\"axEdge\":\"l\",\"ay\":400,\"ayEdge\":\"t\"}"
+  },
+  {
+    "id": "D5-extreme-shrink",
+    "pass": true,
+    "detail": "gap0=27 缩到800球={\"left\":737,\"top\":700,\"right\":773,\"bottom\":736}(vw=800,可见=true) 回1280 gap=27 ballPos.ax=63(期望63)"
+  },
+  {
+    "id": "D6-anchor-shape-persisted",
+    "pass": true,
+    "detail": "ballPos={\"ax\":500,\"axEdge\":\"l\",\"ay\":300,\"ayEdge\":\"t\"} anchor形状=true 镜像ballA={\"ax\":500,\"axEdge\":\"l\",\"ay\":300,\"ayEdge\":\"t\"} 还原期望(500,300) 实际(500,300)"
+  },
+  {
+    "id": "D7-cross-tab-sync",
+    "pass": true,
+    "detail": "B拖后(400,300) A跟随(400,300)"
+  },
+  {
+    "id": "D8a-panel-anchor-and-collapse",
+    "pass": true,
+    "detail": "展开host(506,72) 收起host(900,300) 球(900,300) 视口内=true"
+  },
+  {
+    "id": "D8b-panel-drag-memory",
+    "pass": true,
+    "detail": "拖后(306,8) 收起重开(306,8)"
+  }
+]

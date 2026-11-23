@@ -17,7 +17,7 @@
   {
     "id": "S3b-panelpos-persisted",
     "pass": true,
-    "detail": "storage={\"x\":403,\"y\":8} mirror={\"v\":1,\"ball\":{\"x\":1217,\"y\":835},\"w\":430,\"panel\":{\"x\":403,\"y\":8}} p1(403,8)"
+    "detail": "storage={\"x\":403,\"y\":8} mirror={\"v\":1,\"ballA\":{\"ax\":63,\"axEdge\":\"r\",\"ay\":65,\"ayEdge\":\"b\"},\"w\":430,\"unread\":false,\"panel\":{\"x\":403,\"y\":8}} p1(403,8)"
   },
   {
     "id": "S3c-reopen-at-remembered-pos",
@@ -27,7 +27,7 @@
   {
     "id": "S4a-ball-move-persisted",
     "pass": true,
-    "detail": "ballPos={\"x\":1017,\"y\":685}"
+    "detail": "ballPos={\"ax\":263,\"axEdge\":\"r\",\"ay\":215,\"ayEdge\":\"b\"}"
   },
   {
     "id": "S4b-panel-not-reattached-to-ball",
@@ -47,6 +47,6 @@
   {
     "id": "S6-refresh-first-frame-at-remembered",
     "pass": true,
-    "detail": "first(403,8) expect(403,8) outlier=false frames=105"
+    "detail": "first(403,8) expect(403,8) outlier=false frames=93"
   }
 ]

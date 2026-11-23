@@ -1,6 +1,16 @@
 // 全扩展共享类型定义
 import type { PanelShortcutAction } from './shortcuts';
 
+/** 球位锚点：每轴存「距较近边的距离 + 靠哪条边」。滚动条出现/消失或窗口尺寸变化时，
+ *  贴边距离不变 → 球贴边不动，根治旧视口坐标记忆被逐页 clamp 夹紧并回写的单向漂移。
+ *  定义在 shared 供 storage（ps.ui.ballPos 持久层）与 content/ui-layout（换算与镜像）共用 */
+export interface BallAnchor {
+  ax: number;            // 距参考竖边的距离
+  axEdge: 'l' | 'r';     // 参考竖边：l=左缘（ax=球左缘距视口左） r=右缘（ax=视口右缘距球左缘）
+  ay: number;            // 距参考横边的距离
+  ayEdge: 't' | 'b';
+}
+
 export interface Settings {
   /** LLM API Base URL，如 https://open.bigmodel.cn/api/paas/v4 */
   llmBaseUrl: string;
