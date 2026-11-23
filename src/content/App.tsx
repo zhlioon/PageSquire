@@ -145,9 +145,9 @@ export function App({ setHostPos, drainPending }: Props) {
   } | null>(null);
   /** 通用确认弹层（A3 confirm-overlay）：任务删除/会话删除等（替换 window.confirm） */
   const [askConfirm, setAskConfirm] = useState<{ title: string; text: string; onOk: () => void } | null>(null);
-  /** 球位记忆解析链（初始化与挂载 effect 统一走这条）：镜像 ballA → 镜像旧 ball
-   *  （ballAnchorFromStored 归一，老用户升级一次性按当前视口换算）→ ps.ui.ballPos（同上归一，
-   *  异步补齐，见挂载 effect）→ null（显示用 defaultBallPos） */
+  /** 球位记忆解析链（初始化与挂载 effect 统一走这条）：镜像 ballA（全局球位的本地即时缓存，
+   *  见 UiMirror.ballA）→ 镜像旧 ball（ballAnchorFromStored 归一，老用户升级一次性按当前视口
+   *  换算）→ ps.ui.ballPos（同上归一，异步补齐，见挂载 effect）→ null（显示用 defaultBallPos） */
   const resolveBallAnchor = (): BallAnchor | null => {
     const m = readUiMirror();
     return m?.ballA ?? (m?.ball ? ballAnchorFromStored(m.ball) : null);
@@ -164,6 +164,12 @@ export function App({ setHostPos, drainPending }: Props) {
    *  undefined=首帧尚未解析的哨兵（避免每次渲染重读镜像），首帧与显示坐标同帧就位 */
   const ballAnchorRef = useRef<BallAnchor | null | undefined>(undefined);
   if (ballAnchorRef.current === undefined) ballAnchorRef.current = resolveBallAnchor();
+  /** 球位锚点是否就绪：首帧镜像解析出锚点（同标签页刷新）→ 同步就绪，球/面板立即渲染零闪现，
+   *  行为与锚点改造前完全一致；镜像无锚点（新标签页/存储禁用/旧格式纯 '1' 镜像）→ 未就绪，
+   *  首帧不渲染——chrome.storage 只能异步读，先画默认位再跳到记忆位置是「先画错再跳对」，
+   *  宁可等挂载 effect 解析出最终锚点（全局记忆或默认位）后一次性出现在正确位置（与顶部
+   *  visible 同一哲学：宁可晚点出现也不闪跳）。挂载 effect 完成（含异常兜底走默认位）后置就绪 */
+  const [anchorReady, setAnchorReady] = useState<boolean>(() => ballAnchorRef.current !== null);
   const ballPosRef = useRef(ballPos);
   ballPosRef.current = ballPos;
   /** 面板宽度（U1：拖拽左缘调整，持久化 ps.ui.panelWidth） */
@@ -305,68 +311,88 @@ export function App({ setHostPos, drainPending }: Props) {
     migrateMirrorSid();
     initSelectionTracker(); // C4：跟踪页面非平凡选区（点击输入框后原选区会丢失）
     (async () => {
-      void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
-      const settings = await getSettings();
-      setShortcuts(resolvePanelShortcuts(settings.panelShortcuts));
-      // perTab 须在 refreshSessions 前就位（ref 直写绕过 setState 异步，挂载解析即按正确模式走）
-      perTabRef.current = settings.sessionPerTab;
-      setPerTab(settings.sessionPerTab);
-      const ui = await getUiState();
-      // 布局记忆恢复：镜像（本标签页快照）字段级优先——另一标签页的改动不牵连本页；
-      // 镜像缺失的字段（首进本标签页）用全局 ps.ui 补齐
-      const m = readUiMirror(); // 旧 sid 已在本 effect 开头迁移成 sids，这里读到的即新格式
-      scrollMemoRef.current = m?.scroll ?? null; // U5b：接续本标签页上次的阅读位置
-      if (ui.ballPos && !m?.ballA && !m?.ball) {
-        // 镜像缺球位字段（首进本标签页）→ 全局 ps.ui 补齐：ballPos 现为锚点格式，
-        // 旧记录残留 {x,y} 经归一按当前视口一次性换算（升级兼容，不做迁移写入）
-        const a = ballAnchorFromStored(ui.ballPos);
-        if (a) {
-          const p = clampBall(fromBallAnchor(a));
-          ballAnchorRef.current = a;
-          ballPosRef.current = p;
-          setBallPosState(p);
+      // 挂载初始化整体 try/finally：任何一步存储异常（getSettings/getUiState reject 等）都在
+      // finally 置锚点就绪（无锚点则默认位）——首帧隐藏的兜底必须稳，绝不允许球因存储故障永不出现
+      try {
+        void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
+        const settings = await getSettings();
+        setShortcuts(resolvePanelShortcuts(settings.panelShortcuts));
+        // perTab 须在 refreshSessions 前就位（ref 直写绕过 setState 异步，挂载解析即按正确模式走）
+        perTabRef.current = settings.sessionPerTab;
+        setPerTab(settings.sessionPerTab);
+        const ui = await getUiState();
+        // 布局记忆恢复：镜像缺失的字段（首进本标签页）用全局 ps.ui 补齐。panel/w 的镜像仍是
+        // 本标签页独立快照（另一标签页的改动不牵连本页刷新）；球位镜像（ballA）已降级为全局
+        // 球位的本地即时缓存（正常情形与全局一致，见下方挂载回写与 storage.onChanged 的持续刷新）
+        const m = readUiMirror(); // 旧 sid 已在本 effect 开头迁移成 sids，这里读到的即新格式
+        scrollMemoRef.current = m?.scroll ?? null; // U5b：接续本标签页上次的阅读位置
+        if (ui.ballPos && !m?.ballA && !m?.ball) {
+          // 镜像缺球位字段（首进本标签页）→ 全局 ps.ui 补齐：ballPos 现为锚点格式，
+          // 旧记录残留 {x,y} 经归一按当前视口一次性换算（升级兼容，不做迁移写入）
+          const a = ballAnchorFromStored(ui.ballPos);
+          if (a) {
+            const p = clampBall(fromBallAnchor(a));
+            ballAnchorRef.current = a;
+            ballPosRef.current = p;
+            setBallPosState(p);
+          }
         }
-      }
-      if (ui.panelWidth && ui.panelWidth >= PANEL_MIN_W && !m?.w) {
-        // U1：恢复记忆宽度并夹紧到当前视口
-        const w = clamp(ui.panelWidth, PANEL_MIN_W, window.innerWidth - 16);
-        panelWRef.current = w;
-        setPanelW(w);
-      }
-      if (ui.panelPos && !m?.panel) {
-        // U5：恢复记忆的面板位置
-        const p = clampPanelPos(ui.panelPos, panelWRef.current);
-        panelPosRef.current = p;
-        setPanelPosState(p);
-      }
-      // 镜像 = 本标签页上次的用户选择，优先于全局 floatingVisible（另一标签页的收起不应牵连本页刷新）；
-      // 读回后回写完整快照：autoExpand 用户从未点过球/收起，不回写则每次加载都要"球→面板"纠偏一次
-      const showInitial = settings.autoExpand ? true : (m ? m.v === 1 : ui.floatingVisible);
-      setVisible(showInitial);
-      if (showInitial) clearUnread(); // D6：挂载即展开（镜像展开态/autoExpand）→ 面板可见视为已读
-      // 挂载回写镜像（布局快照）：球位写锚点不写显示坐标——显示值经 clampBall（带滚动条的窄
-      // 页面把贴右缘的球往里夹），旧实现把夹过的值回写镜像，同标签页每经过一个更窄页面球单向
-      // 缩一点、回宽页面不恢复（漂移污染源，本行即根治点）。有真实记忆写原锚点（严禁从夹紧后
-      // 的显示坐标反推）；无记忆写默认位锚点并同步进 ref，使 resize 期间也贴角跟随。
-      // 旧 ball 字段不再写：读取归一后 ballA 优先，镜像残留旧 ball 无妨
-      const ballA = ballAnchorRef.current ?? toBallAnchor(defaultBallPos());
-      ballAnchorRef.current = ballA;
-      updateUiMirror({
-        v: showInitial ? 1 : 0,
-        ballA,
-        panel: panelPosRef.current ?? undefined,
-        w: Math.round(panelWRef.current),
-      });
-      await refreshSessions(true);
-      void refreshTasks();
-      const cmds = await getQuickCommands();
-      setCustoms(cmds);
-      // 消化模块级监听器在挂载前收到的命令（动态注入竞态窗口）
-      for (const c of drainPending()) {
-        if (c.type === 'ui.show') show();
-        else if (c.type === 'ui.newChat') void onSummonNewChat();
-        else if (c.type === 'ui.openReview') openReviewDrawer(c.taskId);
-        else toggle();
+        // 锚点就绪置位：上方镜像/全局 ps.ui 任一解析出锚点即用之，都无（从未拖过球/归一失败）
+        // 按默认位锚点兜底——新标签页的首帧隐藏到此解除，球/面板在正确位置一次性出现。
+        // 必须先于下方 setVisible(showInitial)（同一同步段、中间无 await）：autoExpand/镜像
+        // 展开的首渲染与锚点同帧生效，不出现「先空白再出面板」的两段式
+        if (ballAnchorRef.current == null) ballAnchorRef.current = toBallAnchor(defaultBallPos());
+        setAnchorReady(true);
+        if (ui.panelWidth && ui.panelWidth >= PANEL_MIN_W && !m?.w) {
+          // U1：恢复记忆宽度并夹紧到当前视口
+          const w = clamp(ui.panelWidth, PANEL_MIN_W, window.innerWidth - 16);
+          panelWRef.current = w;
+          setPanelW(w);
+        }
+        if (ui.panelPos && !m?.panel) {
+          // U5：恢复记忆的面板位置
+          const p = clampPanelPos(ui.panelPos, panelWRef.current);
+          panelPosRef.current = p;
+          setPanelPosState(p);
+        }
+        // 镜像 = 本标签页上次的用户选择，优先于全局 floatingVisible（另一标签页的收起不应牵连本页刷新）；
+        // 读回后回写完整快照：autoExpand 用户从未点过球/收起，不回写则每次加载都要"球→面板"纠偏一次
+        const showInitial = settings.autoExpand ? true : (m ? m.v === 1 : ui.floatingVisible);
+        setVisible(showInitial);
+        if (showInitial) clearUnread(); // D6：挂载即展开（镜像展开态/autoExpand）→ 面板可见视为已读
+        // 挂载回写镜像（布局快照）：ballA 写的是「全局球位的本地缓存」初值——镜像/全局记忆
+        // 解析出的最终锚点（无则默认位），刷新首帧同步直达；此后本页拖拽与 storage.onChanged
+        // 的跨标签页同步都会刷新这份缓存（镜像不再是独立球位记忆源，刷新不回跳）。
+        // panel/w 仍是本标签页独立记忆（面板布局有真实的按页独立需求，不跨标签同步）。
+        // 球位写锚点不写显示坐标——显示值经 clampBall（带滚动条的窄页面把贴右缘的球往里夹），
+        // 旧实现把夹过的值回写镜像，同标签页每经过一个更窄页面球单向缩一点、回宽页面不恢复
+        // （漂移污染源，本行即根治点）。有真实记忆写原锚点（严禁从夹紧后的显示坐标反推）；
+        // 无记忆写默认位锚点并同步进 ref，使 resize 期间也贴角跟随。旧 ball 字段不再写：
+        // 读取归一后 ballA 优先，镜像残留旧 ball 无妨
+        const ballA = ballAnchorRef.current ?? toBallAnchor(defaultBallPos());
+        ballAnchorRef.current = ballA;
+        updateUiMirror({
+          v: showInitial ? 1 : 0,
+          ballA,
+          panel: panelPosRef.current ?? undefined,
+          w: Math.round(panelWRef.current),
+        });
+        await refreshSessions(true);
+        void refreshTasks();
+        const cmds = await getQuickCommands();
+        setCustoms(cmds);
+        // 消化模块级监听器在挂载前收到的命令（动态注入竞态窗口）
+        for (const c of drainPending()) {
+          if (c.type === 'ui.show') show();
+          else if (c.type === 'ui.newChat') void onSummonNewChat();
+          else if (c.type === 'ui.openReview') openReviewDrawer(c.taskId);
+          else toggle();
+        }
+      } finally {
+        // 异常兜底：读取/归一链路任何一步抛出（存储故障）也置就绪——此刻若仍无锚点则按
+        // 默认位锚点渲染（ballPos state 首帧初值即 defaultBallPos），球绝不因存储故障永不出现
+        if (ballAnchorRef.current == null) ballAnchorRef.current = toBallAnchor(defaultBallPos());
+        setAnchorReady(true);
       }
     })();
   }, []);
@@ -534,10 +560,13 @@ export function App({ setHostPos, drainPending }: Props) {
           .then((ui) => {
             if (ui.ballPos) {
               // 其他标签页拖出的球位记忆（锚点格式；旧 {x,y} 归一兼容）→ 同步锚点真源，
-              // 显示坐标由锚点还原后夹紧（行为与旧实现等价，数据源由坐标变锚点）
+              // 显示坐标由锚点还原后夹紧（行为与旧实现等价，数据源由坐标变锚点）；
+              // 同时回写本页镜像 ballA——镜像球位是全局记忆的本地即时缓存而非独立记忆源，
+              // 不回写则本页刷新会读到自己拖动前的旧值而"回跳"到旧位置
               const a = ballAnchorFromStored(ui.ballPos);
               if (a) {
                 ballAnchorRef.current = a;
+                updateUiMirror({ ballA: a }); // 缓存跟随全局：刷新快速路径读到的永远是全局最新
                 const b = clampBall(fromBallAnchor(a));
                 if (b.x !== ballPosRef.current.x || b.y !== ballPosRef.current.y) {
                   ballPosRef.current = b;
@@ -1510,8 +1539,8 @@ export function App({ setHostPos, drainPending }: Props) {
         // 的读-改-写竞态会把刚写的位置记忆覆盖掉（验收 D3）
         ballPointerTapRef.current = true;
         setTimeout(() => (ballPointerTapRef.current = false), 400);
-        void setUiState({ ballPos: a }); // 位置记忆（锚点格式，跨页面/重启恢复）
-        updateUiMirror({ ballA: a }); // 本页刷新首帧直达
+        void setUiState({ ballPos: a }); // 位置记忆（锚点格式，跨页面/重启恢复）——全局真源
+        updateUiMirror({ ballA: a }); // 全局缓存的本地刷新：本页刷新首帧直达
       } else {
         ballPointerTapRef.current = true; // 抑制随后的合成 click，防双 show
         setTimeout(() => (ballPointerTapRef.current = false), 400);
@@ -1964,6 +1993,14 @@ export function App({ setHostPos, drainPending }: Props) {
   const ballActive = streaming || hasRunning;
   /** D6 两态：有新事项 = 生成完成未读或任务待确认/失败（红点常亮，点开面板清除） */
   const hasBallDot = unread || tasks.some((t) => t.status === 'review' || t.status === 'failed');
+
+  if (!anchorReady) {
+    // 球位锚点未就绪（新标签页/存储禁用/旧格式纯 '1' 镜像的首帧）：chrome.storage 只能异步读，
+    // 先画默认位再跳到记忆位置是「先画错再跳对」——球与面板都不渲染，等挂载 effect 解析出
+    // 最终锚点（全局记忆或默认位，含异常兜底）后一次性出现在正确位置（与 visible 同哲学：
+    // 宁可晚点出现也不闪跳）。同标签页刷新（镜像有锚点）不进此分支，首帧即渲染零闪现
+    return null;
+  }
 
   if (!visible) {
     return (

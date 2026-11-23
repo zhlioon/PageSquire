@@ -1,6 +1,7 @@
 // 浮窗布局记忆与计算：位置/宽度的视口夹紧、球锚点展开、标签页镜像（sessionStorage）。
 // 镜像解决 chrome.storage 只能异步读的首帧问题：挂载瞬间同步恢复本标签页上次的
-// 可见性与布局（F5 后仍在），刷新零闪现；跨页面/重启的持久记忆仍在 ps.ui。
+// 可见性与面板布局、全局球位的最新缓存（F5 后仍在），刷新零闪现；跨页面/重启的
+// 持久记忆仍在 ps.ui。
 //
 // A3 迁移（2026-11）：面板改为 430px 宽、上下留边近全高形态（top:58/bottom:22 量级）；
 // 收起态采用紧凑的纯图标 launcher，位置夹紧与展开锚点均按实际尺寸计算。
@@ -21,7 +22,8 @@ export interface ScrollMemo {
   bottom: boolean;
 }
 
-/** 标签页 UI 快照：v=面板是否展开；ballA/panel/w 为布局记忆，scroll 为阅读位置记忆；
+/** 标签页 UI 快照：v=面板是否展开；ballA 为全局球位的本地即时缓存（见字段注释），
+ *  panel/w 为本标签页独立的面板布局记忆，scroll 为阅读位置记忆；
  *  sids 为按页面 URL 绑定的会话 id（见字段注释） */
 export interface UiMirror {
   v: 0 | 1;
@@ -30,7 +32,10 @@ export interface UiMirror {
    *  页面球单向缩一点、回宽页面不恢复（漂移根因）；读取处经 ballAnchorFromStored 归一兼容，
    *  ballA 优先 */
   ball?: Pos;
-  /** 球位锚点记忆（距边锚点，见 BallAnchor）：挂载/拖拽只写锚点不写夹紧后的显示坐标 */
+  /** 球位锚点（距边锚点，见 BallAnchor）：全局球位（ps.ui.ballPos）的本地即时缓存，不是独立
+ *  记忆源——本页拖拽落点、跨标签页经 storage.onChanged 收到的全局球位都会刷新它，刷新快速
+ *  路径（首帧同步读）拿到的永远是全局最新，不再回跳到本页拖动前的旧值；挂载/拖拽只写锚点
+ *  不写夹紧后的显示坐标 */
   ballA?: BallAnchor;
   panel?: Pos;
   w?: number;

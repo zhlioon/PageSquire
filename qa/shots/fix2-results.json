@@ -12,22 +12,22 @@
   {
     "id": "header-tasks-entry",
     "pass": true,
-    "detail": "chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/popup.html?summon=272670168"
+    "detail": "chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/popup.html?summon=272671098"
   },
   {
     "id": "ball-drag-and-remember",
     "pass": true,
-    "detail": "before=(1217px,835px) after=(1067px,675px) stored(anchor)={\"ax\":213,\"axEdge\":\"r\",\"ay\":225,\"ayEdge\":\"b\"} 还原期望(1067,675)"
+    "detail": "before=(900px,300px) after=(750px,140px) stored(anchor)={\"ax\":530,\"axEdge\":\"r\",\"ay\":140,\"ayEdge\":\"t\"} 还原期望(750,140)"
   },
   {
     "id": "ball-position-restored",
     "pass": true,
-    "detail": "restored=(1067px,675px) vs anchor{\"ax\":213,\"axEdge\":\"r\",\"ay\":225,\"ayEdge\":\"b\"}→还原期望(1067,675)"
+    "detail": "restored=(750px,140px) vs anchor{\"ax\":530,\"axEdge\":\"r\",\"ay\":140,\"ayEdge\":\"t\"}→还原期望(750,140)"
   },
   {
     "id": "panel-anchor-in-viewport",
     "pass": true,
-    "detail": "{\"x\":673,\"y\":8,\"w\":430,\"h\":820}"
+    "detail": "{\"x\":306,\"y\":8,\"w\":430,\"h\":820}"
   },
   {
     "id": "bili-spa-button-appears",
