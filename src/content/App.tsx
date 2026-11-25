@@ -1277,7 +1277,7 @@ export function App({ setHostPos, drainPending }: Props) {
     // 把 scrollTop 夹紧、钉底跟随被打断，收尾就跳回提问处。
     setStreaming(false);
     setStreamText('');
-    // 收尾帧跟随以用户最新阅读意图为准（DESIGN.md 5.3：上滚即暂停自动跟随，收尾不能把阅读
+    // 收尾帧跟随以用户最新阅读意图为准（DESIGN.md「阅读与滚动」：上滚即暂停自动跟随，收尾不能把阅读
     // 位置拉回底部）：此刻仍钉底才复用 H1 强制跟随通道——钉底用户的收尾照旧强制贴底，上面的
     // G2 同帧提交通道不变；已上滚则不置位，交给 H1 的未钉底分支（只刷新回底钮，不拉动）。
     // 完成/停止/出错/断连同口径。必须读实时 ref：pinnedRef 只随用户滚动即时变化，state 镜像
@@ -1469,7 +1469,7 @@ export function App({ setHostPos, drainPending }: Props) {
     setEditConfirm(null);
     if (layerStateRef.current === 'transcript') {
       // 字幕层展示的就是 subPreview，清掉后不能留它开着（否则 Esc 链会从一个不存在的字幕层跳去参考资料）。
-      // 焦点原在浮窗内时回到输入框——层卸载不得让焦点掉到网页（DESIGN.md 9.1）；不在浮窗内则不动
+      // 焦点原在浮窗内时回到输入框——层卸载不得让焦点掉到网页（DESIGN.md「返回与焦点」）；不在浮窗内则不动
       const refocus = document.activeElement === document.getElementById('__pagesquire_host__');
       setLayer(null);
       if (refocus) setTimeout(() => inputRef.current?.focus(), 0);

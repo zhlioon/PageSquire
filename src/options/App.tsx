@@ -327,7 +327,7 @@ export function App() {
   // 本轮：卡片级连接测试结果（profileId → 状态），多卡可各自独立测试
   const [cardTests, setCardTests] = useState<Record<string, CardTestState>>({});
 
-  // 确认层打开时先聚焦「取消」（设计规范第 3 节）；autoFocus 在动态插入时不可靠，显式聚焦
+  // 确认层打开时先聚焦「取消」（DESIGN.md「返回与焦点」）；autoFocus 在动态插入时不可靠，显式聚焦
   useEffect(() => {
     (document.querySelector('[data-testid=btn-discard-cancel]') as HTMLElement | null)?.focus();
   }, [discardConfirm]);

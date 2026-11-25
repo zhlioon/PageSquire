@@ -378,7 +378,7 @@
   width: 12px;
   height: 12px;
 }
-/* 弹层：抬升表面 + 弹出阴影（手册第 2 节），全部候选常驻不过滤 */
+/* 弹层：抬升表面 + 弹出阴影（DESIGN.md「圆角、边界与阴影」），全部候选常驻不过滤 */
 .ps-combo-pop {
   position: absolute;
   left: 0;
