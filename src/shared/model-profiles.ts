@@ -14,7 +14,8 @@ export interface ModelProfile {
 const PREFIX = 'ps.modelProfile.';
 const LOCAL_PROFILES = 'ps.modelProfiles.local';
 const LOCAL_META = 'ps.modelProfiles.meta';
-const BACKUP_PREFIX = 'ps.modelProfileBackup.';
+/** 「恢复上一版」功能已移除，其遗留备份键前缀仅用于一次性清理（cleanupLegacyProfileBackups） */
+const LEGACY_BACKUP_PREFIX = 'ps.modelProfileBackup.';
 const MAX_PROFILES = 20;
 type Meta = { sync: boolean; activeId?: string; initialized?: boolean; autoSelectSynced?: boolean; pendingConsent?: boolean };
 
@@ -58,6 +59,7 @@ export async function getModelProfiles(): Promise<{ profiles: ModelProfile[]; sy
 
 /** 首次打开设置时迁移旧配置；先持久化档案，再标记完成，失败时保留旧设置。 */
 export async function initializeModelProfiles(settings: Settings): Promise<void> {
+  void cleanupLegacyProfileBackups().catch(() => undefined); // 遗留备份清理兜底（主路径：background onInstalled）
   const m = await meta();
   if (m.initialized) return;
   const syncProfiles = await readSync();
@@ -100,7 +102,6 @@ export async function saveModelProfile(profile: ModelProfile, original?: ModelPr
   const existing = current.profiles.find(p => p.id === profile.id);
   if (!existing && current.profiles.length >= MAX_PROFILES) throw new Error('最多保存 20 份配置，请先删除一份');
   if (original && JSON.stringify(existing) !== JSON.stringify(original)) throw new Error('该配置已在其他设备修改，请重新载入后再保存');
-  if (existing && JSON.stringify(existing) !== JSON.stringify(profile)) await chrome.storage.local.set({ [BACKUP_PREFIX + profile.id]: existing });
   const bytes = new TextEncoder().encode(PREFIX + profile.id + JSON.stringify(profile)).length;
   if (current.sync && bytes > chrome.storage.sync.QUOTA_BYTES_PER_ITEM) throw new Error('配置过大，无法同步');
   if (current.sync) await chrome.storage.sync.set({ [PREFIX + profile.id]: profile });
@@ -113,22 +114,18 @@ export async function deleteModelProfile(id: string): Promise<void> {
   else await chrome.storage.local.set({ [LOCAL_PROFILES]: current.profiles.filter(p => p.id !== id) });
   const m = await meta();
   if (m.activeId === id) await putMeta({ ...m, activeId: undefined, autoSelectSynced: false });
-  await chrome.storage.local.remove(BACKUP_PREFIX + id);
 }
 
-export async function getModelProfileBackup(id: string): Promise<ModelProfile | undefined> {
-  const p = (await chrome.storage.local.get(BACKUP_PREFIX + id))[BACKUP_PREFIX + id];
-  return isProfile(p) ? p : undefined;
-}
-
-/** 同步值被覆盖时留本机副本；删除时不保留密钥。 */
-export async function rememberModelProfileChanges(changes: Record<string, chrome.storage.StorageChange>): Promise<void> {
-  for (const [key, change] of Object.entries(changes)) {
-    if (!key.startsWith(PREFIX)) continue;
-    const id = key.slice(PREFIX.length);
-    if (!change.newValue) await chrome.storage.local.remove(BACKUP_PREFIX + id);
-    else if (isProfile(change.oldValue) && JSON.stringify(change.oldValue) !== JSON.stringify(change.newValue)) await chrome.storage.local.set({ [BACKUP_PREFIX + id]: change.oldValue });
-  }
+/** 「恢复上一版」功能已移除（需求 5）：清除其遗留的备份键。
+ *  只匹配 ps.modelProfileBackup. 前缀，绝不触碰正式模型配置（ps.modelProfile.*、
+ *  ps.modelProfiles.local、ps.modelProfiles.meta）或其他任何用户数据。
+ *  调用时机：background onInstalled 一次性清理（扩展更新必然触发，覆盖全部存量用户）；
+ *  initializeModelProfiles 处兜底（清理幂等且轻量）。 */
+export async function cleanupLegacyProfileBackups(): Promise<number> {
+  const all = await chrome.storage.local.get(null);
+  const stale = Object.keys(all).filter((k) => k.startsWith(LEGACY_BACKUP_PREFIX));
+  if (stale.length) await chrome.storage.local.remove(stale);
+  return stale.length;
 }
 
 /** 取消同步只复制到本机，不删除云端；重新启用合并不同编号，重复编号保留云端版本。 */

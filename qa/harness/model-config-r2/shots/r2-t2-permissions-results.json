@@ -1,0 +1,37 @@
+[
+  {
+    "id": "R3-02 安装即授权全部预设域名",
+    "pass": true,
+    "detail": "27/27 hosts contains=true"
+  },
+  {
+    "id": "R3-03 预设操作无权限气泡",
+    "pass": true,
+    "detail": "探测=NO-BUTTON（保存预设地址全程）"
+  },
+  {
+    "id": "R3-04 自定义地址触发授权",
+    "pass": true,
+    "detail": "气泡探测=INVOKED（出现即证保留单独授权流程）"
+  },
+  {
+    "id": "R3-05 拒绝授权如实反馈",
+    "pass": true,
+    "detail": "未授予提示=true；文案=\"edge://extensions/shortcuts 复制chrome://extensions/shortcuts 复制未自动打开？查看地址✗ 已保存，但注意：未授予访问 LLM 服务（https://api.custom-test-2.example）的权限，AI 功能将不可用，其余设置已保存保存设置\\n  \\n\\n\""
+  },
+  {
+    "id": "R3-06a 预设域名为必需权限(安装即授权语义)",
+    "pass": true,
+    "detail": "预设域名remove=\"Error: You cannot remove required permissions.\" contains=true"
+  },
+  {
+    "id": "R3-06b 收回权限后如实处理",
+    "pass": false,
+    "detail": "未验证（环境限制：Edge 中 permissions.remove 对可选授权域名同样报 required，无法 API 模拟收回；管理页人工收回超出自动化范围）。等价逻辑（contains=false 分支）已由 R3-05 如实反馈覆盖"
+  },
+  {
+    "id": "R3-08 无伪造授权成功文案(辅助)",
+    "pass": true,
+    "detail": "产物无伪造授权文案；气泡文案由浏览器生成（R3-04/06 气泡出现为证）"
+  }
+]

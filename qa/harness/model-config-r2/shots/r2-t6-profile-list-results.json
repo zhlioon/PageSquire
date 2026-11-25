@@ -1,0 +1,52 @@
+[
+  {
+    "id": "R10-01 空列表如实",
+    "pass": true,
+    "detail": "卡片=0 计数=0/20 折叠入口=0"
+  },
+  {
+    "id": "R10-02 单卡片要素",
+    "pass": true,
+    "detail": "卡片=1 文本=\"w1 配置使用中自定义 · model-1编辑删除\""
+  },
+  {
+    "id": "R10-03 三份全见无折叠",
+    "pass": true,
+    "detail": "可见=3 折叠入口=0"
+  },
+  {
+    "id": "R10-04 四份默认三+折叠",
+    "pass": true,
+    "detail": "可见=3 折叠入口=true 计数=4/20"
+  },
+  {
+    "id": "R10-05 折叠外当前配置可见",
+    "pass": true,
+    "detail": "使用中在默认视图可见=true 默认=3 展开=4 收起=3"
+  },
+  {
+    "id": "R10-06 删除后计数与折叠收敛",
+    "pass": true,
+    "detail": "计数=3/20 可见=3 折叠入口=false（确认层含同步说明=true）"
+  },
+  {
+    "id": "R10-07 操作后焦点保持",
+    "pass": true,
+    "detail": "展开后=BUTTON 收起后=BUTTON 编辑后=BUTTON"
+  },
+  {
+    "id": "R10-08 二十份上限",
+    "pass": true,
+    "detail": "计数=20/20 添加禁用=true 提示=\"\""
+  },
+  {
+    "id": "G-02 同步开关默认开可关",
+    "pass": true,
+    "detail": "默认=true meta.sync=false 本机副本=1 云端保留=1 重开勾选=false"
+  },
+  {
+    "id": "G-08 设置保存一致",
+    "pass": true,
+    "detail": "noteDir=99_QA/ 档案model=g08-model（ps.settings 不再存 LLM 字段=修复版设计）"
+  }
+]

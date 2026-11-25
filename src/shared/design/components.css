@@ -304,6 +304,10 @@
   z-index: 100;
   padding: 20px;
 }
+/* 扩展页面（设置页等无定位容器的界面）用 fixed 覆盖视口，滚动页面时遮罩不漂移 */
+.confirm-overlay.fixed {
+  position: fixed;
+}
 .confirm-box {
   width: min(380px, 100%);
   padding: 25px;

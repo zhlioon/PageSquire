@@ -1,0 +1,87 @@
+[
+  {
+    "id": "R7-01 12 家厂家齐全",
+    "pass": true,
+    "detail": "缺失=[] 共35项: 阿里云百炼（国内版） | 阿里云百炼（国内版·Coding 套餐） | 阿里云百炼（国际版·Coding 套餐） | 阿里云百炼（国内版·Token 套餐） | 阿里云百炼（国际版·Token 套餐） | 阿里云百炼（国际版） | Anthropic | DeepSeek（官方） | Google | Kimi（国内版·Coding 套餐） | Kimi（海外版·Coding 套餐） | Kimi（国内版） | Kimi（海外版） | MiniMax（国内版·Coding 套餐） | MiniMax（国内版） | MiniMax（海外版·Coding 套餐） | MiniMax（海外版） | OpenAI | 阶跃星辰（海外版·Step 套餐） | 阶跃星辰（海外版） | 阶跃星辰（国内版·Step 套餐） | 阶跃星辰（国内版） | 腾讯 TokenHub（Coding 套餐） | 腾讯 TokenHub（Token 套餐） | 腾讯 TokenHub | 火山方舟（国内版·Coding 套餐） | 火山方舟（国内版） | 小米 MiMo（欧洲·Token 套餐） | 小米 MiMo（国内·Token 套餐） | 小米 MiMo（新加坡·Token 套餐）"
+  },
+  {
+    "id": "R7-02 无URL协议长名称",
+    "pass": true,
+    "detail": "违规=[]"
+  },
+  {
+    "id": "R7-03 智谱区域区分标签",
+    "pass": true,
+    "detail": "智谱条目=[\"智谱（海外版·Coding 套餐）\",\"智谱（海外版）\",\"智谱（国内版·Coding 套餐）\",\"智谱（国内版）\"]"
+  },
+  {
+    "id": "R7-04 同服务多协议不重复",
+    "pass": true,
+    "detail": "重复文本=[] 智谱条目=4 MiniMax条目=4（≤4 视为未按协议展开，具体形态见截图复核）"
+  },
+  {
+    "id": "R7-05/06 套餐抽查URL一致",
+    "pass": true,
+    "detail": "智谱（国内版）: https://open.bigmodel.cn/api/paas/v4 | MiniMax（国内版）: https://api.minimax.cn/v1 | Kimi（国内版）: https://api.moonshot.cn/v1"
+  },
+  {
+    "id": "R8-01 协议选项=厂家实际支持",
+    "pass": true,
+    "detail": "Google=[\"chat-completions\"] 期望=[\"chat-completions\"]；DeepSeek=[\"chat-completions\",\"messages\",\"responses\"] 期望=[\"chat-completions\",\"messages\",\"responses\"]"
+  },
+  {
+    "id": "R8-02 程序URL随协议更新",
+    "pass": true,
+    "detail": "https://api.deepseek.com → https://api.deepseek.com/anthropic/v1（期望 https://api.deepseek.com/anthropic/v1）"
+  },
+  {
+    "id": "R8-03 手填URL切协议保留",
+    "pass": true,
+    "detail": "切协议后=https://my-proxy.example/v1"
+  },
+  {
+    "id": "R8-04 手填唯一入口识别",
+    "pass": true,
+    "detail": "显示=\"DeepSeek（官方）\" 协议=chat-completions"
+  },
+  {
+    "id": "R8-05 多套餐同入口识别",
+    "pass": true,
+    "detail": "minimax.cn/v1 → \"MiniMax（已识别，请选择套餐）\"; bigmodel/api/v1 → \"智谱 AI（已识别，请选择套餐）\"（套餐未猜→人工复核截图）"
+  },
+  {
+    "id": "R8-06 未命中保持自定义",
+    "pass": true,
+    "detail": "显示=\"自定义（手动填写）\""
+  },
+  {
+    "id": "R8-07 手填保护与预设替换",
+    "pass": true,
+    "detail": "手填保留=https://my-proxy.example/v1 按钮数=1 点击后=https://api.deepseek.com"
+  },
+  {
+    "id": "R8-08 切厂家不带Key",
+    "pass": true,
+    "detail": "切换后Key字段=\"\" 档案Key=未保存"
+  },
+  {
+    "id": "R8-09 手改URL不被覆盖",
+    "pass": true,
+    "detail": "切协议后=https://my-own.example/deepseek 换厂家后=https://my-own.example/deepseek"
+  },
+  {
+    "id": "R8-10 连续操作终态一致",
+    "pass": true,
+    "detail": "DeepSeek终态=https://api.deepseek.com 智谱首选=https://open.bigmodel.cn/api/paas/v4 智谱终态=https://open.bigmodel.cn/api/paas/v4"
+  },
+  {
+    "id": "R9-01 候选DOM无重复",
+    "pass": true,
+    "detail": "MiniMax国内 chat: dom=2 unique=2 expected=2 | MiniMax国内 responses: dom=2 unique=2 expected=2 | 智谱国内 responses: dom=22 unique=22 expected=22 | 智谱海外 messages: dom=24 unique=24 expected=24"
+  },
+  {
+    "id": "R9-03 自定义模型名保留",
+    "pass": true,
+    "detail": "档案=my-custom-model-x 回显=my-custom-model-x"
+  }
+]

@@ -1,0 +1,17 @@
+[
+  {
+    "id": "X1 多套餐已存配置编辑回显与保存",
+    "pass": true,
+    "detail": "回显=\"MiniMax（已识别，请选择套餐）\" url=true model=true key=true 保存后档案完整=true"
+  },
+  {
+    "id": "X2 选套餐清模型且候选立即可选",
+    "pass": true,
+    "detail": "模型清空=true 新候选数=2 属Coding套餐=true URL=https://api.minimax.cn/v1（Key 同域名保留=true）"
+  },
+  {
+    "id": "X3 确认层Esc层内生效且聚焦取消",
+    "pass": true,
+    "detail": "打开时焦点=btn-discard-cancel 层内Esc关闭=true 未切换=true 层外Esc不关闭=true"
+  }
+]

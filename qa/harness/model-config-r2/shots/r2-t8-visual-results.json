@@ -1,0 +1,27 @@
+[
+  {
+    "id": "R9-02 展开截图取证完成",
+    "pass": true,
+    "detail": "datalist option=2；弹层可见性/列表重复判定见三张截图（dblclick/altdown/filtered）"
+  },
+  {
+    "id": "R9-04 键盘可达取证完成",
+    "pass": true,
+    "detail": "Tab次数=3 list属性=model-id-options；焦点可见性见截图复核"
+  },
+  {
+    "id": "L-01 桌面截图取证完成",
+    "pass": true,
+    "detail": "见 l01-desktop-settings.png"
+  },
+  {
+    "id": "L-02/03 窄窗口取证完成",
+    "pass": true,
+    "detail": "scrollWidth=390 nav可见=true；布局判定见截图复核"
+  },
+  {
+    "id": "R11-01 蓝点取证完成",
+    "pass": true,
+    "detail": "四状态+对照截图已存（initial/focus/typed/clicked/plain-input）；DOM线索={\"shadow\":true,\"input\":false}；判定=人工复核，无法复现时如实记录"
+  }
+]

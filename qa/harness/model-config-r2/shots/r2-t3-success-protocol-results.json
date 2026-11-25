@@ -1,0 +1,32 @@
+[
+  {
+    "id": "R4-01 成功文字与辨识度",
+    "pass": true,
+    "detail": "text=\"连接成功（mock-model，28ms）\" 图标数=0（辨识度见截图复核）"
+  },
+  {
+    "id": "R4-02 测试中状态",
+    "pass": true,
+    "detail": "btn=\"测试中…\" disabled=true early=null"
+  },
+  {
+    "id": "R4-03 鉴权失败如实展示",
+    "pass": true,
+    "detail": "text=\"LLM 返回 HTTP 401：invalid api key (mock 401)\""
+  },
+  {
+    "id": "R4-04 修改参数后成功状态失效",
+    "pass": true,
+    "detail": "改URL后=\"\" chip=\"待重新验证（连接参数已修改）\"/\"待重新验证（连接参数已修改）\""
+  },
+  {
+    "id": "R4-05 切换后旧成功提示不残留",
+    "pass": true,
+    "detail": "切换后=\"\""
+  },
+  {
+    "id": "R4-06/G-01 三协议连接成功",
+    "pass": true,
+    "detail": "chat-completions=成功 responses=成功 messages=成功"
+  }
+]

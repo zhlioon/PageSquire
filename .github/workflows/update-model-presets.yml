@@ -14,7 +14,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node tools/update-model-presets.mjs
+      - name: 更新预设并校验 host_permissions
+        run: node tools/update-model-presets.mjs
+        # 脚本会从生成数据推导预设域名并与 public/manifest.json 的 host_permissions 校验，
+        # 不一致时报错退出（本步骤失败 → 不创建 PR）。此时需按日志中的期望清单手工更新
+        # public/manifest.json 后重跑。
       - uses: peter-evans/create-pull-request@v7
         with:
           branch: automation/update-model-presets
@@ -22,4 +26,8 @@ jobs:
           title: 'chore: 更新模型预设'
           body: |
             从 models.dev 更新模型预设。请审核新增或移除的模型、接口地址和协议后再合并。
-          add-paths: src/shared/model-presets.ts
+            若预设入口域名有变化，需同步核对 public/manifest.json 的 host_permissions
+            （脚本已校验一致性，缺失域名会导致本流程失败）。
+          add-paths: |
+            src/shared/model-presets.ts
+            public/manifest.json

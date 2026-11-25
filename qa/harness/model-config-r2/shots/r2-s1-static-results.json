@@ -1,0 +1,37 @@
+[
+  {
+    "id": "R3-01 manifest覆盖全部预设域名",
+    "pass": true,
+    "detail": "27/27 hosts 已声明"
+  },
+  {
+    "id": "R3-06 无过宽必需权限",
+    "pass": true,
+    "detail": "host_permissions=30 条"
+  },
+  {
+    "id": "R9-05 dist与源数据一致(辅助)",
+    "pass": true,
+    "detail": "dist(options-jKsJ2qIm.js) 条数=86 src=86；数据层重复组合=10 组（展示层去重与否由 R9-01/02 真机判定）"
+  },
+  {
+    "id": "R5-辅助 备份键痕迹供判读",
+    "pass": true,
+    "detail": "1 处痕迹（若均为一次性清理逻辑则合法）：chunk-EEwFDyhJ.js: …e.\",p=\"ps.modelProfiles.local\",M=\"ps.modelProfiles.meta\",_=\"ps.modelProfileBackup.\",z=20;async function v(){return{sync:!0,...(await chrome.…"
+  },
+  {
+    "id": "R3-07 更新流程权限一致性(辅助)",
+    "pass": true,
+    "detail": "生成脚本涉及权限清单=true；workflow 校验权限=true（如未纳入需人工确认实现方式）"
+  },
+  {
+    "id": "G-07 typecheck 通过",
+    "pass": true,
+    "detail": "npm run typecheck 退出码 0"
+  },
+  {
+    "id": "G-07 dist产物完整",
+    "pass": true,
+    "detail": "DIST=C:\\Project\\PageSquire\\dist"
+  }
+]

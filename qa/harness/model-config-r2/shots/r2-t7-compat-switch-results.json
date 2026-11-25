@@ -1,0 +1,22 @@
+[
+  {
+    "id": "C-02 多档案与activeId保持",
+    "pass": true,
+    "detail": "档案=3 activeId=p-c2 表单URL=http://127.0.0.1:9/c2"
+  },
+  {
+    "id": "C-03 本机档案升级保留",
+    "pass": true,
+    "detail": "档案=1 sync=false URL=http://127.0.0.1:9/local"
+  },
+  {
+    "id": "G-06 验证chip三态",
+    "pass": true,
+    "detail": "idle=\"尚未测试\" verified=\"✓ 已验证 · 刚刚（m-g6）\" stale=\"待重新验证（连接参数已修改）\""
+  },
+  {
+    "id": "G-04 切换不打断已启动调用",
+    "pass": true,
+    "detail": "开始=true 切换后activeId=p-fast 完成内容=\"回答开始\" 稳定=true"
+  }
+]

@@ -1,0 +1,67 @@
+[
+  {
+    "id": "R5-01 无恢复上一版按钮",
+    "pass": true,
+    "detail": "命中=[]"
+  },
+  {
+    "id": "R5-02 保存不写备份",
+    "pass": true,
+    "detail": "备份键=[]"
+  },
+  {
+    "id": "R5-03 遗留备份清理正式保留",
+    "pass": true,
+    "detail": "首开后备份键=[] A保留=true B保留=true"
+  },
+  {
+    "id": "R5-04 sync变更不写备份",
+    "pass": true,
+    "detail": "备份键=[]"
+  },
+  {
+    "id": "R5-05 删除不伤及他人",
+    "pass": true,
+    "detail": "B保留=true settings=true session=true local=1"
+  },
+  {
+    "id": "R6-01 无撤销按钮保留dirty",
+    "pass": true,
+    "detail": "btn-undo=0 类撤销按钮=[] dirty=1"
+  },
+  {
+    "id": "R6-02 dirty可切换",
+    "pass": true,
+    "detail": "死锁=false activeId=p-b 经确认=见下例"
+  },
+  {
+    "id": "R6-03 dirty可编辑其他",
+    "pass": true,
+    "detail": "死锁=false 表单URL=http://127.0.0.1:9/b"
+  },
+  {
+    "id": "R6-04 dirty可新增",
+    "pass": true,
+    "detail": "死锁=false 新建URL=\"\""
+  },
+  {
+    "id": "R6-05 dirty可删除",
+    "pass": true,
+    "detail": "死锁=false 剩余=p-b"
+  },
+  {
+    "id": "R6-06 离开提醒(含headless限制)",
+    "pass": true,
+    "detail": "beforeunload弹窗=true（headless 不触发时需 headed 复核，此处仅记录证据）"
+  },
+  {
+    "id": "R6-07 丢弃修改确认两分支",
+    "pass": true,
+    "detail": "取消保留=true 确认切换=true"
+  },
+  {
+    "id": "R5-03b 重载扩展后遗留备份清理",
+    "pass": true,
+    "detail": "备份键=[] 档案=2 settings=true"
+  }
+]

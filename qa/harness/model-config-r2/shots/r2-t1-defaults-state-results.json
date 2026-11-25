@@ -1,0 +1,62 @@
+[
+  {
+    "id": "R1-01 全新安装字段为空",
+    "pass": true,
+    "detail": "url=\"\" model=\"\""
+  },
+  {
+    "id": "R1-02 新建配置初始为空",
+    "pass": true,
+    "detail": "url=\"\" model=\"\" key=\"\" name=\"\""
+  },
+  {
+    "id": "R1-03 占位提示中性",
+    "pass": true,
+    "detail": "phUrl=\"选择厂家／套餐后自动填入，或手动输入接口地址\" phModel=\"从候选中选择，或直接输入模型名\" 违规=0"
+  },
+  {
+    "id": "R1-04 旧默认存量迁移不丢",
+    "pass": true,
+    "detail": "url=https://open.bigmodel.cn/api/paas/v4 model=glm-5.3-flash 档案={\"b\":\"https://open.bigmodel.cn/api/paas/v4\",\"m\":\"glm-5.3-flash\"}"
+  },
+  {
+    "id": "R1-05 已保存配置重开不变",
+    "pass": true,
+    "detail": "首开=http://127.0.0.1:9/v1/my-model-1 重开=http://127.0.0.1:9/v1/my-model-1"
+  },
+  {
+    "id": "R1-06 新建保存取输入值",
+    "pass": true,
+    "detail": "档案={\"b\":\"http://127.0.0.1:9/newapi\",\"m\":\"fresh-model\"}"
+  },
+  {
+    "id": "R2-01 选择后显示已选厂家",
+    "pass": true,
+    "detail": "显示=\"智谱（国内版·Coding 套餐）\""
+  },
+  {
+    "id": "R2-02 保存重开厂家一致",
+    "pass": true,
+    "detail": "保存前=\"智谱（国内版·Coding 套餐）\" 重新编辑=\"智谱（国内版·Coding 套餐）\""
+  },
+  {
+    "id": "R2-03 切协议状态与URL更新",
+    "pass": true,
+    "detail": "显示=\"智谱（国内版·Coding 套餐）\" urlBefore=https://open.bigmodel.cn/api/coding/paas/v4 urlAfter=https://open.bigmodel.cn/api/anthropic/v1"
+  },
+  {
+    "id": "R2-04 手填显示自定义",
+    "pass": true,
+    "detail": "显示=\"自定义（手动填写）\""
+  },
+  {
+    "id": "R2-05 厂家切换显示跟随",
+    "pass": true,
+    "detail": "A=\"DeepSeek（官方）\" B=\"MiniMax（国内版·Coding 套餐）\""
+  },
+  {
+    "id": "G-05 向导流程回归",
+    "pass": false,
+    "detail": "wizard=1 url=\"\" preset=true scope=1 back=0 wizAgain=1"
+  }
+]

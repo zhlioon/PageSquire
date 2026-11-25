@@ -27,12 +27,9 @@ import {
 import { pruneExpiredSessions, markMessageArchived } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
-import { rememberModelProfileChanges } from '../shared/model-profiles';
+import { cleanupLegacyProfileBackups } from '../shared/model-profiles';
 // 同步区仅供扩展页面和后台读取，不暴露给内容脚本。
 void chrome.storage.sync.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => undefined);
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'sync') void rememberModelProfileChanges(changes).catch(() => undefined);
-});
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
 import { composeNote } from '../lib/tagging';
@@ -43,6 +40,9 @@ setPipelineOwner('sw');
 chrome.runtime.onInstalled.addListener(() => {
   void bootstrap();
   void recoverOrphanTabs(); // 扩展更新/重载后，旧标签页的 content script isolate 已终止（DOM 僵尸、点击无反应）
+  // 「恢复上一版」已移除（需求 5）：一次性清理遗留备份键（只删 ps.modelProfileBackup.* 前缀）。
+  // onInstalled 在扩展更新时必然触发，覆盖全部存量用户；设置页 initializeModelProfiles 另有兜底。
+  void cleanupLegacyProfileBackups().catch(() => undefined);
   void chrome.alarms.create('ps-cleanup', { periodInMinutes: 360 });
   void chrome.alarms.create('ps-selfheal', { periodInMinutes: 1 });
 });

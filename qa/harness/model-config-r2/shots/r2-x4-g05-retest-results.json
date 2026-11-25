@@ -1,0 +1,42 @@
+[
+  {
+    "id": "X-G05a 跳过路径完成向导",
+    "pass": true,
+    "detail": "向导退出=true 回设置=true wizardDone=true 完成页轻提示=true role=alert=null"
+  },
+  {
+    "id": "X-G05b 重开不再进向导",
+    "pass": true,
+    "detail": "向导=0 设置页=true"
+  },
+  {
+    "id": "X-R101 跳过完成后字段为空",
+    "pass": true,
+    "detail": "url=\"\" model=\"\""
+  },
+  {
+    "id": "X-EDGE 非空非法值仍被拦截",
+    "pass": true,
+    "detail": "返回第①步=true 错误可见=true 焦点=\"setting-llmBaseUrl\" wizardDone=undefined"
+  },
+  {
+    "id": "X-ERR2 端口非法返回第②步并聚焦",
+    "pass": true,
+    "detail": "返回第②步=true 端口错误=true 焦点=\"setting-restPort\" role=alert=null wizardDone=undefined"
+  },
+  {
+    "id": "X-ERR1 保存失败有可见反馈",
+    "pass": true,
+    "detail": "alert=null"
+  },
+  {
+    "id": "X-OK 测试通过后完成向导并建档",
+    "pass": true,
+    "detail": "测试通过=true 向导退出=true 档案={\"b\":\"http://127.0.0.1:7045/v1\",\"m\":\"mock-model\",\"k\":\"sk-wizard\"} activeId=426b5fe0-8604-4e8e-bc43-75dec8f9a276"
+  },
+  {
+    "id": "X-REG 常规页空模型保存仍被阻止",
+    "pass": true,
+    "detail": "字段错误=true aria-invalid=true 聚焦=\"setting-llmModel\" 档案未变=true"
+  }
+]

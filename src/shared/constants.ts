@@ -33,9 +33,10 @@ export function taskKey(id: string): string {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  llmBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+  /** 新建配置的 URL 与模型名初始为空，由用户/预设选择填充（占位提示在界面层） */
+  llmBaseUrl: '',
   llmApiKey: '',
-  llmModel: 'glm-5.3-flash',
+  llmModel: '',
   restPort: 27123,
   restApiKey: '',
   noteDir: '11_Generate/',
