@@ -3,6 +3,7 @@
 // chrome.storage.local 对不同键的 set 天然原子——多标签页并发写不同会话/任务互不覆盖。
 import { KEYS, sessionKey, taskKey, DEFAULT_SETTINGS } from './constants';
 import type { Settings, Session, Task, BallAnchor } from './types';
+import { getActiveModelProfile, getModelProfiles, hasInitializedModelProfiles, settingsFromProfile } from './model-profiles';
 
 export { KEYS };
 
@@ -24,7 +25,7 @@ export interface UiState {
  *  apiKeyFp = 验证时 API Key 的 SHA-256 前 16 hex 指纹（非明文）；
  *  旧记录无该字段 → 视为待重新验证（不报错）。 */
 export interface VerifyState {
-  llm?: { at: number; ok: boolean; baseUrl?: string; model?: string; apiKeyFp?: string };
+  llm?: { at: number; ok: boolean; baseUrl?: string; model?: string; apiKeyFp?: string; protocol?: Settings['llmProtocol'] };
   rest?: { at: number; ok: boolean; port?: number; apiKeyFp?: string };
 }
 
@@ -54,12 +55,33 @@ export async function getSettings(): Promise<Settings> {
   const v = (await chrome.storage.local.get(KEYS.settings))[KEYS.settings] as
     | Partial<Settings>
     | undefined;
-  return { ...DEFAULT_SETTINGS, ...(v ?? {}) };
+  const settings = { ...DEFAULT_SETTINGS, ...(v ?? {}) };
+  const profile = await getActiveModelProfile().catch(() => undefined);
+  if (profile) return settingsFromProfile(settings, profile);
+  if (await hasInitializedModelProfiles()) return { ...settings, llmApiKey: '' };
+  if (!settings.llmApiKey) {
+    const synced = await getModelProfiles().catch(() => undefined);
+    if (synced?.sync && synced.profiles.length) return settingsFromProfile(settings, synced.profiles[0]);
+  }
+  return settings;
+}
+
+/** 内容脚本只需要本机界面偏好，不读取模型密钥。 */
+export async function getLocalUiSettings(): Promise<Settings> {
+  const v = (await chrome.storage.local.get(KEYS.settings))[KEYS.settings] as Partial<Settings> | undefined;
+  return { ...DEFAULT_SETTINGS, ...(v ?? {}), llmApiKey: '' };
 }
 
 export async function setSettings(patch: Partial<Settings>): Promise<void> {
-  const cur = await getSettings();
-  await chrome.storage.local.set({ [KEYS.settings]: { ...cur, ...patch } });
+  const cur = ((await chrome.storage.local.get(KEYS.settings))[KEYS.settings] ?? {}) as Partial<Settings>;
+  const next = { ...cur, ...patch };
+  if (await hasInitializedModelProfiles()) {
+    delete next.llmApiKey;
+    delete next.llmBaseUrl;
+    delete next.llmModel;
+    delete next.llmProtocol;
+  }
+  await chrome.storage.local.set({ [KEYS.settings]: next });
 }
 
 export async function getActiveSessionId(): Promise<string | undefined> {

@@ -16,6 +16,8 @@ export interface Settings {
   llmBaseUrl: string;
   llmApiKey: string;
   llmModel: string;
+  /** 缺省为 OpenAI Chat Completions，兼容旧设置。 */
+  llmProtocol?: 'chat-completions' | 'responses' | 'messages';
   /** Obsidian Local REST API 端口（默认 27123） */
   restPort: number;
   restApiKey: string;

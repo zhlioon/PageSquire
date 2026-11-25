@@ -723,6 +723,8 @@ export function registerChatPort(): void {
               {
                 role: 'assistant',
                 content: '',
+                ...(calls[0]?.anthropicThinking ? { anthropicThinking: calls[0].anthropicThinking } : {}),
+                ...(calls[0]?.responsesReasoning ? { responsesReasoning: calls[0].responsesReasoning } : {}),
                 tool_calls: calls.map((c, i) => ({
                   id: c.id ?? `call_${i}`,
                   type: 'function' as const,

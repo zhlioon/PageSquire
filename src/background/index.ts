@@ -27,6 +27,12 @@ import {
 import { pruneExpiredSessions, markMessageArchived } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
+import { rememberModelProfileChanges } from '../shared/model-profiles';
+// 同步区仅供扩展页面和后台读取，不暴露给内容脚本。
+void chrome.storage.sync.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => undefined);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync') void rememberModelProfileChanges(changes).catch(() => undefined);
+});
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
 import { composeNote } from '../lib/tagging';

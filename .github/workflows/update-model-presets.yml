@@ -1,0 +1,25 @@
+name: Update model presets
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 2 * * 1'
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tools/update-model-presets.mjs
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: automation/update-model-presets
+          commit-message: 'chore: 更新模型预设'
+          title: 'chore: 更新模型预设'
+          body: |
+            从 models.dev 更新模型预设。请审核新增或移除的模型、接口地址和协议后再合并。
+          add-paths: src/shared/model-presets.ts

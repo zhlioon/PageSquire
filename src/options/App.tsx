@@ -5,6 +5,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChild } from 'preact';
 import type { Settings } from '../shared/types';
+import { MODEL_PRESETS } from '../shared/model-presets';
+import { getModelProfiles, initializeModelProfiles, saveModelProfile, deleteModelProfile, setActiveModelProfile, setModelSync, settingsFromProfile, getModelProfileBackup, type ModelProfile } from '../shared/model-profiles';
 import { DEFAULT_SETTINGS, REST_POLL_INTERVAL } from '../shared/constants';
 import {
   getSettings,
@@ -97,7 +99,7 @@ function DataScope() {
       <ul>
         <li>网页问答：把当前页面的<b>标题、URL、正文摘录</b>（或你选中的文本）与<b>本会话对话历史</b>发送给你配置的 LLM 服务生成回答；</li>
         <li>B 站转笔记 / 网页归档：把<b>视频标题与字幕全文</b>（或归档正文）及你的<b>打标规则文件内容</b>发送给 LLM 服务；</li>
-        <li>API Key 仅用于向你配置的 LLM 服务鉴权，不会发送给其他任何一方；</li>
+        <li>API Key 用于向配置的模型服务鉴权；启用模型配置同步时由浏览器提供同步服务；</li>
         <li>笔记写入仅经本机 127.0.0.1 的 Obsidian Local REST API，不经外网。</li>
       </ul>
     </div>
@@ -147,6 +149,17 @@ function FieldGroup({
 
 export function App() {
   const [s, setS] = useState<Settings | null>(null);
+  const [profiles, setProfiles] = useState<ModelProfile[]>([]);
+  const [profileId, setProfileId] = useState('');
+  const [activeProfileId, setActiveProfileId] = useState<string | undefined>();
+  const [profileName, setProfileName] = useState('');
+  const [profileProvider, setProfileProvider] = useState('自定义');
+  const [profileOriginal, setProfileOriginal] = useState<ModelProfile | undefined>();
+  const [syncModels, setSyncModels] = useState(true);
+  const [storedSyncModels, setStoredSyncModels] = useState(true);
+  const [syncPendingConsent, setSyncPendingConsent] = useState(false);
+  const [modelNotice, setModelNotice] = useState('');
+  const [deletingProfileId, setDeletingProfileId] = useState('');
   const [snapshot, setSnapshot] = useState('');
   const [verify, setVerify] = useState<VerifyState>({});
   const [wizardStep, setWizardStep] = useState(0); // 0=常规页 1/2/3=向导步骤
@@ -163,7 +176,26 @@ export function App() {
 
   useEffect(() => {
     (async () => {
-      const v = await getSettings();
+      let v = await getSettings();
+      try {
+        await initializeModelProfiles(v);
+        const modelState = await getModelProfiles();
+        setProfiles(modelState.profiles);
+        setSyncModels(modelState.sync || !!modelState.pendingConsent);
+        setStoredSyncModels(modelState.sync);
+        setSyncPendingConsent(!!modelState.pendingConsent);
+        setActiveProfileId(modelState.activeId);
+        const profile = modelState.profiles.find(p => p.id === modelState.activeId);
+        if (profile) {
+          v = settingsFromProfile(v, profile);
+          setProfileId(profile.id);
+          setProfileName(profile.name);
+          setProfileProvider(profile.provider);
+          setProfileOriginal(profile);
+        }
+      } catch (e) {
+        setModelNotice(`模型配置迁移失败，原有设置仍在本机：${e instanceof Error ? e.message : String(e)}`);
+      }
       // 指纹先于 setS 就绪，避免首帧用旧指纹闪现错误的验证状态
       const [llmFp, restFp] = await Promise.all([
         keyFingerprint(v.llmApiKey),
@@ -202,7 +234,39 @@ export function App() {
     };
   }, [s?.restApiKey]);
 
-  const dirty = !!s && JSON.stringify(s) !== snapshot;
+  const dirty = !!s && (JSON.stringify(s) !== snapshot || (profileId !== '' && profileName !== (profileOriginal?.name ?? '')) || syncModels !== storedSyncModels || syncPendingConsent);
+  const dirtyRef = useRef(dirty);
+  const activeProfileRef = useRef(activeProfileId);
+  const editingProfileRef = useRef(profileId);
+  const settingsRef = useRef(s);
+  dirtyRef.current = dirty;
+  activeProfileRef.current = activeProfileId;
+  editingProfileRef.current = profileId;
+  settingsRef.current = s;
+
+  useEffect(() => {
+    const listener = (_changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area !== 'sync') return;
+      void getModelProfiles().then(state => {
+        setProfiles(state.profiles); setActiveProfileId(state.activeId);
+        const selected = state.profiles.find(p => p.id === state.activeId);
+        if (!dirtyRef.current && !activeProfileRef.current && selected && settingsRef.current) {
+          const next = settingsFromProfile(settingsRef.current, selected);
+          setS(next); setSnapshot(JSON.stringify(next)); setProfileId(selected.id);
+          setProfileName(selected.name); setProfileProvider(selected.provider); setProfileOriginal(selected);
+        } else if (!dirtyRef.current && selected && editingProfileRef.current === selected.id && settingsRef.current) {
+          const next = settingsFromProfile(settingsRef.current, selected);
+          setS(next); setSnapshot(JSON.stringify(next)); setProfileName(selected.name); setProfileProvider(selected.provider); setProfileOriginal(selected);
+        } else if (!dirtyRef.current && activeProfileRef.current && !selected && settingsRef.current) {
+          const next = { ...settingsRef.current, llmApiKey: '' };
+          setS(next); setSnapshot(JSON.stringify(next)); setProfileId(''); setProfileName(''); setProfileOriginal(undefined);
+          setModelNotice('当前模型配置已从其他设备删除，请选择其他配置。');
+        }
+      }).catch(() => undefined);
+    };
+    chrome.storage.onChanged.addListener(listener);
+    return () => chrome.storage.onChanged.removeListener(listener);
+  }, []);
 
   // F3：未保存时关闭页面前警示
   useEffect(() => {
@@ -224,6 +288,7 @@ export function App() {
 
   /** A3：修改字段即清除该字段的就地错误 */
   function patchField<K extends keyof Settings>(key: K, value: Settings[K]) {
+    if (key === 'llmBaseUrl' || key === 'llmModel' || key === 'llmApiKey' || key === 'llmProtocol') setLlmTest({ phase: 'idle' });
     setS((prev) => (prev ? { ...prev, [key]: value } : prev));
     setFieldErrors((prev) => {
       if (prev[key as ErrorField] === undefined) return prev;
@@ -239,9 +304,96 @@ export function App() {
     toastTimer.current = setTimeout(() => setToast(''), 2500);
   }
 
+  async function refreshProfiles() {
+    const state = await getModelProfiles();
+    setProfiles(state.profiles); setActiveProfileId(state.activeId); setSyncModels(state.sync || !!state.pendingConsent); setStoredSyncModels(state.sync); setSyncPendingConsent(!!state.pendingConsent);
+    return state;
+  }
+
+  function editProfile(p: ModelProfile) {
+    if (dirty) { setModelNotice('请先保存或撤销未保存的修改，再编辑其他配置。'); return; }
+    const next = settingsFromProfile(JSON.parse(snapshot) as Settings, p);
+    setS(next); setSnapshot(JSON.stringify(next)); setProfileId(p.id); setProfileName(p.name);
+    setProfileProvider(p.provider); setProfileOriginal(p); setLlmTest({ phase: 'idle' });
+  }
+
+  async function prepareRestore(p: ModelProfile) {
+    if (dirty) { setModelNotice('请先保存或撤销未保存的修改，再恢复配置。'); return; }
+    const previous = await getModelProfileBackup(p.id);
+    if (!previous) { setModelNotice('本机没有该配置的上一版本。'); return; }
+    const current = settingsFromProfile(JSON.parse(snapshot) as Settings, p);
+    setSnapshot(JSON.stringify(current)); setS(settingsFromProfile(current, previous));
+    setProfileId(p.id); setProfileName(previous.name); setProfileProvider(previous.provider); setProfileOriginal(p);
+    setModelNotice('已载入本机上一版本，请检查后点击保存设置。');
+  }
+
+  async function activateProfile(p: ModelProfile) {
+    if (dirty) { setModelNotice('请先保存或撤销未保存的修改，再切换模型。'); return; }
+    const origin = llmOrigin(p.baseUrl);
+    try {
+      if (origin && origin !== 'http://127.0.0.1' && !(await chrome.permissions.contains({ origins: [origin + '/*'] }))) {
+        if (!(await chrome.permissions.request({ origins: [origin + '/*'] }))) {
+          setModelNotice('未授予模型服务访问权限，请允许后重试。'); return;
+        }
+      }
+      await setActiveModelProfile(p.id);
+      const next = settingsFromProfile(JSON.parse(snapshot) as Settings, p);
+      await setSettings(next);
+      setS(next); setSnapshot(JSON.stringify(next)); setProfileId(p.id); setProfileName(p.name);
+      setProfileProvider(p.provider); setProfileOriginal(p); setActiveProfileId(p.id); setLlmTest({ phase: 'idle' });
+      setModelNotice(`已切换到 ${p.name}`);
+    } catch (e) { setModelNotice(`切换失败：${e instanceof Error ? e.message : String(e)}`); }
+  }
+
+  async function removeProfile(p: ModelProfile) {
+    if (dirty) { setModelNotice('请先保存或撤销未保存的修改，再删除配置。'); return; }
+    const currentActiveBeforeDelete = activeProfileId;
+    try {
+      await deleteModelProfile(p.id);
+      const state = await refreshProfiles();
+      const next = state.profiles.find(item => item.id === state.activeId);
+      if (next) {
+        const updated = settingsFromProfile(s!, next);
+        await setSettings(updated); setS(updated); setSnapshot(JSON.stringify(updated));
+        setProfileId(next.id); setProfileName(next.name); setProfileProvider(next.provider); setProfileOriginal(next);
+      } else {
+        const updated = { ...s!, llmApiKey: '' };
+        await setSettings(updated); setS(updated); setSnapshot(JSON.stringify(updated));
+        setProfileId(''); setProfileName(''); setProfileProvider('自定义'); setProfileOriginal(undefined);
+      }
+      setModelNotice(p.id === currentActiveBeforeDelete ? '配置已删除，请选择其他配置。' : '配置已删除');
+      setDeletingProfileId('');
+    } catch (e) { setModelNotice(`删除失败：${e instanceof Error ? e.message : String(e)}`); }
+  }
+
+  function changeModelSync(enabled: boolean) { setSyncModels(enabled); }
+
+  function startNewProfile() {
+    if (profiles.length >= 20) { setModelNotice('最多保存 20 份配置，请先删除一份。'); return; }
+    if (dirty) { setModelNotice('请先保存或撤销未保存的修改，再添加配置。'); return; }
+    const next = { ...(JSON.parse(snapshot) as Settings), llmApiKey: '', llmBaseUrl: '', llmModel: '', llmProtocol: 'chat-completions' as const };
+    setS(next); setProfileId(''); setProfileName(''); setProfileProvider('自定义'); setProfileOriginal(undefined);
+    setLlmTest({ phase: 'idle' }); setModelNotice('请选择厂家或手动填写，完成后点击保存设置。');
+  }
+
+  function choosePreset(id: string) {
+    const p = MODEL_PRESETS.find(item => item.id === id);
+    if (!p) return;
+    setS(prev => prev ? { ...prev, llmBaseUrl: p.baseUrl, llmProtocol: p.protocol, llmModel: p.models[0] ?? '' } : prev);
+    setProfileProvider(p.provider); if (!profileName) setProfileName(p.name);
+    setLlmTest({ phase: 'idle' });
+  }
+
   async function onTestLlm() {
     if (!s || llmTest.phase === 'testing') return;
     setLlmTest({ phase: 'testing' });
+    const origin = llmOrigin(s.llmBaseUrl);
+    if (origin && origin !== 'http://127.0.0.1') {
+      try {
+        const allowed = await chrome.permissions.contains({ origins: [origin + '/*'] }) || await chrome.permissions.request({ origins: [origin + '/*'] });
+        if (!allowed) { setLlmTest({ phase: 'fail', message: '未授予模型服务访问权限' }); return; }
+      } catch { setLlmTest({ phase: 'fail', message: '无法申请模型服务访问权限' }); return; }
+    }
     const r = (await chrome.runtime.sendMessage({ type: 'llm.test', settings: s })) as {
       ok: boolean;
       message: string;
@@ -255,6 +407,7 @@ export function App() {
         ok: !!r?.ok,
         baseUrl: s.llmBaseUrl.trim(),
         model: s.llmModel.trim(),
+        protocol: s.llmProtocol ?? 'chat-completions',
         apiKeyFp: await keyFingerprint(s.llmApiKey),
       },
     };
@@ -303,7 +456,7 @@ export function App() {
       const origin = llmOrigin(s.llmBaseUrl);
       if (s.llmBaseUrl.trim() && !origin) {
         warn = `Base URL「${s.llmBaseUrl}」不是合法的 http(s) 地址，AI 功能将不可用`;
-      } else if (origin && origin !== 'http://127.0.0.1') {
+      } else if (s.llmApiKey.trim() && origin && origin !== 'http://127.0.0.1') {
         // 拒绝/异常/无人应答都不阻断其余设置保存。已授权时跳过申请（同源重复保存
         // 不再弹气泡）；未授权时限时等待——无头或无人应答的权限气泡 Promise 可能
         // 永不 settle，超时按未授予继续保存（用户稍后点允许授权依然生效）
@@ -321,6 +474,16 @@ export function App() {
         }
         if (!granted) warn = `未授予访问 LLM 服务（${origin}）的权限，AI 功能将不可用，其余设置已保存`;
       }
+      const currentModelState = await getModelProfiles();
+      if (!syncModels && (currentModelState.sync || currentModelState.pendingConsent)) await setModelSync(false);
+      if (s.llmApiKey.trim() || profileId) {
+        const p: ModelProfile = { id: profileId || crypto.randomUUID(), name: profileName.trim() || s.llmModel.trim(), provider: profileProvider, protocol: s.llmProtocol ?? 'chat-completions', baseUrl: s.llmBaseUrl.trim(), apiKey: s.llmApiKey, model: s.llmModel.trim() };
+        await saveModelProfile(p, profileOriginal);
+        if (!activeProfileId) { await setActiveModelProfile(p.id); setActiveProfileId(p.id); }
+        setProfileId(p.id); setProfileName(p.name); setProfileOriginal(p);
+      }
+      if (syncModels && !(await getModelProfiles()).sync) await setModelSync(true);
+      await refreshProfiles();
       await setSettings(s);
       setSnapshot(JSON.stringify(s));
       const st: SaveState = warn
@@ -337,7 +500,8 @@ export function App() {
 
   /** F1：向导「开始使用」= 保存 + 标记向导完成 */
   async function finishWizard() {
-    await persistSettings();
+    const result = await persistSettings();
+    if (result.phase !== 'ok' && !(result.phase === 'fail' && result.message.startsWith('已保存'))) return;
     await setWizardDone();
     setWizardStep(0);
   }
@@ -346,6 +510,8 @@ export function App() {
   function undoChanges() {
     if (!dirty) return;
     setS(JSON.parse(snapshot));
+    setProfileName(profileOriginal?.name ?? '');
+    setSyncModels(storedSyncModels || syncPendingConsent);
     setFieldErrors({});
     setSave({ phase: 'idle' });
     showToast('已撤销未保存的修改');
@@ -362,6 +528,7 @@ export function App() {
     const same =
       (v.baseUrl ?? '') === s.llmBaseUrl.trim() &&
       (v.model ?? '') === s.llmModel.trim() &&
+      (v.protocol ?? 'chat-completions') === (s.llmProtocol ?? 'chat-completions') &&
       keyMatch(llmKeyFp, s.llmApiKey, v.apiKeyFp);
     return same
       ? { stale: false, text: `✓ 已验证 · ${relTime(v.at)}${v.model ? `（${v.model}）` : ''}` }
@@ -429,8 +596,10 @@ export function App() {
         {wizardStep === 1 && (
           <section class="wiz-card">
             <h2>1 · 连接 AI 模型（LLM）</h2>
-            <p class="wiz-desc">填写 OpenAI 兼容接口信息；填好后点「测试模型连接」，通过即可进入下一步。</p>
-            <LlmFields s={s} patchField={patchField} errors={fieldErrors} llmTest={llmTest} onTestLlm={onTestLlm} />
+            <p class="wiz-desc">选择厂家预设或手动填写接口信息，填好后可测试模型连接。</p>
+            <LlmFields s={s} patchField={patchField} errors={fieldErrors} llmTest={llmTest} onTestLlm={onTestLlm} onChoosePreset={choosePreset} />
+            <label><input type="checkbox" checked={syncModels} onChange={e => changeModelSync((e.currentTarget as HTMLInputElement).checked)} /> 通过浏览器同步模型配置（含 API Key）</label>
+            <p class="hint">同步由浏览器服务完成，书童不在自己的服务器保存配置。</p>
             <div class="wiz-actions">
               <button
                 class="primary"
@@ -512,12 +681,32 @@ export function App() {
               </button>
             ))}
           </nav>
-          <div class="sidebar-bottom">配置保存在本机浏览器扩展存储中。</div>
+          <div class="sidebar-bottom">模型配置可通过浏览器同步；其他设置保存在本机。</div>
         </aside>
         <main class="settings-main">
           <section class="settings-section" aria-label="AI 模型设置" hidden={active !== 'model'}>
             {sectionTitle('AI 模型', '配置回答问题与整理笔记所使用的模型服务。', llmChip)}
-            <LlmFields s={s} patchField={patchField} errors={fieldErrors} llmTest={llmTest} onTestLlm={onTestLlm} />
+            <p>已保存 {profiles.length}/20 份模型配置。{profiles.length > 20 ? ' 同步后超过上限，请删除多余配置。' : ''}</p>
+            <div aria-label="已保存的模型配置">
+              {profiles.map(p => <div class="test-line" key={p.id}>
+                <span>{p.name} · {p.provider} · {p.model}{activeProfileId === p.id ? ' · 使用中' : ''}</span>
+                {activeProfileId !== p.id && <button type="button" class="secondary" onClick={() => void activateProfile(p)}>切换</button>}
+                <button type="button" class="secondary" onClick={() => editProfile(p)}>编辑</button>
+                <button type="button" class="secondary" onClick={() => void prepareRestore(p)}>恢复上一版</button>
+                {deletingProfileId !== p.id ? <button type="button" class="secondary" onClick={() => setDeletingProfileId(p.id)}>删除</button> : <span role="group" aria-label={`确认删除${p.name}`}>
+                  <span>确认删除？{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}</span>{' '}
+                  <button type="button" class="secondary" autoFocus onClick={() => setDeletingProfileId('')}>取消</button>{' '}
+                  <button type="button" class="secondary" onClick={() => void removeProfile(p)}>确认删除</button>
+                </span>}
+              </div>)}
+            </div>
+            <button type="button" class="secondary" onClick={startNewProfile} disabled={profiles.length >= 20}>添加模型配置</button>
+            <p class="hint">最多保存 20 份；可编辑或删除已保存配置。</p>
+            <label><input type="checkbox" checked={syncModels} onChange={e => changeModelSync((e.currentTarget as HTMLInputElement).checked)} /> 通过浏览器同步模型配置（含 API Key）</label>
+            <p class="hint">同步由浏览器服务完成，书童不在自己的服务器保存配置。关闭后此设备保留本地副本，其他设备的配置不受影响。</p>
+            {modelNotice && <p role="status">{modelNotice}</p>}
+            <FieldGroup id="setting-modelName" label="配置名称"><input id="setting-modelName" class="field" value={profileName} onInput={e => setProfileName((e.currentTarget as HTMLInputElement).value)} placeholder="例如：工作用 DeepSeek" /></FieldGroup>
+            <LlmFields s={s} patchField={patchField} errors={fieldErrors} llmTest={llmTest} onTestLlm={onTestLlm} onChoosePreset={choosePreset} />
             <details class="info-section">
               <summary>数据发送范围</summary>
               <DataScope />
@@ -930,17 +1119,35 @@ function LlmFields({
   errors,
   llmTest,
   onTestLlm,
+  onChoosePreset,
 }: {
   s: Settings;
   patchField: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   errors: Partial<Record<ErrorField, string>>;
   llmTest: { phase: 'idle' | 'testing' } | { phase: 'ok' | 'fail'; message: string };
   onTestLlm: () => void;
+  onChoosePreset: (id: string) => void;
 }) {
   const [showKey, setShowKey] = useState(false);
   return (
     <>
-      <FieldGroup id="setting-llmBaseUrl" label="Base URL" hint="OpenAI 兼容接口地址。" error={errors.llmBaseUrl}>
+      <FieldGroup id="model-preset" label="厂家预设" hint="选择厂家、套餐和协议后可继续修改地址与模型；也可手动填写。">
+        <select id="model-preset" class="field" value="" onChange={e => onChoosePreset((e.currentTarget as HTMLSelectElement).value)}>
+          <option value="">自定义 / 选择预设</option>
+          {[...new Set(MODEL_PRESETS.map(p => p.provider))].map(provider => <optgroup key={provider} label={provider}>{MODEL_PRESETS.filter(p => p.provider === provider).map(p => <option key={p.id} value={p.id}>{p.name} · {p.protocol} · {p.baseUrl}</option>)}</optgroup>)}
+        </select>
+      </FieldGroup>
+      <FieldGroup id="model-protocol" label="接口协议">
+        <select id="model-protocol" class="field" value={s.llmProtocol ?? 'chat-completions'} onChange={e => {
+          const protocol = (e.currentTarget as HTMLSelectElement).value as NonNullable<Settings['llmProtocol']>;
+          const current = MODEL_PRESETS.find(p => p.baseUrl === s.llmBaseUrl && p.protocol === (s.llmProtocol ?? 'chat-completions'));
+          const target = current && MODEL_PRESETS.find(p => p.provider === current.provider && p.name === current.name && p.protocol === protocol);
+          if (target) onChoosePreset(target.id); else patchField('llmProtocol', protocol);
+        }}>
+          <option value="chat-completions">OpenAI Chat Completions</option><option value="responses">OpenAI Responses</option><option value="messages">Anthropic Messages</option>
+        </select>
+      </FieldGroup>
+      <FieldGroup id="setting-llmBaseUrl" label="Base URL" hint="模型服务的接口地址。" error={errors.llmBaseUrl}>
         <input
           class="field"
           type="text"
@@ -953,7 +1160,7 @@ function LlmFields({
         />
       </FieldGroup>
       <div class="fields-row">
-        <FieldGroup id="setting-llmApiKey" label="模型 API Key" hint="仅保存在本机浏览器扩展存储中，不会上传给任何第三方。">
+        <FieldGroup id="setting-llmApiKey" label="模型 API Key" hint="调用时发送给配置的模型服务；开启同步时由浏览器同步到其他设备。">
           <div class="input-with-action">
             <input
               class="field"
@@ -982,11 +1189,13 @@ function LlmFields({
             type="text"
             id="setting-llmModel"
             data-testid="llm-model"
+            list="model-id-options"
             aria-invalid={errors.llmModel ? 'true' : undefined}
             value={s.llmModel}
             placeholder={DEFAULT_SETTINGS.llmModel}
             onInput={(e) => patchField('llmModel', (e.target as HTMLInputElement).value)}
           />
+          <datalist id="model-id-options">{MODEL_PRESETS.filter(p => p.baseUrl === s.llmBaseUrl && p.protocol === (s.llmProtocol ?? 'chat-completions')).flatMap(p => p.models).map(name => <option key={name} value={name} />)}</datalist>
         </FieldGroup>
       </div>
       <div class="test-line">

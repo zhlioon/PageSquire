@@ -15,7 +15,7 @@ import type {
 import { TASK_STATUS_LABEL } from '../shared/types';
 import { QUICK_COMMANDS, taskKey } from '../shared/constants';
 import {
-  getSettings,
+  getLocalUiSettings,
   getUiState,
   setUiState,
   getActiveSessionId,
@@ -315,7 +315,7 @@ export function App({ setHostPos, drainPending }: Props) {
       // finally 置锚点就绪（无锚点则默认位）——首帧隐藏的兜底必须稳，绝不允许球因存储故障永不出现
       try {
         void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
-        const settings = await getSettings();
+        const settings = await getLocalUiSettings();
         setShortcuts(resolvePanelShortcuts(settings.panelShortcuts));
         // perTab 须在 refreshSessions 前就位（ref 直写绕过 setState 异步，挂载解析即按正确模式走）
         perTabRef.current = settings.sessionPerTab;
@@ -547,7 +547,7 @@ export function App({ setHostPos, drainPending }: Props) {
       if (key === KEYS.tasks || key.startsWith('ps.t.')) void refreshTasks();
       // 设置页保存后热更新浮窗内快捷键与会话绑定模式（不必刷新页面）
       if (key === KEYS.settings)
-        getSettings()
+        getLocalUiSettings()
           .then((s) => {
             setShortcuts(resolvePanelShortcuts(s.panelShortcuts));
             perTabRef.current = s.sessionPerTab;

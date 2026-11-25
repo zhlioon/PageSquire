@@ -6,6 +6,9 @@ export interface LlmChatMessage {
   content: string;
   /** role='tool'：对应的工具调用 id（E5 工具结果回喂） */
   tool_call_id?: string;
+  /** Anthropic 思考块原样回传，仅存在于单次工具循环内。 */
+  anthropicThinking?: Array<Record<string, unknown>>;
+  responsesReasoning?: Array<Record<string, unknown>>;
   /** role='assistant'：模型本轮发起的工具调用（回喂轮原样带回，供模型衔接） */
   tool_calls?: Array<{
     id?: string;
@@ -28,6 +31,8 @@ export interface LlmToolDef {
 export interface LlmToolCall {
   id?: string;
   function: { name: string; arguments: string };
+  anthropicThinking?: Array<Record<string, unknown>>;
+  responsesReasoning?: Array<Record<string, unknown>>;
 }
 
 /** 流式完成元信息 */
@@ -58,6 +63,144 @@ function chatUrl(baseUrl: string): string {
   return `${base}/chat/completions`;
 }
 
+type LlmProtocol = 'chat-completions' | 'responses' | 'messages';
+function protocolOf(settings: Settings): LlmProtocol {
+  const protocol = (settings as Settings & { llmProtocol?: string }).llmProtocol ?? 'chat-completions';
+  if (protocol !== 'chat-completions' && protocol !== 'responses' && protocol !== 'messages') {
+    throw new LlmConfigError('不支持的模型接口协议，请到设置页检查');
+  }
+  return protocol;
+}
+
+function protocolUrl(baseUrl: string, protocol: LlmProtocol): string {
+  const base = baseUrl.trim().replace(/\/+$/, '');
+  if (!base) throw new LlmConfigError('尚未配置 LLM Base URL，请到设置页填写');
+  return `${base}/${protocol === 'messages' ? 'messages' : protocol === 'responses' ? 'responses' : 'chat/completions'}`;
+}
+
+function jsonArgs(args: string): unknown {
+  try { return JSON.parse(args || '{}'); } catch { throw new LlmConfigError('工具调用参数不是有效 JSON'); }
+}
+
+/** 将内部消息格式转换为不同协议，回传工具调用与结果。 */
+function protocolPayload(settings: Settings, messages: LlmChatMessage[], protocol: Exclude<LlmProtocol, 'chat-completions'>, tools?: LlmToolDef[], maxTokens = 32768): Record<string, unknown> {
+  if (protocol === 'responses') {
+    const input: Record<string, unknown>[] = [];
+    for (const message of messages) {
+      if (message.role === 'tool') {
+        input.push({ type: 'function_call_output', call_id: message.tool_call_id, output: message.content });
+      } else {
+        input.push(...(message.responsesReasoning ?? []));
+        if (message.content || !message.tool_calls?.length) input.push({ role: message.role, content: message.content });
+        for (const call of message.tool_calls ?? []) input.push({ type: 'function_call', call_id: call.id, name: call.function.name, arguments: call.function.arguments });
+      }
+    }
+    return { model: settings.llmModel, input, stream: true, max_output_tokens: maxTokens, store: false,
+      ...(new URL(settings.llmBaseUrl).hostname === 'api.openai.com' ? { include: ['reasoning.encrypted_content'] } : {}),
+      ...(tools?.length ? { tools: tools.map(t => ({ type: 'function', name: t.function.name, description: t.function.description, parameters: t.function.parameters ?? { type: 'object', properties: {} }, strict: false })) } : {}) };
+  }
+  const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+  const converted: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
+  for (const m of messages) {
+    if (m.role === 'system') continue;
+    const role = m.role === 'assistant' ? 'assistant' : 'user';
+    const blocks: Array<Record<string, unknown>> = m.role === 'tool'
+      ? [{ type: 'tool_result', tool_use_id: m.tool_call_id, content: m.content }]
+      : [ ...(m.anthropicThinking ?? []), ...(m.content ? [{ type: 'text', text: m.content }] : []), ...(m.tool_calls ?? []).map(t => ({ type: 'tool_use', id: t.id, name: t.function.name, input: jsonArgs(t.function.arguments) })) ];
+    if (!blocks.length) blocks.push({ type: 'text', text: '' });
+    const last = converted[converted.length - 1];
+    if (last?.role === role) last.content.push(...blocks); else converted.push({ role, content: blocks });
+  }
+  return { model: settings.llmModel, messages: converted, max_tokens: maxTokens, stream: true, ...(system ? { system } : {}),
+    ...(tools?.length ? { tools: tools.map(t => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters ?? { type: 'object', properties: {} } })) } : {}) };
+}
+
+async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[], handlers: StreamHandlers, protocol: Exclude<LlmProtocol, 'chat-completions'>, signal?: AbortSignal, tools?: LlmToolDef[]): Promise<void> {
+  const url = protocolUrl(settings.llmBaseUrl, protocol);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (protocol === 'messages') { headers['x-api-key'] = settings.llmApiKey; headers['anthropic-version'] = '2023-06-01'; }
+  else headers.Authorization = `Bearer ${settings.llmApiKey}`;
+  let res: Response | null = null;
+  let failureDetail = '';
+  try {
+    for (const maxTokens of [32768, 8192, 1024]) {
+      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(protocolPayload(settings, messages, protocol, tools, maxTokens)), signal });
+      if (res.ok) break;
+      failureDetail = await errDetail(res);
+      if (res.status !== 400 || !/max_tokens|max_output_tokens/i.test(failureDetail)) break;
+    }
+  } catch (e) {
+    if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) { handlers.onAbort?.(''); return; }
+    throw new Error(`无法连接 LLM 服务：${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!res || !res.ok) throw new Error(`LLM 返回 HTTP ${res?.status ?? 0}：${failureDetail}`);
+  if (!res.body) throw new Error('模型未返回可读取的响应流');
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '', full = '';
+  let finishReason: StreamDoneMeta['finishReason'] = null;
+  let terminal = false;
+  const calls = new Map<number, LlmToolCall>();
+  const thinking = new Map<number, Record<string, unknown>>();
+  const reasoning = new Map<number, Record<string, unknown>>();
+  let streamError: string | null = null;
+  function processEvent(event: string) {
+    const payload = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+    if (!payload || payload === '[DONE]') return;
+    let v: any;
+    try { v = JSON.parse(payload); } catch { return; }
+    if (v.type === 'error' || v.type === 'response.failed') { streamError = v.error?.message ?? v.response?.error?.message ?? '模型返回流式错误'; return; }
+    if (protocol === 'messages') {
+      if (v.type === 'message_stop') terminal = true;
+      if (v.type === 'content_block_start' && v.content_block?.type === 'thinking') thinking.set(v.index, { type: 'thinking', thinking: v.content_block.thinking ?? '', signature: v.content_block.signature ?? '' });
+      if (v.type === 'content_block_start' && v.content_block?.type === 'redacted_thinking') thinking.set(v.index, { type: 'redacted_thinking', data: v.content_block.data });
+      if (v.type === 'content_block_start' && v.content_block?.type === 'tool_use') calls.set(v.index, { id: v.content_block.id, function: { name: v.content_block.name ?? '', arguments: v.content_block.input && Object.keys(v.content_block.input).length ? JSON.stringify(v.content_block.input) : '' } });
+      if (v.type === 'content_block_delta') {
+        if (v.delta?.type === 'text_delta' && typeof v.delta.text === 'string') { full += v.delta.text; handlers.onDelta(v.delta.text); }
+        if (v.delta?.type === 'input_json_delta') { const call = calls.get(v.index); if (call) call.function.arguments += v.delta.partial_json ?? ''; }
+        const block = thinking.get(v.index);
+        if (block && v.delta?.type === 'thinking_delta') block.thinking = String(block.thinking ?? '') + String(v.delta.thinking ?? '');
+        if (block && v.delta?.type === 'signature_delta') block.signature = String(block.signature ?? '') + String(v.delta.signature ?? '');
+      }
+      if (v.type === 'message_delta') { if (v.delta?.stop_reason === 'max_tokens') finishReason = 'length'; else if (v.delta?.stop_reason) finishReason = 'stop'; }
+    } else {
+      if (v.type === 'response.output_item.done' && v.item?.type === 'reasoning') reasoning.set(v.output_index, v.item);
+      if (v.type === 'response.output_text.delta' && typeof v.delta === 'string') { full += v.delta; handlers.onDelta(v.delta); }
+      if (v.type === 'response.output_item.added' && v.item?.type === 'function_call') calls.set(v.output_index, { id: v.item.call_id, function: { name: v.item.name ?? '', arguments: v.item.arguments ?? '' } });
+      if (v.type === 'response.function_call_arguments.delta') { const call = calls.get(v.output_index); if (call) call.function.arguments += v.delta ?? ''; }
+      if (v.type === 'response.output_item.done' && v.item?.type === 'function_call') calls.set(v.output_index, { id: v.item.call_id, function: { name: v.item.name ?? '', arguments: v.item.arguments ?? '' } });
+      if (v.type === 'response.incomplete') {
+        terminal = true;
+        if (v.response?.incomplete_details?.reason === 'max_output_tokens') finishReason = 'length';
+        else streamError = `模型响应未完成${v.response?.incomplete_details?.reason ? `：${v.response.incomplete_details.reason}` : ''}`;
+      } else if (v.type === 'response.completed') { terminal = true; finishReason = 'stop'; }
+    }
+  }
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value?.length) handlers.onActivity?.();
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split(/\r?\n\r?\n/); buffer = events.pop() ?? '';
+      for (const event of events) processEvent(event);
+      if (streamError) throw new Error(streamError);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) processEvent(buffer);
+    if (streamError) throw new Error(streamError);
+    if (!terminal) throw new Error('模型响应流提前结束，未收到完成事件');
+    const toolCalls = [...calls.entries()].sort((a,b) => a[0]-b[0]).map(([,v]) => ({ ...v, function: { ...v.function, arguments: v.function.arguments || '{}' } }));
+    if (protocol === 'messages' && toolCalls.length && thinking.size) toolCalls[0].anthropicThinking = [...thinking.entries()].sort((a,b)=>a[0]-b[0]).map(([,v])=>v);
+    if (protocol === 'responses' && toolCalls.length && reasoning.size) toolCalls[0].responsesReasoning = [...reasoning.entries()].sort((a,b)=>a[0]-b[0]).map(([,v])=>v);
+    if (toolCalls.some(c => c.function.name)) handlers.onToolCalls?.(toolCalls);
+    handlers.onDone(full, { finishReason });
+  } catch (e) {
+    if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) handlers.onAbort?.(full);
+    else handlers.onError(`流式传输中断：${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 /** streamChat 的 max_tokens 降级阶梯：32768 → 8192 → 省略参数。
  *  思考模型（glm-5.3 系等）的推理与正文共享输出预算，8192 会截断长笔记；但部分模型/
  *  网关的上限更低，且超限时智谱等服务端直接 400（code 1210）而非钳制，故 400 且错误
@@ -75,7 +218,7 @@ async function errDetail(res: Response): Promise<string> {
   return body.slice(0, 120);
 }
 
-/** 连接测试（设置页按钮）：非流式小请求，区分鉴权/限流/网络失败 */
+/** 连接测试使用与问答相同的流式路径，拒绝空响应和未正常结束的流。 */
 export async function testLlm(
   settings: Settings,
 ): Promise<{ ok: boolean; message: string; latencyMs: number }> {
@@ -86,50 +229,39 @@ export async function testLlm(
   if (!settings.llmModel) {
     return { ok: false, message: '尚未配置模型名，请先填写', latencyMs: 0 };
   }
-  let url: string;
-  try {
-    url = chatUrl(settings.llmBaseUrl);
-  } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : String(e), latencyMs: 0 };
-  }
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${settings.llmApiKey}`,
-      },
-      body: JSON.stringify({
-        model: settings.llmModel,
-        messages: [{ role: 'user', content: 'ping' }],
-        max_tokens: 8,
-        stream: false,
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-    const latencyMs = Date.now() - t0;
-    if (res.ok) {
-      return { ok: true, message: `连接成功（${settings.llmModel}，${latencyMs}ms）`, latencyMs };
-    }
-    const body = await res.text().catch(() => '');
-    let detail = body.slice(0, 140);
+  let protocol: LlmProtocol;
+  try { protocol = protocolOf(settings); }
+  catch (e) { return { ok: false, message: e instanceof Error ? e.message : String(e), latencyMs: 0 }; }
+  if (protocol !== 'chat-completions') {
+    let failure = '';
+    let completed = false;
     try {
-      const j = JSON.parse(body) as { error?: { message?: string; code?: string } };
-      if (j.error?.message) detail = j.error.message.slice(0, 140);
-    } catch { /* 保留原文 */ }
-    if (res.status === 429 && /余额|资源包|1113/.test(detail)) {
-      detail += `——当前模型「${settings.llmModel}」资源包不可用，可更换模型名（如 glm-4.5-flash / glm-4-flash）`;
-    }
-    if (res.status === 401) detail = 'API Key 无效或已过期';
-    return { ok: false, message: `HTTP ${res.status}：${detail}`, latencyMs };
-  } catch (e) {
+      await streamOtherProtocol(settings, [{ role: 'user', content: 'ping' }], {
+        onDelta: () => {}, onDone: full => { completed = !!full.trim(); }, onError: m => { failure = m; },
+        onAbort: () => { failure = '连接超时（20 秒）'; },
+      }, protocol, AbortSignal.timeout(20000));
+      const latencyMs = Date.now() - t0;
+      return completed && !failure ? { ok: true, message: `连接成功（${settings.llmModel}，${latencyMs}ms）`, latencyMs }
+        : { ok: false, message: failure || '模型未返回可显示的文本', latencyMs };
+    } catch (e) { return { ok: false, message: e instanceof Error ? e.message : String(e), latencyMs: Date.now() - t0 }; }
+  }
+  let failure = '';
+  let completed = false;
+  const timeout = AbortSignal.timeout(20000);
+  try {
+    await streamChat(settings, [{ role: 'user', content: 'ping' }], {
+      onDelta: () => {},
+      onDone: (full, meta) => { completed = !!full.trim() && meta.finishReason !== null; },
+      onError: m => { failure = m; },
+      onAbort: () => { failure = '连接超时（20 秒）'; },
+    }, timeout);
     const latencyMs = Date.now() - t0;
-    const aborted = e instanceof Error && /abort|timeout/i.test(e.name + e.message);
-    return {
-      ok: false,
-      message: aborted ? '连接超时（20 秒）' : `无法连接：${e instanceof Error ? e.message : String(e)}`,
-      latencyMs,
-    };
+    if (timeout.aborted) return { ok: false, message: '连接超时（20 秒）', latencyMs };
+    return completed && !failure
+      ? { ok: true, message: `连接成功（${settings.llmModel}，${latencyMs}ms）`, latencyMs }
+      : { ok: false, message: failure || '模型未返回完整的流式文本', latencyMs };
+  } catch (e) {
+    return { ok: false, message: timeout.aborted ? '连接超时（20 秒）' : e instanceof Error ? e.message : String(e), latencyMs: Date.now() - t0 };
   }
 }
 
@@ -147,6 +279,8 @@ export async function streamChat(
 ): Promise<void> {
   if (!settings.llmApiKey) throw new LlmConfigError('尚未配置 LLM API Key，请到设置页填写');
   if (!settings.llmModel) throw new LlmConfigError('尚未配置模型名，请到设置页填写');
+  const protocol = protocolOf(settings);
+  if (protocol !== 'chat-completions') return streamOtherProtocol(settings, messages, handlers, protocol, signal, tools);
   const url = chatUrl(settings.llmBaseUrl); // 配置错误在 fetch 前显式抛出
 
   let res: Response | null = null;
@@ -214,6 +348,7 @@ export async function streamChat(
   let buf = '';
   let full = '';
   let finishReason: 'stop' | 'length' | null = null;
+  let streamError = '';
   // 流式 tools：按 index 累积的增量片段（name/arguments 均为字符串拼接）
   const toolAcc = new Map<number, LlmToolCall>();
 
@@ -234,6 +369,7 @@ export async function streamChat(
           if (!data || data === '[DONE]') continue;
           try {
             const j = JSON.parse(data) as {
+              error?: { message?: string };
               choices?: {
                 delta?: {
                   content?: string;
@@ -247,6 +383,7 @@ export async function streamChat(
                 finish_reason?: string | null;
               }[];
             };
+            if (j.error) { streamError = j.error.message || '模型返回流式错误'; continue; }
             const choice = j.choices?.[0];
             // 思考型模型：reasoning_content 不上抛，UI 只渲染 content
             if (choice?.delta?.content) {
@@ -268,6 +405,7 @@ export async function streamChat(
             // 忽略无法解析的片段（心跳、注释等）
           }
         }
+        if (streamError) throw new Error(streamError);
       }
     }
     if (toolAcc.size > 0) {
