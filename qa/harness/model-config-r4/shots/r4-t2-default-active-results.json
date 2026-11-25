@@ -1,0 +1,52 @@
+[
+  {
+    "id": "F2-01 已有使用中A + 新建C → 切到C（徽标移动）",
+    "pass": true,
+    "detail": "档案=3 activeId=f741fba2-9f76-45e9-bae0-d795e0a428f7 C存在=true C徽标=true A徽标=false"
+  },
+  {
+    "id": "F2-08a 新建保存回执体现已切换",
+    "pass": true,
+    "detail": "回执=\"✓ 已保存，并已切换为使用中「T2配置C」\""
+  },
+  {
+    "id": "F2-02 编辑已有配置保存 → 使用状态不变",
+    "pass": true,
+    "detail": "编辑前activeId=f741fba2-9f76-45e9-bae0-d795e0a428f7 编辑后=f741fba2-9f76-45e9-bae0-d795e0a428f7 档案=3 A模型=m-a-edited"
+  },
+  {
+    "id": "F2-08b 编辑保存回执无切换语义",
+    "pass": true,
+    "detail": "回执=\"✓ 设置已保存\""
+  },
+  {
+    "id": "F2-02b 编辑路径完全不动使用状态（无使用中时编辑保存不兜底启用）",
+    "pass": true,
+    "detail": "档案=2 activeId=undefined B模型=m-b-tighten"
+  },
+  {
+    "id": "F2-03 新建校验失败 → 不启用不新建",
+    "pass": true,
+    "detail": "错误=[\"请输入模型名。\"] 档案 2→2 activeId r4-b→r4-b"
+  },
+  {
+    "id": "F2-04 权限警告分支 → 保存成功仍启用 + 回执含两件事",
+    "pass": true,
+    "detail": "启用=true（activeId=273d52b7-19ee-4b07-b364-2f609b20ed69） 回执=\"✗ 已保存，并已切换为使用中「T2警告分支配置」；注意：未授予访问 LLM 服务（https://r4-warn.example.com）的权限，AI 功能将不可用，其余设置已保存 | 没有未保存的修改 | 请选择厂家或手动填写，完成后点击保存设置。\""
+  },
+  {
+    "id": "F2-05 零配置新建 → 启用",
+    "pass": true,
+    "detail": "档案=1 activeId=f7c5d1fc-a453-4e2e-8840-09c6b4940985"
+  },
+  {
+    "id": "F2-06 同步关闭态新建启用正常",
+    "pass": true,
+    "detail": "activeId=45a26bdc-eb3d-43db-90b9-12b029359442 落local=true meta.sync=false"
+  },
+  {
+    "id": "F2-07 同步开启态新建启用正常",
+    "pass": true,
+    "detail": "activeId=10f43457-ede6-44ea-ac8d-27862db235ee 落sync=true meta.sync=true"
+  }
+]

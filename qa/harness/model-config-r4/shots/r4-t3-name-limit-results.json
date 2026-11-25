@@ -1,0 +1,42 @@
+[
+  {
+    "id": "F3-01 第 31 字被拒（value 长度恰 30）",
+    "pass": true,
+    "detail": "键入=36字 实际=30字 值尾部=\"乙丙丁戊己庚\""
+  },
+  {
+    "id": "F3-02 套餐 22 字标签填充完整",
+    "pass": true,
+    "detail": "期望=\"MiniMax（国内版·Coding 套餐）\"（22字） 实际=\"MiniMax（国内版·Coding 套餐）\"（22字）"
+  },
+  {
+    "id": "F3-03 留空回退模型名截 30",
+    "pass": true,
+    "detail": "期望=\"siliconflow/deepseek-v3.1-term\" 实际=\"siliconflow/deepseek-v3.1-term\"（30字）"
+  },
+  {
+    "id": "F3-04 留空回退短模型名完整保留",
+    "pass": true,
+    "detail": "实际=\"m-short\""
+  },
+  {
+    "id": "F3-05 超长旧名载入不回写 + 原名保留",
+    "pass": true,
+    "detail": "载入=48字原值 保存后=48字 activeId=r4-longname"
+  },
+  {
+    "id": "F3-05b 超长旧名可删不可增（maxLength 原生语义）",
+    "pass": true,
+    "detail": "初始=48 超长键入后=48 删20后=28 补5字后=30"
+  },
+  {
+    "id": "F3-06 卡片名称单行省略 + title 全名",
+    "pass": true,
+    "detail": "found=true nowrap=nowrap overflow=hidden ellipsis=ellipsis 高=24px title=全名"
+  },
+  {
+    "id": "F3-07 使用中徽标与长名同一行",
+    "pass": true,
+    "detail": "found=true 同行=true 名称中心y=235 徽标中心y=235"
+  }
+]

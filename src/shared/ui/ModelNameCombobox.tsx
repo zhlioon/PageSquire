@@ -1,7 +1,7 @@
 // 模型候选自绘下拉（combobox/listbox 模式）——替换原生 datalist。
 // 背景：原生 datalist 在输入框有值时只展开"以已填文字开头"的候选项且无法关闭过滤，
 // 用户填了 m3.1-flash 后在下拉里看不到 m3。本组件：全部候选始终完整保留在列表中，
-// 前缀匹配项排前并高亮匹配段，无匹配时显示「直接使用输入的名称」提示——绝不静默隐藏候选。
+// 命中项（包含匹配）排前但文本不做高亮着色，无匹配时显示「直接使用输入的名称」提示——绝不静默隐藏候选。
 // 键盘（DESIGN.md「返回与焦点」）：↓/↑ 移动、Enter 选择、Esc 关闭（焦点返回触发按钮）、
 // Home/End 首尾；可访问性：role=combobox + aria-expanded + aria-activedescendant + role=option。
 // 样式用 tokens 语义角色（.ps-combo-*，见 shared/design/components.css），弹层阴影 --ps-shadow-pop。
@@ -130,19 +130,6 @@ export function ModelNameCombobox({
     }
   }
 
-  /** 渲染候选文本：命中段（含匹配位置，不限于开头）高亮（文字为主、强调色为辅） */
-  function renderLabel(name: string) {
-    const idx = lower ? name.toLowerCase().indexOf(lower) : -1;
-    if (idx < 0) return <span>{name}</span>;
-    return (
-      <span>
-        <span>{name.slice(0, idx)}</span>
-        <span style={{ color: 'var(--ps-action-text)', fontWeight: 600 }}>{name.slice(idx, idx + typed.length)}</span>
-        <span>{name.slice(idx + typed.length)}</span>
-      </span>
-    );
-  }
-
   return (
     <div class="ps-combo" ref={rootRef}>
       <input
@@ -219,7 +206,7 @@ export function ModelNameCombobox({
               }}
               onMouseEnter={() => setActiveIdx(i)}
             >
-              {renderLabel(name)}
+              {name}
             </li>
           ))}
         </ul>

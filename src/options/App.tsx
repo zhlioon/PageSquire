@@ -9,6 +9,9 @@
 // - 模型候选展示层去重（需求 9）；测试成功/失败状态块化提高辨识度（需求 4）
 // - 「恢复上一版」「撤销未保存修改」删除；带未保存修改的切换/编辑/删除/新增走丢弃确认层（需求 5/6）
 // - 已保存配置紧凑卡片 + 折叠（默认 3 份、当前使用项置顶可见）（需求 10）
+// 本轮（模型微调轮）：
+// - 新建配置保存成功后默认切换为使用该配置（编辑保存不改使用状态）；回执区分两场景
+// - 配置名称上限 30 字符：输入框 maxLength、套餐标签/模型名回退防御性截断、卡片名称单行省略
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChild } from 'preact';
 import type { Settings } from '../shared/types';
@@ -612,7 +615,8 @@ export function App() {
     setS(next);
     setPlanSel({ provider, label }); setPlanSource('user'); setDetectedProvider(null);
     setUrlSource(keepManual ? 'manual' : 'preset');
-    if (!profileName.trim()) setProfileName(label);
+    // 名称留空时自动填套餐标签；防御性截断到 30（现最长标签 22 字，正常不触发）
+    if (!profileName.trim()) setProfileName(label.slice(0, 30));
     setLlmTest({ phase: 'idle' });
   }
 
@@ -837,11 +841,21 @@ export function App() {
       }
       const currentModelState = await getModelProfiles();
       if (!syncModels && (currentModelState.sync || currentModelState.pendingConsent)) await setModelSync(false);
+      // 新建即启用（本轮）：新建保存成功后切换为使用该配置（无论此前是否有使用中配置）；
+      // 编辑已有配置保存不动使用状态。权限警告分支同样是保存成功，一并启用（回执如实说明两件事）。
+      let newActiveName: string | null = null;
       if (s.llmApiKey.trim() || profileId) {
+        const isNewProfile = !profileId; // 本次保存走新建路径（profileId 为空）
         const providerName = planSel?.provider ?? detectedProvider ?? (profileProvider.trim() || '自定义');
-        const p: ModelProfile = { id: profileId || crypto.randomUUID(), name: profileName.trim() || s.llmModel.trim(), provider: providerName, protocol: s.llmProtocol ?? 'chat-completions', baseUrl: s.llmBaseUrl.trim(), apiKey: s.llmApiKey, model: s.llmModel.trim() };
+        // 名称回退分支（名称留空时用模型名）截断到 30；用户输入的名称不在此截断
+        const p: ModelProfile = { id: profileId || crypto.randomUUID(), name: profileName.trim() || s.llmModel.trim().slice(0, 30), provider: providerName, protocol: s.llmProtocol ?? 'chat-completions', baseUrl: s.llmBaseUrl.trim(), apiKey: s.llmApiKey, model: s.llmModel.trim() };
         await saveModelProfile(p, profileOriginal);
-        if (!activeProfileId) { await setActiveModelProfile(p.id); setActiveProfileId(p.id); }
+        // saveModelProfile 抛错时不会执行到此处（保存失败不启用）
+        if (isNewProfile) {
+          await setActiveModelProfile(p.id);
+          setActiveProfileId(p.id);
+          newActiveName = p.name;
+        }
         setProfileId(p.id); setProfileName(p.name); setProfileProvider(providerName); setProfileOriginal(p);
       }
       if (syncModels && !(await getModelProfiles()).sync) await setModelSync(true);
@@ -853,8 +867,8 @@ export function App() {
       setSnapshot(JSON.stringify(s));
       if (profileId) clearCardTest(profileId);
       const st: SaveState = warn
-        ? { phase: 'fail', message: `已保存，但注意：${warn}` }
-        : { phase: 'ok', message: '设置已保存' };
+        ? { phase: 'fail', message: newActiveName ? `已保存，并已切换为使用中「${newActiveName}」；注意：${warn}` : `已保存，但注意：${warn}` }
+        : { phase: 'ok', message: newActiveName ? `已保存，并已切换为使用中「${newActiveName}」` : '设置已保存' };
       setSave(st);
       return st;
     } catch (e) {
@@ -1149,9 +1163,10 @@ export function App() {
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
                       <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <b style={{ fontWeight: 500, fontSize: 'var(--ps-font-body)' }}>{p.name}</b>
-                          {activeProfileId === p.id && <span style={badgeStyle} data-testid="profile-active">使用中</span>}
+                        {/* 名称单行省略 + title 悬停看全名；容器不换行，徽标不被长名挤到下一行 */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', minWidth: 0 }}>
+                          <b style={{ fontWeight: 500, fontSize: 'var(--ps-font-body)', minWidth: 0, flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={p.name}>{p.name}</b>
+                          {activeProfileId === p.id && <span style={{ ...badgeStyle, flex: 'none' }} data-testid="profile-active">使用中</span>}
                         </div>
                         <div style={{ fontSize: 'var(--ps-font-caption)', color: 'var(--ps-text-secondary)', marginTop: '3px', overflowWrap: 'anywhere' }}>
                           {p.provider || '自定义'} · {p.model || '未填模型名'}
@@ -1206,7 +1221,7 @@ export function App() {
                   ? '当前没有使用中的配置；在下方填写并保存可新建一份，或在卡片上「编辑」已有配置。'
                   : '在下方选择厂家／套餐或手动填写接口信息并保存，即可创建第一份配置。'}
             </p>
-            <FieldGroup id="setting-modelName" label="配置名称"><input id="setting-modelName" class="field" value={profileName} onInput={e => setProfileName((e.currentTarget as HTMLInputElement).value)} placeholder="例如：工作用 DeepSeek" /></FieldGroup>
+            <FieldGroup id="setting-modelName" label="配置名称"><input id="setting-modelName" class="field" maxLength={30} value={profileName} onInput={e => setProfileName((e.currentTarget as HTMLInputElement).value)} placeholder="例如：工作用 DeepSeek" /></FieldGroup>
             <LlmFields
               s={s}
               patchField={patchField}
@@ -1772,7 +1787,7 @@ function LlmFields({
         </FieldGroup>
         <FieldGroup id="setting-llmModel" label="模型名" hint="思考型模型亦可，浮窗仅展示正式回答（不展示思考过程）。" error={errors.llmModel}>
           {/* 本轮：原生 datalist 换自绘 combobox——datalist 有值时只展开前缀过滤后的候选且无法关闭，
-              m3.1-flash 场景看不到 m3；自绘列表完整保留全部候选（去重逻辑不变），前缀匹配排前高亮。
+              m3.1-flash 场景看不到 m3；自绘列表完整保留全部候选（去重逻辑不变），命中项排前不做高亮着色。
               候选为空（地址未命中预设）时不显示触发按钮，直接自由输入。 */}
           <ModelNameCombobox
             id="setting-llmModel"

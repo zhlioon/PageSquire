@@ -1,0 +1,32 @@
+[
+  {
+    "id": "F2-09a 初始按钮显示当前模型A",
+    "pass": true,
+    "detail": "按钮={\"text\":\"m-pa\",\"title\":\"T4配置A · 自定义 · m-pa\",\"label\":\"当前模型：m-pa（配置「T4配置A」），点击切换\"}"
+  },
+  {
+    "id": "F2-09b 前置：设置页新建 B 已启用",
+    "pass": true,
+    "detail": "activeId=c45a874b-9dd6-41cb-b954-5c93d8170887 B id=c45a874b-9dd6-41cb-b954-5c93d8170887"
+  },
+  {
+    "id": "F2-09c 新建启用后浮窗按钮显示新模型 B",
+    "pass": true,
+    "detail": "按钮={\"text\":\"m-pb\",\"title\":\"T4配置B · 自定义 · m-pb\",\"label\":\"当前模型：m-pb（配置「T4配置B」），点击切换\"}"
+  },
+  {
+    "id": "F2-10 立即提问走新配置 B",
+    "pass": true,
+    "detail": "mockB请求=1 auth=Bearer sk-qa-pb model匹配=true mockA请求数=0"
+  },
+  {
+    "id": "REG-13 浮窗菜单切换照旧（列出全部/高亮/键盘切换/不发请求）",
+    "pass": true,
+    "detail": "项=[\"T4配置A自定义 · m-pa\",\"T4配置B自定义 · m-pb使用中\"] 切换前=c45a874b-9dd6-41cb-b954-5c93d8170887 切换后activeId=r4-pa 菜单关=true 按钮={\"text\":\"m-pa\",\"title\":\"T4配置A · 自定义 · m-pa\"} 请求数A/B=0/1"
+  },
+  {
+    "id": "F3-08 长名配置浮窗菜单显示不受影响",
+    "pass": true,
+    "detail": "可见=true 省略样式={\"ws\":\"nowrap\",\"ov\":\"hidden\",\"to\":\"ellipsis\"} title全名=true 菜单横向溢出=false"
+  }
+]

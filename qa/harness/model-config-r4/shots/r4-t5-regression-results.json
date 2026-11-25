@@ -1,0 +1,42 @@
+[
+  {
+    "id": "REG-07 空表单 + 轻说明 + pristine 保存放行",
+    "pass": true,
+    "detail": "表单={\"name\":\"\",\"url\":\"\",\"key\":\"\",\"model\":\"\"} 轻说明=true noteDir=11_Generate/ 档案=1 activeId=r5-active 错误=0"
+  },
+  {
+    "id": "REG-08 卡片测试不动使用状态/表单 + 就地失败",
+    "pass": true,
+    "detail": "activeId=r5-ok 表单前后空=true 失败显示=true（测试中禁用仅记录=false）"
+  },
+  {
+    "id": "REG-09 卡片切换成功且表单仍空",
+    "pass": true,
+    "detail": "activeId=r5-401 表单={\"url\":\"\",\"model\":\"\"}"
+  },
+  {
+    "id": "REG-10 编辑载入厂家一致 + 顺序保持",
+    "pass": true,
+    "detail": "显示=DeepSeek（官方） 顺序保持=true"
+  },
+  {
+    "id": "REG-11 dirty 丢弃确认层（取消保留/确认清空）",
+    "pass": true,
+    "detail": "确认层=true 取消保留=true 确认清空=true"
+  },
+  {
+    "id": "REG-12 迁移不丢失（表单空+轻说明）",
+    "pass": true,
+    "detail": "档案=1 原有=true activeId指向=true 轻说明=true"
+  },
+  {
+    "id": "F3-09a 1280×900 卡片布局正常",
+    "pass": true,
+    "detail": "页面溢出=false 卡片溢出=false 卡数=2 按钮可达=true"
+  },
+  {
+    "id": "F3-09b 390×844 卡片布局正常",
+    "pass": true,
+    "detail": "页面溢出=false 卡片溢出=false 按钮可达=true"
+  }
+]

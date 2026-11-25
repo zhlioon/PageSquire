@@ -1,0 +1,72 @@
+[
+  {
+    "id": "F1-06 datalist 不存在 + combobox 语义不回退",
+    "pass": true,
+    "detail": "{\"datalistCount\":0,\"inputListAttr\":null,\"role\":\"combobox\",\"ariaExpanded\":\"false\",\"ariaControls\":\"P0-2-list\",\"ariaAutocomplete\":\"list\",\"triggerLabel\":\"展开模型候选列表\"}"
+  },
+  {
+    "id": "F1-01 候选文本纯显示无高亮残留",
+    "pass": true,
+    "detail": "标记=[] 文本完整=true 候选数=2"
+  },
+  {
+    "id": "F1-02 命中项排前仍在",
+    "pass": true,
+    "detail": "options=[\"MiniMax-M3\",\"MiniMax-M3.1-Flash\"]"
+  },
+  {
+    "id": "F1-03 匹配 N 项分区提示仍在",
+    "pass": true,
+    "detail": "分区=\"匹配 1 项\" 全候选可见=true"
+  },
+  {
+    "id": "F1-04 无匹配提示仍在且不阻止自定义输入",
+    "pass": true,
+    "detail": "提示=true 终值=my-own-model"
+  },
+  {
+    "id": "F1-05 悬停/选中区分仍靠底色+焦点框",
+    "pass": true,
+    "detail": "选中底色差异=true（sel=rgb(248, 247, 245) norm=rgba(0, 0, 0, 0)） 焦点框=true（solid:2px） hover差异=true（hover=rgb(248, 247, 245) norm=rgba(0, 0, 0, 0)）"
+  },
+  {
+    "id": "REG-01 键盘 ↓↑/Home/End/Enter 完整可用",
+    "pass": true,
+    "detail": "first=MiniMax-M3 second=MiniMax-M3.1-Flash back=MiniMax-M3 home=MiniMax-M3 end=MiniMax-M3.1-Flash 采纳=MiniMax-M3.1-Flash"
+  },
+  {
+    "id": "REG-02 Esc/点外/Tab 关闭 + 焦点返回触发按钮",
+    "pass": true,
+    "detail": "展开=true esc关=true 点外关=true tab组件内保持=true tab离开关=true 焦点={\"isToggle\":true,\"tag\":\"BUTTON\",\"testid\":\"llm-model-trigger\"}"
+  },
+  {
+    "id": "REG-03 前缀过滤不回退（双向）",
+    "pass": true,
+    "detail": "长值含短项=true 短值含长项=true"
+  },
+  {
+    "id": "REG-04 glm-5 延伸项全可见 + 数据基准一致",
+    "pass": true,
+    "detail": "候选=20 基准=20 一致=true 缺失=无"
+  },
+  {
+    "id": "REG-04b 候选去重（多套餐同入口）",
+    "pass": true,
+    "detail": "minimax=2/uniq=2 智谱=20/uniq=20"
+  },
+  {
+    "id": "REG-05a 自定义模型名保存",
+    "pass": true,
+    "detail": "档案数=1 命中=true"
+  },
+  {
+    "id": "REG-05b 自定义模型回显",
+    "pass": true,
+    "detail": "回显=my-own-model-qa"
+  },
+  {
+    "id": "REG-06 当前值行回显标记",
+    "pass": true,
+    "detail": "当前值行=\"glm-5.3\""
+  }
+]
