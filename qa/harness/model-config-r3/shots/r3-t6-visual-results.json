@@ -1,0 +1,22 @@
+[
+  {
+    "id": "V-01 1280×900 设置页截图",
+    "pass": true,
+    "detail": "截图已存 v-01-desktop-*.png（QA 人工复核）"
+  },
+  {
+    "id": "V-02 390×844 无溢出+四按钮可达",
+    "pass": true,
+    "detail": "溢出=false(390/390) 卡片=[{\"allInCard\":true,\"inViewport\":true,\"cardW\":354},{\"allInCard\":true,\"inViewport\":true,\"cardW\":354},{\"allInCard\":true,\"inViewport\":true,\"cardW\":354}] 保存条=true"
+  },
+  {
+    "id": "V-03 390 窄窗 Tab 遍历",
+    "pass": true,
+    "detail": "遍历项=11 全部可见=true（焦点样式由截图复核）"
+  },
+  {
+    "id": "V-04 浮窗截图（含模型入口/菜单）",
+    "pass": true,
+    "detail": "模型入口=true（截图 v-04-panel*.png 人工复核）"
+  }
+]

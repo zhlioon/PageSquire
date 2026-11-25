@@ -1,0 +1,22 @@
+[
+  {
+    "id": "S-03 dist 产物完整",
+    "pass": true,
+    "detail": "缺失=无 DIST=C:\\Project\\PageSquire\\dist"
+  },
+  {
+    "id": "S-01 host_permissions 覆盖预设域名",
+    "pass": true,
+    "detail": "缺预设host=无 缺基础=无 过宽=false"
+  },
+  {
+    "id": "S-02 content bundle apiKey 引用已记录（辅助）",
+    "pass": true,
+    "detail": "引用点=0（真机判定见 t4 N5-08/09）"
+  },
+  {
+    "id": "S-04 数据顺序与基准关系已记录（辅助）",
+    "pass": true,
+    "detail": "不一致→展示层排序"
+  }
+]

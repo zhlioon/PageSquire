@@ -1,0 +1,122 @@
+[
+  {
+    "id": "REG-04a 选预设显示状态+URL 联动",
+    "pass": true,
+    "detail": "显示=智谱（国内版） URL=https://open.bigmodel.cn/api/paas/v4"
+  },
+  {
+    "id": "REG-04b 协议仅该套餐支持项",
+    "pass": true,
+    "detail": "协议选项=[\"chat-completions\",\"messages\",\"responses\"] 当前=chat-completions"
+  },
+  {
+    "id": "REG-04c 预设态切协议 URL 更新",
+    "pass": true,
+    "detail": "URL https://open.bigmodel.cn/api/paas/v4 → https://open.bigmodel.cn/api/anthropic/v1"
+  },
+  {
+    "id": "REG-04d 改选厂家立即更新",
+    "pass": true,
+    "detail": "显示=DeepSeek（官方） URL=https://api.deepseek.com"
+  },
+  {
+    "id": "REG-05① 手填 URL 切协议保留",
+    "pass": true,
+    "detail": "URL=https://my-proxy.example/v1"
+  },
+  {
+    "id": "REG-05② 手填唯一入口识别",
+    "pass": true,
+    "detail": "识别显示=DeepSeek（官方）"
+  },
+  {
+    "id": "REG-05③ 多套餐入口不猜套餐",
+    "pass": true,
+    "detail": "显示=MiniMax（已识别，请选择套餐）"
+  },
+  {
+    "id": "REG-05④ 手填保留+使用预设地址",
+    "pass": true,
+    "detail": "入口可见=true 替换后URL=https://api.minimax.cn/v1"
+  },
+  {
+    "id": "REG-05⑤ Key 域名守卫",
+    "pass": true,
+    "detail": "key=\"\" 说明=\"接口地址域名已从 https://api.minimax.cn 变为 https://api.deepseek.com。为避免把原服务的密钥发送到新地址，已清"
+  },
+  {
+    "id": "REG-06a 空表单态丢弃确认（取消/确认）",
+    "pass": true,
+    "detail": "dirty=true 确认层=true 取消保留=https://dirty.example/v1 确认后清空="
+  },
+  {
+    "id": "REG-06b 编辑态丢弃确认",
+    "pass": true,
+    "detail": "确认层=true 确认后模型清空=\"\""
+  },
+  {
+    "id": "REG-07 beforeunload 提醒",
+    "pass": true,
+    "detail": "headless 已触发 dialog"
+  },
+  {
+    "id": "REG-08a 0 份空态",
+    "pass": true,
+    "detail": "空态=\"还没有已保存的模型配置，可在下方填写并保存第一份。\" 折叠入口=false"
+  },
+  {
+    "id": "REG-08b 1 份全可见无折叠",
+    "pass": true,
+    "detail": "卡片=1 折叠=false"
+  },
+  {
+    "id": "REG-08c 3 份全可见无折叠",
+    "pass": true,
+    "detail": "卡片=3 折叠=false"
+  },
+  {
+    "id": "REG-08d 4 份默认 3+折叠+使用中置顶",
+    "pass": true,
+    "detail": "默认卡片=3 折叠入口=true 使用中可见=true 标记=true"
+  },
+  {
+    "id": "REG-08e 展开全部",
+    "pass": true,
+    "detail": "卡片=4 按钮=\"收起\""
+  },
+  {
+    "id": "REG-08f 删除确认含同步影响说明+数量更新",
+    "pass": true,
+    "detail": "确认文案=\"确认删除？仅删除本机配置。取消确认删除\"（sync=false 时如实说明「仅删除本机」） 剩余=3"
+  },
+  {
+    "id": "REG-09 20 上限",
+    "pass": true,
+    "detail": "计数=\"已保存 20/20 份模型配置。\" 禁用=true 提示=\"\""
+  },
+  {
+    "id": "REG-10 同步开关",
+    "pass": true,
+    "detail": "默认=true meta.sync=false 本机=1 重开=false"
+  },
+  {
+    "id": "REG-11 三协议+401+拒绝",
+    "pass": true,
+    "detail": "三协议={\"chat-completions\":true,\"responses\":true,\"messages\":true} 401=\"LLM 返回 HTTP 401：invalid api key (mock 4 拒绝=\"无法连接 LLM 服务：Failed to fetch\""
+  },
+  {
+    "id": "REG-13 保存内容一致无字段丢失（新架构：AI 值走档案派生）",
+    "pass": true,
+    "detail": "noteDir=11_Generate/ restPort=27123 settings.llmModel键=undefined（应为 undefined=剥离） 档案命中=true activeId指向=true"
+  },
+  {
+    "id": "REG-16a C-02 多档案+activeId 保持",
+    "pass": true,
+    "detail": "卡片=3 使用中标记=true 表单空=true"
+  },
+  {
+    "id": "REG-16b C-03 本机档案保留",
+    "pass": true,
+    "detail": "本机=1 sync=false"
+  }
+]

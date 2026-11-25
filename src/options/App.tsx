@@ -35,6 +35,7 @@ import {
   type PanelShortcutAction,
 } from '../shared/shortcuts';
 import { Logo, Icon } from '../shared/ui/Icon';
+import { ModelNameCombobox } from '../shared/ui/ModelNameCombobox';
 import '../shared/design/tokens.css';
 import '../shared/design/base.css';
 import '../shared/design/components.css';
@@ -47,6 +48,12 @@ type TestState =
   | { phase: 'fail'; kind: 'unreachable' | 'unauthorized' | 'error'; message: string };
 
 type SaveState = { phase: 'idle' | 'saving' } | { phase: 'ok'; message: string } | { phase: 'fail'; message: string };
+
+/** 卡片级连接测试状态（本轮新增）：每张已保存配置卡片独立测试，互不影响表单测试 */
+type CardTestState =
+  | { phase: 'testing' }
+  | { phase: 'ok'; message: string }
+  | { phase: 'fail'; message: string };
 
 type LlmProtocol = NonNullable<Settings['llmProtocol']>;
 
@@ -91,21 +98,52 @@ const PROTOCOL_LABELS: Record<LlmProtocol, string> = {
 };
 const ALL_PROTOCOLS: LlmProtocol[] = ['chat-completions', 'responses', 'messages'];
 
-/** 厂家列表（需求 7）：按 provider 分组、provider+label 去重；协议是独立下拉不在列表中重复。
- *  MODEL_PRESETS 为静态数据，模块级计算一次。 */
+/** 厂家固定顺序表（本轮）：列表不再按数据首现顺序，改按「模型 API 调用量」公开榜单排定。
+ *  依据（2026-02 中国企业级日均 token 份额榜 + OpenRouter 2026 全球调用量榜）：
+ *  1 阿里云百炼（份额 32.1% 第一）2 火山方舟（21.3% 第二）3 DeepSeek（18.4% 第三，个人开发者直连热度最高）
+ *  4 智谱 AI（GLM-5 稳居 OpenRouter 全球调用量前五）5 MiniMax（M2.5 曾登 OpenRouter 全球周榜第一，M3.1 Flash 第七）
+ *  6 Kimi / Moonshot（K3.1 Pro OpenRouter 第八）
+ *  7 腾讯 TokenHub / 8 小米 MiMo / 9 阶跃星辰（暂无权威榜单，按平台体量一般认知）
+ *  10 OpenAI / 11 Anthropic / 12 Google（海外三家国内直连调用量低，固定垫底）。
+ *  防呆：数据中出现而本表未登记的 provider 追加到末尾并 console.warn——未来新增厂家不会静默消失。 */
+const PROVIDER_ORDER: ReadonlyArray<string> = [
+  '阿里云百炼',
+  '火山方舟',
+  'DeepSeek',
+  '智谱 AI',
+  'MiniMax',
+  'Kimi / Moonshot',
+  '腾讯 TokenHub',
+  '小米 MiMo',
+  '阶跃星辰',
+  'OpenAI',
+  'Anthropic',
+  'Google',
+];
+
+/** 厂家列表（需求 7）：按 provider 分组、provider+label 去重，provider 按 PROVIDER_ORDER 固定排序；
+ *  协议是独立下拉不在列表中重复。MODEL_PRESETS 为静态数据，模块级计算一次。 */
 const PLAN_GROUPS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = (() => {
-  const order: string[] = [];
   const byProvider = new Map<string, string[]>();
   for (const p of MODEL_PRESETS) {
     let labels = byProvider.get(p.provider);
     if (!labels) {
       labels = [];
       byProvider.set(p.provider, labels);
-      order.push(p.provider);
     }
     if (!labels.includes(p.label)) labels.push(p.label);
   }
-  return order.map((provider) => [provider, byProvider.get(provider)!] as const);
+  const ordered: string[] = [];
+  for (const provider of PROVIDER_ORDER) {
+    if (byProvider.has(provider)) ordered.push(provider);
+  }
+  for (const provider of byProvider.keys()) {
+    if (!PROVIDER_ORDER.includes(provider)) {
+      console.warn(`[PageSquire] 厂家「${provider}」未登记固定顺序（PROVIDER_ORDER），已追加到列表末尾`);
+      ordered.push(provider);
+    }
+  }
+  return ordered.map((provider) => [provider, byProvider.get(provider)!] as const);
 })();
 
 const planKey = (plan: PlanSel) => `${plan.provider}|${plan.label}`;
@@ -286,6 +324,8 @@ export function App() {
   // 需求 6：丢弃未保存修改确认层；需求 10：配置列表折叠
   const [discardConfirm, setDiscardConfirm] = useState<{ desc: string; run: () => void } | null>(null);
   const [showAllProfiles, setShowAllProfiles] = useState(false);
+  // 本轮：卡片级连接测试结果（profileId → 状态），多卡可各自独立测试
+  const [cardTests, setCardTests] = useState<Record<string, CardTestState>>({});
 
   // 确认层打开时先聚焦「取消」（设计规范第 3 节）；autoFocus 在动态插入时不可靠，显式聚焦
   useEffect(() => {
@@ -295,7 +335,6 @@ export function App() {
   useEffect(() => {
     (async () => {
       let v = await getSettings();
-      let loaded: ModelProfile | undefined;
       try {
         await initializeModelProfiles(v);
         const modelState = await getModelProfiles();
@@ -304,31 +343,29 @@ export function App() {
         setStoredSyncModels(modelState.sync);
         setSyncPendingConsent(!!modelState.pendingConsent);
         setActiveProfileId(modelState.activeId);
-        const profile = modelState.profiles.find(p => p.id === modelState.activeId);
-        if (profile) {
-          v = settingsFromProfile(v, profile);
-          setProfileId(profile.id);
-          setProfileName(profile.name);
-          setProfileProvider(profile.provider);
-          setProfileOriginal(profile);
-          loaded = profile;
-        }
+        // 显式编辑（本轮）：打开/刷新页面表单不再自动载入当前使用配置——保持「新建」空状态；
+        // 修改已有配置须经卡片「编辑」。已保存配置与迁移数据不动（保存时空表单不清 AI 字段，
+        // 见 persistSettings 的保留逻辑）。
       } catch (e) {
         setModelNotice(`模型配置迁移失败，原有设置仍在本机：${e instanceof Error ? e.message : String(e)}`);
       }
-      // 指纹先于 setS 就绪，避免首帧用旧指纹闪现错误的验证状态
+      // 指纹先于 setS 就绪，避免首帧用旧指纹闪现错误的验证状态（基于存储值计算）
       const [llmFp, restFp] = await Promise.all([
         keyFingerprint(v.llmApiKey),
         keyFingerprint(v.restApiKey),
       ]);
       setLlmKeyFp({ key: v.llmApiKey, fp: llmFp });
       setRestKeyFp({ key: v.restApiKey, fp: restFp });
-      setS(v);
-      setSnapshot(JSON.stringify(v));
-      loadPresetState(v.llmBaseUrl, v.llmProtocol ?? 'chat-completions', loaded?.provider);
+      // 表单：非 AI 字段取存储值；AI 字段为空 + 协议默认 = 新建态。快照同帧对齐，
+      // 保证「打开页面即干净」（无未保存修改标记），丢弃修改也回到这个空态
+      const form: Settings = { ...v, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions' };
+      setS(form);
+      setSnapshot(JSON.stringify(form));
+      loadPresetState('', 'chat-completions');
       setVerify(await getVerifyState());
       const done = await isWizardDone();
-      if (!v.llmApiKey.trim() && !done) setWizardStep(1); // F1：未配置且未走过向导 → 进入向导
+      // F1 判定用存储值（而非空表单），已配置但未走完向导的老用户不会被误带回向导
+      if (!v.llmApiKey.trim() && !done) setWizardStep(1);
     })();
   }, []);
 
@@ -356,35 +393,20 @@ export function App() {
   }, [s?.restApiKey]);
 
   const dirty = !!s && (JSON.stringify(s) !== snapshot || (profileId !== '' && profileName !== (profileOriginal?.name ?? '')) || syncModels !== storedSyncModels || syncPendingConsent);
-  const dirtyRef = useRef(dirty);
-  const activeProfileRef = useRef(activeProfileId);
-  const editingProfileRef = useRef(profileId);
-  const settingsRef = useRef(s);
-  dirtyRef.current = dirty;
-  activeProfileRef.current = activeProfileId;
-  editingProfileRef.current = profileId;
-  settingsRef.current = s;
+  /** 显式编辑（本轮）：表单处于「新建且未填任何 AI 字段」状态。
+   *  用于：空表单点测试的守卫、保存时保留 ps.settings 既有 AI 字段（空表单语义是
+   *  “未在编辑 AI 配置”，不是“清除 AI 配置”）、验证 chip 的空态展示 */
+  const formIsPristineNew = !!s && !profileId && !s.llmBaseUrl.trim() && !s.llmApiKey.trim() && !s.llmModel.trim();
 
   useEffect(() => {
     const listener = (_changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== 'sync') return;
+      // 显式编辑（本轮）：远端同步变化只刷新列表与使用状态，不再改写表单（表单是独立的
+      // 新建/编辑态）；当前使用配置被其他设备删除时就地提示
       void getModelProfiles().then(state => {
         setProfiles(state.profiles); setActiveProfileId(state.activeId);
-        const selected = state.profiles.find(p => p.id === state.activeId);
-        if (!dirtyRef.current && !activeProfileRef.current && selected && settingsRef.current) {
-          const next = settingsFromProfile(settingsRef.current, selected);
-          setS(next); setSnapshot(JSON.stringify(next)); setProfileId(selected.id);
-          setProfileName(selected.name); setProfileProvider(selected.provider); setProfileOriginal(selected);
-          loadPresetState(next.llmBaseUrl, next.llmProtocol ?? 'chat-completions', selected.provider);
-        } else if (!dirtyRef.current && selected && editingProfileRef.current === selected.id && settingsRef.current) {
-          const next = settingsFromProfile(settingsRef.current, selected);
-          setS(next); setSnapshot(JSON.stringify(next)); setProfileName(selected.name); setProfileProvider(selected.provider); setProfileOriginal(selected);
-          loadPresetState(next.llmBaseUrl, next.llmProtocol ?? 'chat-completions', selected.provider);
-        } else if (!dirtyRef.current && activeProfileRef.current && !selected && settingsRef.current) {
-          const next = { ...settingsRef.current, llmApiKey: '' };
-          setS(next); setSnapshot(JSON.stringify(next)); setProfileId(''); setProfileName(''); setProfileOriginal(undefined);
-          loadPresetState(next.llmBaseUrl, next.llmProtocol ?? 'chat-completions');
-          setModelNotice('当前模型配置已从其他设备删除，请选择其他配置。');
+        if (!state.activeId && state.profiles.length > 0) {
+          setModelNotice('当前使用的模型配置已从其他设备删除，请在卡片上重新选择。');
         }
       }).catch(() => undefined);
     };
@@ -479,7 +501,7 @@ export function App() {
     });
   }
 
-  /** 需求 6：丢弃修改（回最近一次保存的快照）。原「撤销」按钮已移除，仅由丢弃确认层触发 */
+  /** 需求 6：丢弃修改（回进入当前编辑态时的快照）。原「撤销」按钮已移除，仅由丢弃确认层触发 */
   function discardChanges() {
     const base = JSON.parse(snapshot) as Settings;
     setS(base);
@@ -500,6 +522,9 @@ export function App() {
     loadPresetState(p.baseUrl, p.protocol, p.provider);
   }
 
+  /** 显式编辑（本轮）：「切换」仅改使用状态——不载入表单、不清空用户可能正在进行的输入。
+   *  AI 字段的使用状态真源是 activeId（getSettings 从当前使用档案派生 llm 字段），
+   *  切换即改 activeId；已启动调用在开始时已取得设置快照，不受影响 */
   async function activateProfile(p: ModelProfile) {
     const origin = llmOrigin(p.baseUrl);
     try {
@@ -509,12 +534,8 @@ export function App() {
         }
       }
       await setActiveModelProfile(p.id);
-      const next = settingsFromProfile(JSON.parse(snapshot) as Settings, p);
-      await setSettings(next);
-      setS(next); setSnapshot(JSON.stringify(next)); setProfileId(p.id); setProfileName(p.name);
-      setProfileProvider(p.provider); setProfileOriginal(p); setActiveProfileId(p.id); setLlmTest({ phase: 'idle' });
-      setKeyNotice('');
-      loadPresetState(p.baseUrl, p.protocol, p.provider);
+      setActiveProfileId(p.id);
+      await refreshProfiles();
       setModelNotice(`已切换到 ${p.name}`);
     } catch (e) { setModelNotice(`切换失败：${e instanceof Error ? e.message : String(e)}`); }
   }
@@ -523,34 +544,35 @@ export function App() {
     const currentActiveBeforeDelete = activeProfileId;
     try {
       await deleteModelProfile(p.id);
-      const state = await refreshProfiles();
-      const next = state.profiles.find(item => item.id === state.activeId);
-      if (next) {
-        const updated = settingsFromProfile(s!, next);
-        await setSettings(updated); setS(updated); setSnapshot(JSON.stringify(updated));
-        setProfileId(next.id); setProfileName(next.name); setProfileProvider(next.provider); setProfileOriginal(next);
-        loadPresetState(updated.llmBaseUrl, updated.llmProtocol ?? 'chat-completions', next.provider);
-      } else {
-        const updated = { ...s!, llmApiKey: '' };
-        await setSettings(updated); setS(updated); setSnapshot(JSON.stringify(updated));
-        setProfileId(''); setProfileName(''); setProfileProvider('自定义'); setProfileOriginal(undefined);
-        loadPresetState(updated.llmBaseUrl, updated.llmProtocol ?? 'chat-completions');
-      }
-      setModelNotice(p.id === currentActiveBeforeDelete ? '配置已删除，请选择其他配置。' : '配置已删除');
+      // 显式编辑（本轮）：删除不再改写表单；使用状态由 refreshProfiles 刷新
+      // （删掉的是使用中配置时 deleteModelProfile 清 activeId，getSettings 派生为未配置态）
+      await refreshProfiles();
+      setModelNotice(p.id === currentActiveBeforeDelete ? '配置已删除，请在卡片上选择其他配置。' : '配置已删除');
       setDeletingProfileId('');
     } catch (e) { setModelNotice(`删除失败：${e instanceof Error ? e.message : String(e)}`); }
   }
 
   function changeModelSync(enabled: boolean) { setSyncModels(enabled); }
 
+  /** 回到「新建」空表单态（显式编辑）：AI 字段清空、协议回默认，其余字段保持当前值；
+   *  快照同帧对齐（新态即干净态）。打开页面/向导落地/「添加模型配置」共用 */
+  function resetFormToNew() {
+    const base = s ?? (JSON.parse(snapshot) as Settings);
+    const form: Settings = { ...base, llmApiKey: '', llmBaseUrl: '', llmModel: '', llmProtocol: 'chat-completions' };
+    setS(form); setSnapshot(JSON.stringify(form));
+    setProfileId(''); setProfileName(''); setProfileProvider('自定义'); setProfileOriginal(undefined);
+    setLlmTest({ phase: 'idle' });
+    setFieldErrors({});
+    setKeyNotice('');
+    setPlanSel(null); setPlanSource('none'); setDetectedProvider(null); setUrlSource('empty');
+  }
+
   /** 新建配置（需求 1）：URL 与模型名初始为空，不默认填入任何厂家或模型 */
   function startNewProfile() {
     if (profiles.length >= 20) { setModelNotice('最多保存 20 份配置，请先删除一份。'); return; }
-    const next = { ...(JSON.parse(snapshot) as Settings), llmApiKey: '', llmBaseUrl: '', llmModel: '', llmProtocol: 'chat-completions' as const };
-    setS(next); setProfileId(''); setProfileName(''); setProfileProvider('自定义'); setProfileOriginal(undefined);
-    setLlmTest({ phase: 'idle' }); setModelNotice('请选择厂家或手动填写，完成后点击保存设置。');
-    setKeyNotice('');
-    setPlanSel(null); setPlanSource('none'); setDetectedProvider(null); setUrlSource('empty');
+    resetFormToNew();
+    setSave({ phase: 'idle' });
+    setModelNotice('请选择厂家或手动填写，完成后点击保存设置。');
   }
 
   /** 需求 7/8：厂家／套餐下拉。选择后填协议与预设 URL；用户已手填 URL 时保留手填值并提供「使用预设地址」 */
@@ -672,6 +694,12 @@ export function App() {
 
   async function onTestLlm() {
     if (!s || llmTest.phase === 'testing') return;
+    // 显式编辑（本轮）：空表单（新建且未填）点测试不发请求，如实提示——
+    // 测试永远基于表单当前值，编辑已有配置须经卡片「编辑」载入
+    if (formIsPristineNew) {
+      setLlmTest({ phase: 'fail', message: '请先填写接口信息，或在卡片上点「编辑」载入一份已有配置' });
+      return;
+    }
     setLlmTest({ phase: 'testing' });
     const origin = llmOrigin(s.llmBaseUrl);
     if (origin && origin !== 'http://127.0.0.1') {
@@ -701,6 +729,48 @@ export function App() {
     setVerify((v) => ({ ...v, ...next }));
   }
 
+  /** 本轮：卡片级连接测试——对该份已保存配置直接发起测试。
+   *  不载入表单、不改使用状态、不影响表单测试状态；测试中防重复。
+   *  自定义域名权限走既有 contains/request 链路，拒绝时如实显示失败。 */
+  async function testProfileCard(p: ModelProfile) {
+    if (cardTests[p.id]?.phase === 'testing') return;
+    setCardTests((m) => ({ ...m, [p.id]: { phase: 'testing' } }));
+    const conn = settingsFromProfile(DEFAULT_SETTINGS, p);
+    const origin = llmOrigin(conn.llmBaseUrl);
+    if (origin && origin !== 'http://127.0.0.1') {
+      try {
+        const allowed = await chrome.permissions.contains({ origins: [origin + '/*'] }) || await chrome.permissions.request({ origins: [origin + '/*'] });
+        if (!allowed) {
+          setCardTests((m) => ({ ...m, [p.id]: { phase: 'fail', message: '未授予模型服务访问权限' } }));
+          return;
+        }
+      } catch {
+        setCardTests((m) => ({ ...m, [p.id]: { phase: 'fail', message: '无法申请模型服务访问权限' } }));
+        return;
+      }
+    }
+    try {
+      const r = (await chrome.runtime.sendMessage({ type: 'llm.test', settings: conn })) as { ok: boolean; message: string };
+      setCardTests((m) => (m[p.id]?.phase === 'testing'
+        ? { ...m, [p.id]: r?.ok ? { phase: 'ok', message: r.message ?? '连接成功' } : { phase: 'fail', message: r?.message ?? '测试失败' } }
+        : m));
+    } catch (e) {
+      setCardTests((m) => (m[p.id]?.phase === 'testing'
+        ? { ...m, [p.id]: { phase: 'fail', message: e instanceof Error ? e.message : String(e) } }
+        : m));
+    }
+  }
+
+  /** 该配置被保存/修改后清除其卡片上的旧测试结果（避免陈旧结果误导） */
+  function clearCardTest(profileKey: string) {
+    setCardTests((m) => {
+      if (!m[profileKey]) return m;
+      const next = { ...m };
+      delete next[profileKey];
+      return next;
+    });
+  }
+
   async function onTestConnection() {
     if (!s || test.phase === 'testing') return;
     setTest({ phase: 'testing' });
@@ -720,11 +790,14 @@ export function App() {
   }
 
   /** 保存（A3：先就地校验并定位；被拒/异常不阻断其余保存）。
-   *  opts.allowEmptyLlm：向导跳过路径豁免空 AI 字段（语义见 validateSettings）。 */
+   *  opts.allowEmptyLlm：向导跳过路径豁免空 AI 字段（语义见 validateSettings）。
+   *  显式编辑（本轮）：打开页默认空表单（新建未填）时常规保存同样豁免空 AI 字段——
+   *  否则只想保存 Obsidian/笔记等分类的用户会被「地址/模型为空」拦下；表单一旦
+   *  填写了 AI 字段（非 pristine）仍按完整校验（非空值必须有效）。 */
   async function persistSettings(opts?: { allowEmptyLlm?: boolean }): Promise<SaveState> {
     if (!s) return { phase: 'idle' };
     // A3：无效值就地反馈并定位到字段与所属分类，不落盘
-    const errors = validateSettings(s, opts);
+    const errors = validateSettings(s, { allowEmptyLlm: opts?.allowEmptyLlm || formIsPristineNew });
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
       const first = ERROR_ORDER.find((k) => errors[k]);
@@ -773,8 +846,12 @@ export function App() {
       }
       if (syncModels && !(await getModelProfiles()).sync) await setModelSync(true);
       await refreshProfiles();
+      // AI 字段不落 ps.settings（setSettings 在模型配置初始化后自动剥离 llm 字段，
+      // llm 值由 getSettings 从当前使用档案派生）——空表单保存其他分类不会清掉当前配置
       await setSettings(s);
+      // 快照跟随表单（空表单态仍是干净态）；被保存/修改的配置清除其卡片上的旧测试结果
       setSnapshot(JSON.stringify(s));
+      if (profileId) clearCardTest(profileId);
       const st: SaveState = warn
         ? { phase: 'fail', message: `已保存，但注意：${warn}` }
         : { phase: 'ok', message: '设置已保存' };
@@ -801,7 +878,9 @@ export function App() {
       return;
     }
     if (result.phase === 'ok' || result.phase === 'fail') {
-      // ok = 已保存；fail 但以「已保存，但注意」开头 = 已保存且带权限等警示
+      // ok = 已保存；fail 但以「已保存，但注意」开头 = 已保存且带权限等警示。
+      // 显式编辑（本轮）：向导完成落地与直接打开设置页一致——空表单 + 说明行
+      resetFormToNew();
       await setWizardDone();
       setWizardStep(0);
       return;
@@ -858,7 +937,9 @@ export function App() {
       {chip}
     </div>
   );
-  const llmChip = !verify.llm ? (
+  // 显式编辑（本轮）：空表单（新建未填）下没有可验证的配置 → 显示「尚未测试」，
+  // 不显示「待重新验证」（那是针对已载入配置被修改的语义，空表单没有修改对象）
+  const llmChip = formIsPristineNew || !verify.llm ? (
     <span class="verification idle" data-testid="verify-idle-llm">
       尚未测试
     </span>
@@ -1048,47 +1129,59 @@ export function App() {
           <section class="settings-section" aria-label="AI 模型设置" hidden={active !== 'model'}>
             {sectionTitle('AI 模型', '配置回答问题与整理笔记所使用的模型服务。', llmChip)}
             <p>已保存 {profiles.length}/20 份模型配置。{profiles.length > 20 ? ' 同步后超过上限，请删除多余配置。' : ''}</p>
-            {/* 需求 10：紧凑卡片列表；默认最多 3 份、使用中置顶，可展开全部/收起 */}
+            {/* 需求 10：紧凑卡片列表；默认最多 3 份、使用中置顶，可展开全部/收起。
+                本轮：每卡新增「测试」（就地发起连接测试，不影响表单与使用状态） */}
             <div aria-label="已保存的模型配置" data-testid="profile-list">
-              {shownProfiles.map(p => (
-                <div
-                  class="profile-card"
-                  key={p.id}
-                  data-testid="profile-card"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '12px',
-                    border: '1px solid var(--ps-border-default)',
-                    borderRadius: '10px',
-                    padding: '11px 14px',
-                    marginBottom: '10px',
-                    background: activeProfileId === p.id ? 'var(--ps-surface-inset)' : 'var(--ps-surface-panel)',
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <b style={{ fontWeight: 500, fontSize: 'var(--ps-font-body)' }}>{p.name}</b>
-                      {activeProfileId === p.id && <span style={badgeStyle} data-testid="profile-active">使用中</span>}
+              {shownProfiles.map(p => {
+                const cardTest = cardTests[p.id];
+                return (
+                  <div
+                    class="profile-card"
+                    key={p.id}
+                    data-testid="profile-card"
+                    style={{
+                      border: '1px solid var(--ps-border-default)',
+                      borderRadius: '10px',
+                      padding: '11px 14px',
+                      marginBottom: '10px',
+                      background: activeProfileId === p.id ? 'var(--ps-surface-inset)' : 'var(--ps-surface-panel)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <b style={{ fontWeight: 500, fontSize: 'var(--ps-font-body)' }}>{p.name}</b>
+                          {activeProfileId === p.id && <span style={badgeStyle} data-testid="profile-active">使用中</span>}
+                        </div>
+                        <div style={{ fontSize: 'var(--ps-font-caption)', color: 'var(--ps-text-secondary)', marginTop: '3px', overflowWrap: 'anywhere' }}>
+                          {p.provider || '自定义'} · {p.model || '未填模型名'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '2px', alignItems: 'center', flexWrap: 'wrap', flex: 'none', justifyContent: 'flex-end' }}>
+                        {activeProfileId !== p.id && cardAction('切换', 'profile-switch', () => withDirtyGuard(() => void activateProfile(p), `切换到「${p.name}」`))}
+                        {cardTest?.phase === 'testing'
+                          ? <button type="button" class="small-action" data-testid="profile-test" disabled>测试中…</button>
+                          : cardAction('测试', 'profile-test', () => void testProfileCard(p))}
+                        {cardAction('编辑', 'profile-edit', () => withDirtyGuard(() => editProfile(p), `编辑「${p.name}」`))}
+                        {deletingProfileId !== p.id
+                          ? cardAction('删除', 'profile-delete', () => setDeletingProfileId(p.id))
+                          : <span role="group" aria-label={`确认删除${p.name}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: 'var(--ps-font-caption)', color: 'var(--ps-status-error-strong)' }}>确认删除？{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}</span>
+                              <button type="button" class="small-action" autoFocus data-testid="profile-delete-cancel" onClick={() => setDeletingProfileId('')}>取消</button>
+                              <button type="button" class="small-action" data-testid="profile-delete-confirm" style={{ color: 'var(--ps-status-error-strong)' }} onClick={() => withDirtyGuard(() => void removeProfile(p), `删除「${p.name}」`)}>确认删除</button>
+                            </span>}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 'var(--ps-font-caption)', color: 'var(--ps-text-secondary)', marginTop: '3px', overflowWrap: 'anywhere' }}>
-                      {p.provider || '自定义'} · {p.model || '未填模型名'}
-                    </div>
+                    {/* 本轮：卡片测试结果就地显示（文字为主颜色为辅；保存/修改后清除旧结果） */}
+                    {cardTest && cardTest.phase !== 'testing' && (
+                      <div style={{ marginTop: '8px' }} data-testid="profile-card-test-result">
+                        <TestBanner ok={cardTest.phase === 'ok'} message={cardTest.message} testid="profile-card-test-banner" />
+                      </div>
+                    )}
                   </div>
-                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', flex: 'none' }}>
-                    {activeProfileId !== p.id && cardAction('切换', 'profile-switch', () => withDirtyGuard(() => void activateProfile(p), `切换到「${p.name}」`))}
-                    {cardAction('编辑', 'profile-edit', () => withDirtyGuard(() => editProfile(p), `编辑「${p.name}」`))}
-                    {deletingProfileId !== p.id
-                      ? cardAction('删除', 'profile-delete', () => setDeletingProfileId(p.id))
-                      : <span role="group" aria-label={`确认删除${p.name}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 'var(--ps-font-caption)', color: 'var(--ps-status-error-strong)' }}>确认删除？{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}</span>
-                          <button type="button" class="small-action" autoFocus data-testid="profile-delete-cancel" onClick={() => setDeletingProfileId('')}>取消</button>
-                          <button type="button" class="small-action" data-testid="profile-delete-confirm" style={{ color: 'var(--ps-status-error-strong)' }} onClick={() => withDirtyGuard(() => void removeProfile(p), `删除「${p.name}」`)}>确认删除</button>
-                        </span>}
-                  </div>
-                </div>
-              ))}
-              {profiles.length === 0 && <p class="hint" data-testid="profile-empty">还没有已保存的模型配置，可在下方添加。</p>}
+                );
+              })}
+              {profiles.length === 0 && <p class="hint" data-testid="profile-empty">还没有已保存的模型配置，可在下方填写并保存第一份。</p>}
             </div>
             {profiles.length > 3 && (
               <button type="button" class="text-button" data-testid="btn-profile-toggle" style={{ marginTop: '2px' }} onClick={() => setShowAllProfiles((v) => !v)}>
@@ -1105,6 +1198,14 @@ export function App() {
             <label><input type="checkbox" checked={syncModels} onChange={e => changeModelSync((e.currentTarget as HTMLInputElement).checked)} /> 通过浏览器同步模型配置（含 API Key）</label>
             <p class="hint">同步由浏览器服务完成，书童不在自己的服务器保存配置。关闭后此设备保留本地副本，其他设备的配置不受影响。</p>
             {modelNotice && <p role="status">{modelNotice}</p>}
+            {/* 显式编辑（本轮）：打开页面即「新建」空表单；修改已有配置是显式动作（卡片「编辑」） */}
+            <p class="hint" data-testid="form-mode-note" style={{ margin: '4px 0 0' }}>
+              {activeProfile
+                ? `当前使用「${activeProfile.name}」，修改已有配置请在其卡片上点「编辑」；下方表单用于新建配置。`
+                : profiles.length > 0
+                  ? '当前没有使用中的配置；在下方填写并保存可新建一份，或在卡片上「编辑」已有配置。'
+                  : '在下方选择厂家／套餐或手动填写接口信息并保存，即可创建第一份配置。'}
+            </p>
             <FieldGroup id="setting-modelName" label="配置名称"><input id="setting-modelName" class="field" value={profileName} onInput={e => setProfileName((e.currentTarget as HTMLInputElement).value)} placeholder="例如：工作用 DeepSeek" /></FieldGroup>
             <LlmFields
               s={s}
@@ -1670,19 +1771,20 @@ function LlmFields({
           )}
         </FieldGroup>
         <FieldGroup id="setting-llmModel" label="模型名" hint="思考型模型亦可，浮窗仅展示正式回答（不展示思考过程）。" error={errors.llmModel}>
-          <input
-            class="field"
-            type="text"
+          {/* 本轮：原生 datalist 换自绘 combobox——datalist 有值时只展开前缀过滤后的候选且无法关闭，
+              m3.1-flash 场景看不到 m3；自绘列表完整保留全部候选（去重逻辑不变），前缀匹配排前高亮。
+              候选为空（地址未命中预设）时不显示触发按钮，直接自由输入。 */}
+          <ModelNameCombobox
             id="setting-llmModel"
-            data-testid="llm-model"
-            list="model-id-options"
-            aria-invalid={errors.llmModel ? 'true' : undefined}
             value={s.llmModel}
+            onValue={(v) => patchField('llmModel', v)}
+            candidates={candidates}
+            invalid={!!errors.llmModel}
             placeholder="从候选中选择，或直接输入模型名"
-            onInput={(e) => patchField('llmModel', (e.target as HTMLInputElement).value)}
+            inputTestid="llm-model"
+            triggerTestid="llm-model-trigger"
+            popTestid="llm-model-pop"
           />
-          {/* 需求 9：候选已按模型 ID 去重（同入口多套餐共用地址时不再重复展开） */}
-          <datalist id="model-id-options">{candidates.map(name => <option key={name} value={name} />)}</datalist>
         </FieldGroup>
       </div>
       <div class="test-line">

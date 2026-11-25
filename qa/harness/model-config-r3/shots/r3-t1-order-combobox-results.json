@@ -1,0 +1,82 @@
+[
+  {
+    "id": "N1-03 向导控件固定顺序",
+    "pass": true,
+    "detail": "向导 optgroup=[\"阿里云百炼\",\"火山方舟\",\"DeepSeek\",\"智谱 AI\",\"MiniMax\",\"Kimi / Moonshot\",\"腾讯 TokenHub\",\"小米 MiMo\",\"阶跃星辰\",\"OpenAI\",\"Anthropic\",\"Google\"]"
+  },
+  {
+    "id": "N1-01 厂家固定顺序（常规页）",
+    "pass": true,
+    "detail": "optgroup=[\"阿里云百炼\",\"火山方舟\",\"DeepSeek\",\"智谱 AI\",\"MiniMax\",\"Kimi / Moonshot\",\"腾讯 TokenHub\",\"小米 MiMo\",\"阶跃星辰\",\"OpenAI\",\"Anthropic\",\"Google\"]"
+  },
+  {
+    "id": "N1-02 分组选项集合与数据一致",
+    "pass": true,
+    "detail": "组数=12"
+  },
+  {
+    "id": "N2-01 datalist 不再作为候选来源 + combobox 语义",
+    "pass": true,
+    "detail": "{\"datalistCount\":0,\"targetDatalist\":false,\"inputListAttr\":null,\"role\":\"combobox\",\"ariaExpanded\":\"false\",\"ariaControls\":\"P0-2-list\",\"ariaAutocomplete\":\"list\"}"
+  },
+  {
+    "id": "N2-02 展开显示全部候选",
+    "pass": true,
+    "detail": "options=[\"MiniMax-M3\",\"MiniMax-M3.1-Flash\"]"
+  },
+  {
+    "id": "N2-03 输入有值时候选不被前缀过滤吞掉（双向）",
+    "pass": true,
+    "detail": "长值含短项=true 短值含长项=true"
+  },
+  {
+    "id": "N2-04 匹配项排前且高亮",
+    "pass": true,
+    "detail": "options=[\"MiniMax-M3\",\"MiniMax-M3.1-Flash\"] 首项匹配=true 高亮标记=true"
+  },
+  {
+    "id": "N2-05 无匹配显示提示且不阻止自定义输入",
+    "pass": true,
+    "detail": "提示=true 终值=my-own-model"
+  },
+  {
+    "id": "N2-06 键盘 ↓↑/Home/End/Enter 完整可用",
+    "pass": true,
+    "detail": "first=MiniMax-M3 second=MiniMax-M3.1-Flash back=MiniMax-M3 home=MiniMax-M3 end=MiniMax-M3.1-Flash 采纳值=MiniMax-M3.1-Flash"
+  },
+  {
+    "id": "N2-07 Esc 关闭焦点返回 + 点外关闭",
+    "pass": true,
+    "detail": "展开=true esc关闭=true 点外关闭=true 焦点={\"isToggle\":true,\"tag\":\"BUTTON\",\"testid\":\"llm-model-trigger\"}"
+  },
+  {
+    "id": "N2-08 glm-5 前缀延伸候选全部可见（不过滤）",
+    "pass": true,
+    "detail": "候选=20 数据基准=20 集合一致=true 缺失=无"
+  },
+  {
+    "id": "N2-09 候选去重（多套餐同入口）",
+    "pass": true,
+    "detail": "minimax=2/uniq=2 智谱=20/uniq=20"
+  },
+  {
+    "id": "N2-10 自定义模型名保存",
+    "pass": true,
+    "detail": "档案数=1 命中=true"
+  },
+  {
+    "id": "N2-10b 自定义模型回显",
+    "pass": true,
+    "detail": "回显=glm-custom-qa"
+  },
+  {
+    "id": "N2-11 当前值行高亮/置前回显",
+    "pass": true,
+    "detail": "当前值行=\"glm-5.3\""
+  },
+  {
+    "id": "N1-04 编辑载入厂家显示一致 + 顺序保持",
+    "pass": true,
+    "detail": "显示=DeepSeek（官方） 顺序保持=true"
+  }
+]

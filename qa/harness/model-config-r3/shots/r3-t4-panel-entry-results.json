@@ -1,0 +1,67 @@
+[
+  {
+    "id": "N5-01 提示移除 + 当前模型按钮（title 含模型）",
+    "pass": true,
+    "detail": "{\"statusText\":\"(流式态不存在)\",\"entryText\":\"慢配置\",\"entryTitle\":\"慢配置 · 自定义 · m-slow\",\"entryAria\":\"当前模型：慢配置，点击切换\",\"entryFound\":true}"
+  },
+  {
+    "id": "OBS-入口文本口径（观察项）",
+    "pass": true,
+    "detail": "按钮文本=\"慢配置\"（实现显示配置名；aria/title=\"当前模型：慢配置，点击切换\"/\"慢配置 · 自定义 · m-slow\"）"
+  },
+  {
+    "id": "N5-02 菜单向上弹出列全部配置",
+    "pass": true,
+    "detail": "向上=true 项=[\"快配置自定义 · m-fast\",\"慢配置自定义 · m-slow使用中\"] 使用中标记=true"
+  },
+  {
+    "id": "N5-04 键盘操作完整 + Esc 焦点返回",
+    "pass": true,
+    "detail": "esc后菜单=false 焦点回入口=\"btn-model-entry\" 焦点项 \"p-slow\"→\"p-fast\" activeId=p-fast"
+  },
+  {
+    "id": "N5-03 点选切换生效（按钮+高亮联动）",
+    "pass": true,
+    "detail": "切换=true 菜单关=true 按钮=\"慢配置\" 高亮项mid=p-slow activeId=p-slow"
+  },
+  {
+    "id": "N5-11 切换后新提问走新配置",
+    "pass": true,
+    "detail": "activeId=p-slow fast请求=false slow请求=true"
+  },
+  {
+    "id": "N5-07 切换不打断已启动调用（流式中入口让位状态文字=手册 5.4）",
+    "pass": true,
+    "detail": "开始=true 流式中状态=\"正在回答，可以随时停止\" 入口渲染=false activeId=p-fast 完成内容=\"回答开始\" 稳定=true"
+  },
+  {
+    "id": "N5-06 Shift+Enter 换行 + Enter 发送",
+    "pass": true,
+    "detail": "多行=true 已发送=true 回复=\"pong\""
+  },
+  {
+    "id": "N5-10 菜单循环后输入区交互正常",
+    "pass": true,
+    "detail": "菜单无残影=true 快捷指令可用=true 资料层打开=true"
+  },
+  {
+    "id": "N5-08 安全红线A：content 读不到 sync 档案（TRUSTED_CONTEXTS）",
+    "pass": true,
+    "detail": "trusted 可读=1/含标记=true content 域读取=\"ERR:Error: Access to storage is not allowed from this context.\"（storage 访问被拒=隔离直接证据）"
+  },
+  {
+    "id": "N5-09 安全红线B：菜单链路无 apiKey、请求头正常",
+    "pass": true,
+    "detail": "入口文本=\"同步档案\" DOM泄漏=false/false 请求头携带=true"
+  },
+  {
+    "id": "N5-05a 无配置显示未配置模型",
+    "pass": true,
+    "detail": "按钮文本=\"未配置模型\""
+  },
+  {
+    "id": "N5-05b 点击引导设置页",
+    "pass": true,
+    "detail": "options已开=true 页面数 4→5"
+  }
+]

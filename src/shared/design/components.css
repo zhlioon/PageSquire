@@ -348,3 +348,76 @@
   border-color: var(--ps-action-primary);
   color: var(--ps-action-primary);
 }
+
+/* ===== 模型候选自绘下拉（combobox/listbox；shared/ui/ModelNameCombobox.tsx） ===== */
+/* 结构：相对定位容器内 输入框 + 右侧触发按钮（沿用密钥框 .reveal 的紧凑命中范围布局）+ 弹层 */
+.ps-combo {
+  position: relative;
+}
+.ps-combo .field {
+  padding-right: 44px;
+}
+.ps-combo-trigger {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  bottom: 5px;
+  width: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ps-icon-muted);
+}
+.ps-combo-trigger:hover:not(:disabled) {
+  background: var(--ps-surface-inset);
+  color: var(--ps-text-primary);
+}
+.ps-combo-trigger svg {
+  width: 12px;
+  height: 12px;
+}
+/* 弹层：抬升表面 + 弹出阴影（手册第 2 节），全部候选常驻不过滤 */
+.ps-combo-pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  background: var(--ps-surface-raised);
+  border: 1px solid var(--ps-border-default);
+  border-radius: 10px;
+  box-shadow: var(--ps-shadow-pop);
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ps-combo-opt {
+  min-height: 32px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  padding: 2px 10px;
+  font-size: var(--ps-font-label);
+  color: var(--ps-text-primary);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.ps-combo-opt:hover,
+.ps-combo-opt[aria-selected='true'] {
+  background: var(--ps-surface-inset);
+}
+.ps-combo-opt[aria-selected='true'] {
+  outline: 2px solid var(--ps-focus-ring);
+  outline-offset: -2px;
+}
+/* 分区说明（匹配 N 项 / 无匹配提示）：弱化文字，不做状态误导 */
+.ps-combo-cap {
+  padding: 5px 10px 3px;
+  font-size: var(--ps-font-caption);
+  color: var(--ps-text-secondary);
+}

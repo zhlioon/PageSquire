@@ -87,6 +87,14 @@ type LayerName = 'history' | 'sources' | 'transcript' | 'pagefull' | 'tasks' | '
 /** 「整理本次对话」填入输入框的可编辑指令（不直接执行，用户可改） */
 const SUMMARIZE_PROMPT = '请将我们刚才的讨论提炼成一篇笔记。';
 
+/** 模型配置脱敏条目（background modelProfiles.* 回执；绝不含 apiKey/baseUrl） */
+interface PanelModelEntry {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+}
+
 interface Props {
   setHostPos: (x: number, y: number) => void;
   drainPending: () => Array<
@@ -121,6 +129,13 @@ export function App({ setHostPos, drainPending }: Props) {
   const [plusOpen, setPlusOpen] = useState(false);
   /** 顶栏「更多」菜单（笔记与任务/整理本次对话/设置） */
   const [menuOpen, setMenuOpen] = useState(false);
+  /** 输入区模型切换入口（本轮）：当前使用配置 + 全部配置列表。同步存储区已设
+   *  TRUSTED_CONTEXTS，内容脚本读不到——数据经 background 消息（modelProfiles.*）获取，
+   *  回执脱敏（只含 id/name/provider/model，无密钥）。null = 尚未取得（按钮显示占位） */
+  const [modelInfo, setModelInfo] = useState<{ profiles: PanelModelEntry[]; activeId?: string } | null>(null);
+  /** 模型切换菜单（向上展开，样式沿用更多菜单的键盘与焦点模式） */
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const modelBtnRef = useRef<HTMLButtonElement | null>(null);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   /** 字幕 transcript 层：打开时快照字幕源（src）并解析全文——与当前会话解耦，
    *  切换会话时关闭，避免展示与当前对话无关的旧字幕 */
@@ -379,6 +394,7 @@ export function App({ setHostPos, drainPending }: Props) {
         });
         await refreshSessions(true);
         void refreshTasks();
+        refreshModelInfo(); // 输入区模型切换入口的初始数据（经 background，脱敏回执）
         const cmds = await getQuickCommands();
         setCustoms(cmds);
         // 消化模块级监听器在挂载前收到的命令（动态注入竞态窗口）
@@ -1607,6 +1623,36 @@ export function App({ setHostPos, drainPending }: Props) {
     void chrome.runtime.sendMessage({ type: 'open.page', url: 'popup.html' }).catch(() => undefined);
   }
 
+  // ---- 输入区模型切换入口（本轮）----
+  /** 经 background 取配置列表（脱敏回执）；SW 未就绪/异常时静默保留旧值（按钮仍可重试） */
+  function refreshModelInfo(): void {
+    void chrome.runtime.sendMessage({ type: 'modelProfiles.list' }).then((r) => {
+      if (r?.ok) setModelInfo({ profiles: r.profiles ?? [], activeId: r.activeId });
+    }).catch(() => undefined);
+  }
+
+  /** 切换当前使用配置：background 写 activeId 并把 ps.settings 对齐到该配置。
+   *  已启动调用在开始时已取得设置快照，不受影响（切换不打断已启动调用的既有规则）。 */
+  async function switchModelProfile(p: PanelModelEntry): Promise<void> {
+    try {
+      const r = (await chrome.runtime.sendMessage({ type: 'modelProfiles.setActive', id: p.id })) as {
+        ok: boolean;
+        message?: string;
+      };
+      if (!r?.ok) {
+        showToast('err', `切换失败：${r?.message ?? '未知原因'}`);
+        return;
+      }
+      // 用回执即时更新按钮文字（不等下一次刷新）
+      setModelInfo((m) => (m ? { ...m, activeId: p.id } : m));
+      setModelMenuOpen(false);
+      modelBtnRef.current?.focus();
+      showToast('ok', `已切换到「${p.name}」`);
+    } catch (e) {
+      showToast('err', `切换失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   // B 站观看页判定已不驱动任何按钮（1b 起全部走对话指令）；仅保留标题清洗供指令链路复用
   const biliRef = parseBiliUrl(pageUrl);
   /** B 站当前页 → 干净视频标题（去掉站点后缀；与 SW 快捷键命令/入队净化同口径） */
@@ -1844,6 +1890,12 @@ export function App({ setHostPos, drainPending }: Props) {
       moreBtnRef.current?.focus();
       return true;
     }
+    if (modelMenuOpen) {
+      // 输入区模型切换菜单（与快捷指令弹出层同级：Esc 逐层关闭中先于停止/收起）
+      setModelMenuOpen(false);
+      modelBtnRef.current?.focus();
+      return true;
+    }
     if (plusOpen || cmdForm) {
       setPlusOpen(false);
       setCmdForm(false);
@@ -1920,7 +1972,7 @@ export function App({ setHostPos, drainPending }: Props) {
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [visible, layer, menuOpen, plusOpen, cmdForm, askConfirm, editConfirm]);
+  }, [visible, layer, menuOpen, modelMenuOpen, plusOpen, cmdForm, askConfirm, editConfirm]);
 
   // 更多菜单键盘导航（a3.js）：ArrowUp/Down/Home/End 移动、Esc 关闭并回焦更多按钮、Tab 收起
   useEffect(() => {
@@ -1975,6 +2027,68 @@ export function App({ setHostPos, drainPending }: Props) {
       (panelRef.current?.querySelector<HTMLElement>('[role=menuitem]'))?.focus();
     }
   }, [menuOpen]);
+
+  // ---- 输入区模型切换菜单（本轮）：键盘/焦点/点外关闭，沿用更多菜单模式 ----
+  // ↑↓/Home/End 移动（菜单项 roving focus）、Enter 触发聚焦项、Esc 关闭回按钮、Tab 收起
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const items = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>('[role=menuitemradio]') ?? [],
+      );
+      const i = items.indexOf(document.activeElement as HTMLElement);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setModelMenuOpen(false);
+        modelBtnRef.current?.focus();
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        if (items.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const target =
+          e.key === 'Home'
+            ? items[0]
+            : e.key === 'End'
+              ? items[items.length - 1]
+              : items[(i + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length]!;
+        target?.focus();
+      } else if (e.key === 'Tab') {
+        setModelMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [modelMenuOpen]);
+
+  // 打开时聚焦当前使用项（无当前项则首项）
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const items = panelRef.current?.querySelectorAll<HTMLElement>('[role=menuitemradio]');
+    if (!items || items.length === 0) return;
+    const cur = Array.from(items).find((el) => el.getAttribute('aria-checked') === 'true');
+    (cur ?? items[0])?.focus();
+  }, [modelMenuOpen]);
+
+  // 点外关闭（菜单/触发按钮以外按下即收起）
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      for (const node of e.composedPath()) {
+        if (!(node instanceof Element)) continue;
+        if (node.closest?.('[data-testid="ps-model-menu"]')) return;
+        if (node.closest?.('[data-testid="btn-model-entry"]')) return;
+      }
+      setModelMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [modelMenuOpen]);
+
+  // 面板展开时刷新模型入口数据（设置页的修改/切换/同步可能发生在浮窗收起期间）
+  useEffect(() => {
+    if (visible) refreshModelInfo();
+  }, [visible]);
   useEffect(() => {
     if (layer) layerRef.current?.focus({ preventScroll: true });
   }, [layer]);
@@ -1989,6 +2103,8 @@ export function App({ setHostPos, drainPending }: Props) {
   const hasPendingDot = hasRunning || tasks.some((t) => t.status === 'review');
   /** 菜单内「笔记与任务」计数：待处理（待确认 + 失败待重试） */
   const menuTaskCount = tasks.filter((t) => t.status === 'review' || t.status === 'failed').length;
+  /** 当前使用的模型配置（输入区切换入口按钮文字；脱敏条目） */
+  const activeModelEntry = modelInfo?.profiles.find((p) => p.id === modelInfo.activeId);
   /** D6 两态（仅收起态 launcher）：活动中 = 回答生成中或后台任务运行中（光晕呼吸，不渲染红点差异） */
   const ballActive = streaming || hasRunning;
   /** D6 两态：有新事项 = 生成完成未读或任务待确认/失败（红点常亮，点开面板清除） */
@@ -2704,9 +2820,52 @@ export function App({ setHostPos, drainPending }: Props) {
                   <Icon name="down" size={10} />
                 </button>
               </div>
-              <span class="composer-status" data-testid="composer-status">
-                {streaming ? '正在回答，可以随时停止' : 'Enter 发送 · Shift + Enter 换行'}
-              </span>
+              {streaming ? (
+                /* 生成中保留状态文字（手册 5.4：生成时状态文字明确可停止）；
+                   非生成时该位置为当前模型切换入口（本轮：快捷键提示文字移除，按键行为不变） */
+                <span class="composer-status" data-testid="composer-status">
+                  正在回答，可以随时停止
+                </span>
+              ) : (
+                <button
+                  class="source-trigger"
+                  ref={modelBtnRef}
+                  data-testid="btn-model-entry"
+                  aria-label={
+                    activeModelEntry
+                      ? `当前模型：${activeModelEntry.model}（配置「${activeModelEntry.name}」），点击切换`
+                      : modelInfo
+                        ? '未配置模型，点击打开设置'
+                        : '正在读取模型配置'
+                  }
+                  aria-haspopup="menu"
+                  aria-expanded={modelMenuOpen}
+                  aria-controls="ps-model-menu"
+                  title={
+                    activeModelEntry
+                      ? `${activeModelEntry.name} · ${activeModelEntry.provider} · ${activeModelEntry.model}`
+                      : modelInfo
+                        ? '未配置模型：点击打开设置页「AI 模型」分类'
+                        : '正在读取模型配置…'
+                  }
+                  style={{ maxWidth: '46%', minWidth: 0, flex: 'none', marginRight: '2px' }}
+                  onClick={() => {
+                    if (modelInfo && modelInfo.profiles.length === 0) {
+                      openSettings(); // 无配置：引导打开设置页（默认落在 AI 模型分类）
+                      return;
+                    }
+                    refreshModelInfo(); // 打开前取最新列表（设置页可能刚改过）
+                    setModelMenuOpen((v) => !v);
+                  }}
+                >
+                  <Icon name="message" size={12} />
+                  {/* 需求裁决：主文本显示模型名（用户据此知道当前用的什么模型；配置名相同的
+                      区分在菜单里完成）。配置名/厂家完整信息保留在 title；旧数据模型名为空
+                      时回退显示配置名 */}
+                  <span>{activeModelEntry ? (activeModelEntry.model || activeModelEntry.name) : modelInfo ? '未配置模型' : '当前模型…'}</span>
+                  <Icon name="down" size={10} />
+                </button>
+              )}
               <button
                 class="send"
                 data-testid={streaming ? 'btn-stop' : 'btn-send'}
@@ -2719,6 +2878,74 @@ export function App({ setHostPos, drainPending }: Props) {
               </button>
             </div>
           </div>
+
+          {/* 模型切换菜单（本轮）：向上展开覆盖消息区下沿，样式沿用更多菜单（弹出阴影/紧凑项），
+              定位经内联样式覆盖 .more-menu 的顶栏锚点。列出全部已保存配置（配置名+厂家·模型+使用中），
+              点击即切换；键盘 ↑↓/Home/End/Enter/Esc 完整，焦点返回按钮 */}
+          {modelMenuOpen && modelInfo && modelInfo.profiles.length > 0 && (
+            <div
+              class="more-menu"
+              id="ps-model-menu"
+              data-testid="ps-model-menu"
+              role="menu"
+              aria-label="切换当前使用的模型配置"
+              style={{
+                top: 'auto',
+                right: '16px',
+                left: '16px',
+                bottom: '100%',
+                marginBottom: '6px',
+                width: 'auto',
+                maxHeight: '240px',
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
+              }}
+            >
+              {modelInfo.profiles.map((p) => {
+                const cur = p.id === modelInfo.activeId;
+                return (
+                  <button
+                    key={p.id}
+                    role="menuitemradio"
+                    aria-checked={cur}
+                    data-testid="model-menu-item"
+                    data-mid={p.id}
+                    title={`${p.name}（${p.provider} · ${p.model}）`}
+                    style={{
+                      // role=menuitemradio 不命中 .more-menu [role=menuitem] 选择器，布局内联对齐更多菜单
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      width: '100%',
+                      minHeight: '40px',
+                      padding: '0 12px',
+                      borderRadius: '6px',
+                      textAlign: 'left',
+                      fontSize: 'var(--ps-font-label)',
+                      cursor: 'pointer',
+                      ...(cur ? { background: 'var(--ps-surface-inset)', fontWeight: 500 } : {}),
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--ps-surface-inset)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = cur ? 'var(--ps-surface-inset)' : 'transparent'; }}
+                    onClick={() => void switchModelProfile(p)}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                      {p.name}
+                      <span style={{ color: 'var(--ps-text-secondary)', fontWeight: 400, marginLeft: '6px', fontSize: 'var(--ps-font-caption)' }}>
+                        {p.provider} · {p.model}
+                      </span>
+                    </span>
+                    {cur && (
+                      <span style={{ color: 'var(--ps-status-success-strong)', fontSize: 'var(--ps-font-caption)', flex: 'none', whiteSpace: 'nowrap' }}>
+                        使用中
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* ---- layers（.layer 全屏覆盖） ---- */}

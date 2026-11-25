@@ -1,0 +1,72 @@
+[
+  {
+    "id": "REG-15 向导跳过完成不拉回",
+    "pass": true,
+    "detail": "第③步跳过说明=true 拉回=false 常规页=true"
+  },
+  {
+    "id": "N3-10 向导落地页表单为空（无配置时无轻说明）",
+    "pass": true,
+    "detail": "表单={\"name\":\"\",\"provider\":\"自定义（手动填写）\",\"protocol\":\"chat-completions\",\"url\":\"\",\"key\":\"\",\"model\":\"\"} 轻说明={\"hit\":false,\"src\":\"none\",\"text\":\"\"}"
+  },
+  {
+    "id": "N3-07a 无配置时空表单保存→新建并成为使用中",
+    "pass": true,
+    "detail": "档案=1 activeId=a7f823e0-d24f-41aa-a9f4-b0e4e7bbb189"
+  },
+  {
+    "id": "N3-01 打开设置页表单为空 + 轻说明（配置名+编辑指引）",
+    "pass": true,
+    "detail": "表单空=true 轻说明={\"hit\":true,\"src\":\"text\",\"text\":\"当前使用「T2主配置」，修改已有配置请在其卡片上点「编辑」；下方表单用于新建配置。\"}"
+  },
+  {
+    "id": "N3-02 刷新后表单仍为空",
+    "pass": true,
+    "detail": "表单={\"name\":\"\",\"provider\":\"自定义（手动填写）\",\"protocol\":\"chat-completions\",\"url\":\"\",\"key\":\"\",\"model\":\"\"}"
+  },
+  {
+    "id": "N3-03 轻说明呈现（截图复核）",
+    "pass": true,
+    "detail": "文本=\"当前使用「T2主配置」，修改已有配置请在其卡片上点「编辑」；下方表单用于新建配置。\""
+  },
+  {
+    "id": "N3-04 编辑载入全部字段",
+    "pass": true,
+    "detail": "表单={\"name\":\"T2主配置\",\"url\":\"http://127.0.0.1:1360/v1\",\"model\":\"m-t2\",\"key\":\"(有值)\"}"
+  },
+  {
+    "id": "N3-05 编辑保存=更新该份",
+    "pass": true,
+    "detail": "档案=1 命中=true"
+  },
+  {
+    "id": "N3-08 切换不改表单",
+    "pass": true,
+    "detail": "档案=2 active变更=true 表单仍空=true"
+  },
+  {
+    "id": "N3-06a pristine 空表单保存其他分类放行",
+    "pass": true,
+    "detail": "noteDir=11_Generate/ AI字段错误=0 档案数=2"
+  },
+  {
+    "id": "N3-06b 填写后保存仍完整校验拦截",
+    "pass": true,
+    "detail": "错误=[\"请输入有效的 http(s) 接口地址。\"] 档案数=2"
+  },
+  {
+    "id": "N3-09 空表单测试如实提示不发送",
+    "pass": true,
+    "detail": "请求数 0→0 结果=\"尚未配置 API Key，请先填写\""
+  },
+  {
+    "id": "REG-01 添加模型配置默认值",
+    "pass": true,
+    "detail": "表单={\"name\":\"\",\"provider\":\"自定义（手动填写）\",\"protocol\":\"chat-completions\",\"url\":\"\",\"key\":\"\",\"model\":\"\"} placeholder={\"url\":\"选择厂家／套餐后自动填入，或手动输入接口地址\",\"model\":\"从候选中选择，或直接输入模型名\"}"
+  },
+  {
+    "id": "REG-02 旧默认存量迁移不丢失（表单空+轻说明）",
+    "pass": true,
+    "detail": "档案=1 原有档案=true 表单空=true 轻说明=true"
+  }
+]

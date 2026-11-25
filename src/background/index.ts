@@ -27,7 +27,13 @@ import {
 import { pruneExpiredSessions, markMessageArchived } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
-import { cleanupLegacyProfileBackups } from '../shared/model-profiles';
+import {
+  cleanupLegacyProfileBackups,
+  getActiveModelProfile,
+  getModelProfiles,
+  setActiveModelProfile,
+  type ModelProfile,
+} from '../shared/model-profiles';
 // 同步区仅供扩展页面和后台读取，不暴露给内容脚本。
 void chrome.storage.sync.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => undefined);
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
@@ -365,6 +371,14 @@ onStorageChanged((key) => {
   }
 });
 
+// ---- 模型配置（浮窗入口）----
+/** 脱敏视图（本轮）：浮窗（content script）读不到同步存储区（已设 TRUSTED_CONTEXTS），
+ *  配置列表/当前项/切换必须经 background 消息。回执只含 id/name/provider/model，
+ *  绝不回 apiKey（baseUrl 也不外发）。 */
+function toPublicProfile(p: ModelProfile): { id: string; name: string; provider: string; model: string } {
+  return { id: p.id, name: p.name, provider: p.provider, model: p.model };
+}
+
 // ---- 消息路由 ----
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
@@ -409,6 +423,43 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const { settings } = msg as { settings?: Partial<import('../shared/types').Settings> };
         const s = settings ? { ...(await getSettings()), ...settings } : await getSettings();
         sendResponse(await testLlm(s));
+        return;
+      }
+      case 'modelProfiles.list': {
+        // 浮窗模型切换入口：全部配置（脱敏）+ 当前使用 id
+        try {
+          const state = await getModelProfiles();
+          sendResponse({ ok: true, profiles: state.profiles.map(toPublicProfile), activeId: state.activeId });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'modelProfiles.getActive': {
+        try {
+          const p = await getActiveModelProfile();
+          sendResponse({ ok: true, profile: p ? toPublicProfile(p) : null, activeId: p?.id });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'modelProfiles.setActive': {
+        // 浮窗切换当前使用配置：与设置页「切换」同语义——activeId 即使用状态真源
+        // （getSettings 从当前使用档案派生 llm 字段）；已启动调用在开始时已取得设置
+        // 快照，不受影响（切换不打断已启动调用）。回执脱敏
+        const { id } = msg as { id?: string };
+        if (!id) {
+          sendResponse({ ok: false, message: '缺少配置 id' });
+          return;
+        }
+        try {
+          await setActiveModelProfile(id);
+          const p = await getActiveModelProfile();
+          sendResponse({ ok: true, activeId: id, profile: p ? toPublicProfile(p) : null });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
         return;
       }
       case 'ps.notify': {

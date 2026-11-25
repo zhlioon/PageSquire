@@ -1,0 +1,47 @@
+[
+  {
+    "id": "R-1 入口主文本=当前使用模型名（m-normal）",
+    "pass": true,
+    "detail": "{\"found\":true,\"text\":\"m-normal\",\"spanText\":\"m-normal\",\"title\":\"普通配置 · 自定义 · m-normal\",\"aria\":\"当前模型：m-normal（配置「普通配置」），点击切换\",\"trunc\":{\"overflow\":\"hidden\",\"textOverflow\":\"ellipsis\",\"whiteSpace\":\"nowrap\",\"maxW\":\"46%\"},\"widt"
+  },
+  {
+    "id": "R-3 title 保持「配置名 · 厂家 · 模型」三段",
+    "pass": true,
+    "detail": "title=\"普通配置 · 自定义 · m-normal\""
+  },
+  {
+    "id": "R-2 超长模型名视觉截断（主文本=长模型名，不撑破输入区）",
+    "pass": true,
+    "detail": "文本=\"very-long-model-name-exceeds-entry-button-width-abc\" 截断样式={\"overflow\":\"hidden\",\"textOverflow\":\"ellipsis\",\"whiteSpace\":\"nowrap\",\"maxW\":\"46%\"} 按钮宽=170/输入区宽=396"
+  },
+  {
+    "id": "R-2b 超长名截图复核（人工）",
+    "pass": true,
+    "detail": "r3t7-long-model-entry.png"
+  },
+  {
+    "id": "R-5 切换后按钮即时更新为新模型名（m-normal）",
+    "pass": true,
+    "detail": "按钮文本=\"m-normal\""
+  },
+  {
+    "id": "R-6 旧数据模型名空回退显示配置名",
+    "pass": true,
+    "detail": "activeId=p-empty 按钮=\"旧数据空模型\" title=\"旧数据空模型 · 自定义 · \" aria=\"当前模型：（配置「旧数据空模型」），点击切换\""
+  },
+  {
+    "id": "REG-A 菜单开/关/切换一轮",
+    "pass": true,
+    "detail": "开=true 项=4 关=true 焦点回=\"btn-model-entry\" activeId=p-slow 按钮=\"m-slow\""
+  },
+  {
+    "id": "R-7 流式中状态文字保留、入口按钮不渲染",
+    "pass": true,
+    "detail": "{\"status\":\"正在回答，可以随时停止\",\"entryRendered\":false}"
+  },
+  {
+    "id": "REG-B 聊天发送一轮正常（含请求头）",
+    "pass": true,
+    "detail": "回复=\"回答开始\" 请求头携带=true"
+  }
+]

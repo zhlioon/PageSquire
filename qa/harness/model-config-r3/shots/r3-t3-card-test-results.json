@@ -1,0 +1,57 @@
+[
+  {
+    "id": "N4-01 卡片四动作齐全",
+    "pass": true,
+    "detail": "[{\"name\":\"A可成功\",\"actions\":[\"测试\",\"编辑\",\"删除\"]},{\"name\":\"B鉴权失败\",\"actions\":[\"切换\",\"测试\",\"编辑\",\"删除\"]},{\"name\":\"C不可达\",\"actions\":[\"切换\",\"测试\",\"编辑\",\"删除\"]}]"
+  },
+  {
+    "id": "N4-02 测试不载入表单不改状态（含测试中态）",
+    "pass": true,
+    "detail": "表单不变=true active不变=true 测试中态=\"测试中…（已禁用）\""
+  },
+  {
+    "id": "N4-03 失败原因就地显示（鉴权类）",
+    "pass": true,
+    "detail": "测试中态=\"测试中…（已禁用）\" 失败结果=\"LLM 返回 HTTP 401：invalid api key (mock 401)\""
+  },
+  {
+    "id": "N4-04 成功就地显示（含模型名与耗时）",
+    "pass": true,
+    "detail": "结果=\"连接成功（m-ok，3ms）\""
+  },
+  {
+    "id": "N4-05 不可达如实失败",
+    "pass": true,
+    "detail": "结果=\"无法连接 LLM 服务：Failed to fetch\""
+  },
+  {
+    "id": "N4-06 测试防重复",
+    "pass": true,
+    "detail": "测试中按钮={\"text\":\"测试中…\",\"disabled\":true} 守卫后重复请求=0 结果=\"连接成功（m-slow，1818ms）\""
+  },
+  {
+    "id": "N4-07 修改配置后旧测试结果清除",
+    "pass": true,
+    "detail": "改前=\"连接成功（m-ok，3ms）\" 改后=\"\""
+  },
+  {
+    "id": "OBS-保存清除范围（观察项）",
+    "pass": true,
+    "detail": "保存A前 B卡结果=\"LLM 返回 HTTP 401：invalid api key (mock 401)\" 保存A后 B卡结果=\"LLM 返回 HTTP 401：invalid api key (mock 401)\""
+  },
+  {
+    "id": "N4-08 多卡片结果独立",
+    "pass": true,
+    "detail": "A=\"连接成功（m-ok-edited，3ms）\" B测试后=\"LLM 返回 HTTP 401：invalid api key (mock 401)\" B测后A=\"连接成功（m-ok-edited，3ms）\""
+  },
+  {
+    "id": "N4-09 卡片测试不影响表单测试状态",
+    "pass": true,
+    "detail": "表单前=true 表单复测=true 卡片B有结果=true 表单后=\"连接成功（m-ok，3ms）\""
+  },
+  {
+    "id": "REG-12 成功提示失效+待重新验证",
+    "pass": true,
+    "detail": "表单结果=\"\" chip=\"待重新验证（连接参数已修改）\""
+  }
+]
