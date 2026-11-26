@@ -1,0 +1,27 @@
+[
+  {
+    "id": "B0 前置：新建保存成功",
+    "pass": true,
+    "detail": "回执=\"已保存，并已切换为使用中「R5冲突X」\" X存在=true id=933d667d-121b-46ce-a6e6-af47dc54db92"
+  },
+  {
+    "id": "B1 真冲突仍拦截（存储被改后保存报冲突且整体不落盘）",
+    "pass": true,
+    "detail": "改写={\"area\":\"sync\",\"before\":\"m-x\",\"after\":\"remote-edited\"} 回执=\"保存失败：该配置已在其他设备修改，请重新载入后再保存\" model=remote-edited noteDir=\"11_Generate/\""
+  },
+  {
+    "id": "D1b 失败回执无✓✗装饰前缀",
+    "pass": true,
+    "detail": "回执=\"保存失败：该配置已在其他设备修改，请重新载入后再保存\" 含装饰符号=false"
+  },
+  {
+    "id": "D2 失败红色样式仍在（.err + error-strong 色）",
+    "pass": true,
+    "detail": "class=\"status err\" color=rgb(163, 61, 53)"
+  },
+  {
+    "id": "B2 改回一致后不刷新保存成功（顺序无关比较直接证据）",
+    "pass": true,
+    "detail": "改回={\"area\":\"sync\",\"before\":\"remote-edited\",\"after\":\"m-x\"} 回执=\"设置已保存\" model=m-x noteDir=\"99_conflict/\""
+  }
+]

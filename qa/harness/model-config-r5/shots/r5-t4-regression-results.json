@@ -1,0 +1,47 @@
+[
+  {
+    "id": "E1 新建即启用（activeId 切到新配置 + 徽标）",
+    "pass": true,
+    "detail": "回执=\"已保存，并已切换为使用中「R5回归C」\" 档案=3 activeId=9d116c46-c4ae-4acc-be95-b14782d09854 C徽标=true"
+  },
+  {
+    "id": "E2 编辑保存不改使用状态",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" activeId=9d116c46-c4ae-4acc-be95-b14782d09854 B模型=e-b1"
+  },
+  {
+    "id": "E3 卡片测试正常（就地结果、不动使用状态与表单）",
+    "pass": true,
+    "detail": "结果=\"连接成功（e-b1，20ms）\" activeId 9d116c46-c4ae-4acc-be95-b14782d09854→9d116c46-c4ae-4acc-be95-b14782d09854 URL不变=true"
+  },
+  {
+    "id": "D3 验证角标「✓ 已验证」保留未误删",
+    "pass": true,
+    "detail": "chip=\"✓ 已验证 · 刚刚（e-b1）\""
+  },
+  {
+    "id": "E4-1 命中项排前（未命中项不前插）",
+    "pass": true,
+    "detail": "输入=MiniMax 候选=[\"MiniMax-M3\",\"MiniMax-M3.1-Flash\"]"
+  },
+  {
+    "id": "E4-2 匹配 N 项分区提示（数字正确）",
+    "pass": true,
+    "detail": "输入=MiniMax-M3.1-Flash 提示=\"匹配 1 项\" 期望N=1"
+  },
+  {
+    "id": "E4-3 无匹配「将直接使用输入的名称」提示",
+    "pass": true,
+    "detail": "提示区文本=\"未命中候选，将直接使用输入的名称「zzz-no-match-xyz」MiniMax-M3MiniMax-M3.1-Flash\""
+  },
+  {
+    "id": "E5 1280×900 无水平溢出且保存条可达",
+    "pass": true,
+    "detail": "scrollWidth=1280 innerWidth=1280 保存条可见=true"
+  },
+  {
+    "id": "E5 390×844 无水平溢出且保存条可达",
+    "pass": true,
+    "detail": "scrollWidth=390 innerWidth=390 保存条可见=true"
+  }
+]

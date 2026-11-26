@@ -97,11 +97,20 @@ export async function setActiveModelProfile(id: string): Promise<void> {
   await putMeta({ ...(await meta()), activeId: id, autoSelectSynced: false });
 }
 
+/** 顺序无关的配置等值比较。chrome.storage（local/sync）读回的对象 key 会按字母序重排，
+ *  不能用 JSON.stringify 逐字比较来判断「配置是否已被其他设备修改」，
+ *  否则内容相同、仅 key 顺序不同的配置会被误判为冲突。 */
+function sameProfile(a: ModelProfile, b: ModelProfile): boolean {
+  return a.id === b.id && a.name === b.name && a.provider === b.provider && a.protocol === b.protocol &&
+    a.baseUrl === b.baseUrl && a.apiKey === b.apiKey && a.model === b.model;
+}
+
 export async function saveModelProfile(profile: ModelProfile, original?: ModelProfile): Promise<void> {
   const current = await getModelProfiles();
   const existing = current.profiles.find(p => p.id === profile.id);
   if (!existing && current.profiles.length >= MAX_PROFILES) throw new Error('最多保存 20 份配置，请先删除一份');
-  if (original && JSON.stringify(existing) !== JSON.stringify(original)) throw new Error('该配置已在其他设备修改，请重新载入后再保存');
+  // original 存在但 existing 已消失（配置在存储中被删）仍视为冲突，语义与文案不变
+  if (original && !(existing && sameProfile(existing, original))) throw new Error('该配置已在其他设备修改，请重新载入后再保存');
   const bytes = new TextEncoder().encode(PREFIX + profile.id + JSON.stringify(profile)).length;
   if (current.sync && bytes > chrome.storage.sync.QUOTA_BYTES_PER_ITEM) throw new Error('配置过大，无法同步');
   if (current.sync) await chrome.storage.sync.set({ [PREFIX + profile.id]: profile });
@@ -148,7 +157,7 @@ export async function setModelSync(enabled: boolean): Promise<void> {
   for (const p of local) {
     const remote = merged.get(p.id);
     if (!remote) merged.set(p.id, p);
-    else if (JSON.stringify(remote) !== JSON.stringify(p)) {
+    else if (!sameProfile(remote, p)) {
       const copy = { ...p, id: crypto.randomUUID(), name: `${p.name}（本机）` };
       merged.set(copy.id, copy);
       if (activeId === p.id) activeId = copy.id;

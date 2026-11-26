@@ -1,0 +1,47 @@
+[
+  {
+    "id": "A1-1 新建保存成功并启用（E1 顺带）",
+    "pass": true,
+    "detail": "回执=\"已保存，并已切换为使用中「R5连续A」\" 档案=1 activeId=67872900-b18a-430f-bc4f-c35efc785541"
+  },
+  {
+    "id": "A1-2 不刷新改模型名再保存成功（缺陷主场景）",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" model=m1b"
+  },
+  {
+    "id": "D1a 成功回执无✓✗装饰前缀",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" 含装饰符号=false"
+  },
+  {
+    "id": "A2 切笔记改目录保存成功且 noteDir 落盘",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" noteDir=\"05_QA/r5/\" model=m1b"
+  },
+  {
+    "id": "A3-1 第三次保存（对话天数）成功落盘",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" retentionDays=90"
+  },
+  {
+    "id": "A3-2 第四次保存（模型名）成功落盘",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" model=m1c"
+  },
+  {
+    "id": "A4-1 编辑已有配置第 1 次保存成功",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" model=m1d"
+  },
+  {
+    "id": "A4-2 编辑已有配置第 2 次保存成功（activeId 不变）",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" model=m1e activeId=953ec100-c14e-4bfd-85cf-2c884f5537bd"
+  },
+  {
+    "id": "A5 刷新后编辑保存正常（回归）",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" model=m1f"
+  }
+]

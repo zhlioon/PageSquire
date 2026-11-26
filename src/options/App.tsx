@@ -1388,8 +1388,8 @@ export function App() {
           </span>
         )}
         <div class={`status ${save.phase === 'ok' ? 'ok' : save.phase === 'fail' ? 'err' : ''}`}>
-          {save.phase === 'ok' && `✓ ${save.message}`}
-          {save.phase === 'fail' && `✗ ${save.message}`}
+          {save.phase === 'ok' && save.message}
+          {save.phase === 'fail' && save.message}
         </div>
         <div class="savebar-actions">
           <button class="primary" data-testid="btn-save" onClick={() => void persistSettings()} disabled={save.phase === 'saving'}>
@@ -1558,7 +1558,7 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
                 <p>{meta.desc}</p>
                 {err?.id === meta.id && (
                   <span class="shortcut-error" role="alert" data-testid="hk-err">
-                    ✗ {err.msg}
+                    {err.msg}
                   </span>
                 )}
               </div>

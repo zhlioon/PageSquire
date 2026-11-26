@@ -1,0 +1,42 @@
+[
+  {
+    "id": "C0 前置：同步开关显示开启",
+    "pass": true,
+    "detail": "checkbox=true"
+  },
+  {
+    "id": "C1-1 同步开启新建保存成功并启用（落 sync 域）",
+    "pass": true,
+    "detail": "回执=\"已保存，并已切换为使用中「R5同步N」\" N存在=true 落sync=true activeId=37906602-b4b7-41f1-b063-668ed4dbe628"
+  },
+  {
+    "id": "C1-2 同步开启不刷新改模型名再保存成功",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" model=s-n2"
+  },
+  {
+    "id": "C2 切笔记改目录保存成功且 noteDir 落盘",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" noteDir=\"05_QA/sync/\" model=s-n2"
+  },
+  {
+    "id": "C3-1 第三次保存（对话天数）成功落盘",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" retentionDays=60"
+  },
+  {
+    "id": "C3-2 第四次保存（模型名）成功落盘",
+    "pass": true,
+    "detail": "回执=\"设置已保存\" model=s-n3"
+  },
+  {
+    "id": "C4-1 开→关：配置复制到 local 不丢、activeId 保持",
+    "pass": true,
+    "detail": "关闭回执=\"设置已保存\" meta.sync=false local=2 总数=2/2 activeId=37906602-b4b7-41f1-b063-668ed4dbe628"
+  },
+  {
+    "id": "C4-2 关→开：合并正常、无「（本机）」副本、activeId 有效",
+    "pass": true,
+    "detail": "开启回执=\"设置已保存\" meta.sync=true sync域=2 总数=2/2 无副本=true activeId=37906602-b4b7-41f1-b063-668ed4dbe628"
+  }
+]
