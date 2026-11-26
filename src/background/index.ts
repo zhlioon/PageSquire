@@ -480,7 +480,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             sendResponse({ ok: false, message: '未能解析出该视频的 BV 号（av/番剧入口归一化失败）' });
             return;
           }
-          const sub = await fetchSubtitle(info.bvid, info.cid, ref.epId);
+          // 时长体检随调用下发（见 fetchSubtitle；B 站返回他视频字幕时在此如实报错）
+          const sub = await fetchSubtitle(info.bvid, info.cid, ref.epId, info.durationSec);
           sendResponse({
             ok: true,
             bvid: info.bvid,

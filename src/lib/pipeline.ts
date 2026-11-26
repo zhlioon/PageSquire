@@ -394,7 +394,8 @@ async function processTask(task: Task): Promise<void> {
         }
         // D11：view API 回填的标题同样过一遍站点后缀净化（终局兜底）
         if (info.title) title = cleanBiliTitle(info.title) || info.title;
-        const sub = await fetchSubtitle(bvid, info.cid, task.epId);
+        // 字幕时长体检随调用下发（getVideoInfo 已按分 P 解析时长；假字幕在此报错入 task.error）
+        const sub = await fetchSubtitle(bvid, info.cid, task.epId, info.durationSec);
         if (stopped()) throw new LlmStoppedError('');
         await updateTask(task.id, { subtitle: sub.lines, subtitleLang: sub.lang, title });
         task.subtitle = sub.lines;

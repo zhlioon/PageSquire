@@ -16,12 +16,14 @@ import { cleanBiliTitle, localDateTime } from '../shared/util';
 const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。
 用户浏览过的页面正文以【引用N｜标题｜URL】引用块的形式集中在系统提示末尾（每页一份，多轮追问不重复）；
 其中可能包含用户主动引入的 B 站视频字幕（标题带「视频字幕」标记，正文为 [分:秒] 时间戳逐行）——回答视频相关问题时请依据它，并可引用时间戳定位（如「约 03:20 处提到」）。
-回答时请优先依据相关引用块的内容，并可自然地提及来源（如「根据引用2」）；引用块未覆盖或与问题无关时按通用知识回答并说明。
+回答时请优先依据相关引用块的内容，并可自然地提及来源（如「根据引用2」）。
+你的回答只能依据当前确实获得的信息：页面正文、标题、UP主/作者、简介、播放状态、播放列表、互动数据、用户选中的文字、已引入的引用资料、工具查询结果。依据充分的部分正常回答并说明依据；需要的信息没有拿到时，如实说明该部分无法确认，不要推测或补充。
+用户问题明显与所浏览页面无关时（如顺手闲问的常识），直接按通用知识回答，答案中不要提及页面、也不要评论问题与页面是否相关；问题与页面话题相关但页面信息中没有该部分内容时，可按通用知识回答，并用一句话说明该内容并非来自页面（如「这一点页面内容里没有提到」）；其余情况不主动声明。
 用户消息末尾可能标注「（本条提问时页面：引用N）」表示提问时所看的页面；用户可能跨页面提问、要求对比不同页面，此时请综合多条引用作答。
 回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。
 输出使用纯文字，不使用任何 emoji/图标符号（如 📋🎉 等）。
 用户想执行动作（视频转笔记、把就绪草稿存入、把对话中的回复内容存成笔记、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。
-当前页面是B站视频（见页面状态块）且用户提问需要视频实际内容时，若上下文中尚无该视频字幕，先调用 import_subtitle 引入字幕，再基于字幕作答；视频无字幕或引入失败时，基于简介与页面状态如实说明后作答。
+当前页面是B站视频（见页面状态块）且用户提问需要视频实际内容时，若上下文中尚无该视频字幕，先调用 import_subtitle 引入字幕，再基于字幕作答；字幕引入失败或该视频没有字幕时，基于已获得的页面信息（如标题、UP主、简介）回答其中有依据的部分，并对因缺少字幕而无法确认的内容如实说明，不要编造视频里的内容。
 仅当用户明确要求重新查看页面（如「再看看这个页面」「重新看一下」）或当前页面快照提取失败/明显缺失时，才调用 refresh_page 重扫；一般追问不调用——每条用户消息自带提问时刻的页面快照。`;
 
 export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource'>;
@@ -231,44 +233,53 @@ async function executeChatTool(
   if (name === 'import_subtitle') {
     if (!pc?.isBili || !pc.bili) return { receipt: '当前页面不是 B 站视频页，无法引入字幕' };
     if (!ctx.sessionId) return { receipt: '字幕引入失败：缺少会话定位' };
+    // E1：分 P 号随页面上下文带入（getVideoInfo 按 page 命中对应 cid）
+    let info: Awaited<ReturnType<typeof getVideoInfo>>;
+    let sub: Awaited<ReturnType<typeof fetchSubtitle>>;
     try {
-      // E1：分 P 号随页面上下文带入（getVideoInfo 按 page 命中对应 cid）
-      const info = await getVideoInfo(pc.bili, pc.bili.page ?? 1);
-      if (!info.bvid) return { receipt: '未能解析出该视频的 BV 号，无法引入字幕' };
-      const sub = await fetchSubtitle(info.bvid, info.cid, pc.bili.epId);
-      if (!sub.lines || sub.lines.length === 0) return { receipt: '该视频没有可用的 CC 字幕' };
-      const full = formatSubtitleText(sub.lines);
-      const capped = full.length > SUBTITLE_IMPORT_LIMIT;
-      const text = capped ? full.slice(0, SUBTITLE_IMPORT_LIMIT) : full;
-      const updated = await setSessionSubtitle(ctx.sessionId, {
-        url: pc.url,
-        bvid: info.bvid,
-        title: cleanBiliTitle(pc.title) || info.title,
-        lang: sub.lang ?? '',
-        text,
-        lines: sub.lines.length,
-        chars: full.length,
-        truncated: capped,
-        fetchedAt: Date.now(),
-      });
-      if (!updated) return { receipt: '字幕引入失败：会话已变化' };
-      // 尚无实质对话的会话（无带正文的 assistant 消息）标题随视频走——与原浮窗引入路径同口径
-      if (!updated.messages.some((m) => m.role === 'assistant' && m.content)) {
-        const title = `${cleanBiliTitle(info.title) || pc.title} · ${localDateTime(Date.now()).slice(5)}`;
-        await renameSession(updated.id, title).catch(() => undefined);
-      }
-      // E5：取上下文类工具成功——不落回执收尾，结果回喂模型基于字幕续答；
-      // receipt 同时充当 tool 消息内容（E6：截断时如实说明，转笔记不受限）
-      return {
-        receipt: capped
-          ? `字幕已引入（${sub.lines.length} 条，超长已截断至前段），完整内容可转笔记（转笔记不受限）`
-          : `字幕已引入（${sub.lines.length} 条），字幕全文已作为引用资料进入上下文`,
-        continue: true,
-        session: updated,
-      };
+      info = await getVideoInfo(pc.bili, pc.bili.page ?? 1);
+      if (!info.bvid) throw new Error('未能解析出该视频的 BV 号');
+      // 时长体检随调用下发（多 P 按当前分 P 时长核对，见 getVideoInfo/fetchSubtitle）
+      sub = await fetchSubtitle(info.bvid, info.cid, pc.bili.epId, info.durationSec);
+      if (!sub.lines || sub.lines.length === 0) throw new Error('该视频没有可用的字幕');
     } catch (e) {
-      return { receipt: `字幕引入失败：${e instanceof Error ? e.message : String(e)}` };
+      // 2026-11-26 字幕错配修复（第③项）：取不到可信字幕不再只回执收尾——失败事实回喂模型，
+      // 由模型按「依据获得的信息」原则作答（有依据的照答+说明依据，无依据的如实说无法确认）
+      const reason = e instanceof Error ? e.message : String(e);
+      return {
+        receipt: `字幕引入失败：${reason}。请基于当前已获得的页面信息回答用户的问题，并说明依据；页面信息不足以回答的部分，如实说明无法确认，不要推测。`,
+        continue: true,
+      };
     }
+    const full = formatSubtitleText(sub.lines);
+    const capped = full.length > SUBTITLE_IMPORT_LIMIT;
+    const text = capped ? full.slice(0, SUBTITLE_IMPORT_LIMIT) : full;
+    const updated = await setSessionSubtitle(ctx.sessionId, {
+      url: pc.url,
+      bvid: info.bvid,
+      title: cleanBiliTitle(pc.title) || info.title,
+      lang: sub.lang ?? '',
+      text,
+      lines: sub.lines.length,
+      chars: full.length,
+      truncated: capped,
+      fetchedAt: Date.now(),
+    });
+    if (!updated) return { receipt: '字幕引入失败：会话已变化' };
+    // 尚无实质对话的会话（无带正文的 assistant 消息）标题随视频走——与原浮窗引入路径同口径
+    if (!updated.messages.some((m) => m.role === 'assistant' && m.content)) {
+      const title = `${cleanBiliTitle(info.title) || pc.title} · ${localDateTime(Date.now()).slice(5)}`;
+      await renameSession(updated.id, title).catch(() => undefined);
+    }
+    // E5：取上下文类工具成功——不落回执收尾，结果回喂模型基于字幕续答；
+    // receipt 同时充当 tool 消息内容（E6：截断时如实说明，转笔记不受限）
+    return {
+      receipt: capped
+        ? `字幕已引入（${sub.lines.length} 条，超长已截断至前段），完整内容可转笔记（转笔记不受限）`
+        : `字幕已引入（${sub.lines.length} 条），字幕全文已作为引用资料进入上下文`,
+      continue: true,
+      session: updated,
+    };
   }
   if (name === 'save_note_from_reply') {
     // 1f F3：把对话中已有的回复直接写入 Obsidian（不经 review 确认）。
