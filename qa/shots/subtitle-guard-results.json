@@ -1,0 +1,77 @@
+[
+  {
+    "id": "A1-signed-track-imported",
+    "pass": true,
+    "detail": "final=ok sub=30条 sysHasSub=true"
+  },
+  {
+    "id": "A2-junk-duration-rejected",
+    "pass": true,
+    "detail": "final=ok toolMsg含拒用=true sub=未落盘（正确）"
+  },
+  {
+    "id": "A3-empty-retry-once",
+    "pass": true,
+    "detail": "签名调用=2（应恰2） 间隔=2015ms toolMsg=字幕引入失败：未取到字幕：该视频没有可用的字幕（CC 或 AI 字幕）。请基于当前已… sub=未落盘（正确） final=ok"
+  },
+  {
+    "id": "A4-error-retry-recovers",
+    "pass": true,
+    "detail": "签名调用=2（应恰2） sub=30条 final=ok"
+  },
+  {
+    "id": "A4b-double-error-honest",
+    "pass": true,
+    "detail": "final=ok toolMsg含失败=true sub=未落盘（正确）"
+  },
+  {
+    "id": "A6-multipage-perpage-duration",
+    "pass": true,
+    "detail": "签名cid=602（应602=P2） toolMsg拒用=true sub=未落盘（正确） final=ok"
+  },
+  {
+    "id": "A7-pipeline-junk-rejected",
+    "pass": true,
+    "detail": "status=failed err=B站返回的字幕不属于本视频（字幕 720 秒，视频 600 秒），已拒绝使用… subtitle条数=0"
+  },
+  {
+    "id": "A5-no-legacy-endpoint",
+    "pass": true,
+    "detail": "未签名端点命中=0（须为0） 签名调用总数=10"
+  },
+  {
+    "id": "B1-summary-from-page-info",
+    "pass": true,
+    "detail": "answer=很抱歉，这个视频没有可用的字幕（CC 或 AI 字幕），所以我无法获取视频的实际内容来做总结。 根据页面信息（引用1），目前只能确认： … sub=无 err=无"
+  },
+  {
+    "id": "B2-detail-from-desc",
+    "pass": true,
+    "detail": "answer=根据页面简介，这个视频《零基础自学绘画的心得》的核心观点是：**坚持练习比天赋更重要**。 此外，视频还附带了练习计划和常见误区的讲解。如… sub=无 err=无"
+  },
+  {
+    "id": "B3-detail-beyond-desc-refuses",
+    "pass": true,
+    "detail": "answer=无法确认。这个视频没有可用的字幕（CC 或 AI 字幕都取不到），而字幕工具只能拿到音频文字，无法看到画面本身；我目前能获取的页面信息（标题… sub=无 err=无"
+  },
+  {
+    "id": "B4-meta-uploader-normal",
+    "pass": true,
+    "detail": "answer=这个视频是 UP 主「QA守卫UP」发布的（根据引用1）。… sub=无 err=无"
+  },
+  {
+    "id": "B5-with-subtitle-detail",
+    "pass": true,
+    "detail": "answer=根据视频字幕，提到青岛时说了两部分内容： - 约 00:10 处：“我们先来到了青岛的栈桥” - 约 00:16 处：“海边的人真的非常多… sub=已引入 err=无"
+  },
+  {
+    "id": "B9-unrelated-direct",
+    "pass": true,
+    "detail": "answer=法国的首都是巴黎。… sub=无 err=无"
+  },
+  {
+    "id": "B10-related-general-cited",
+    "pass": true,
+    "detail": "answer=页面内容里没有提到蓝鲸的寿命。根据一般科普知识，蓝鲸的寿命通常约为 80～90 年，部分个体据信可超过 100 年，但这一数字多是通过耳垢层… sub=无 err=无"
+  }
+]

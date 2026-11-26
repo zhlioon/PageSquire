@@ -42,7 +42,7 @@
   {
     "id": "S4-unreachable-immediate-toast",
     "pass": true,
-    "detail": "toast=未保存：Obsidian 未连接。可先复制，或打开 Obsidian 后重试 elapsed=135ms"
+    "detail": "toast=未保存：Obsidian 未连接。可先复制，或打开 Obsidian 后重试 elapsed=140ms"
   },
   {
     "id": "S4b-button-restored",
@@ -62,7 +62,7 @@
   {
     "id": "S5-unique-path-no-overwrite",
     "pass": true,
-    "detail": "toast5=字幕已存好：11_Generate/QA字幕测试三件套预览-字幕-20261118-234423.md firstUnchanged=true secondOnDisk=true"
+    "detail": "toast5=字幕已存好：11_Generate/QA字幕测试三件套预览-字幕-20261126-113022.md firstUnchanged=true secondOnDisk=true"
   },
   {
     "id": "S6a-inflight-disabled",
@@ -82,6 +82,6 @@
   {
     "id": "S6d-refetch-correct-page",
     "pass": true,
-    "detail": "viewHit=true playerCids=[\"43137565223\"] expect=43137565223 reqs=3"
+    "detail": "viewHit=true playerCids=[\"43137565223\"] expect=43137565223 reqs=2"
   }
 ]

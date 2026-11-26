@@ -10,7 +10,7 @@
 //      d) 分 P 视频(?p=2) 重拉：CDP 监听 SW 网络，player 接口 cid === P2 的 cid（page 透传正确）
 import {
   launchEdge, getExtId, openExtPage, writeSessionRecord, writeTaskRecord,
-  makeRecorder, shot, readRestApiKey, VAULT,
+  makeRecorder, shot, readRestApiKey, VAULT, seedLlmProfile,
 } from './lib.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -152,6 +152,9 @@ try {
     });
     return { restPort: s.restPort, restApiKey: s.restApiKey, noteDir: s.noteDir, llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel };
   }, { llmPort: mockPort, restApiKey });
+
+  // 多模型改造适配：生效 LLM 配置由 active 档案派生（见 lib.seedLlmProfile），旧式 ps.settings 播种会被清 key
+  await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: 'mock-key', model: 'mock-model' });
   const restoreSettings = () =>
     ctrl.evaluate(async (o) => {
       const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};

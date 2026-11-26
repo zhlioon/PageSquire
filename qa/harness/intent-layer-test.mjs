@@ -51,6 +51,7 @@ import {
   QA_DIR,
   readRestPort,
   readRestApiKey,
+  seedLlmProfile,
 } from './lib.mjs';
 
 const rec = makeRecorder('intent-layer');
@@ -204,6 +205,9 @@ try {
       },
     });
   }, { llmPort: mockPort, key: readRestApiKey(), dir: QA_DIR, port: readRestPort(), sptKeep: process.env.PS_SPT_KEEP === '1' });
+
+  // 多模型改造适配：生效 LLM 配置由 active 档案派生（见 lib.seedLlmProfile），旧式 ps.settings 播种会被清 key
+  await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: 'mock-key', model: 'mock-model' });
   const restoreSettings = () =>
     ctrl.evaluate(async (o) => {
       const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};

@@ -32,6 +32,7 @@ import {
   getExtId,
   openExtPage,
   makeRecorder,
+  seedLlmProfile,
   shot,
   clearTaskStorage,
   clearSessionStorage,
@@ -188,6 +189,9 @@ try {
       },
     });
   }, { llmPort: mockPort, idleMs: IDLE_MS });
+
+  // 多模型改造适配：生效 LLM 配置由 active 档案派生（见 lib.seedLlmProfile），旧式 ps.settings 播种会被清 key
+  await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: 'mock-key', model: 'mock-model' });
   const setRestPort = (port) =>
     ctrl.evaluate(async (p) => {
       const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};

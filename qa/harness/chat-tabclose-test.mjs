@@ -2,7 +2,7 @@
 //  S1. 页A流式中关页 → LLM 请求不被中止 → SW 续跑落盘 → 页B自动出现完整回复
 //  S2. 用户主动「停止」仍立即中止（chat.stop 语义不被续答破坏），部分内容标记已停止
 //  S3. 关页后续跑失败（连接被毁）→ SW 落错误消息（兜底，不静默丢失）
-import { launchEdge, getExtId, openExtPage, makeRecorder } from './lib.mjs';
+import { launchEdge, getExtId, openExtPage, makeRecorder, seedLlmProfile } from './lib.mjs';
 import http from 'node:http';
 
 const rec = makeRecorder('chat-tabclose');
@@ -57,6 +57,9 @@ try {
       'ps.ui': { floatingVisible: false },
     });
   }, { p: port, sptKeep });
+
+  // 多模型改造适配：生效 LLM 配置由 active 档案派生（见 lib.seedLlmProfile），旧式 ps.settings 播种会被清 key
+  await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${port}`, apiKey: 'k', model: 'm' });
 
   // ---------- S1. 关页续答 ----------
   mode = { kind: 'finish', after: 2500 };

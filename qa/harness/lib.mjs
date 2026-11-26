@@ -145,6 +145,23 @@ export function readLlmApiKey() {
   throw new Error('未提供 LLM 测试 key（PS_LLM_KEY 环境变量或 qa/harness/.env）');
 }
 
+/** 多模型改造后（ps.settings 不再承载生效 LLM 配置）的套件播种 helper：
+ *  写一份指向指定端点的本地模型档案并置为 active。旧套件只写 ps.settings.llm*，
+ *  但 getSettings 在档案已初始化时从 active 档案派生并把 llmApiKey 清空——旧套件
+ *  在全新 profile 上会全部拿到「尚未配置 LLM API Key」。调用本函数即可恢复旧行为。
+ *  （profile 键无快照恢复：套件各自在开头重新播种覆盖，共享 profile 下一次套件自愈。） */
+export async function seedLlmProfile(ctrl, { baseUrl, apiKey, model }) {
+  await ctrl.evaluate(async (cfg) => {
+    const pid = 'qa-suite-mock';
+    await chrome.storage.local.set({
+      'ps.modelProfiles.local': [
+        { id: pid, name: 'QA套件mock', provider: '自定义', protocol: 'chat-completions', baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model },
+      ],
+      'ps.modelProfiles.meta': { sync: false, initialized: true, activeId: pid },
+    });
+  }, { baseUrl, apiKey, model });
+}
+
 /** 测试用模型（glm-5.3-flash 测试 key 资源包耗尽时切 glm-4.5-flash，同为思考型） */
 export function readLlmModel() {
   if (process.env.PS_LLM_MODEL) return process.env.PS_LLM_MODEL.trim();

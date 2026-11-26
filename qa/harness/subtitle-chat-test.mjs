@@ -5,7 +5,7 @@
 //      会话落盘 subtitleSource + 空会话自动改名（网络依赖；1e E5 后工具结果回喂模型续答）
 //  S4. 仅含字幕的空会话不被「新对话」清理（守卫 messages=0 && !subtitleSource）
 //  1d：引入字幕唯一入口=模型通道工具（正则快速通道已删）；S0 bar-separator 断言随 session-bar 删除而移除
-import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder, shot } from './lib.mjs';
+import { launchEdge, getExtId, openExtPage, writeSessionRecord, makeRecorder, shot, seedLlmProfile } from './lib.mjs';
 import http from 'node:http';
 
 const rec = makeRecorder('subtitle-chat');
@@ -84,6 +84,9 @@ try {
     });
     return { llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel };
   }, { port: mockPort, sptKeep });
+
+  // 多模型改造适配：生效 LLM 配置由 active 档案派生（见 lib.seedLlmProfile），旧式 ps.settings 播种会被清 key
+  await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: 'mock-key', model: 'mock-model' });
   const restoreSettings = () =>
     ctrl.evaluate(async (o) => {
       const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
