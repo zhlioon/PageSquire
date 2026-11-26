@@ -1,0 +1,47 @@
+[
+  {
+    "id": "S1-11 不滚动不聚焦（Δy=0 Δform.top=38 active=null）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-11b 切换生效（徽标移到 R6配置02）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-12 不滚动不聚焦（Δy=45 Δform.top=0 active=null）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-12b 卡片测试生效（结果就地显示）",
+    "pass": true,
+    "detail": "结果=连接成功（m-1，9ms）"
+  },
+  {
+    "id": "S1-13 不滚动不聚焦（Δy=1 Δform.top=0 active=null）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-13b 删除生效（档案数 −1）",
+    "pass": true,
+    "detail": "档案=4"
+  },
+  {
+    "id": "S1-14 不滚动不聚焦（Δy=1 Δform.top=0 active=null）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-14b 保存生效（档案 +1 且新建启用）",
+    "pass": true,
+    "detail": "档案=5（删除后基准 4+1） activeId=47a090dc-bf1e-450d-8578-10f035bfc99a"
+  },
+  {
+    "id": "S1-15 20 上限 disabled+点击无滚动无聚焦（disabled=true Δy=0 active=null 档案=20）",
+    "pass": true,
+    "detail": ""
+  }
+]

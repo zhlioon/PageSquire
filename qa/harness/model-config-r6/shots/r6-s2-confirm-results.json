@@ -1,0 +1,42 @@
+[
+  {
+    "id": "S1-04a 确认层期间不滚+聚焦取消（Δy=0 active=btn-discard-cancel）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-04b 确认后滚动+聚焦+载入目标配置（y=1536 active=setting-modelName 名称框=R6配置14 URL=http://127.0.0.1:9/v1）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-05a 确认层期间不滚+聚焦取消（Δy=0 active=btn-discard-cancel）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-05 取消→不滚不聚+草稿保留（layerGone=true Δy=0 active=null 名称框=未保存草稿B）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-06a 确认层期间不滚+聚焦取消（Δy=0 active=btn-discard-cancel）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-06b 确认后滚动+聚焦+空表单新建态（y=1536 active=setting-modelName 名称框=\"\" 提示=没有未保存的修改 | 请选择厂家或手动填写，完成后点击保存设置。）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-07a 确认层期间不滚+聚焦取消（Δy=0 active=btn-discard-cancel）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-07 取消→不滚不聚+草稿保留（layerGone=true Δy=0 active=null 名称框=未保存草稿D URL=https://dirty-d.example/v1）",
+    "pass": true,
+    "detail": ""
+  }
+]

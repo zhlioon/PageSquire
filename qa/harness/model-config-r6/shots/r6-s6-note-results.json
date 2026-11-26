@@ -1,0 +1,17 @@
+[
+  {
+    "id": "S3-01 使用中态无说明行（note=0 含文案=false 名称框=true 保存钮=1 卡=3）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S3-02 无使用中态无说明行（note=0 含文案=false）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S3-03 空态引导在+无说明行（note=0 hint=1 可见=true 文本=还没有已保存的模型配置，可在下方填写并保存第一份 含文案=false）",
+    "pass": true,
+    "detail": ""
+  }
+]

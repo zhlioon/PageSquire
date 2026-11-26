@@ -1,0 +1,42 @@
+[
+  {
+    "id": "S1-01 滚动对齐+聚焦（y=0→1536 form.top=44.78125 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-01c 聚焦后键盘输入生效",
+    "pass": true,
+    "detail": "名称框=R6配置14X"
+  },
+  {
+    "id": "S1-03 滚动对齐+聚焦（y=0→1536 form.top=82.578125 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-03b 新建空表单（名称框为空）",
+    "pass": true,
+    "detail": "名称框=\"\""
+  },
+  {
+    "id": "S1-08a 部分可见→滚动对齐+聚焦（y=1386→1536 form.top=44.78125 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-08b 顶对齐→不变+仅聚焦（y=1536→1536 Δy=0 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-01b 视口外→入视口+聚焦（y=1581 form.top=-0.21875 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-02 视口外→入视口+聚焦（y=1718 form.top=-0.234375 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  }
+]

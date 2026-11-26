@@ -335,6 +335,14 @@ export function App() {
     (document.querySelector('[data-testid=btn-discard-cancel]') as HTMLElement | null)?.focus();
   }, [discardConfirm]);
 
+  /** 本轮 S1-13：删除确认组挂载时聚焦「取消」，显式 preventScroll——
+   *  autoFocus 会把视口拉离用户正在阅读的卡片位置（QA 实测 y 493→0），
+   *  键盘可达语义（打开时先聚焦取消）不变，仅去掉聚焦带来的视口拉动 */
+  useEffect(() => {
+    if (!deletingProfileId) return;
+    (document.querySelector('[data-testid=profile-delete-cancel]') as HTMLElement | null)?.focus({ preventScroll: true });
+  }, [deletingProfileId]);
+
   useEffect(() => {
     (async () => {
       let v = await getSettings();
@@ -517,12 +525,24 @@ export function App() {
     loadPresetState(base.llmBaseUrl, base.llmProtocol ?? 'chat-completions', profileOriginal?.provider);
   }
 
+  /** 交互微调（本轮 r6）：编辑/新建落地后把视口滚到表单区并聚焦首个字段（配置名称），
+   *  消除点击卡片「编辑」/「添加模型配置」后表单状态变化在视口外、用户无感知的问题。
+   *  调用点均在 withDirtyGuard 的实际执行路径内（丢弃确认层「确认」之后才发生，取消不滚动） */
+  function focusModelForm() {
+    const input = document.getElementById('setting-modelName');
+    if (!input) return;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    input.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+    input.focus({ preventScroll: true });
+  }
+
   function editProfile(p: ModelProfile) {
     const next = settingsFromProfile(JSON.parse(snapshot) as Settings, p);
     setS(next); setSnapshot(JSON.stringify(next)); setProfileId(p.id); setProfileName(p.name);
     setProfileProvider(p.provider); setProfileOriginal(p); setLlmTest({ phase: 'idle' });
     setKeyNotice('');
     loadPresetState(p.baseUrl, p.protocol, p.provider);
+    focusModelForm();
   }
 
   /** 显式编辑（本轮）：「切换」仅改使用状态——不载入表单、不清空用户可能正在进行的输入。
@@ -576,6 +596,7 @@ export function App() {
     resetFormToNew();
     setSave({ phase: 'idle' });
     setModelNotice('请选择厂家或手动填写，完成后点击保存设置。');
+    focusModelForm();
   }
 
   /** 需求 7/8：厂家／套餐下拉。选择后填协议与预设 URL；用户已手填 URL 时保留手填值并提供「使用预设地址」 */
@@ -1182,7 +1203,7 @@ export function App() {
                           ? cardAction('删除', 'profile-delete', () => setDeletingProfileId(p.id))
                           : <span role="group" aria-label={`确认删除${p.name}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                               <span style={{ fontSize: 'var(--ps-font-caption)', color: 'var(--ps-status-error-strong)' }}>确认删除？{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}</span>
-                              <button type="button" class="small-action" autoFocus data-testid="profile-delete-cancel" onClick={() => setDeletingProfileId('')}>取消</button>
+                              <button type="button" class="small-action" data-testid="profile-delete-cancel" onClick={() => setDeletingProfileId('')}>取消</button>
                               <button type="button" class="small-action" data-testid="profile-delete-confirm" style={{ color: 'var(--ps-status-error-strong)' }} onClick={() => withDirtyGuard(() => void removeProfile(p), `删除「${p.name}」`)}>确认删除</button>
                             </span>}
                       </div>
@@ -1203,9 +1224,6 @@ export function App() {
                 {showAllProfiles ? '收起' : `展开全部（共 ${profiles.length} 份）`}
               </button>
             )}
-            {profiles.length > 3 && !showAllProfiles && (
-              <p class="hint">默认显示当前使用的配置在内的 3 份，展开可查看全部。</p>
-            )}
             <div style={{ marginTop: '12px' }}>
               <button type="button" class="secondary" onClick={() => withDirtyGuard(startNewProfile, '添加新配置')} disabled={profiles.length >= 20}>添加模型配置</button>
             </div>
@@ -1213,14 +1231,6 @@ export function App() {
             <label><input type="checkbox" checked={syncModels} onChange={e => changeModelSync((e.currentTarget as HTMLInputElement).checked)} /> 通过浏览器同步模型配置（含 API Key）</label>
             <p class="hint">同步由浏览器服务完成，书童不在自己的服务器保存配置。关闭后此设备保留本地副本，其他设备的配置不受影响。</p>
             {modelNotice && <p role="status">{modelNotice}</p>}
-            {/* 显式编辑（本轮）：打开页面即「新建」空表单；修改已有配置是显式动作（卡片「编辑」） */}
-            <p class="hint" data-testid="form-mode-note" style={{ margin: '4px 0 0' }}>
-              {activeProfile
-                ? `当前使用「${activeProfile.name}」，修改已有配置请在其卡片上点「编辑」；下方表单用于新建配置。`
-                : profiles.length > 0
-                  ? '当前没有使用中的配置；在下方填写并保存可新建一份，或在卡片上「编辑」已有配置。'
-                  : '在下方选择厂家／套餐或手动填写接口信息并保存，即可创建第一份配置。'}
-            </p>
             <FieldGroup id="setting-modelName" label="配置名称"><input id="setting-modelName" class="field" maxLength={30} value={profileName} onInput={e => setProfileName((e.currentTarget as HTMLInputElement).value)} placeholder="例如：工作用 DeepSeek" /></FieldGroup>
             <LlmFields
               s={s}

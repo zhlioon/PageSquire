@@ -1,0 +1,12 @@
+[
+  {
+    "id": "S1-09 reduce 瞬时滚动+聚焦（reduced=true y=0→1718 中间样本=0 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-10 默认平滑滚动+聚焦（y=2→1718 中间样本=12 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  }
+]

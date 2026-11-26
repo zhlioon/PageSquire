@@ -1,0 +1,32 @@
+[
+  {
+    "id": "S1-13a 点删除视口不拉动+焦点在取消（Δy=0 Δform.top=0 active=profile-delete-cancel）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-13b Tab 可达「确认删除」（active=profile-delete-confirm Δy=0）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-13c Esc 无意外行为（确认组保持=true active=profile-delete-confirm Δy=0）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-13d 取消路径（确认组关闭=true 档案=5 Δy=0）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-13e 确认删除（落盘=true 计数4/20=true 折叠3张置顶=true Δy=81 Δform.top=119 active=null）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "S1-01 抽查 滚动对齐+聚焦（y=0→1536 form.top=44.78125 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  }
+]
