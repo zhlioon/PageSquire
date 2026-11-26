@@ -1,0 +1,22 @@
+[
+  {
+    "id": "B7a 前置卡片健康（卡=5 问题=0 横溢=false）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "B7b 弹层完整不溢出（box=[330,514,20,370] vw×vh=390×844 Δy=0）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "B7c 弹层打开时卡片健康（问题=0 横溢=false）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "B7d 关闭后卡片健康（层关=true 问题=0 横溢=false 卡名可见=true）",
+    "pass": true,
+    "detail": ""
+  }
+]

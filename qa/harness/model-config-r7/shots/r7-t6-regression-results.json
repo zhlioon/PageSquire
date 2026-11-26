@@ -1,0 +1,37 @@
+[
+  {
+    "id": "C1-1 第 1 次保存成功落盘（回执=\"设置已保存\" model=m-x1）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "C1-2 第 2 次保存成功且 activeId 不变（回执=\"设置已保存\" model=m-x2 activeId=r7-p01）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "C2 20 上限（添加按钮 disabled=true 计数提示=true 折叠卡=3）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "C3 卡片测试（请求=1 结果=\"连接成功（m-1，19ms）\"）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "C4-1 折叠态（卡=3 卡1=R7配置03使用中自 置顶徽标=true 按钮=\"展开全部（共 5 份）\"）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "C4-2 展开全部（卡=5 按钮=\"收起\"）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "C4-3 收起还原（卡=3 卡1=R7配置03使用中自 按钮=\"展开全部（共 5 份）\"）",
+    "pass": true,
+    "detail": ""
+  }
+]

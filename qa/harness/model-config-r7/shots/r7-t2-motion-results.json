@@ -1,0 +1,17 @@
+[
+  {
+    "id": "A3-1 reduce 落点+瞬时（reduced=true y=1615→1615 中间样本=0 label.top=74 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "A3-2 默认动效落点（reduced=false y=0→1615 中间样本=12 label.top=74 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "A3-2b 平滑滚动采样（信息项）",
+    "pass": true,
+    "detail": "中间样本=12"
+  }
+]

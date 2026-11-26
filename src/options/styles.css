@@ -357,6 +357,24 @@
   background: var(--ps-surface-inset);
   color: var(--ps-text-primary);
 }
+/* ===== r7 删除确认层的危险按钮（.confirm-box 内）：盒规格与共享 .secondary 一致，
+ *  红字红边承载危险语义（颜色取 tokens 状态角色；原卡片内 inline「确认删除」
+ *  红字语义延续到弹层） ===== */
+.confirm-box .btn-danger {
+  background: var(--ps-surface-panel);
+  border: 1px solid var(--ps-status-error-strong);
+  border-radius: var(--ps-radius-control);
+  font-size: var(--ps-font-label);
+  padding: 8px 13px;
+  min-height: 37px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ps-status-error-strong);
+}
+.confirm-box .btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ps-status-error-strong) 8%, var(--ps-surface-panel));
+}
 .shortcut-tools {
   display: flex;
   align-items: center;

@@ -330,18 +330,14 @@ export function App() {
   // 本轮：卡片级连接测试结果（profileId → 状态），多卡可各自独立测试
   const [cardTests, setCardTests] = useState<Record<string, CardTestState>>({});
 
-  // 确认层打开时先聚焦「取消」（DESIGN.md「返回与焦点」）；autoFocus 在动态插入时不可靠，显式聚焦
+  // 确认层打开时先聚焦「取消」（DESIGN.md「返回与焦点」）；autoFocus 在动态插入时不可靠，显式聚焦。
+  // 先删后弃的顺序：丢弃确认层叠放在删除确认层之上时，焦点最终落在丢弃层的「取消」。
+  // r7 撤销 S1-13 的 preventScroll 补丁：旧 inline 确认组在页面流内，聚焦会把视口拉离卡片；
+  // 删除确认已弹层化（fixed 覆盖层，见删除确认层），focus 不产生滚动，补丁不再需要
   useEffect(() => {
-    (document.querySelector('[data-testid=btn-discard-cancel]') as HTMLElement | null)?.focus();
-  }, [discardConfirm]);
-
-  /** 本轮 S1-13：删除确认组挂载时聚焦「取消」，显式 preventScroll——
-   *  autoFocus 会把视口拉离用户正在阅读的卡片位置（QA 实测 y 493→0），
-   *  键盘可达语义（打开时先聚焦取消）不变，仅去掉聚焦带来的视口拉动 */
-  useEffect(() => {
-    if (!deletingProfileId) return;
-    (document.querySelector('[data-testid=profile-delete-cancel]') as HTMLElement | null)?.focus({ preventScroll: true });
-  }, [deletingProfileId]);
+    if (deletingProfileId) (document.querySelector('[data-testid=profile-delete-cancel]') as HTMLElement | null)?.focus();
+    if (discardConfirm) (document.querySelector('[data-testid=btn-discard-cancel]') as HTMLElement | null)?.focus();
+  }, [discardConfirm, deletingProfileId]);
 
   useEffect(() => {
     (async () => {
@@ -525,14 +521,32 @@ export function App() {
     loadPresetState(base.llmBaseUrl, base.llmProtocol ?? 'chat-completions', profileOriginal?.provider);
   }
 
-  /** 交互微调（本轮 r6）：编辑/新建落地后把视口滚到表单区并聚焦首个字段（配置名称），
-   *  消除点击卡片「编辑」/「添加模型配置」后表单状态变化在视口外、用户无感知的问题。
+  /** 交互微调（r6 引入，r7 修正落点）：编辑/新建落地后把视口滚到表单区并聚焦首个字段
+   *  （配置名称），消除点击卡片「编辑」/「添加模型配置」后表单状态变化在视口外的问题。
+   *  r7：吸顶顶栏（.opt-topbar，高 50px）会盖住 scrollIntoView block:'start' 的落点
+   *  （输入框顶到视口 0 被横条整个遮挡），改为手动 scrollTo——
+   *  锚点优先取表单正上方的引导行（「添加」场景 modelNotice「请选择厂家…」紧邻
+   *  配置名称 field-group 上方，用户要求引导行一并完整可见；该行不渲染时回退
+   *  「配置名称」field-group 整行 = 标签+输入框）；偏移 = 顶栏 50px + 呼吸间距
+   *  24px（--ps-space-6）= 74px，保证「标签/提示行 top ≥ 顶栏底 50px」不被遮挡。
+   *  光标仍聚焦输入框（preventScroll）；prefers-reduced-motion 时瞬时跳转。
    *  调用点均在 withDirtyGuard 的实际执行路径内（丢弃确认层「确认」之后才发生，取消不滚动） */
   function focusModelForm() {
     const input = document.getElementById('setting-modelName');
     if (!input) return;
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    input.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+    const group = input.closest('.field-group');
+    const notice = document.querySelector('[data-testid=model-notice]');
+    const anchor =
+      notice instanceof HTMLElement && notice.offsetParent !== null
+        ? notice
+        : group instanceof HTMLElement
+          ? group
+          : null;
+    if (anchor) {
+      const top = anchor.getBoundingClientRect().top + window.scrollY - (50 + 24);
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: Math.max(top, 0), behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
     input.focus({ preventScroll: true });
   }
 
@@ -1012,6 +1026,8 @@ export function App() {
     ? [activeProfile, ...profiles.filter((p) => p.id !== activeProfile.id)].slice(0, 3)
     : profiles.slice(0, 3);
   const shownProfiles = showAllProfiles || profiles.length <= 3 ? profiles : collapsedShown;
+  // r7：删除确认弹层的目标配置（列表刷新后 id 失效时为 undefined，弹层不渲染）
+  const deletingProfile = profiles.find((p) => p.id === deletingProfileId);
   const badgeStyle = {
     background: 'var(--ps-status-success-surface)',
     color: 'var(--ps-status-success-strong)',
@@ -1199,13 +1215,9 @@ export function App() {
                           ? <button type="button" class="small-action" data-testid="profile-test" disabled>测试中…</button>
                           : cardAction('测试', 'profile-test', () => void testProfileCard(p))}
                         {cardAction('编辑', 'profile-edit', () => withDirtyGuard(() => editProfile(p), `编辑「${p.name}」`))}
-                        {deletingProfileId !== p.id
-                          ? cardAction('删除', 'profile-delete', () => setDeletingProfileId(p.id))
-                          : <span role="group" aria-label={`确认删除${p.name}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                              <span style={{ fontSize: 'var(--ps-font-caption)', color: 'var(--ps-status-error-strong)' }}>确认删除？{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}</span>
-                              <button type="button" class="small-action" data-testid="profile-delete-cancel" onClick={() => setDeletingProfileId('')}>取消</button>
-                              <button type="button" class="small-action" data-testid="profile-delete-confirm" style={{ color: 'var(--ps-status-error-strong)' }} onClick={() => withDirtyGuard(() => void removeProfile(p), `删除「${p.name}」`)}>确认删除</button>
-                            </span>}
+                        {/* r7：删除确认移入确认弹层（DESIGN.md 第 6 节）——卡片内只留「删除」入口，
+                            确认交互在弹层完成（inline 确认组在 390 窄窗会把卡片挤坏，见 6.1） */}
+                        {cardAction('删除', 'profile-delete', () => setDeletingProfileId(p.id))}
                       </div>
                     </div>
                     {/* 本轮：卡片测试结果就地显示（文字为主颜色为辅；保存/修改后清除旧结果） */}
@@ -1230,7 +1242,7 @@ export function App() {
             <p class="hint">最多保存 20 份；可编辑或删除已保存配置。</p>
             <label><input type="checkbox" checked={syncModels} onChange={e => changeModelSync((e.currentTarget as HTMLInputElement).checked)} /> 通过浏览器同步模型配置（含 API Key）</label>
             <p class="hint">同步由浏览器服务完成，书童不在自己的服务器保存配置。关闭后此设备保留本地副本，其他设备的配置不受影响。</p>
-            {modelNotice && <p role="status">{modelNotice}</p>}
+            {modelNotice && <p role="status" data-testid="model-notice">{modelNotice}</p>}
             <FieldGroup id="setting-modelName" label="配置名称"><input id="setting-modelName" class="field" maxLength={30} value={profileName} onInput={e => setProfileName((e.currentTarget as HTMLInputElement).value)} placeholder="例如：工作用 DeepSeek" /></FieldGroup>
             <LlmFields
               s={s}
@@ -1407,6 +1419,41 @@ export function App() {
           </button>
         </div>
       </footer>
+      {/* r7：删除确认层（DESIGN.md 第 6 节确认层规范，结构与「丢弃未保存修改」确认层一致）。
+          三要素齐全：配置名 + 同步影响（syncModels 开/关）+ 使用中影响；打开聚焦「取消」，
+          Esc 关闭，取消不删；「删除」保留 withDirtyGuard 包装（dirty 时先弹丢弃确认层——
+          本层 JSX 在丢弃层之前，同为 z-index:100 时丢弃层 DOM 靠后、视觉在上，叠放可用）。
+          testid 沿用旧 inline 确认组的 profile-delete-cancel / profile-delete-confirm 供 QA 定位 */}
+      {deletingProfile && (
+        <div
+          class="confirm-overlay fixed"
+          data-testid="delete-confirm"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setDeletingProfileId('');
+          }}
+        >
+          <div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="delete-confirm-title">
+            <h2 id="delete-confirm-title">删除这份模型配置？</h2>
+            <p data-testid="delete-confirm-desc">
+              将删除「{deletingProfile.name}」。{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}
+              {activeProfileId === deletingProfile.id ? '该配置正在使用，删除后需要重新选择。' : ''}
+            </p>
+            <div>
+              <button class="secondary" autoFocus data-testid="profile-delete-cancel" onClick={() => setDeletingProfileId('')}>
+                取消
+              </button>
+              <button
+                type="button"
+                class="btn-danger"
+                data-testid="profile-delete-confirm"
+                onClick={() => withDirtyGuard(() => void removeProfile(deletingProfile), `删除「${deletingProfile.name}」`)}
+              >
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* 需求 6：丢弃未保存修改确认层（标题、影响说明、取消与确认；打开时先聚焦取消） */}
       {discardConfirm && (
         <div

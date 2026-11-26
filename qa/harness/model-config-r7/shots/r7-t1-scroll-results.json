@@ -1,0 +1,47 @@
+[
+  {
+    "id": "A1-1 编辑落点(1280×900) 落点（label.top=74 input.top=103 notice.top=n/a 顶栏底=50 y=1478 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "A1-1c 聚焦后键盘输入生效",
+    "pass": true,
+    "detail": "名称框=R7配置14X"
+  },
+  {
+    "id": "A2-1 添加落点(1280×900, 含提示行) 落点（label.top=111 input.top=141 notice.top=74 顶栏底=50 y=1478 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "A2-1b 新建空表单（名称框=\"\" 提示=\"请选择厂家或手动填写，完成后点击保存设置。\"）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "A4 目标在视口内→无异常滚动仅聚焦（y=1386→1478 Δy=92 active=setting-modelName）",
+    "pass": false,
+    "detail": ""
+  },
+  {
+    "id": "A1-2 编辑落点(1280×620) 落点（label.top=74 input.top=103 notice.top=n/a 顶栏底=50 y=1478 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "A2-2 添加落点(1280×620, 含提示行) 落点（label.top=111 input.top=141 notice.top=74 顶栏底=50 y=1478 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "A1-3 编辑落点(390×844) 落点（label.top=74 input.top=103 notice.top=n/a 顶栏底=50 y=1615 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "A2-3 添加落点(390×844, 含提示行) 落点（label.top=111 input.top=141 notice.top=74 顶栏底=50 y=1615 active=setting-modelName）",
+    "pass": true,
+    "detail": ""
+  }
+]
