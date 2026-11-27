@@ -1,0 +1,249 @@
+{
+  "suite": "version-qa",
+  "purpose": "独立核验扩展版本号 0.1.0 → 0.2 的改动与 dist 正式构建可用性（只读测试）",
+  "startedAt": "2026-11-27T13:39:22.225Z",
+  "finishedAt": "2026-11-27T13:39:34.634Z",
+  "script": "qa/harness/version-qa/version-qa.mjs",
+  "repoRoot": "C:\\Project\\PageSquire",
+  "environment": {
+    "node": "v22.18.0",
+    "playwrightCore": "1.63.0",
+    "browserProcessCount": 8,
+    "browserMain": {
+      "pid": 38092,
+      "exe": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "headless": true,
+      "userDataDirIsTempProfile": true,
+      "loadExtensionIsDist": true
+    },
+    "processQueryError": null,
+    "edgeVersion": "158.0.4370.45",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "launchMs": 619,
+    "viewport": {
+      "width": 1280,
+      "height": 900
+    },
+    "launchArgs": [
+      "--disable-extensions-except=C:\\Project\\PageSquire\\dist",
+      "--load-extension=C:\\Project\\PageSquire\\dist",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--lang=zh-CN",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"
+    ]
+  },
+  "results": [
+    {
+      "id": "V1",
+      "pass": true,
+      "detail": "{\"file\":\"public/manifest.json\",\"合法JSON\":true,\"manifest_version\":3,\"version\":\"0.2\",\"version类型\":\"string\",\"name\":\"书童 PageSquire\",\"版本恰为0_2\":true,\"名称一致\":true,\"解析错误\":null,\"字节数\":2955,\"sha256\":\"c948d1dd376f4276c95f0abf2826bcc27e7e88c88cc5cfc8d351b148077bcc62\"}"
+    },
+    {
+      "id": "V2",
+      "pass": true,
+      "detail": "{\"file\":\"dist/manifest.json\",\"version\":\"0.2\",\"版本恰为0_2\":true,\"产物文件\":{\"background.js\":{\"存在\":true,\"字节\":29306,\"修改时间\":\"2026-11-27T13:14:46.952Z\"},\"content.js\":{\"存在\":true,\"字节\":182330,\"修改时间\":\"2026-11-27T13:14:44.745Z\"},\"options.html\":{\"存在\":true,\"字节\":497,\"修改时间\":\"2026-11-27T13:14:46.952Z\"},\"popup.html\":{\"存在\":true,\"字节\":557,\"修改时间\":\"2026-11-27T13:14:46.953Z\"}}}"
+    },
+    {
+      "id": "X1",
+      "pass": true,
+      "detail": "public/manifest.json 与 dist/manifest.json 字节一致: true（sha256=c948d1dd376f4276c95f0abf2826bcc27e7e88c88cc5cfc8d351b148077bcc62）"
+    },
+    {
+      "id": "X2",
+      "pass": true,
+      "detail": "dist 内清单与 HTML 引用的资源均存在: true（核对 6 个清单引用 + 3 个 HTML 的资源引用）"
+    },
+    {
+      "id": "X3",
+      "pass": true,
+      "detail": "dist 与当前源码一致、不存在改了源码却未重建的情况: true（5 个原样复制文件与 public/ 逐字节相同: icons/icon.svg, icons/icon128.png, icons/icon16.png, icons/icon48.png, manifest.json；16 个生成类产物均不早于最新构建输入 public/manifest.json @ 2026-11-27T13:14:41.659Z，最早生成产物 dist/content.js @ 2026-11-27T13:14:44.745Z）"
+    },
+    {
+      "id": "X4",
+      "pass": null,
+      "detail": "package.json 的 version 字段为 \"0.1.0\"（与清单 0.2 不一致；构建脚本与 Vite 配置均不读取该字段，不影响扩展产物，仅供参考）"
+    },
+    {
+      "id": "C1",
+      "pass": true,
+      "detail": "浏览器以无头方式启动、使用独立临时 profile 并加载 dist: {\"headless参数\":true,\"user_data_dir为临时目录\":true,\"load_extension指向dist\":true,\"引用共享edge_profile目录\":false,\"引用系统Edge默认配置\":false,\"可执行文件\":\"C:\\\\Program Files (x86)\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe\"}"
+    },
+    {
+      "id": "V3",
+      "pass": true,
+      "detail": "{\"扩展ID来源\":\"background service worker（chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/background.js）\",\"扩展ID\":\"lnombpkcffoijndfcmjiclkamapleldl\",\"读取页面\":\"chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/options.html\",\"getManifest_version\":\"0.2\",\"版本恰为0_2\":true,\"getManifest_name\":\"书童 PageSquire\",\"manifest_version\":3,\"设置页文本摘要\":\"书童 PageSquire · 首次配置 连接模型与笔记库，开始在网页中阅读和记录。 1. 连接 AI 2. 连接 Obsidian 3. 完成 1 · 连接 AI 模型（LLM） 选择厂家／套餐或手动填写接口信息，填好后可测试模型连接。 厂家／套餐 自定义（手动填写） 阿里云百炼（国内版） 阿里云百炼（国内版·Coding 套餐） 阿里云百炼（国际版·Coding 套餐） 阿里云百炼（国内版·Token 套餐） 阿里云百炼（国际版·Token 套餐） 阿里云百炼（国际版） \"}"
+    },
+    {
+      "id": "X5",
+      "pass": true,
+      "detail": "第二个扩展页面 popup.html 读到的版本: \"0.2\""
+    },
+    {
+      "id": "V4",
+      "pass": true,
+      "detail": "{\"测试页\":\"http://127.0.0.1:5035/\",\"宿主元素存在\":true,\"shadowRoot模式\":\"open\",\"悬浮球可见\":true,\"悬浮球在宿主内\":true,\"悬浮球出现耗时ms\":451,\"悬浮球位置\":{\"x\":1217,\"y\":837.1217041015625,\"width\":36,\"height\":36},\"点击方式\":\"page.getByTestId(ps-ball).click()（Playwright locator，真实鼠标点击）\",\"面板可见\":true,\"面板在宿主内\":true,\"面板出现耗时ms\":113,\"面板位置\":{\"x\":823,\"y\":51,\"width\":430,\"height\":820},\"面板展开后悬浮球数量\":0,\"面板文本摘要\":\"新的对话 想问什么，直接说。 关于眼前的内容，或刚想到的问题。 向书童提问 普通问答 未配置模型\"}"
+    },
+    {
+      "id": "X6",
+      "pass": true,
+      "detail": "edge://extensions 页面显示的版本: \"0.2\"（来源：页面可见文本（正则））"
+    },
+    {
+      "id": "X7",
+      "pass": true,
+      "detail": "浏览器管理层（developerPrivate）记录的版本: \"0.2\"（state=ENABLED，location=UNPACKED；清单错误 0 条，运行时错误 0 条）"
+    },
+    {
+      "id": "C2",
+      "pass": true,
+      "detail": "测试结束后没有残留的本次测试 msedge.exe 进程: true（ctx.close=closed，无需强制结束）"
+    },
+    {
+      "id": "C3",
+      "pass": true,
+      "detail": "临时 profile 目录为全新创建且测试后已删除: 全新=true，已删除=true"
+    },
+    {
+      "id": "C4",
+      "pass": true,
+      "detail": "测试前后 dist/ 全部文件（相对路径+大小+sha256）与 public/manifest.json 均未变化: dist一致=true，public清单一致=true"
+    },
+    {
+      "id": "C5",
+      "pass": true,
+      "detail": "测试期间页面发起的请求中没有外网请求: true（共 27 个不同 URL；启动参数已附加 --host-resolver-rules 阻断回环地址以外的域名解析；说明：浏览器进程自身的后台流量不经过页面通道，不在该统计内）"
+    }
+  ],
+  "notes": {
+    "distReferencedResources": [
+      "background.js",
+      "options.html",
+      "icons/icon16.png",
+      "icons/icon48.png",
+      "icons/icon128.png",
+      "content.js"
+    ],
+    "buildFreshness": {
+      "newestBuildInput": {
+        "file": "public/manifest.json",
+        "mtime": "2026-11-27T13:14:41.659Z"
+      },
+      "copiedFromPublic": [
+        "icons/icon.svg",
+        "icons/icon128.png",
+        "icons/icon16.png",
+        "icons/icon48.png",
+        "manifest.json"
+      ],
+      "copiedMismatch": [],
+      "generatedCount": 16,
+      "oldestGenerated": {
+        "file": "dist/content.js",
+        "mtime": "2026-11-27T13:14:44.745Z"
+      },
+      "staleGenerated": [],
+      "distFileCount": 21
+    },
+    "packageJsonVersion": "0.1.0",
+    "browserProcessCommandLine": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-client-side-phishing-detection --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,BlockOriginHeaderModificationOnRedirect,Translate,AutoDeElevate,OptimizationHints,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --export-tagged-pdf --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --edge-skip-compat-layer-relaunch --disable-infobars --disable-search-engine-choice-screen --disable-sync --enable-unsafe-swiftshader --headless --hide-scrollbars --mute-audio --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 --no-sandbox --disable-extensions-except=C:\\Project\\PageSquire\\dist --load-extension=C:\\Project\\PageSquire\\dist --no-first-run --no-default-browser-check --lang=zh-CN \"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1\" --user-data-dir=C:\\Project\\PageSquire\\qa\\tmp\\version-qa-profile --remote-debugging-pipe about:blank",
+    "optionsPageText": "书童 PageSquire · 首次配置 连接模型与笔记库，开始在网页中阅读和记录。 1. 连接 AI 2. 连接 Obsidian 3. 完成 1 · 连接 AI 模型（LLM） 选择厂家／套餐或手动填写接口信息，填好后可测试模型连接。 厂家／套餐 自定义（手动填写） 阿里云百炼（国内版） 阿里云百炼（国内版·Coding 套餐） 阿里云百炼（国际版·Coding 套餐） 阿里云百炼（国内版·Token 套餐） 阿里云百炼（国际版·Token 套餐） 阿里云百炼（国际版） ",
+    "edgeExtensionsPage": {
+      "text": "扩展 | 扩展 | 扩展 | 我的扩展 | 键盘快捷方式 | 获取 Microsoft Edge 扩展 | 开发人员模式 | 扩展 | 我的扩展 | 键盘快捷方式 | 获取 Microsoft Edge 扩展 | 开发人员模式 | 关闭 | 取消 | 这将关闭来自其他存储的已安装扩展。若要使用这些扩展，需要启用单个扩展 | 关闭 | 无法加载扩展 | 重试 | 取消 | 关闭 | 打包扩展 | 选择要打包的扩展的根目录。若要更新扩展，另外选择要重用的私钥文件。 | 扩展根目录 | 浏览 | 私钥文件(可选) | 浏览 | 打包扩展 | 取消 | 关闭 | 打包扩展 | 确定 | 已安装的扩展 | 书童 PageSquire | 解压缩扩展 | 书童 PageSquire | 大小: < 1 MB | 大小 | < 1 MB | 版本: 0 . 2 | 版本 | 0.2 | 描述 | 浏览器中的 AI 助手：答疑、把有价值的内容存入 Obsidian、按你的知识库习惯归档与双链。 | 权限 | 显示通知 | 站点访问权限 | 允许此扩展读取和更改你访问的网站上的所有数据。 | 了解更多信息 | 单击时 | 在特定站点上 | 在所有站点上 | 在所有站点上 | 关闭 | [object HTMLElement] | 取消 | 在 InPrivate 中允许 | 如果选择此选项，系统可能仍会记录你的浏览器历史记录。即使是在 InPrivate 模式下，Microsoft Edge 也无法阻止该扩展保存你的浏览器历史记录。 | 允许访问文件 URL | 来源 | 解压缩扩展",
+      "version": "0.2",
+      "versionSource": "页面可见文本（正则）",
+      "devInfo": {
+        "id": "lnombpkcffoijndfcmjiclkamapleldl",
+        "name": "书童 PageSquire",
+        "version": "0.2",
+        "state": "ENABLED",
+        "location": "UNPACKED",
+        "manifestErrors": [],
+        "runtimeErrors": []
+      },
+      "note": ""
+    },
+    "distFileCount": 21,
+    "requests": [
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/chunk-BBbXlOQT.js",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/chunk-hb47BGTi.js",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/chunk-B0nN1z7V.js",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/chunk-D6ni-_Os.js",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/options.html",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/options-DM-R-C6R.js",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/components-CskDG-FW.css",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/options-DNLtWmY2.css",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/chunk-56Drhs8t.js",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/popup.html",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/popup-BbcpRj4S.js",
+      "chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/assets/popup-DqshzUGK.css",
+      "http://127.0.0.1:5035/",
+      "edge://extensions/?id=lnombpkcffoijndfcmjiclkamapleldl",
+      "edge://extensions/strings.m.js",
+      "edge://extensions/index.js",
+      "edge://resources/js/edge-color-change-listener.js",
+      "edge://resources/js/load_time_data.js",
+      "edge://resources/js/assert.js",
+      "edge://resources/js/edge_color_change_listener_browser_proxy-2FITRY4R.js",
+      "edge://resources/js/edge_color_change_listener.mojom-webui.js",
+      "edge://resources/mojo/mojo/public/js/bindings.js",
+      "edge://resources/mojo/mojo_browser_proxy.js",
+      "edge://resources/js/edge-error-reporting.js",
+      "edge://resources/js/cr.js",
+      "edge://resources/js/promise_resolver.js",
+      "edge://extensions/"
+    ],
+    "consoleErrors": [],
+    "pageErrors": [],
+    "dialogs": [],
+    "killedPids": [],
+    "revisionLog": [
+      "2026-11-27 第一次运行后修正了 X3 的检查口径：原先把「最早的产物修改时间」当作构建时间，而 public/ 原样复制进 dist 的文件会保留源文件的修改时间（图标是 11-22 的时间），因此误报 FAIL。现改为：原样复制文件须与 public/ 源文件逐字节相同，生成类产物的修改时间不得早于最新构建输入。V1–V4 与 C1–C5 的口径未变。第一次运行的原始结果保留在 results.run1.json。"
+    ]
+  },
+  "unexpectedErrors": [],
+  "runLog": [
+    "[13:39:22] PASS  V1  {\"file\":\"public/manifest.json\",\"合法JSON\":true,\"manifest_version\":3,\"version\":\"0.2\",\"version类型\":\"string\",\"name\":\"书童 PageSquire\",\"版本恰为0_2\":true,\"名称一致\":true,\"解析错误\":null,\"字节数\":2955,\"sha256\":\"c948d1dd376f4276c95f0abf2826bcc27e7e88c88cc5cfc8d351b148077bcc62\"}",
+    "[13:39:22] PASS  V2  {\"file\":\"dist/manifest.json\",\"version\":\"0.2\",\"版本恰为0_2\":true,\"产物文件\":{\"background.js\":{\"存在\":true,\"字节\":29306,\"修改时间\":\"2026-11-27T13:14:46.952Z\"},\"content.js\":{\"存在\":true,\"字节\":182330,\"修改时间\":\"2026-11-27T13:14:44.745Z\"},\"options.html\":{\"存在\":true,\"字节\":497,\"修改时间\":\"2026-11-27T13:14:46.952Z\"},\"popup.html\":{\"存在\":true,\"字节\":557,\"修改时间\":\"2026-11-27T13:14:46.953Z\"}}}",
+    "[13:39:22] PASS  X1  public/manifest.json 与 dist/manifest.json 字节一致: true（sha256=c948d1dd376f4276c95f0abf2826bcc27e7e88c88cc5cfc8d351b148077bcc62）",
+    "[13:39:22] PASS  X2  dist 内清单与 HTML 引用的资源均存在: true（核对 6 个清单引用 + 3 个 HTML 的资源引用）",
+    "[13:39:22] PASS  X3  dist 与当前源码一致、不存在改了源码却未重建的情况: true（5 个原样复制文件与 public/ 逐字节相同: icons/icon.svg, icons/icon128.png, icons/icon16.png, icons/icon48.png, manifest.json；16 个生成类产物均不早于最新构建输入 public/manifest.json @ 2026-11-27T13:14:41.659Z，最早生成产物 dist/content.js @ 2026-11-27T13:14:44.745Z）",
+    "[13:39:22] INFO  X4  package.json 的 version 字段为 \"0.1.0\"（与清单 0.2 不一致；构建脚本与 Vite 配置均不读取该字段，不影响扩展产物，仅供参考）",
+    "[13:39:22] 本地测试服务已监听 127.0.0.1:5035",
+    "[13:39:22] 临时 profile 已创建（全新且为空: true）: qa/tmp/version-qa-profile",
+    "[13:39:22] 浏览器已启动（619 ms）",
+    "[13:39:24] 主进程: pid=38092 headless=true profile=true loadExt=true",
+    "[13:39:24] PASS  C1  浏览器以无头方式启动、使用独立临时 profile 并加载 dist: {\"headless参数\":true,\"user_data_dir为临时目录\":true,\"load_extension指向dist\":true,\"引用共享edge_profile目录\":false,\"引用系统Edge默认配置\":false,\"可执行文件\":\"C:\\\\Program Files (x86)\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe\"}",
+    "[13:39:26] PASS  V3  {\"扩展ID来源\":\"background service worker（chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/background.js）\",\"扩展ID\":\"lnombpkcffoijndfcmjiclkamapleldl\",\"读取页面\":\"chrome-extension://lnombpkcffoijndfcmjiclkamapleldl/options.html\",\"getManifest_version\":\"0.2\",\"版本恰为0_2\":true,\"getManifest_name\":\"书童 PageSquire\",\"manifest_version\":3,\"设置页文本摘要\":\"书童 PageSquire · 首次配置 连接模型与笔记库，开始在网页中阅读和记录。 1. 连接 AI 2. 连接 Obsidian 3. 完成 1 · 连接 AI 模型（LLM） 选择厂家／套餐或手动填写接口信息，填好后可测试模型连接。 厂家／套餐 自定义（手动填写） 阿里云百炼（国内版） 阿里云百炼（国内版·Coding 套餐） 阿里云百炼（国际版·Coding 套餐） 阿里云百炼（国内版·Token 套餐） 阿里云百炼（国际版·Token 套餐） 阿里云百炼（国际版） \"}",
+    "[13:39:26] PASS  X5  第二个扩展页面 popup.html 读到的版本: \"0.2\"",
+    "[13:39:28] PASS  V4  {\"测试页\":\"http://127.0.0.1:5035/\",\"宿主元素存在\":true,\"shadowRoot模式\":\"open\",\"悬浮球可见\":true,\"悬浮球在宿主内\":true,\"悬浮球出现耗时ms\":451,\"悬浮球位置\":{\"x\":1217,\"y\":837.1217041015625,\"width\":36,\"height\":36},\"点击方式\":\"page.getByTestId(ps-ball).click()（Playwright locator，真实鼠标点击）\",\"面板可见\":true,\"面板在宿主内\":true,\"面板出现耗时ms\":113,\"面板位置\":{\"x\":823,\"y\":51,\"width\":430,\"height\":820},\"面板展开后悬浮球数量\":0,\"面板文本摘要\":\"新的对话 想问什么，直接说。 关于眼前的内容，或刚想到的问题。 向书童提问 普通问答 未配置模型\"}",
+    "[13:39:31] PASS  X6  edge://extensions 页面显示的版本: \"0.2\"（来源：页面可见文本（正则））",
+    "[13:39:31] PASS  X7  浏览器管理层（developerPrivate）记录的版本: \"0.2\"（state=ENABLED，location=UNPACKED；清单错误 0 条，运行时错误 0 条）",
+    "[13:39:31] ctx.close(): closed",
+    "[13:39:31] 本地测试服务已关闭（请求记录: GET /, GET /favicon.ico）",
+    "[13:39:34] PASS  C2  测试结束后没有残留的本次测试 msedge.exe 进程: true（ctx.close=closed，无需强制结束）",
+    "[13:39:34] PASS  C3  临时 profile 目录为全新创建且测试后已删除: 全新=true，已删除=true",
+    "[13:39:34] PASS  C4  测试前后 dist/ 全部文件（相对路径+大小+sha256）与 public/manifest.json 均未变化: dist一致=true，public清单一致=true",
+    "[13:39:34] PASS  C5  测试期间页面发起的请求中没有外网请求: true（共 27 个不同 URL；启动参数已附加 --host-resolver-rules 阻断回环地址以外的域名解析；说明：浏览器进程自身的后台流量不经过页面通道，不在该统计内）"
+  ],
+  "summary": {
+    "required": {
+      "total": 4,
+      "passed": 4,
+      "failed": []
+    },
+    "extra": {
+      "pass": 6,
+      "fail": [],
+      "info": [
+        "X4"
+      ]
+    },
+    "constraints": {
+      "pass": 5,
+      "fail": []
+    },
+    "unexpectedErrors": 0,
+    "allPassed": true
+  }
+}
