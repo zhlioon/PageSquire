@@ -265,11 +265,11 @@ try {
       }),
     }),
   );
-  // 字幕文件本体（30 行）
+  // 字幕文件本体（40 行；2026-11-28 下界适配：原 30 行末行 150s=25% < 600×30% 会被新覆盖率下界误杀）
   await ctx.route('https://cc.hdslb.com/qa-intent-sub.json', (route) =>
     route.fulfill({
       contentType: 'application/json',
-      body: JSON.stringify({ body: Array.from({ length: 30 }, (_, i) => ({ from: i * 5, to: i * 5 + 5, content: `F3字幕第${i + 1}行` })) }),
+      body: JSON.stringify({ body: Array.from({ length: 40 }, (_, i) => ({ from: i * 5, to: i * 5 + 5, content: `F3字幕第${i + 1}行` })) }),
     }),
   );
 
@@ -343,10 +343,10 @@ try {
   mode = 'toolcall';
   toolName = 'import_subtitle';
   await ask('把这个视频的字幕引入进来');
-  const f3Reply = await waitLastAi(p, '字幕已引入（30 条）');
+  const f3Reply = await waitLastAi(p, '字幕已引入（40 条）');
   const f3Sessions = await readSessionsMap(ctrl);
   const f3Sub = Object.values(f3Sessions).find((s) => s.subtitleSource)?.subtitleSource;
-  rec.record('F3-model-subtitle', !!f3Reply && !!f3Sub && f3Sub.lines === 30 && f3Sub.bvid === BVID,
+  rec.record('F3-model-subtitle', !!f3Reply && !!f3Sub && f3Sub.lines === 40 && f3Sub.bvid === BVID,
     `reply=${f3Reply ? 'ok' : '缺失'} subtitle=${f3Sub ? `${f3Sub.lines}条/${f3Sub.lang}` : '未落盘'}`);
   await shot(p, 'intent-layer-03-subtitle.png');
   viewMock = false;
@@ -494,7 +494,7 @@ try {
   // tool 消息回喂 → 第二轮（请求含 role:'tool'）返回文字总结。断言：
   //  a) 最终 assistant 消息 = 总结文字（非「字幕已引入」回执）；
   //  b) 请求序列中第二轮 system 含字幕引用块（重建的会话上下文）；
-  //  c) 当前会话落盘 subtitleSource（30 条）。
+  //  c) 当前会话落盘 subtitleSource（40 条）。
   viewMock = true;
   mode = 'agent-sub';
   await p.getByTestId('btn-new-chat').click(); // 新会话：排除 F3 残留 subtitleSource 的干扰
@@ -512,7 +512,7 @@ try {
   );
   const f13Sub = f13Sid ? (await readSessionsMap(ctrl))[f13Sid]?.subtitleSource : undefined;
   rec.record('F13-tool-result-feed',
-    f13FinalIsAnswer && !!f13R2 && f13SysHasSub && !!f13Sub && f13Sub.lines === 30,
+    f13FinalIsAnswer && !!f13R2 && f13SysHasSub && !!f13Sub && f13Sub.lines === 40,
     `final=${f13Reply ? 'answer' : '缺失'} round2=${f13R2 ? '有tool轮' : '无'} sysHasSub=${f13SysHasSub} sub=${f13Sub ? `${f13Sub.lines}条` : '未落盘'}`);
   await shot(p, 'intent-layer-07-agent-feed.png');
   viewMock = false;
