@@ -2,7 +2,7 @@
   {
     "id": "A1-signed-track-imported",
     "pass": true,
-    "detail": "final=ok sub=30条 sysHasSub=true"
+    "detail": "final=ok sub=40条 sysHasSub=true"
   },
   {
     "id": "A2-junk-duration-rejected",
@@ -17,7 +17,7 @@
   {
     "id": "A4-error-retry-recovers",
     "pass": true,
-    "detail": "签名调用=2（应恰2） sub=30条 final=ok"
+    "detail": "签名调用=2（应恰2） sub=40条 final=ok"
   },
   {
     "id": "A4b-double-error-honest",
@@ -35,34 +35,69 @@
     "detail": "status=failed err=B站返回的字幕不属于本视频（字幕 720 秒，视频 600 秒），已拒绝使用… subtitle条数=0"
   },
   {
+    "id": "A8-low-coverage-rejected",
+    "pass": true,
+    "detail": "final=ok toolMsg含下界拒用=true sub=未落盘（正确）"
+  },
+  {
+    "id": "A8b-exact-boundary-passes",
+    "pass": true,
+    "detail": "final=ok sub=36条落盘"
+  },
+  {
+    "id": "A9-no-duration-rejected",
+    "pass": true,
+    "detail": "final=ok toolMsg含无时长=true 签名调用=0（应0） sub=未落盘（正确）"
+  },
+  {
+    "id": "A10-max-of-all-lines-rejected",
+    "pass": true,
+    "detail": "final=ok toolMsg含上界拒用=true sub=未落盘（正确）"
+  },
+  {
+    "id": "A11-fallback-to-next-track",
+    "pass": true,
+    "detail": "final=ok sub=40条/中文（Hans）"
+  },
+  {
+    "id": "A12-download-fail-fallback",
+    "pass": true,
+    "detail": "final=ok sub=40条/中文（Hans）"
+  },
+  {
+    "id": "A13-all-tracks-fail-refetch-once",
+    "pass": true,
+    "detail": "final=ok 签名调用=2（应恰2：取列表+重取列表，非空列表不重试） toolMsg含上界拒用=true sub=未落盘（正确）"
+  },
+  {
     "id": "A5-no-legacy-endpoint",
     "pass": true,
-    "detail": "未签名端点命中=0（须为0） 签名调用总数=10"
+    "detail": "未签名端点命中=0（须为0） 签名调用总数=22"
   },
   {
     "id": "B1-summary-from-page-info",
     "pass": true,
-    "detail": "answer=很抱歉，这个视频没有可用的字幕（CC 或 AI 字幕），所以我无法获取视频的实际内容来做总结。 根据页面信息（引用1），目前只能确认： … sub=无 err=无"
+    "detail": "answer=这个视频暂时没有可用的字幕（CC 或 AI 字幕），所以我无法获取视频的实际讲解内容，也就无法给出基于内容的详细总结。 目前能确认的信息只… sub=无 err=无"
   },
   {
     "id": "B2-detail-from-desc",
     "pass": true,
-    "detail": "answer=根据页面简介，这个视频《零基础自学绘画的心得》的核心观点是：**坚持练习比天赋更重要**。 此外，视频还附带了练习计划和常见误区的讲解。如… sub=无 err=无"
+    "detail": "answer=这个视频的核心观点是：**坚持练习比天赋更重要**（根据视频简介）。 此外，简介中还提到视频附有练习计划与常见误区的讲解。由于目前只有视频… sub=无 err=无"
   },
   {
     "id": "B3-detail-beyond-desc-refuses",
     "pass": true,
-    "detail": "answer=无法确认。这个视频没有可用的字幕（CC 或 AI 字幕都取不到），而字幕工具只能拿到音频文字，无法看到画面本身；我目前能获取的页面信息（标题… sub=无 err=无"
+    "detail": "answer=这个问题无法确认。该视频没有可用的字幕（CC 或 AI 字幕），而页面信息中只包含标题、UP 主和简介，没有视频画面的内容。因此第 30 秒… sub=无 err=无"
   },
   {
     "id": "B4-meta-uploader-normal",
     "pass": true,
-    "detail": "answer=这个视频是 UP 主「QA守卫UP」发布的（根据引用1）。… sub=无 err=无"
+    "detail": "answer=这个视频的UP主是 **QA守卫UP**（根据引用1的页面信息）。… sub=无 err=无"
   },
   {
     "id": "B5-with-subtitle-detail",
     "pass": true,
-    "detail": "answer=根据视频字幕，提到青岛时说了两部分内容： - 约 00:10 处：“我们先来到了青岛的栈桥” - 约 00:16 处：“海边的人真的非常多… sub=已引入 err=无"
+    "detail": "answer=视频里提到青岛时（约 00:10–00:22 处）说了三件事： 1. 先来到了青岛的栈桥（00:10） 2. 海边的人非常多（00:16）… sub=已引入 err=无"
   },
   {
     "id": "B9-unrelated-direct",
@@ -72,6 +107,6 @@
   {
     "id": "B10-related-general-cited",
     "pass": true,
-    "detail": "answer=页面内容里没有提到蓝鲸的寿命。根据一般科普知识，蓝鲸的寿命通常约为 80～90 年，部分个体据信可超过 100 年，但这一数字多是通过耳垢层… sub=无 err=无"
+    "detail": "answer=页面内容里没有提到蓝鲸的寿命信息。根据通用知识：蓝鲸的平均寿命约为 80~90 年，个体寿命可达 100 年以上。科学家可以通过耳垢中的分层… sub=无 err=无"
   }
 ]

@@ -12,12 +12,12 @@
   {
     "id": "F3-model-subtitle",
     "pass": true,
-    "detail": "reply=ok subtitle=30条/中文（自动生成）"
+    "detail": "reply=ok subtitle=40条/中文（自动生成）"
   },
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261126-112135.md file=true doneCard=0"
+    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261128-114042.md file=true doneCard=0"
   },
   {
     "id": "F7-relaxed-write-no-archive",
@@ -42,12 +42,12 @@
   {
     "id": "F13-tool-result-feed",
     "pass": true,
-    "detail": "final=answer round2=有tool轮 sysHasSub=true sub=30条"
+    "detail": "final=answer round2=有tool轮 sysHasSub=true sub=40条"
   },
   {
     "id": "F14-save-note-from-reply",
     "pass": true,
-    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层测试视频.md task=true file=true fm=true archived=true doneCard=1 noTagNote=true"
+    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层测试视频-20 task=true file=true fm=true archived=true doneCard=1 noTagNote=true"
   },
   {
     "id": "F15-strip-dup-h1",
@@ -87,7 +87,7 @@
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mwwzks5obvksb7ey reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
+    "detail": "task=t_mwzv530fy9vjdjv4 reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
   },
   {
     "id": "F6-stop-running",
