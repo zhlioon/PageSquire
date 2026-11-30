@@ -23,6 +23,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "MiniMax-M2.5",
       "MiniMax/MiniMax-M2.7",
+      "antdigital/Ling-3.1-flash",
       "deepseek-r1-distill-llama-70b",
       "deepseek-r1-distill-qwen-1-5b",
       "deepseek-v3.2",
@@ -259,8 +260,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
@@ -290,8 +290,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
@@ -315,8 +314,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
@@ -346,8 +344,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
@@ -377,8 +374,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
@@ -402,8 +398,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
@@ -427,6 +422,10 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-prime",
+      "mindlab/macaron-v1-tall",
+      "mindlab/macaron-v1.1-coding-venti",
+      "mindlab/macaron-v1.1-venti",
+      "mindlab/macaron-v1.1-venti-pro",
       "qwen-flash",
       "qwen-max",
       "qwen-mt-plus",
@@ -477,6 +476,10 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-prime",
+      "mindlab/macaron-v1-tall",
+      "mindlab/macaron-v1.1-coding-venti",
+      "mindlab/macaron-v1.1-venti",
+      "mindlab/macaron-v1.1-venti-pro",
       "qwen-flash",
       "qwen-max",
       "qwen-plus",
@@ -759,7 +762,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
-      "MiniMax-M3",
       "MiniMax-M3.1-Flash"
     ]
   },
@@ -771,7 +773,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.minimax.cn/anthropic/v1",
     "models": [
-      "MiniMax-M3",
       "MiniMax-M3.1-Flash"
     ]
   },
@@ -783,7 +784,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
-      "MiniMax-M3",
       "MiniMax-M3.1-Flash"
     ]
   },
@@ -831,7 +831,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
-      "MiniMax-M3",
       "MiniMax-M3.1-Flash"
     ]
   },
@@ -843,7 +842,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.minimax.io/anthropic/v1",
     "models": [
-      "MiniMax-M3",
       "MiniMax-M3.1-Flash"
     ]
   },
@@ -855,7 +853,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
-      "MiniMax-M3",
       "MiniMax-M3.1-Flash"
     ]
   },
@@ -903,9 +900,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.moonshot.cn/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -919,9 +913,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.moonshot.cn/anthropic/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -935,9 +926,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.moonshot.cn/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -951,9 +939,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.moonshot.ai/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -967,9 +952,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.moonshot.ai/anthropic/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -983,9 +965,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.moonshot.ai/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -1041,13 +1020,17 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "gpt-5.6-sol",
       "gpt-5.6-terra",
       "gpt-6-astra",
+      "gpt-6-astra-healthcare",
       "gpt-6-cyber",
       "gpt-6-luna",
       "gpt-6-sol",
       "gpt-6.1-sol",
+      "gpt-6.1-sol-healthcare",
       "gpt-6.1-terra",
       "gpt-6.2-astra",
+      "gpt-6.2-astra-healthcare",
       "gpt-6.2-sol",
+      "gpt-6.2-sol-healthcare",
       "gpt-daybreak-blue-latest",
       "gpt-daybreak-red-latest"
     ]
@@ -1058,6 +1041,20 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "label": "阶跃星辰（海外版·Step 套餐）",
     "provider": "阶跃星辰",
     "protocol": "chat-completions",
+    "baseUrl": "https://api.stepfun.ai/step_plan/v1",
+    "models": [
+      "step-3.5-flash",
+      "step-3.5-flash-2603",
+      "step-3.7-flash",
+      "step-5-preview"
+    ]
+  },
+  {
+    "id": "stepfun-ai-step-plan:messages:9aee3812",
+    "name": "StepFun Step Plan (Global)",
+    "label": "阶跃星辰（海外版·Step 套餐）",
+    "provider": "阶跃星辰",
+    "protocol": "messages",
     "baseUrl": "https://api.stepfun.ai/step_plan/v1",
     "models": [
       "step-3.5-flash",
@@ -1203,21 +1200,23 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash-1017",
       "deepseek/deepseek-flash",
-      "deepseek/deepseek-v4-pro",
       "glm-5-2",
       "glm-5-3",
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-flash",
+      "glm-5.4",
       "hy3",
       "hy3-202608",
       "hy4",
       "hy4-flash",
       "kimi-k2.7-code",
       "kimi-k3",
+      "kimi-k3.1-pro",
       "mimo-v2.6-flash",
       "minimax-m-3-0",
-      "minimax-m3"
+      "minimax-m3",
+      "minimax-m3.1-flash"
     ]
   },
   {
@@ -1246,6 +1245,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "kimi-k2.8-preview",
       "kimi-k3",
       "kimi-k3.1-pro",
+      "kimi-k3.1-pro-highspeed",
+      "mimo-v2.5-pro",
       "mimo-v2.6-flash",
       "mimo-v2.6-pro",
       "minimax-m3",
@@ -1271,6 +1272,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "doubao-seed-evolving",
       "glm-5.3",
       "glm-5.3-flash",
+      "glm-5.4",
       "kimi-k2.8-preview",
       "kimi-k3.1-pro"
     ]
@@ -1299,6 +1301,17 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5-2-260617",
       "glm-5-3-flash-260828",
       "kimi-k3-1-pro-261024"
+    ]
+  },
+  {
+    "id": "volcengine:responses:cf241555",
+    "name": "Volcengine Ark",
+    "label": "火山方舟（国内版）",
+    "provider": "火山方舟",
+    "protocol": "responses",
+    "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+    "models": [
+      "doubao-seed-translation-250915"
     ]
   },
   {
@@ -1458,7 +1471,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1472,7 +1484,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1486,7 +1497,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1498,6 +1508,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.z.ai/api/paas/v4",
     "models": [
+      "glm-4-32b-0414-128k",
       "glm-4.5",
       "glm-4.5-air",
       "glm-4.5-airx",
@@ -1530,6 +1541,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.z.ai/api/anthropic/v1",
     "models": [
+      "glm-4-32b-0414-128k",
       "glm-4.5",
       "glm-4.5-air",
       "glm-4.5-airx",
@@ -1562,6 +1574,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.z.ai/api/v1",
     "models": [
+      "glm-4-32b-0414-128k",
       "glm-4.5",
       "glm-4.5-air",
       "glm-4.5-airx",
@@ -1596,7 +1609,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1610,7 +1622,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1624,7 +1635,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
