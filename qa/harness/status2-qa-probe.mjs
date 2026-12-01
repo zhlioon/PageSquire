@@ -9,6 +9,8 @@
 //   data-width 同步、展开长来源验 rect 不溢出、ps.ui.panelWidth 与镜像 w 仍保持原偏好不变 → 视口恢复 1280
 //   → 面板宽自动回到偏好值 → 窄窗口下手动拖拽调宽 → 拖拽结果如实落盘（存储+镜像同步更新），恢复 1280 保持新偏好。
 //   附：边缘探查（偏好 > 374 且 390 视口轻拖向右 10px 时的响应行为，记录观测值）。
+// P-B5 拖拽起点=当前显示宽度（effW）：窄窗口收拢态下轻拖 10px 立即生效（无死区）、落盘为实际宽度、
+//   恢复 1280 后保持新偏好（修复前：起点=偏好值，收拢态轻拖不动、松手却把收拢值落盘）。
 // 运行：PS_DIST=dist-qa-status2 PS_QA_PROFILE=C:/Project/PageSquire/qa/tmp/edge-profile node qa/harness/status2-qa-probe.mjs
 import http from 'node:http';
 import {
@@ -411,15 +413,41 @@ try {
       b4Ok,
       JSON.stringify({ edgeProbeRight10: b4EdgeProbe, shrunk: b4Shrunk, widened: b4Widened, afterRestore1280: b4AfterRestore }),
     );
+    // B5: 拖拽起点用当前显示宽度（effW）——窄窗口收拢态下轻拖也立即响应、无死区；
+    //   松手后把实际显示宽度落盘（用户显式选择）。修复前：起点=偏好值(500)，收拢态(374)下
+    //   向右轻拖 10px 时 clamp(500-10,360,374)=374 完全不动（死区），松手却把 374 落盘。
+    //   场景：偏好 ~500、视口 440（显示收拢 ~424）→ 向右轻拖 10px → 显示应从 ~424 缩到 ~414，
+    //   且与存储/镜像一致；再恢复 1280 → 保持该新偏好（不跳回 500）。
+    await page.setViewportSize({ width: 440, height: 844 });
+    await sleep(450);
+    const b5Before = await readWidthState();
+    await dragResizeBy(10);
+    const b5After = await readWidthState();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await sleep(450);
+    const b5Restore = await readWidthState();
+    const b5Ok =
+      Math.abs(b5Before.rectW - (Math.min(b5Before.storageW, 440 - 16))) <= 1 &&
+      Math.abs(b5After.rectW - b5Before.rectW) >= 5 && // 轻拖 10px 即生效（≥5px 容差），无死区
+      b5After.rectW < b5Before.rectW && // 向右拖=变窄
+      b5After.storageW === Math.round(b5After.rectW) &&
+      b5After.mirrorW === b5After.storageW &&
+      Math.abs(b5Restore.rectW - b5After.storageW) <= 1 &&
+      b5Restore.storageW === b5After.storageW;
+    rec.record(
+      'P-B5-drag-origin-is-effective-width',
+      b5Ok,
+      JSON.stringify({ before440: b5Before, afterDrag10: b5After, restore1280: b5Restore }),
+    );
   } finally {
     await restore();
     await clearSessionStorage(ctrl);
   }
-} finally {
-  for (const res of streams) res.destroy();
-  await ctx.close();
-  await new Promise((r) => mock.close(r));
-}
+  } finally {
+    for (const res of streams) res.destroy();
+    await ctx.close();
+    await new Promise((r) => mock.close(r));
+  }
 
 const ok = rec.finish();
 process.exit(ok ? 0 : 1);

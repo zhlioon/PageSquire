@@ -497,12 +497,14 @@ export function App({ setHostPos, drainPending }: Props) {
   }, [visible]);
   useEffect(() => () => setPageScrollLocked(false), []);
 
-  /** U1：左缘拖拽调宽（宽度持久化 ps.ui.panelWidth，重开恢复并夹紧视口） */
+  /** U1：左缘拖拽调宽（宽度持久化 ps.ui.panelWidth，重开恢复并夹紧视口）。
+   *  拖拽起点用当前显示宽度（effW）而非偏好宽度：窄视口收拢后从实际宽度起算，
+   *  无死区；拖拽结果按用户显式选择落盘（即使等于原偏好） */
   function onResizePointerDown(e: preact.JSX.TargetedEvent<HTMLElement, PointerEvent>) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const el = e.currentTarget;
     const startX = e.clientX;
-    const orig = panelWRef.current;
+    const orig = effWRef.current;
     let moved = false;
     posBusyRef.current = true;
     try {
