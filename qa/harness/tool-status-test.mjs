@@ -5,11 +5,13 @@
 // 把头部标签与正文占位切成对应动作（「正在提取字幕」/「正在提取字幕…」），工具完成、停止、重置后自动恢复。
 // 用例：
 //  T1 提取字幕状态可见：签名端点 x/player/wbi/v2 延迟 2500ms 再回一条轨 → 以 100ms 轮询 DOM（上限 15s）直到
-//     stream-tool-status 可见 → 同一帧（一次 evaluate）断言其文本为「正在提取字幕」且 stream-placeholder
-//     为「正在提取字幕…」；状态可见时截图 qa/shots/tool-status-t1.png
+//     stream-tool-status 可见 → 同一帧（一次 evaluate）断言其文本为「正在提取字幕」、stream-placeholder
+//     为「正在提取字幕…」、输入区 composer-status 为「正在提取字幕，可停止」（动作状态后缀取短，与默认文案基本等宽）；
+//     状态可见时截图 qa/shots/tool-status-t1.png
 //  T2 动作结束后恢复：T1 终答为回喂轮文字（MRKT2）、subtitleSource.lines === 40、流式气泡消失
 //  T2b 回喂轮首字前回到「思考中…」（规格外补充）：T1 工具完成后、回喂轮首个增量到达前，头部为「正在回答」、
-//     占位为「思考中…」且 stream-tool-status 不存在（mock 回喂轮延迟 1200ms 留出观察窗）
+//     占位为「思考中…」、composer-status 为「正在回答，可以随时停止」且 stream-tool-status 不存在
+//     （mock 回喂轮延迟 1200ms 留出观察窗）
 //  T3 中途停止不残留：签名端点延迟 8000ms → 提问 → stream-tool-status 可见 → 点 btn-stop → 气泡消失；随后 mock
 //     LLM 切 chat 模式并在响应前延迟 1500ms → 点 btn-new-chat 后再问 → 响应前这段时间 stream-tool-status 不存在、
 //     stream-placeholder 为「思考中…」（头部「正在回答」）；之后正常出答（MRKT3）
@@ -243,21 +245,24 @@ customElements.define('bwp-video', BwpVideo);
     }
     return !!(await fn());
   };
-  /** 流式气泡的原子快照：同一次 evaluate 内读取头部标签与正文占位，避免两次查询之间状态翻转。
+  /** 流式气泡的原子快照：同一次 evaluate 内读取头部标签、正文占位与输入区提示，避免两次查询之间状态翻转。
    *  streaming=气泡是否在 DOM；tool/search=带对应 testid 时的标签文本（否则 null）；
-   *  label=头部 .generating 文本（无动作时为「正在回答」）；placeholder=正文占位文本（首字后为 null）。
+   *  label=头部 .generating 文本（无动作时为「正在回答」）；placeholder=正文占位文本（首字后为 null）；
+   *  composer=输入区 composer-status 文本（气泡之外的同一 shadow root 下，生成中才有）。
    *  浮窗挂在 open shadow root 下（HOST_ID 见 src/content/stamp.ts），手动穿透 */
   const snapshot = () =>
     p.evaluate(() => {
-      const art = document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=stream-answer]');
-      if (!art) return { streaming: false, tool: null, search: null, label: null, placeholder: null };
-      const text = (sel) => art.querySelector(sel)?.textContent?.trim() ?? null;
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const art = root?.querySelector('[data-testid=stream-answer]');
+      if (!art) return { streaming: false, tool: null, search: null, label: null, placeholder: null, composer: null };
+      const text = (el, sel) => el.querySelector(sel)?.textContent?.trim() ?? null;
       return {
         streaming: true,
-        tool: text('[data-testid=stream-tool-status]'),
-        search: text('[data-testid=stream-search-status]'),
-        label: text('.generating'),
-        placeholder: text('[data-testid=stream-placeholder]'),
+        tool: text(art, '[data-testid=stream-tool-status]'),
+        search: text(art, '[data-testid=stream-search-status]'),
+        label: text(art, '.generating'),
+        placeholder: text(art, '[data-testid=stream-placeholder]'),
+        composer: text(root, '[data-testid=composer-status]'),
       };
     });
   /** 轮询直到 stream-tool-status 可见（上限 timeoutMs、间隔 100ms），返回首次可见时的快照；超时 null */
@@ -298,7 +303,7 @@ customElements.define('bwp-video', BwpVideo);
     await p.getByTestId('btn-new-chat').click();
     await p.waitForTimeout(500);
   };
-  const fmt = (s) => (s ? `streaming=${s.streaming} tool=${s.tool ?? '-'} label=${s.label ?? '-'} 占位=${s.placeholder ?? '-'}` : 'null');
+  const fmt = (s) => (s ? `streaming=${s.streaming} tool=${s.tool ?? '-'} label=${s.label ?? '-'} 占位=${s.placeholder ?? '-'} 输入区=${s.composer ?? '-'}` : 'null');
 
   // ================= T1/T2/T2b 提取字幕：状态可见 → 结束后恢复 =================
   await p.goto(`https://www.bilibili.com/video/${BV}`, { waitUntil: 'domcontentloaded' });
@@ -320,17 +325,23 @@ customElements.define('bwp-video', BwpVideo);
   const t1AfterShot = await snapshot();
   rec.record(
     'T1-tool-status-visible',
-    !!t1 && t1.tool === '正在提取字幕' && t1.placeholder === '正在提取字幕…' && t1.search === null && t1.label === '正在提取字幕',
+    !!t1 && t1.tool === '正在提取字幕' && t1.placeholder === '正在提取字幕…' && t1.search === null && t1.label === '正在提取字幕' && t1.composer === '正在提取字幕，可停止',
     `首次可见用时=${t1 ? `${t1.elapsedMs}ms` : '15s 内未出现'} 快照=[${fmt(t1)}] 截图后=[${fmt(t1AfterShot)}]`,
   );
 
-  // ---------- T2b 工具完成后、回喂轮首字前：回到「思考中…」且工具标签卸下 ----------
+  // ---------- T2b 工具完成后、回喂轮首字前：回到「思考中…」、工具标签卸下、输入区提示同步恢复 ----------
+  let t2bSnap = null;
+  let t2bLast = null;
   const t2bSeen = await waitUntil(async () => {
     const s = await snapshot();
-    return s.streaming && s.tool === null && s.placeholder === '思考中…';
+    t2bLast = s;
+    if (s.streaming && s.tool === null && s.placeholder === '思考中…' && s.label === '正在回答' && s.composer === '正在回答，可以随时停止') {
+      t2bSnap = s; // 记下满足条件的这一帧：断言与等待用同一快照
+      return true;
+    }
+    return false;
   }, 10000, 100);
-  const t2bSnap = t2bSeen ? await snapshot() : null;
-  rec.record('T2b-back-to-thinking-before-feedround', t2bSeen && t2bSnap.label === '正在回答', `快照=[${fmt(t2bSnap)}]`);
+  rec.record('T2b-back-to-thinking-before-feedround', t2bSeen, `快照=[${fmt(t2bSnap ?? t2bLast)}]`);
 
   // ---------- T2 终答为回喂轮文字、字幕源落盘、气泡消失 ----------
   const { ai: t2Ai, s: t2S } = await waitAnswer(Q1, 30000);

@@ -2861,10 +2861,11 @@ export function App({ setHostPos, drainPending }: Props) {
                 </button>
               </div>
               {streaming ? (
-                /* 生成中保留状态文字（手册 5.4：生成时状态文字明确可停止）；
+                /* 生成中保留状态文字（DESIGN.md「状态与反馈」：文字说明当前阶段，并明确可停止），与头部状态标签
+                   同源（statusLabel）；动作状态下后缀取短「可停止」——整句与默认文案基本等宽，窄面板不挤压引用标签。
                    非生成时该位置为当前模型切换入口（本轮：快捷键提示文字移除，按键行为不变） */
                 <span class="composer-status" data-testid="composer-status">
-                  正在回答，可以随时停止
+                  {statusLabel ? `${statusLabel}，可停止` : '正在回答，可以随时停止'}
                 </span>
               ) : (
                 <button
