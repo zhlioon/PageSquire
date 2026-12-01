@@ -1,6 +1,6 @@
 // SW 端：浮窗对话流式转发（content script ⇄ Port ⇄ LLM SSE）
 // 含 SW 存活心跳：流式期间定期调用扩展 API 重置 idle 计时
-// 模型通道：请求携带 tools；模型走工具路径时执行工具——终态动作类（转笔记/存草稿）回执即
+// 模型通道：请求携带 tools；模型走工具路径时执行工具——终态动作类（转笔记/存笔记）回执即
 // 本轮回复；取上下文类（引入字幕/页面重看）把工具结果回喂模型续答（E5 agent loop，循环上限 2 轮）
 import type { BiliStampState, ChatMessage, NoteCardData, SearchTrace, Session } from '../shared/types';
 import { safeSearchSources } from '../shared/search-format';
@@ -10,7 +10,7 @@ import { streamChat, isDeepSeekFlashResponses, LlmConfigError, type LlmChatMessa
 import { llmOrigin } from '../lib/origin';
 import { collectSources, normalizeSourceUrl, sourceRefLabel } from '../lib/context';
 import { replaceMessageByMid, setSessionSubtitle, renameSession, getSession, findDefaultNoteCard } from '../lib/sessions';
-import { enqueueTask, saveNoteCard } from '../lib/pipeline';
+import { enqueueTask, normalizeNoteTags, saveNoteCard } from '../lib/pipeline';
 import { getVideoInfo, fetchSubtitle, formatSubtitleText } from '../lib/bilibili';
 import { cleanBiliTitle, localDateTime } from '../shared/util';
 
@@ -56,12 +56,27 @@ const CHAT_TOOLS: LlmToolDef[] = [
     function: {
       name: 'present_note_draft',
       description:
-        '将整理好的笔记以笔记卡片形式输出给用户预览、编辑与存入 Obsidian。当用户要求整理/生成/撰写/修改笔记时必须调用此工具，禁止把笔记正文当普通聊天文字输出；修改笔记时须基于默认目标卡片全文重新输出完整的新卡片。',
+        '将整理好的笔记以笔记卡片形式输出给用户预览、编辑与存入 Obsidian。当用户要求整理/生成/撰写/修改笔记时必须调用此工具，禁止把笔记正文当普通聊天文字输出；修改笔记时须基于默认目标卡片全文重新输出完整的新卡片。元信息字段（sourceUrl/sourceType/date/tags）均为可选，默认无需填写，仅在用户明确要求修改时传入。',
       parameters: {
         type: 'object',
         properties: {
           title: { type: 'string', description: '笔记标题（纯文本，不含 # 号）' },
           body: { type: 'string', description: '完整的 Markdown 笔记正文（不含顶部 H1 标题行）' },
+          sourceUrl: { type: 'string', description: '可选：来源页面 URL（默认由系统自动填充或沿用原卡片，无需填写）' },
+          sourceType: {
+            type: 'string',
+            enum: ['bilibili', 'web'],
+            description: '可选：来源类型（bilibili 或 web；默认由系统自动判定或沿用原卡片，无需填写）',
+          },
+          date: {
+            type: 'string',
+            description: '可选：笔记日期，格式 YYYY-MM-DD HH:mm（默认由系统自动填充或沿用原卡片，无需填写）',
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选：笔记标签列表。标签默认不填，除非用户明确要求。',
+          },
         },
         required: ['title', 'body'],
       },
@@ -235,21 +250,87 @@ async function executeChatTool(
   if (name === 'present_note_draft') {
     let title = '';
     let body = '';
+    let argSourceUrl: string | undefined;
+    let argSourceType: 'bilibili' | 'web' | undefined;
+    let argDate: string | undefined;
+    let argTags: string[] | undefined;
     try {
-      const a = JSON.parse(ctx.toolArgs || '{}') as { title?: unknown; body?: unknown };
+      const a = JSON.parse(ctx.toolArgs || '{}') as {
+        title?: unknown;
+        body?: unknown;
+        sourceUrl?: unknown;
+        sourceType?: unknown;
+        date?: unknown;
+        tags?: unknown;
+      };
       if (typeof a.title === 'string') title = a.title.trim();
       if (typeof a.body === 'string') body = a.body.trim();
+      if (typeof a.sourceUrl === 'string' && a.sourceUrl.trim()) argSourceUrl = a.sourceUrl.trim();
+      if (a.sourceType === 'bilibili' || a.sourceType === 'web') argSourceType = a.sourceType;
+      if (typeof a.date === 'string' && a.date.trim()) argDate = a.date.trim();
+      if (a.tags !== undefined && a.tags !== null) argTags = normalizeNoteTags(a.tags);
     } catch {
       /* 非法 JSON 按缺参处理 */
     }
     if (!title || !body) {
       return { receipt: '笔记卡片生成失败：缺少标题或正文内容' };
     }
+
+    // 读最新会话（含用户刚刚手动编辑的元信息），查找默认目标卡片做同源页续改保护
+    const latestSession = ctx.sessionId
+      ? ((await getSession(ctx.sessionId).catch(() => null)) ?? ctx.session)
+      : ctx.session;
+    const latestMsgs = latestSession?.messages ?? [];
+    const defaultCard = findDefaultNoteCard(latestMsgs);
+    const defaultNote = defaultCard?.note;
+
+    const curUrlKey = pc?.url ? normalizeSourceUrl(pc.url) : '';
+    const cardUrlKey = defaultNote?.sourceUrl ? normalizeSourceUrl(defaultNote.sourceUrl) : '';
+    let inheritFromDefault = false;
+    if (defaultNote) {
+      if (curUrlKey && cardUrlKey && curUrlKey === cardUrlKey) {
+        inheritFromDefault = true;
+      } else if (!curUrlKey && !cardUrlKey) {
+        inheritFromDefault = true;
+      } else if (defaultNote.editedAt) {
+        // 用户手改过元信息（可能连 sourceUrl 也改了）：核对自该卡片生成起是否未换页
+        const cardIdx = latestMsgs.indexOf(defaultCard!);
+        let originUrlKey = '';
+        for (let i = cardIdx - 1; i >= 0; i--) {
+          const u = latestMsgs[i]?.stamp?.url;
+          if (u) {
+            originUrlKey = normalizeSourceUrl(u);
+            break;
+          }
+        }
+        if (originUrlKey) {
+          inheritFromDefault = !curUrlKey || originUrlKey === curUrlKey;
+        } else {
+          inheritFromDefault = !cardUrlKey;
+        }
+      }
+    }
+
+    const resolvedSourceUrl = inheritFromDefault
+      ? (argSourceUrl ?? (defaultNote!.sourceUrl !== undefined ? defaultNote!.sourceUrl : pc?.url))
+      : (argSourceUrl ?? pc?.url);
+    const resolvedSourceType: 'bilibili' | 'web' = inheritFromDefault
+      ? (argSourceType ?? defaultNote!.sourceType ?? (pc?.isBili ? 'bilibili' : 'web'))
+      : (argSourceType ?? (pc?.isBili ? 'bilibili' : 'web'));
+    const resolvedDate = inheritFromDefault
+      ? (argDate ?? (defaultNote!.date?.trim() || localDateTime()))
+      : (argDate ?? localDateTime());
+    const resolvedTags = inheritFromDefault
+      ? (argTags ?? normalizeNoteTags(defaultNote!.tags ?? []))
+      : (argTags ?? []);
+
     const noteDraft: NoteCardData = {
       title,
       body,
-      ...(pc?.url ? { sourceUrl: pc.url } : {}),
-      sourceType: pc?.isBili ? 'bilibili' : 'web',
+      ...(resolvedSourceUrl !== undefined ? { sourceUrl: resolvedSourceUrl } : {}),
+      sourceType: resolvedSourceType,
+      date: resolvedDate,
+      tags: resolvedTags,
       status: 'draft',
     };
     return { receipt: '', noteDraft };
@@ -446,9 +527,12 @@ function noteCardsBlock(session: ChatStartSession): string {
     const isDefault = m === defaultCard;
     return `${i + 1}. ${n.title}（${n.body.length} 字｜${n.status}${isDefault ? '｜默认目标' : ''}）`;
   });
-  const bodyBlock = defaultCard?.note
-    ? `\n\n【默认目标笔记卡片全文｜${defaultCard.note.title}】\n${defaultCard.note.body}`
-    : '';
+  let bodyBlock = '';
+  if (defaultCard?.note) {
+    const n = defaultCard.note;
+    const metaLine = `元信息：来源=${n.sourceUrl || '无'}｜类型=${n.sourceType || 'web'}｜日期=${n.date || '未设'}｜标签=${n.tags?.length ? n.tags.join(', ') : '无'}`;
+    bodyBlock = `\n\n${metaLine}\n【默认目标笔记卡片全文｜${n.title}】\n${n.body}`;
+  }
   return `\n\n【笔记卡片清单】（本会话共 ${cards.length} 张；修改笔记时基于默认目标卡片全文重新调用 present_note_draft 输出完整新卡片）\n${lines.join('\n')}${bodyBlock}`;
 }
 

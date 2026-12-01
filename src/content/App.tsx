@@ -307,8 +307,9 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 待滚入视野并高亮的笔记卡片键（跨会话切换后等目标会话渲染完成再滚） */
   const pendingLocateKeyRef = useRef<string | null>(null);
   const [locateTick, setLocateTick] = useState(0);
-  /** R4 任务卡片可见集（Muse 式）：运行中任务不渲染；到达 review/failed 时入集（面板挂载时已就绪的
-   *  也入集，否则历史就绪任务无提醒）；从可见态转 done/cancelled 定格显示；切会话/收起清空 */
+  /** R4 任务卡片可见集（对话流内）：仅用于任务失败提醒（failed 入集；从可见态被用户放弃转
+   *  cancelled 时当前会话定格；重试重入运行态或成功后转 review/done 时出集——review/done 已有
+   *  内嵌 NoteCard 落入聊天流，不再重复插 TaskCard）。切会话/收起清空 */
   const [visibleCards, setVisibleCards] = useState<Set<string>>(new Set());
   /** D3 窜卡修复：taskId → 出生会话（卡片出现时的面板会话 id；null=无会话）。
    *  本内存登记随页面重载丢失——跨重载的防窜卡/防钉底依赖任务记录上的持久化出生登记
@@ -944,32 +945,25 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  /** 任务队列快照（tasks layer 与审阅画布数据源）；顺带维护 R4 卡片可见集。
-   *  reseed=true（面板重新展开）时无视上一帧快照，重播出生会话===当前会话的 review/failed 卡片
-   *  （内存登记或任务记录持久化出生登记，锚点沿用原值钉在出生时的时间线位置）。 */
+  /** 任务队列快照（tasks layer 数据源）；顺带维护对话流失败提醒卡片可见集。
+   *  reseed=true（面板重新展开）时无视上一帧快照，仅重播出生会话===当前会话的 failed 卡片
+   *  （review/done 已有聊天流内嵌 NoteCard，不再重复插入 TaskCard）。 */
   async function refreshTasks(reseed = false) {
     const [map, order] = await Promise.all([getTasks(), getTaskIndex()]);
     const list = order.map((id) => map[id]).filter((t): t is Task => !!t);
     setTasks(list);
-    // R4：非就绪（运行中或首帧）→ review/failed 的任务加入可见集（卡片出现在对话流对应位置）；
-    // 挂载首帧 prev 为空 → 已处于 review/failed 的任务同样入集（历史就绪任务也要有提醒）。
-    // 已在集内的任务转 done/cancelled 时保持（从可见态转来的定格显示）；记录被删除的出集。
+    // R4：聊天流 visibleCards 仅承载任务失败提醒（failed）。B 站转写完成转 review 后已向会话落入
+    // 内嵌 NoteCard，不再向聊天流插入「笔记卡片已就绪」TaskCard；任务列表层（layer==='tasks'）仍
+    // 完整展示 review/done 卡片并支持定位高亮。已在集内的失败卡转 cancelled（用户放弃）时当前会话定格；
+    // 重试后重新进入运行态或转 review/done、以及记录被删除时移出可见集。
     const prev = prevStatusRef.current;
     prevStatusRef.current = new Map(list.map((t) => [t.id, t.status]));
     const sid = activeRef.current?.id ?? null;
     const msgCount = activeRef.current?.messages.length ?? 0;
     const newlyVisible = list.filter(
       (t) =>
-        ((t.status === 'review' || t.status === 'failed') &&
-          (reseed || !prev.has(t.id) || (prev.get(t.id) !== 'review' && prev.get(t.id) !== 'failed'))) ||
-        // 1f F3：对话指令直接存入的回复笔记以 done 终态出生（无 review 前态）——出生会话即
-        // 当前会话时入集（done 定格卡，F7 后可点开结果视图）；reseed 不重播（与其它终态定格卡同口径）
-        (!reseed &&
-          t.kind === 'chat' &&
-          t.status === 'done' &&
-          !prev.has(t.id) &&
-          !!t.sessionId &&
-          t.sessionId === sid),
+        t.status === 'failed' &&
+        (reseed || !prev.has(t.id) || prev.get(t.id) !== 'failed'),
     );
     // D2/D3：出生会话与锚点登记。优先级：内存登记 > 任务记录持久化 cardBirthSessionId >
     // 实时出生（本帧刚转入/新落记录，卡片就出生在当前会话眼前）> 入队会话 sessionId。
@@ -977,7 +971,7 @@ export function App({ setHostPos, drainPending }: Props) {
     // 修复"重载后旧卡片被收养进新对话并贴底"的窜卡复发（登记原本只在内存，一重载就丢）。
     // 空白新鲜态（sid=null，会话懒建）没有对话时间线，不承载任何任务卡片（孤儿 null 不得与空白会话 null 相等配对）。
     const admitted: Task[] = [];
-    const mountFrame = prev.size === 0; // 首帧快照无从谈"实时出生"：历史就绪任务不收养进当前会话
+    const mountFrame = prev.size === 0; // 首帧快照无从谈"实时出生"：历史失败任务不收养进当前会话
     for (const t of newlyVisible) {
       const mem = cardBirthRef.current.get(t.id);
       const birth =
@@ -1003,22 +997,25 @@ export function App({ setHostPos, drainPending }: Props) {
       admitted.push(t);
     }
     if (admitted.length > 0) {
-      const readyIds = admitted.filter((t) => t.status === 'review' || t.status === 'failed').map((t) => t.id);
-      if (readyIds.length > 0) pendingScrollIdsRef.current.push(...readyIds); // D2：就绪卡滚动至可见
+      pendingScrollIdsRef.current.push(...admitted.map((t) => t.id)); // D2：失败提醒卡滚动至可见
     }
+    const statusById = new Map(list.map((t) => [t.id, t.status]));
     setVisibleCards((s) => {
-      const live = new Set(list.map((t) => t.id));
       let next: Set<string> | null = null;
       const ensure = () => (next ??= new Set(s));
       for (const t of admitted) {
         if (!s.has(t.id)) ensure().add(t.id);
       }
       for (const id of s) {
-        if (!live.has(id)) {
+        const st = statusById.get(id);
+        if (!st) {
           ensure().delete(id);
           // 记录已删：出生/锚点登记一并清理
           cardBirthRef.current.delete(id);
           cardAnchorRef.current.delete(id);
+        } else if (st !== 'failed' && st !== 'cancelled') {
+          // 重试后重新进入运行态或已成功转为 review/done（已有内嵌 NoteCard）：移出聊天流失败提醒集
+          ensure().delete(id);
         }
       }
       return next ?? s; // 无变化时保持引用，跳过重渲染
@@ -1878,9 +1875,9 @@ export function App({ setHostPos, drainPending }: Props) {
           void refreshTasks();
           return `已存入 Obsidian：${r.notePath ?? ''}`;
         }
-        return `写入失败：${withDraftHint(r?.message ?? '未知错误')}`;
+        return `写入失败：${withRetainedHint(r?.message ?? '未知错误')}`;
       } catch (e) {
-        return `写入失败：${withDraftHint(e instanceof Error ? e.message : String(e))}`;
+        return `写入失败：${withRetainedHint(e instanceof Error ? e.message : String(e))}`;
       }
     }
     if (intent.kind === 'discard') {
@@ -2281,9 +2278,9 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // E8：是否存在运行中任务（launcher 活动态呼吸/更多按钮状态点共用判定）
   const hasRunning = tasks.some((t) => RUNNING_STAGES.includes(t.status));
-  /** 面板内更多按钮状态点判定（展开态，行为不变）：运行中（呼吸）或待确认（常亮）。
+  /** 面板内更多按钮状态点判定（展开态）：运行中、待确认或失败待重试。
    *  launcher 已改用 D6 两态模型，不再复用本判定 */
-  const hasPendingDot = hasRunning || tasks.some((t) => t.status === 'review');
+  const hasPendingDot = hasRunning || tasks.some((t) => t.status === 'review' || t.status === 'failed');
   /** 菜单内「笔记与任务」计数：待处理（待确认 + 失败待重试） */
   const menuTaskCount = tasks.filter((t) => t.status === 'review' || t.status === 'failed').length;
   /** 当前使用的模型配置（输入区切换入口按钮文字；脱敏条目） */
@@ -2401,10 +2398,10 @@ export function App({ setHostPos, drainPending }: Props) {
     </article>
   ) : null;
 
-  // R4 Muse 式任务卡片：可见集内（review/failed 就绪提醒 + 从可见态转入 done/cancelled 的定格）
-  // 任务按 D2 锚点插进消息序列（锚点=出生时消息数）；运行中一律不渲染（感知走状态点 + AI 回执）
+  // R4 对话流任务卡片：仅渲染可见集内的失败提醒（failed）及从失败态放弃后的当前会话定格（cancelled），
+  // 按 D2 锚点插进消息序列；review/done 已有聊天流内嵌 NoteCard，不再重复插入 TaskCard
   const cardTasks = tasks
-    .filter((t) => visibleCards.has(t.id) && !RUNNING_STAGES.includes(t.status))
+    .filter((t) => visibleCards.has(t.id) && (t.status === 'failed' || t.status === 'cancelled'))
     .sort((a, b) => a.createdAt - b.createdAt);
   /** D2：按锚点分桶——锚点 < 消息数 → 插在该下标前；锚点 ≥ 消息数（含编辑截断后超界）→ 尾部 */
   const anchoredCards = new Map<number, Task[]>();
@@ -2530,6 +2527,7 @@ export function App({ setHostPos, drainPending }: Props) {
             noteKey={nKey}
             sessionId={active.id}
             mid={m.mid}
+            msgTs={m.ts}
             note={m.note}
             editing={editingNoteKey === nKey}
             highlighted={highlightedNoteKey === nKey}
@@ -3616,18 +3614,66 @@ export function App({ setHostPos, drainPending }: Props) {
   );
 }
 
-/** 存入失败提示的「草稿保留」补语（BUG-02 修复）：连接类错误经 translateRestError 已自带
- *  「草稿已保留，可重试」，其余错误（如写入超时）没有——统一在此补齐，避免重复拼接。 */
-function withDraftHint(message: string): string {
-  return message.includes('草稿已保留') ? message : `${message}（草稿已保留，可重试）`;
+/** 存入失败提示的「内容保留」补语（BUG-02 修复）：连接类错误经 translateRestError 已自带
+ *  「笔记内容已保留，可重试」，其余错误（如写入超时）没有——统一在此补齐，避免重复拼接。 */
+function withRetainedHint(message: string): string {
+  return message.includes('已保留') ? message : `${message}（笔记内容已保留，可重试）`;
 }
 
-/** 统一内嵌笔记卡片：聊天流内预览、原位编辑与存入 Obsidian 的唯一载体。
+interface NoteEditDraft {
+  title: string;
+  body: string;
+  sourceUrl: string;
+  sourceType: 'web' | 'bilibili';
+  date: string;
+  tags: string;
+}
+
+/** 解析标签输入：按英文逗号、中文逗号、顿号或换行切分，去空、去前导 #、保序去重 */
+function parseNoteTags(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,，、\n\r]+/)) {
+    const t = part.trim().replace(/^#+/, '').trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out;
+}
+
+/** 从卡片数据构造原位编辑表单的 6 字段基线（旧卡片缺省日期时回退消息时间，与预览所见即所得） */
+function makeNoteEditDraft(note: NoteCardData, msgTs: number): NoteEditDraft {
+  const cleanTags = Array.from(new Set((note.tags ?? []).map((t) => t.trim()).filter(Boolean)));
+  return {
+    title: note.title,
+    body: note.body,
+    sourceUrl: note.sourceUrl ?? '',
+    sourceType: note.sourceType === 'bilibili' ? 'bilibili' : 'web',
+    date: note.date?.trim() || localDateTime(msgTs),
+    tags: cleanTags.join(', '),
+  };
+}
+
+/** 检查编辑态 6 个字段是否有任一改动（用于取消与 Esc 提示） */
+function isNoteDraftDirty(draft: NoteEditDraft, init: NoteEditDraft): boolean {
+  return (
+    draft.title !== init.title ||
+    draft.body !== init.body ||
+    draft.sourceUrl !== init.sourceUrl ||
+    draft.sourceType !== init.sourceType ||
+    draft.date !== init.date ||
+    draft.tags !== init.tags
+  );
+}
+
+/** 统一内嵌笔记卡片：聊天流内预览、原位编辑（含元信息）与存入 Obsidian 的唯一载体。
  *  视觉与交互遵循 DESIGN.md 6.1 卡片基础规格、3.2 内容排版、7.2 焦点与滚动、7.4 内容保护与反馈。 */
 function NoteCard({
   noteKey,
   sessionId,
   mid,
+  msgTs,
   note,
   editing,
   highlighted,
@@ -3643,6 +3689,7 @@ function NoteCard({
   noteKey: string;
   sessionId: string;
   mid?: string;
+  msgTs: number;
   note: NoteCardData;
   editing: boolean;
   highlighted: boolean;
@@ -3655,8 +3702,7 @@ function NoteCard({
   onScrollIntoView: (el: HTMLElement | null) => void;
   showToast: (kind: 'ok' | 'err', text: string) => void;
 }) {
-  const [draftTitle, setDraftTitle] = useState(note.title);
-  const [draftBody, setDraftBody] = useState(note.body);
+  const [draft, setDraft] = useState<NoteEditDraft>(() => makeNoteEditDraft(note, msgTs));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [editSaving, setEditSaving] = useState(false);
@@ -3665,22 +3711,32 @@ function NoteCard({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const editBtnRef = useRef<HTMLButtonElement | null>(null);
-  const draftRef = useRef({ title: draftTitle, body: draftBody });
-  draftRef.current = { title: draftTitle, body: draftBody };
+  const draftRef = useRef<NoteEditDraft>(draft);
+  draftRef.current = draft;
+  const editInitRef = useRef<NoteEditDraft>(draft);
   const noteRef = useRef(note);
   noteRef.current = note;
+  const msgTsRef = useRef(msgTs);
+  msgTsRef.current = msgTs;
 
-  // 进入编辑态：以当前最新卡片内容初始化草稿，滚动到可见并聚焦首字段（DESIGN.md 7.2）。
+  function updateDraft<K extends keyof NoteEditDraft>(key: K, value: NoteEditDraft[K]): void {
+    draftRef.current = { ...draftRef.current, [key]: value };
+    setDraft((prev) => ({ ...prev, [key]: value }));
+  }
+
+  // 进入编辑态：以当前最新卡片内容初始化 6 字段表单，滚动到可见并聚焦首字段（DESIGN.md 7.2）。
   // 用 layout effect：首次 paint 前同步初始化，杜绝"点编辑后首帧立即输入"被异步重置的竞态
   // （BUG-01 修复）；聚焦前检查当前焦点是否已落在卡片内（Shadow DOM 用 root.activeElement），
-  // 用户已自行切到正文输入时不再抢回标题框
+  // 用户已自行切到其他字段输入时不再抢回标题框
   useLayoutEffect(() => {
     if (!editing) return;
-    setDraftTitle(noteRef.current.title);
-    setDraftBody(noteRef.current.body);
+    const init = makeNoteEditDraft(noteRef.current, msgTsRef.current);
+    editInitRef.current = init;
+    draftRef.current = init;
+    setDraft(init);
     setEditError('');
     const cancelFn = () => {
-      const dirty = draftRef.current.title !== noteRef.current.title || draftRef.current.body !== noteRef.current.body;
+      const dirty = isNoteDraftDirty(draftRef.current, editInitRef.current);
       setEditError('');
       onExitEdit();
       if (dirty) showToast('ok', '已放弃未保存的修改');
@@ -3699,7 +3755,7 @@ function NoteCard({
     };
   }, [editing]);
 
-  /** 存笔记（note.save）：执行中防重复提交；失败持续保留错误与恢复提示，草稿内容不动 */
+  /** 存笔记（note.save）：执行中防重复提交；失败持续保留错误与恢复提示，笔记内容不动 */
   async function handleSaveNote(): Promise<void> {
     if (saving) return;
     setSaving(true);
@@ -3726,13 +3782,18 @@ function NoteCard({
   /** 原位编辑保存（note.updateCard）：用返回 session 刷新本地并退回预览态 */
   async function handleSaveEdit(): Promise<void> {
     if (editSaving) return;
-    const title = draftTitle.trim();
-    const body = draftBody;
+    const cur = draftRef.current;
+    const title = cur.title.trim();
+    const body = cur.body;
     if (!title || !body.trim()) return;
     if (!mid) {
       setEditError('缺少消息标识，无法更新卡片。请刷新页面后重试');
       return;
     }
+    const sourceUrl = cur.sourceUrl.trim();
+    const sourceType = cur.sourceType;
+    const date = cur.date.trim();
+    const tags = parseNoteTags(cur.tags);
     setEditSaving(true);
     try {
       const r = (await chrome.runtime.sendMessage({
@@ -3741,6 +3802,10 @@ function NoteCard({
         mid,
         title,
         body,
+        sourceUrl,
+        sourceType,
+        date,
+        tags,
       })) as { ok: boolean; session?: Session; message?: string };
       if (r?.ok) {
         setEditError('');
@@ -3759,7 +3824,7 @@ function NoteCard({
   }
 
   function handleCancelEdit(): void {
-    const dirty = draftTitle !== note.title || draftBody !== note.body;
+    const dirty = isNoteDraftDirty(draftRef.current, editInitRef.current);
     setEditError('');
     onExitEdit();
     if (dirty) showToast('ok', '已放弃未保存的修改');
@@ -3767,7 +3832,16 @@ function NoteCard({
   }
 
   const titleInputId = `note-edit-title-${noteKey}`;
+  const sourceInputId = `note-edit-source-${noteKey}`;
+  const typeInputId = `note-edit-type-${noteKey}`;
+  const dateInputId = `note-edit-date-${noteKey}`;
+  const tagsInputId = `note-edit-tags-${noteKey}`;
   const bodyInputId = `note-edit-body-${noteKey}`;
+
+  const trimmedSource = note.sourceUrl?.trim() ?? '';
+  const sourceTypeLabel = note.sourceType === 'bilibili' ? 'B站视频' : '网页';
+  const displayDate = note.date?.trim() || localDateTime(msgTs);
+  const displayTags = Array.from(new Set((note.tags ?? []).map((t) => t.trim()).filter(Boolean)));
 
   return (
     <div
@@ -3780,41 +3854,114 @@ function NoteCard({
       data-note-task-id={note.taskId ?? ''}
     >
       <div class="note-card-head">
-        <span class="note-card-badge">笔记卡片</span>
-        <h4 class="note-card-title" title={note.title}>
-          {note.title || '未命名笔记'}
-        </h4>
+        <span class="tag note-card-badge">{editing ? '编辑笔记' : '笔记卡片'}</span>
+        {!editing && (
+          <h4 class="note-card-title" title={note.title}>
+            {note.title || '未命名笔记'}
+          </h4>
+        )}
       </div>
 
       {editing ? (
         <div class="note-card-edit" data-testid="note-edit-form">
-          <label class="note-card-field-label" for={titleInputId}>
-            标题
-          </label>
-          <input
-            ref={titleInputRef}
-            id={titleInputId}
-            type="text"
-            class="field"
-            value={draftTitle}
-            placeholder="输入笔记标题"
-            disabled={editSaving}
-            onInput={(e) => setDraftTitle((e.target as HTMLInputElement).value)}
-            data-testid="note-edit-title"
-          />
-          <label class="note-card-field-label" for={bodyInputId}>
-            正文（Markdown）
-          </label>
-          <textarea
-            id={bodyInputId}
-            class="field note-card-edit-body"
-            rows={10}
-            value={draftBody}
-            placeholder="输入 Markdown 正文"
-            disabled={editSaving}
-            onInput={(e) => setDraftBody((e.target as HTMLTextAreaElement).value)}
-            data-testid="note-edit-body"
-          />
+          <div class="note-card-edit-field">
+            <label class="note-card-field-label" for={titleInputId}>
+              标题
+            </label>
+            <input
+              ref={titleInputRef}
+              id={titleInputId}
+              type="text"
+              class="field"
+              value={draft.title}
+              placeholder="输入笔记标题"
+              disabled={editSaving}
+              onInput={(e) => updateDraft('title', (e.target as HTMLInputElement).value)}
+              data-testid="note-edit-title"
+            />
+          </div>
+          <div class="note-card-edit-meta">
+            <div class="note-card-edit-field">
+              <label class="note-card-field-label" for={sourceInputId}>
+                来源链接
+              </label>
+              <input
+                id={sourceInputId}
+                type="text"
+                class="field"
+                value={draft.sourceUrl}
+                placeholder="https://..."
+                disabled={editSaving}
+                onInput={(e) => updateDraft('sourceUrl', (e.target as HTMLInputElement).value)}
+                data-testid="note-edit-source"
+              />
+            </div>
+            <div class="note-card-edit-row">
+              <div class="note-card-edit-field is-type">
+                <label class="note-card-field-label" for={typeInputId}>
+                  来源类型
+                </label>
+                <select
+                  id={typeInputId}
+                  class="field"
+                  value={draft.sourceType}
+                  disabled={editSaving}
+                  onChange={(e) =>
+                    updateDraft('sourceType', (e.currentTarget as HTMLSelectElement).value === 'bilibili' ? 'bilibili' : 'web')
+                  }
+                  data-testid="note-edit-type"
+                >
+                  <option value="web">网页</option>
+                  <option value="bilibili">B站视频</option>
+                </select>
+              </div>
+              <div class="note-card-edit-field is-date">
+                <label class="note-card-field-label" for={dateInputId}>
+                  日期
+                </label>
+                <input
+                  id={dateInputId}
+                  type="text"
+                  class="field"
+                  value={draft.date}
+                  placeholder="YYYY-MM-DD HH:mm"
+                  disabled={editSaving}
+                  onInput={(e) => updateDraft('date', (e.target as HTMLInputElement).value)}
+                  data-testid="note-edit-date"
+                />
+              </div>
+            </div>
+            <div class="note-card-edit-field">
+              <label class="note-card-field-label" for={tagsInputId}>
+                标签
+              </label>
+              <input
+                id={tagsInputId}
+                type="text"
+                class="field"
+                value={draft.tags}
+                placeholder="多个标签用逗号分隔，留空不打标"
+                disabled={editSaving}
+                onInput={(e) => updateDraft('tags', (e.target as HTMLInputElement).value)}
+                data-testid="note-edit-tags"
+              />
+            </div>
+          </div>
+          <div class="note-card-edit-field">
+            <label class="note-card-field-label" for={bodyInputId}>
+              正文（Markdown）
+            </label>
+            <textarea
+              id={bodyInputId}
+              class="field note-card-edit-body"
+              rows={10}
+              value={draft.body}
+              placeholder="输入 Markdown 正文"
+              disabled={editSaving}
+              onInput={(e) => updateDraft('body', (e.target as HTMLTextAreaElement).value)}
+              data-testid="note-edit-body"
+            />
+          </div>
           {editError && (
             <div class="note-card-error" role="alert" data-testid="note-edit-error">
               保存修改失败：{editError}。当前编辑仍保留，可调整后重试「保存」或点「取消」返回。
@@ -3824,7 +3971,7 @@ function NoteCard({
             <button
               type="button"
               class="primary"
-              disabled={editSaving || !draftTitle.trim() || !draftBody.trim()}
+              disabled={editSaving || !draft.title.trim() || !draft.body.trim()}
               onClick={() => void handleSaveEdit()}
               data-testid="note-edit-save"
             >
@@ -3843,6 +3990,61 @@ function NoteCard({
         </div>
       ) : (
         <>
+          <div class="note-card-meta" data-testid="note-card-meta">
+            <div class="note-meta-row">
+              <span class="note-meta-label">来源</span>
+              {trimmedSource ? (
+                /^https?:\/\//i.test(trimmedSource) ? (
+                  <a
+                    class="note-meta-value note-meta-source note-meta-link"
+                    href={trimmedSource}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={trimmedSource}
+                    data-testid="note-meta-source"
+                  >
+                    {trimmedSource}
+                  </a>
+                ) : (
+                  <span class="note-meta-value note-meta-source" title={trimmedSource} data-testid="note-meta-source">
+                    {trimmedSource}
+                  </span>
+                )
+              ) : (
+                <span class="note-meta-value note-meta-empty" data-testid="note-meta-source">
+                  未填写
+                </span>
+              )}
+            </div>
+            <div class="note-meta-pair">
+              <div class="note-meta-item">
+                <span class="note-meta-label">类型</span>
+                <span class="note-meta-value" data-testid="note-meta-type">
+                  {sourceTypeLabel}
+                </span>
+              </div>
+              <div class="note-meta-item">
+                <span class="note-meta-label">日期</span>
+                <span class="note-meta-value note-meta-date" data-testid="note-meta-date">
+                  {displayDate}
+                </span>
+              </div>
+            </div>
+            <div class="note-meta-row">
+              <span class="note-meta-label">标签</span>
+              <div class="note-meta-tags" data-testid="note-meta-tags">
+                {displayTags.length > 0 ? (
+                  displayTags.map((t) => (
+                    <span class="tag note-meta-tag" key={t}>
+                      {t}
+                    </span>
+                  ))
+                ) : (
+                  <span class="note-meta-empty">无</span>
+                )}
+              </div>
+            </div>
+          </div>
           <div
             class="note-card-body answer-content"
             data-testid="note-card-body"
@@ -3873,12 +4075,12 @@ function NoteCard({
                 )}
               </>
             ) : (
-              <span class="note-card-status-tag">草稿 · 未存入</span>
+              <span class="note-card-status-tag">未存入</span>
             )}
           </div>
           {saveError && (
             <div class="note-card-error" role="alert" data-testid="note-card-error">
-              存入失败：{withDraftHint(saveError)}
+              存入失败：{withRetainedHint(saveError)}
             </div>
           )}
           <div class="note-card-actions">
@@ -3890,7 +4092,7 @@ function NoteCard({
               onClick={onStartEdit}
               data-testid="note-edit"
             >
-              <Icon name="edit" size={14} />
+              <Icon name="edit" size={16} />
               编辑
             </button>
             <button
@@ -3901,7 +4103,7 @@ function NoteCard({
               onClick={() => void handleSaveNote()}
               data-testid="note-save"
             >
-              <Icon name="save" size={14} />
+              <Icon name="save" size={16} />
               {saving ? '存入中…' : '存笔记'}
             </button>
             {note.status === 'saved' && note.notePath && (

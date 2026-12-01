@@ -33,6 +33,26 @@ function yamlSafe(s: string): string {
   return yamlEscape(s).slice(0, 40);
 }
 
+/** 笔记标签归一化（供卡片编辑回写、对话工具入参、写入 Obsidian 共用）：
+ *  支持数组或逗号/顿号/换行分隔的字符串；逐项去首尾空白、去前导 #、去空、保序去重，最多保留 20 个。 */
+export function normalizeNoteTags(raw: unknown): string[] {
+  const list: string[] = Array.isArray(raw)
+    ? raw.filter((x): x is string => typeof x === 'string')
+    : typeof raw === 'string'
+      ? raw.split(/[,，、\r\n]+/)
+      : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const tag = item.trim().replace(/^#+/, '').trim();
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
 /** yaml 转义（不限长）：链接等需要保留完整文件名的场景 */
 function yamlEscape(s: string): string {
   return s
@@ -542,16 +562,19 @@ async function processTask(task: Task): Promise<void> {
       task.sessionId = targetSessionId;
     }
 
+    const now = Date.now();
     const cardMsg: ChatMessage = {
       role: 'assistant',
       content: '',
-      ts: Date.now(),
+      ts: now,
       mid: uid('m_'),
       note: {
         title: cleanTitle,
         body: task.noteBody!,
         sourceUrl,
         sourceType,
+        date: localDateTime(now),
+        tags: [],
         taskId: task.id,
         status: 'draft',
       },
@@ -592,7 +615,14 @@ async function processTask(task: Task): Promise<void> {
 export async function saveNoteCard(
   sessionId: string,
   mid?: string,
-  edits?: { title?: string; body?: string },
+  edits?: {
+    title?: string;
+    body?: string;
+    sourceUrl?: string;
+    sourceType?: 'bilibili' | 'web';
+    date?: string;
+    tags?: string[];
+  },
 ): Promise<{ notePath: string }> {
   const session = await getSession(sessionId);
   if (!session) throw new Error('会话不存在，无法存入笔记');
@@ -611,6 +641,16 @@ export async function saveNoteCard(
   const body = stripDuplicateH1(rawBody, title).trim();
   if (!body) throw new Error('笔记正文为空，无法存入');
 
+  const sourceUrl = (edits?.sourceUrl !== undefined ? edits.sourceUrl : card.sourceUrl ?? '').trim();
+  const sourceType: 'bilibili' | 'web' =
+    edits?.sourceType === 'bilibili' || edits?.sourceType === 'web'
+      ? edits.sourceType
+      : card.sourceType === 'bilibili' || card.sourceType === 'web'
+        ? card.sourceType
+        : 'web';
+  const date = (edits?.date !== undefined ? edits.date : card.date ?? '').trim() || localDateTime();
+  const tags = normalizeNoteTags(edits?.tags !== undefined ? edits.tags : card.tags ?? []);
+
   const settings = await getSettings();
   const conn = restConnFromSettings(settings);
   const dirNorm = normalizeDir(settings.noteDir.trim() || '11_Generate/');
@@ -621,12 +661,12 @@ export async function saveNoteCard(
     notePath = await uniquePath(conn, `${dirNorm}${base}.md`);
     const content = composeNote({
       title,
-      url: card.sourceUrl ?? '',
-      date: localDateTime(),
+      url: sourceUrl,
+      date,
       body,
-      tags: [],
+      tags,
       links: [],
-      sourceType: card.sourceType ?? 'web',
+      sourceType,
     });
     await putNote(conn, notePath, content);
   } catch (e) {
@@ -644,7 +684,7 @@ export async function saveNoteCard(
           rawPath,
           composeRawSubtitleArchive({
             title,
-            url: card.sourceUrl ?? '',
+            url: sourceUrl,
             lang: task.subtitleLang ?? '',
             text: formatSubtitleText(task.subtitle),
           }),
@@ -655,11 +695,15 @@ export async function saveNoteCard(
     }
   }
 
-  // 回写卡片状态为 saved
+  // 回写卡片状态为 saved（保留元信息最新值）
   if (targetMsg.mid) {
     await updateNoteCard(sessionId, targetMsg.mid, {
       title: rawTitle || title,
       body: rawBody,
+      sourceUrl,
+      sourceType,
+      date,
+      tags,
       status: 'saved',
       notePath,
       savedAt: Date.now(),

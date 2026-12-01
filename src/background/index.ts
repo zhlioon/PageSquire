@@ -17,6 +17,7 @@ import {
   enqueueTask,
   enqueueChatTask,
   kickPipeline,
+  normalizeNoteTags,
   recoverStaleTasks,
   setPipelineOwner,
   uniquePath,
@@ -25,6 +26,7 @@ import {
   stopRunningTask,
   retryTask,
 } from '../lib/pipeline';
+import type { NoteCardData } from '../shared/types';
 import { pruneExpiredSessions, markMessageArchived, updateNoteCard } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
@@ -552,23 +554,40 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case 'note.updateCard': {
-        // 手动编辑笔记卡片后写回会话记录（置 editedAt，status 不变）
-        const { sessionId, mid, title, body } = msg as {
+        // 手动编辑笔记卡片（含元信息）后写回会话记录（置 editedAt，status 不变）
+        const { sessionId, mid, title, body, sourceUrl, sourceType, date, tags } = msg as {
           sessionId?: string;
           mid?: string;
           title?: string;
           body?: string;
+          sourceUrl?: unknown;
+          sourceType?: unknown;
+          date?: unknown;
+          tags?: unknown;
         };
         if (!sessionId || !mid) {
           sendResponse({ ok: false, message: '缺少会话 ID 或消息 ID' });
           return;
         }
         try {
-          const session = await updateNoteCard(sessionId, mid, {
+          const patch: Partial<NoteCardData> = {
             title: title ?? '',
             body: body ?? '',
             editedAt: Date.now(),
-          });
+          };
+          if (sourceUrl !== undefined) {
+            patch.sourceUrl = sourceUrl === null ? '' : String(sourceUrl).trim();
+          }
+          if (sourceType === 'bilibili' || sourceType === 'web') {
+            patch.sourceType = sourceType;
+          }
+          if (date !== undefined) {
+            patch.date = date === null ? '' : String(date).trim();
+          }
+          if (tags !== undefined) {
+            patch.tags = normalizeNoteTags(tags);
+          }
+          const session = await updateNoteCard(sessionId, mid, patch);
           if (!session) {
             sendResponse({ ok: false, message: '未找到对应的笔记卡片' });
             return;

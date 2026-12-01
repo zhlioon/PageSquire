@@ -126,7 +126,7 @@ export interface ChatMessage {
   note?: NoteCardData;
 }
 
-/** 统一笔记草稿卡片（2026-12 收口）：聊天内嵌预览、原位编辑、自然语言修改与存入 Obsidian
+/** 统一笔记卡片（2026-12 收口）：聊天内嵌预览、原位编辑（含元信息）、自然语言修改与存入 Obsidian
  *  共用此唯一载体，替代旧的「任务草稿确认写入 / 对话回复直接存入」双轨。
  *  B 站转写完成后同样落成卡片进会话（全文字幕转写能力保留，连接 Obsidian 推迟到存入时刻）。 */
 export interface NoteCardData {
@@ -134,12 +134,17 @@ export interface NoteCardData {
   title: string;
   /** Markdown 正文（不含 H1 标题行；写入时由 composeNote 统一补标题） */
   body: string;
-  /** 来源页面 URL */
+  /** 元信息：来源页面 URL（对应 frontmatter source） */
   sourceUrl?: string;
+  /** 元信息：来源类型（对应 frontmatter source_type） */
   sourceType?: 'bilibili' | 'web';
+  /** 元信息：笔记日期（YYYY-MM-DD HH:mm，对应 frontmatter date；缺省时预览取消息时间、写入取当前时间） */
+  date?: string;
+  /** 元信息：手动标签列表（默认空、不自动打标；仅用户手动填写时写入 frontmatter tags） */
+  tags?: string[];
   /** 关联的 B 站转写任务 id（存入成功后回填任务 done + notePath；无任务关联时不填） */
   taskId?: string;
-  /** draft=待存入；saved=已写入 Obsidian。同一卡片再次存入按「永不覆盖」另存时间戳新文件 */
+  /** draft=未存入；saved=已写入 Obsidian。同一卡片再次存入按「永不覆盖」另存时间戳新文件 */
   status: 'draft' | 'saved';
   /** 最近一次写入的 vault 相对路径（status=saved 时有值） */
   notePath?: string;

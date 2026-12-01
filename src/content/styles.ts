@@ -734,6 +734,7 @@ const SHELL_CSS = `
 
 /* ===== 内嵌笔记卡片（统一笔记卡片，遵循 DESIGN.md 6.1 卡片基础规格与 3.2 阅读排版） ===== */
 .note-card {
+  min-width: 0;
   background: var(--ps-surface-panel);
   border: 1px solid #e7e1d9;
   border-radius: 11px;
@@ -753,13 +754,9 @@ const SHELL_CSS = `
 }
 .note-card-badge {
   flex: none;
-  font-size: var(--ps-font-caption);
-  line-height: 1.5;
-  border-radius: 5px;
-  padding: 2px 7px;
-  color: #8d6b5c;
-  background: #f7f0e9;
   margin-top: 1px;
+  padding: 2px 7px;
+  line-height: 1.5;
 }
 .note-card-title {
   margin: 0;
@@ -769,6 +766,83 @@ const SHELL_CSS = `
   font-weight: var(--ps-weight-medium);
   line-height: 1.65;
   color: #46392f;
+  overflow-wrap: anywhere;
+}
+.note-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-1);
+  margin: 0 0 var(--ps-space-3);
+  padding: var(--ps-space-2) 10px;
+  background: var(--ps-surface-inset);
+  border: 1px solid var(--ps-border-default);
+  border-radius: 8px;
+  font-size: var(--ps-font-caption);
+  line-height: 1.65;
+  min-width: 0;
+}
+.note-meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ps-space-2);
+  min-width: 0;
+}
+.note-meta-pair {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--ps-space-4);
+  row-gap: var(--ps-space-1);
+  min-width: 0;
+}
+.note-meta-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ps-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.note-meta-label {
+  flex: none;
+  width: 28px;
+  color: var(--ps-text-secondary);
+  white-space: nowrap;
+}
+.note-meta-value {
+  min-width: 0;
+  color: var(--ps-text-primary);
+  overflow-wrap: anywhere;
+}
+.note-meta-source {
+  flex: 1 1 auto;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-meta-link {
+  color: var(--ps-action-text);
+}
+.note-meta-link:hover {
+  text-decoration: underline;
+}
+.note-meta-date {
+  font-variant-numeric: tabular-nums;
+}
+.note-meta-empty {
+  color: var(--ps-text-secondary);
+}
+.note-meta-tags {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-1);
+  min-width: 0;
+}
+.note-meta-tag {
+  padding: 1px 6px;
+  line-height: 1.5;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 .note-card-body {
@@ -791,10 +865,10 @@ const SHELL_CSS = `
   color: #786e64;
 }
 .note-card-status.is-draft {
-  color: var(--ps-status-warning-strong);
+  color: var(--ps-status-warning-text);
 }
 .note-card-status.is-saved {
-  color: var(--ps-status-success-strong);
+  color: var(--ps-status-success-text);
 }
 .note-card-status-tag,
 .note-card-sep,
@@ -827,6 +901,10 @@ const SHELL_CSS = `
   margin-top: var(--ps-space-3);
   flex-wrap: wrap;
 }
+.note-card-actions svg {
+  width: 16px;
+  height: 16px;
+}
 .note-card-actions .note-card-open {
   margin-left: auto;
   min-height: 28px;
@@ -834,17 +912,41 @@ const SHELL_CSS = `
 .note-card-edit {
   display: flex;
   flex-direction: column;
+  gap: var(--ps-space-3);
+  min-width: 0;
+}
+.note-card-edit .field {
+  min-width: 0;
+}
+.note-card-edit-meta {
+  display: flex;
+  flex-direction: column;
   gap: var(--ps-space-2);
+  min-width: 0;
+}
+.note-card-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-2);
+  min-width: 0;
+}
+.note-card-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-1);
+  min-width: 0;
+}
+.note-card-edit-field.is-type {
+  flex: 1 1 104px;
+}
+.note-card-edit-field.is-date {
+  flex: 1.5 1 154px;
 }
 .note-card-field-label {
   display: block;
   font-size: var(--ps-font-caption);
   font-weight: var(--ps-weight-medium);
   color: var(--ps-text-secondary);
-  margin-top: var(--ps-space-1);
-}
-.note-card-field-label:first-child {
-  margin-top: 0;
 }
 .note-card-edit-body {
   min-height: 180px;

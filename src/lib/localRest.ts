@@ -22,11 +22,11 @@ export function translateRestError(conn: RestConn, err: unknown): Error {
     /failed to fetch|networkerror|load failed|err_connection|econnrefused|aborted/i.test(msg);
   if (isNetwork) {
     return new Error(
-      `无法连接 Obsidian（${conn.baseUrl}）：请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，可重试`,
+      `无法连接 Obsidian（${conn.baseUrl}）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试`,
     );
   }
   if (/HTTP 401\b/.test(msg)) {
-    return new Error('Obsidian Local REST API 认证失败（401），请检查设置中的 API Key；草稿已保留，可重试');
+    return new Error('Obsidian Local REST API 认证失败（401），请检查设置中的 API Key；笔记内容已保留，可重试');
   }
   return err instanceof Error ? err : new Error(msg);
 }

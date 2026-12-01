@@ -1347,7 +1347,7 @@ export function App() {
               <ToggleRow
                 id="setting-taskNotifications"
                 label="任务系统通知"
-                desc="提醒草稿就绪、写入完成、失败或等待连接；默认关闭，状态由悬浮球角标显示。"
+                desc="提醒笔记就绪、写入完成或失败；默认关闭，状态由悬浮球角标显示。"
                 testid="task-notifications"
                 checked={s.taskNotifications}
                 onChange={(v) => patchField('taskNotifications', v)}
