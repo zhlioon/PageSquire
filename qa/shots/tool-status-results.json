@@ -1,0 +1,32 @@
+[
+  {
+    "id": "T1-tool-status-visible",
+    "pass": true,
+    "detail": "首次可见用时=116ms 快照=[streaming=true tool=正在提取字幕 label=正在提取字幕 占位=正在提取字幕… 输入区=正在提取字幕，可停止] 截图后=[streaming=true tool=正在提取字幕 label=正在提取字幕 占位=正在提取字幕… 输入区=正在提取字幕，可停止]"
+  },
+  {
+    "id": "T2b-back-to-thinking-before-feedround",
+    "pass": true,
+    "detail": "快照=[streaming=true tool=- label=正在回答 占位=思考中… 输入区=正在回答，可以随时停止]"
+  },
+  {
+    "id": "T2-restored-after-tool",
+    "pass": true,
+    "detail": "final=ok sub=40条 回喂轮=已到 气泡=已消失"
+  },
+  {
+    "id": "T3-stop-no-residue",
+    "pass": true,
+    "detail": "状态可见=116ms/正在提取字幕 停止后气泡=已消失 停止消息=stopped 第二问采样=22次（流式中） 工具标签出现=0次（须0） 思考中=22次 头部=正在回答 final=ok"
+  },
+  {
+    "id": "T4-terminal-tool-no-residue",
+    "pass": true,
+    "detail": "final=「当前没有可保存的对话回复」 气泡=已消失 工具标签=不存在"
+  },
+  {
+    "id": "T5-no-legacy-endpoint",
+    "pass": true,
+    "detail": "未签名端点命中=0（须为0） 签名调用总数=2"
+  }
+]

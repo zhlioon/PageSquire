@@ -1,0 +1,27 @@
+[
+  {
+    "id": "P1-small-page-baseline",
+    "pass": true,
+    "detail": "段数=40 html=2807B 采样=45(流式中34) 工具态命中=0次 mock时间差=15ms capture长任务=无>50ms记录 evaluate最大往返=8ms 现场重抓=已证实(回喂含追加段落,首轮不含) final=ok"
+  },
+  {
+    "id": "P2-heavy-page-refresh-status-visible-r1",
+    "pass": true,
+    "detail": "段数=60000 html=4357933B 采样=48(流式中30) 工具态命中=1次（全部匹配=true） 首个工具态快照=[工具=正在重新读取网页 头部=正在重新读取网页 占位=正在重新读取网页… 输入区=正在重新读取网页，可停止 搜索=-] mock时间差=1284ms capture长任务=1257ms(start=8221,end=9478) evaluate最大往返=1013ms"
+  },
+  {
+    "id": "P2b-heavy-page-refresh-status-visible-r2",
+    "pass": true,
+    "detail": "段数=60000 html=4357933B 采样=48(流式中31) 工具态命中=1次（全部匹配=true） 首个工具态快照=[工具=正在重新读取网页 头部=正在重新读取网页 占位=正在重新读取网页… 输入区=正在重新读取网页，可停止 搜索=-] mock时间差=946ms capture长任务=924ms(start=7933,end=8857) evaluate最大往返=1014ms"
+  },
+  {
+    "id": "P3-heavy-page-restored-and-feedround-r1",
+    "pass": true,
+    "detail": "工具后思考中采样=22次 工具后出字采样=1次 回喂system含刚重新扫描=true 含追加段落=true(首轮含=false) tool消息=「已重新扫描页面（12024 字），继续分析」 final=ok 气泡=已消失 工具标签=不存在"
+  },
+  {
+    "id": "P3b-heavy-page-restored-and-feedround-r2",
+    "pass": true,
+    "detail": "工具后思考中采样=23次 工具后出字采样=0次 回喂system含刚重新扫描=true 含追加段落=true(首轮含=false) tool消息=「已重新扫描页面（12024 字），继续分析」 final=ok 气泡=已消失 工具标签=不存在"
+  }
+]

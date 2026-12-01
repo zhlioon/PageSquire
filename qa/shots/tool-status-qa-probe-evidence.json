@@ -1,0 +1,163 @@
+{
+  "parasSmall": 40,
+  "parasHeavy": 60000,
+  "cpuRate": 1,
+  "scenarios": {
+    "p1-small": {
+      "gotoMs": 91,
+      "htmlBytes": 2807,
+      "longTaskApi": true,
+      "firstReqSeen": true,
+      "appendAt": 140,
+      "samples": 45,
+      "liveSamples": 34,
+      "toolSamples": 0,
+      "allMatch": false,
+      "toolSampleSnapshot": null,
+      "thinkingAfterTool": 33,
+      "textAfterTool": 1,
+      "mockDeltaMs": 15,
+      "captureLongTask": null,
+      "longTasks": [],
+      "maxEvaluateRttMs": 8,
+      "feedSysHasRescan": true,
+      "feedSysHasV2": true,
+      "firstSysHasV2": false,
+      "toolMsg": "已重新扫描页面（2412 字），继续分析",
+      "finalContent": "PROBE重扫作答：已基于刚重新扫描的页面内容作答。MRKP",
+      "finalStreaming": false,
+      "finalTool": null,
+      "timeline": [
+        "[7~54ms ×2] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-",
+        "[112~2100ms ×33] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
+        "[2154~2154ms ×1] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=- 输入区=正在回答，可以随时停止",
+        "[2208~2707ms ×9] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
+      ]
+    },
+    "p2-heavy-r1": {
+      "gotoMs": 2608,
+      "htmlBytes": 4357933,
+      "longTaskApi": true,
+      "firstReqSeen": true,
+      "appendAt": 2400,
+      "samples": 48,
+      "liveSamples": 30,
+      "toolSamples": 1,
+      "allMatch": true,
+      "toolSampleSnapshot": {
+        "at": 2908,
+        "rtt": 7,
+        "pn": 8221,
+        "streaming": true,
+        "tool": "正在重新读取网页",
+        "search": null,
+        "label": "正在重新读取网页",
+        "placeholder": "正在重新读取网页…",
+        "composer": "正在重新读取网页，可停止"
+      },
+      "thinkingAfterTool": 22,
+      "textAfterTool": 1,
+      "mockDeltaMs": 1284,
+      "captureLongTask": {
+        "start": 8221,
+        "dur": 1257,
+        "end": 9478
+      },
+      "longTasks": [
+        {
+          "start": 4414,
+          "dur": 64,
+          "end": 4478
+        },
+        {
+          "start": 5510,
+          "dur": 1028,
+          "end": 6538
+        },
+        {
+          "start": 8221,
+          "dur": 1257,
+          "end": 9478
+        }
+      ],
+      "maxEvaluateRttMs": 1013,
+      "feedSysHasRescan": true,
+      "feedSysHasV2": true,
+      "firstSysHasV2": false,
+      "toolMsg": "已重新扫描页面（12024 字），继续分析",
+      "finalContent": "PROBE重扫作答：已基于刚重新扫描的页面内容作答。MRKP",
+      "finalStreaming": false,
+      "finalTool": null,
+      "timeline": [
+        "[5~2344ms ×8] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-",
+        "[2425~2856ms ×6] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
+        "[2908~2908ms ×1] 气泡=1 工具=正在重新读取网页 搜索=- 头部=正在重新读取网页 占位=正在重新读取网页… 输入区=正在重新读取网页，可停止",
+        "[4351~5650ms ×22] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
+        "[5720~5720ms ×1] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=- 输入区=正在回答，可以随时停止",
+        "[5775~6335ms ×10] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
+      ]
+    },
+    "p2-heavy-r2": {
+      "gotoMs": 2488,
+      "htmlBytes": 4357933,
+      "longTaskApi": true,
+      "firstReqSeen": true,
+      "appendAt": 2419,
+      "samples": 48,
+      "liveSamples": 31,
+      "toolSamples": 1,
+      "allMatch": true,
+      "toolSampleSnapshot": {
+        "at": 3847,
+        "rtt": 916,
+        "pn": 8871,
+        "streaming": true,
+        "tool": "正在重新读取网页",
+        "search": null,
+        "label": "正在重新读取网页",
+        "placeholder": "正在重新读取网页…",
+        "composer": "正在重新读取网页，可停止"
+      },
+      "thinkingAfterTool": 23,
+      "textAfterTool": 0,
+      "mockDeltaMs": 946,
+      "captureLongTask": {
+        "start": 7933,
+        "dur": 924,
+        "end": 8857
+      },
+      "longTasks": [
+        {
+          "start": 4293,
+          "dur": 57,
+          "end": 4350
+        },
+        {
+          "start": 5210,
+          "dur": 1050,
+          "end": 6260
+        },
+        {
+          "start": 7933,
+          "dur": 924,
+          "end": 8857
+        }
+      ],
+      "maxEvaluateRttMs": 1014,
+      "feedSysHasRescan": true,
+      "feedSysHasV2": true,
+      "firstSysHasV2": false,
+      "toolMsg": "已重新扫描页面（12024 字），继续分析",
+      "finalContent": "PROBE重扫作答：已基于刚重新扫描的页面内容作答。MRKP",
+      "finalStreaming": false,
+      "finalTool": null,
+      "timeline": [
+        "[6~2357ms ×8] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-",
+        "[2452~2872ms ×7] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
+        "[3847~3847ms ×1] 气泡=1 工具=正在重新读取网页 搜索=- 头部=正在重新读取网页 占位=正在重新读取网页… 输入区=正在重新读取网页，可停止",
+        "[3996~5346ms ×23] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
+        "[5407~5909ms ×9] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
+      ]
+    }
+  }
+}
