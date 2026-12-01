@@ -1,0 +1,37 @@
+[
+  {
+    "id": "P-A1-search-status-below-body",
+    "pass": true,
+    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":\"正在搜索…\",\"searchBelowBody\":true,\"searchVisualBelow\":true,\"hasCursorClass\":false,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":553}"
+  },
+  {
+    "id": "P-A2-search-status-removed-body-kept",
+    "pass": true,
+    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":null,\"searchBelowBody\":false,\"searchVisualBelow\":false,\"hasCursorClass\":true,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":1584}"
+  },
+  {
+    "id": "P-A3-final-answer-with-citations",
+    "pass": true,
+    "detail": "{\"streamingLeft\":false,\"text\":\"先给出初步说明，下面我联网核实最新信息。\\n核实结论：搜索结果已确认该条目生效。\",\"hasSources\":true,\"linkHref\":\"https://example.org/status2-qa-source/long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-long-segment-\"}"
+  },
+  {
+    "id": "P-B1-wide-drag-sets-preference",
+    "pass": true,
+    "detail": "{\"innerWidth\":1280,\"rectW\":500,\"rectLeft\":753,\"rectRight\":1253,\"dataWidth\":\"500\",\"mirrorW\":500,\"storageW\":500}"
+  },
+  {
+    "id": "P-B2-narrow-390-clamps-without-persisting",
+    "pass": true,
+    "detail": "{\"widthState\":{\"innerWidth\":390,\"rectW\":374,\"rectLeft\":8,\"rectRight\":382,\"dataWidth\":\"374\",\"mirrorW\":500,\"storageW\":500},\"narrowSourcesRect\":{\"panel\":{\"left\":8,\"right\":382,\"width\":374},\"sources\":{\"left\":31,\"right\":359,\"width\":328,\"scrollWidth\":328,\"clientWidth\":328}}}"
+  },
+  {
+    "id": "P-B3-restore-1280-recovers-preference",
+    "pass": true,
+    "detail": "{\"innerWidth\":1280,\"rectW\":500,\"rectLeft\":753,\"rectRight\":1253,\"dataWidth\":\"500\",\"mirrorW\":500,\"storageW\":500}"
+  },
+  {
+    "id": "P-B4-narrow-manual-drag-persists",
+    "pass": true,
+    "detail": "{\"edgeProbeRight10\":{\"innerWidth\":440,\"rectW\":424,\"rectLeft\":8,\"rectRight\":432,\"dataWidth\":\"424\",\"mirrorW\":424,\"storageW\":424},\"shrunk\":{\"innerWidth\":440,\"rectW\":364,\"rectLeft\":49,\"rectRight\":413,\"dataWidth\":\"364\",\"mirrorW\":364,\"storageW\":364},\"widened\":{\"innerWidth\":440,\"rectW\":400,\"rectLeft\":13,\"rectRight\":413,\"dataWidth\":\"400\",\"mirrorW\":400,\"storageW\":400},\"afterRestore1280\":{\"innerWidth\":1280,\"rectW\":400,\"rectLeft\":853,\"rectRight\":1253,\"dataWidth\":\"400\",\"mirrorW\":400,\"storageW\":400}}"
+  }
+]

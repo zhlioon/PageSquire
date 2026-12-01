@@ -12,7 +12,7 @@
   {
     "id": "T2-slow-stream-not-killed",
     "pass": true,
-    "detail": "status=review reqs=1 elapsed=11343ms(需≥9000) partial=无 incomplete=无 body=550字"
+    "detail": "status=review reqs=1 elapsed=11287ms(需≥9000) partial=无 incomplete=无 body=550字"
   },
   {
     "id": "T3-mid-stream-stall",
@@ -27,7 +27,7 @@
   {
     "id": "T4-first-hang-retry-ok",
     "pass": true,
-    "detail": "status=review reqs=2 retryGap=3006ms(应≈3000挂死即重发,无30s退避) elapsed=3405ms partial=无 incomplete=无"
+    "detail": "status=review reqs=2 retryGap=3012ms(应≈3000挂死即重发,无30s退避) elapsed=3414ms partial=无 incomplete=无"
   },
   {
     "id": "T4b-success-cleans-partial",

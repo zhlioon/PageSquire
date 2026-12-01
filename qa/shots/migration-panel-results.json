@@ -7,7 +7,7 @@
   {
     "id": "source-trigger-in-composer",
     "pass": true,
-    "detail": "{\"trigger\":true,\"inComposer\":true,\"plus\":true,\"status\":true,\"send\":true,\"statusText\":\"Enter 发送 · Shift + Enter 换行\"}"
+    "detail": "{\"trigger\":true,\"inComposer\":true,\"plus\":true,\"modelEntry\":true,\"modelEntryEnabled\":true,\"send\":true,\"statusGone\":true}"
   },
   {
     "id": "composer-drag-height",
