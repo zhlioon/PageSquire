@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type {
   ChatMessage,
   PageStamp,
+  SearchTrace,
   Session,
   SessionSubtitleSource,
   SubtitleLine,
@@ -44,6 +45,7 @@ import {
 import { collectSources, type SourceEntry } from '../lib/context';
 import { captureStamp, initSelectionTracker, inspectPlaylist, inspectVideoStats } from './stamp';
 import { renderMarkdown } from '../lib/md';
+import { appendSearchSources, safeSearchSources } from '../shared/search-format';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { formatSubtitleText } from '../lib/bilibili';
 import { uid, localDateTime, cleanBiliTitle } from '../shared/util';
@@ -113,6 +115,7 @@ export function App({ setHostPos, drainPending }: Props) {
    *  初始从镜像恢复——刷新/站内跳转回来红点仍在，用户点开才清 */
   const [unread, setUnread] = useState<boolean>(() => readUiMirror()?.unread === true);
   const [streamText, setStreamText] = useState('');
+  const [searchStage, setSearchStage] = useState<'search' | 'read' | null>(null);
   const [input, setInput] = useState('');
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
   const [cmdForm, setCmdForm] = useState(false);
@@ -312,6 +315,8 @@ export function App({ setHostPos, drainPending }: Props) {
   const finishingRef = useRef<Promise<void> | null>(null);
   /** 已流式输出的累计文本（停止/切换会话时保留部分内容用） */
   const accRef = useRef('');
+  /** 仅供本轮收尾：停止或断线时仍保留已收到的来源。 */
+  const searchRef = useRef<SearchTrace | undefined>(undefined);
   /** layer/菜单关闭后的焦点恢复目标 */
   const layerFocusRef = useRef<HTMLElement | null>(null);
   const layerRef = useRef<HTMLElement | null>(null);
@@ -1171,6 +1176,8 @@ export function App({ setHostPos, drainPending }: Props) {
     pendingMidRef.current = mid;
     finishedRef.current = false;
     accRef.current = '';
+    searchRef.current = undefined;
+    setSearchStage(null);
     setPinnedBoth(true); // H1：新消息发出时恢复钉底跟随（用户可能在上方阅读，自己的新消息仍应滚入视野）
     forceFollowRef.current = true;
 
@@ -1189,11 +1196,19 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     portRef.current = port;
     let acc = '';
-    port.onMessage.addListener((m: { type: string; text?: string; full?: string; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated' }) => {
+    port.onMessage.addListener((m: { type: string; text?: string; full?: string; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated'; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; search?: SearchTrace }) => {
+      if (m.search) searchRef.current = m.search;
       if (m.type === 'delta' && m.text) {
         acc += m.text;
         accRef.current = acc;
         setStreamText(acc);
+      } else if (m.type === 'stream.reset') {
+        acc = '';
+        accRef.current = '';
+        setStreamText('');
+      } else if (m.type === 'search.status' && m.stage) {
+        if (m.state === 'running') setSearchStage(m.stage);
+        else setSearchStage((current) => current === m.stage ? null : current);
       } else if (m.type === 'done') {
         // 模型输出截断（finish_reason=length）：正文保留 + incomplete 徽标，不算错误（R3）
         finishAssistant(mid, sessionId, m.full ?? acc, undefined, m.incomplete);
@@ -1270,6 +1285,7 @@ export function App({ setHostPos, drainPending }: Props) {
       mid,
       ...(error ? { error } : {}),
       ...(!error && incomplete ? { incomplete } : {}),
+      ...(searchRef.current ? { search: searchRef.current } : {}),
     };
     const updated = await replaceMessageByMid(sessionId, mid, aiMsg).catch(() => null);
     // G2：流式态与最终消息必须同帧提交——setStreaming(false) 若在落盘前先行，中间帧会
@@ -1277,6 +1293,7 @@ export function App({ setHostPos, drainPending }: Props) {
     // 把 scrollTop 夹紧、钉底跟随被打断，收尾就跳回提问处。
     setStreaming(false);
     setStreamText('');
+    setSearchStage(null);
     // 收尾帧跟随以用户最新阅读意图为准（DESIGN.md「阅读与滚动」：上滚即暂停自动跟随，收尾不能把阅读
     // 位置拉回底部）：此刻仍钉底才复用 H1 强制跟随通道——钉底用户的收尾照旧强制贴底，上面的
     // G2 同帧提交通道不变；已上滚则不置位，交给 H1 的未钉底分支（只刷新回底钮，不拉动）。
@@ -1287,6 +1304,7 @@ export function App({ setHostPos, drainPending }: Props) {
     else await refreshSessions(false);
     pendingMidRef.current = null;
     accRef.current = '';
+    searchRef.current = undefined;
     // D6：收尾那一刻面板处于收起态 → 置未读红点（完成/错误/断连/停止同口径；点开面板清除）。
     // 必须读实时 ref：上面 await 期间用户可能已点开面板，state 闭包可能滞后一帧。
     if (!visibleRef.current) {
@@ -1927,7 +1945,7 @@ export function App({ setHostPos, drainPending }: Props) {
         for (let i = msgs.length - 1; i >= 0; i--) {
           const m = msgs[i];
           if (m.role === 'assistant' && m.content && !m.error) {
-            void onCopy(m.content);
+            void onCopy(appendSearchSources(m.content, m.search));
             return;
           }
         }
@@ -2178,9 +2196,9 @@ export function App({ setHostPos, drainPending }: Props) {
       <div class="answer-head">
         <span class="answer-dot" />
         <span>书童</span>
-        <span class="generating">
+        <span class="generating" role="status" data-testid={searchStage ? 'stream-search-status' : undefined}>
           <span class="breathing" />
-          正在回答
+          {searchStage ? (searchStage === 'search' ? '正在搜索' : '正在读取网页') : '正在回答'}
         </span>
       </div>
       <div class={`answer-content${streamText ? ' stream-cursor' : ''}`}>
@@ -2312,22 +2330,34 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       );
     }
-    if (!m.content && !m.error && !m.incomplete) return null;
+    if (!m.content && !m.error && !m.incomplete && !safeSearchSources(m.search).length) return null;
     const cite = replyCitations[i];
+    const webSources = safeSearchSources(m.search);
     return (
       <article class="answer">
         <div class="answer-head">
           <span class="answer-dot" />
           <span>书童</span>
         </div>
-        {m.error ? (
-          <div class="answer-error" data-testid="answer-error">{m.error}</div>
-        ) : m.content ? (
+        {m.content ? (
           <div class="answer-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
-        ) : (
+        ) : !m.error ? (
           <div class="answer-content">
             <span style="color:var(--ps-text-secondary)">（未生成内容）</span>
           </div>
+        ) : null}
+        {m.error && <div class="answer-error" data-testid="answer-error">{m.error}</div>}
+        {webSources.length > 0 && (
+          <details class="answer-web-sources" data-testid="answer-search-sources">
+            <summary>网络来源（{webSources.length}）</summary>
+            <ul>
+              {webSources.map((source) => (
+                <li key={source.url}>
+                  <a href={source.url} target="_blank" rel="noopener noreferrer" data-testid="search-source-link">{source.title || source.url}</a>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
         {/* 来源 citation 徽标：该轮问题引用的页面（点击开 sources layer） */}
         {!m.error && m.content && (cite?.title || active?.subtitleSource) && (
@@ -2341,9 +2371,9 @@ export function App({ setHostPos, drainPending }: Props) {
             {m.incomplete === 'stopped' ? '已停止 · 内容可能不完整' : '内容已截断'}
           </div>
         )}
-        {!m.error && m.content && (
+        {m.content && (
           <div class="answer-actions">
-            <button onClick={() => void onCopy(m.content)} data-testid="btn-copy">
+            <button onClick={() => void onCopy(appendSearchSources(m.content, m.search))} data-testid="btn-copy">
               <Icon name="copy" size={14} />
               复制
             </button>

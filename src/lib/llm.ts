@@ -1,5 +1,5 @@
 // LLM 客户端（OpenAI 兼容 /chat/completions，SSE 流式）
-import type { Settings } from '../shared/types';
+import type { Settings, SearchTrace, SearchSource, SearchCitation } from '../shared/types';
 
 export interface LlmChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -9,6 +9,8 @@ export interface LlmChatMessage {
   /** Anthropic 思考块原样回传，仅存在于单次工具循环内。 */
   anthropicThinking?: Array<Record<string, unknown>>;
   responsesReasoning?: Array<Record<string, unknown>>;
+  /** Responses 原生工具输出，须按同一服务商原样回传。 */
+  responsesOutput?: Array<Record<string, unknown>>;
   /** role='assistant'：模型本轮发起的工具调用（回喂轮原样带回，供模型衔接） */
   tool_calls?: Array<{
     id?: string;
@@ -33,12 +35,15 @@ export interface LlmToolCall {
   function: { name: string; arguments: string };
   anthropicThinking?: Array<Record<string, unknown>>;
   responsesReasoning?: Array<Record<string, unknown>>;
+  responsesOutput?: Array<Record<string, unknown>>;
 }
 
 /** 流式完成元信息 */
 export interface StreamDoneMeta {
   /** SSE finish_reason：'stop'=完整完成；'length'=输出被 max_tokens 截断；null=流自然结束且未携带（按完成对待） */
   finishReason: 'stop' | 'length' | null;
+  search?: SearchTrace;
+  responsesOutput?: Array<Record<string, unknown>>;
 }
 
 export interface StreamHandlers {
@@ -50,6 +55,10 @@ export interface StreamHandlers {
   onAbort?: (partial: string) => void;
   /** 流式 tools：累积出完整 tool_calls 时触发（onDone 仍会随后触发，调用方自行取舍） */
   onToolCalls?: (calls: LlmToolCall[]) => void;
+  onSearchStatus?: (stage: 'search' | 'read', state: 'running' | 'done' | 'failed') => void;
+  onSearchMeta?: (search: SearchTrace) => void;
+  /** 明确拒绝搜索声明，已降级到不带搜索的请求。 */
+  onSearchUnavailable?: () => void;
   /** 任何网络数据块到达即触发（不管内容能否解析成 delta：正文/思考片段/心跳注释均算）。
    *  供调用方实现"空闲超时"——只要流还在出数据就说明没挂死，计时器据此重置。 */
   onActivity?: () => void;
@@ -64,6 +73,12 @@ function chatUrl(baseUrl: string): string {
 }
 
 type LlmProtocol = 'chat-completions' | 'responses' | 'messages';
+export function isDeepSeekFlashResponses(settings: Settings): boolean {
+  try {
+    return protocolOf(settings) === 'responses' && new URL(settings.llmBaseUrl).hostname.toLowerCase() === 'api.deepseek.com'
+      && /^(deepseek-flash|deepseek-v4(?:\.1)?-flash(?:-.*)?)$/i.test(settings.llmModel);
+  } catch { return false; }
+}
 function protocolOf(settings: Settings): LlmProtocol {
   const protocol = (settings as Settings & { llmProtocol?: string }).llmProtocol ?? 'chat-completions';
   if (protocol !== 'chat-completions' && protocol !== 'responses' && protocol !== 'messages') {
@@ -83,21 +98,26 @@ function jsonArgs(args: string): unknown {
 }
 
 /** 将内部消息格式转换为不同协议，回传工具调用与结果。 */
-function protocolPayload(settings: Settings, messages: LlmChatMessage[], protocol: Exclude<LlmProtocol, 'chat-completions'>, tools?: LlmToolDef[], maxTokens = 32768): Record<string, unknown> {
+function protocolPayload(settings: Settings, messages: LlmChatMessage[], protocol: Exclude<LlmProtocol, 'chat-completions'>, tools?: LlmToolDef[], maxTokens = 32768, webSearch = false): Record<string, unknown> {
   if (protocol === 'responses') {
     const input: Record<string, unknown>[] = [];
     for (const message of messages) {
       if (message.role === 'tool') {
         input.push({ type: 'function_call_output', call_id: message.tool_call_id, output: message.content });
+      } else if (message.responsesOutput?.length) {
+        input.push(...message.responsesOutput);
       } else {
         input.push(...(message.responsesReasoning ?? []));
         if (message.content || !message.tool_calls?.length) input.push({ role: message.role, content: message.content });
         for (const call of message.tool_calls ?? []) input.push({ type: 'function_call', call_id: call.id, name: call.function.name, arguments: call.function.arguments });
       }
     }
+    const functions = tools?.map(t => ({ type: 'function', name: t.function.name, description: t.function.description, parameters: t.function.parameters ?? { type: 'object', properties: {} }, strict: false })) ?? [];
+    const deepseekFlash = isDeepSeekFlashResponses(settings);
+    const searchTools = webSearch ? (deepseekFlash ? [{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }] : [{ type: 'web_search' }]) : [];
     return { model: settings.llmModel, input, stream: true, max_output_tokens: maxTokens, store: false,
       ...(new URL(settings.llmBaseUrl).hostname === 'api.openai.com' ? { include: ['reasoning.encrypted_content'] } : {}),
-      ...(tools?.length ? { tools: tools.map(t => ({ type: 'function', name: t.function.name, description: t.function.description, parameters: t.function.parameters ?? { type: 'object', properties: {} }, strict: false })) } : {}) };
+      ...(functions.length || searchTools.length ? { tools: [...functions, ...searchTools], tool_choice: 'auto' } : {}) };
   }
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
   const converted: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
@@ -115,18 +135,39 @@ function protocolPayload(settings: Settings, messages: LlmChatMessage[], protoco
     ...(tools?.length ? { tools: tools.map(t => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters ?? { type: 'object', properties: {} } })) } : {}) };
 }
 
-async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[], handlers: StreamHandlers, protocol: Exclude<LlmProtocol, 'chat-completions'>, signal?: AbortSignal, tools?: LlmToolDef[]): Promise<void> {
+function searchProvider(settings: Settings): string {
+  const url = new URL(settings.llmBaseUrl);
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
+function searchRejection(detail: string): boolean {
+  return /(?:web[_ -]?search|deepseek_web_search)/i.test(detail) && /(?:unsupported|not supported|not available|invalid tool|unrecognized|unknown tool|不支持|暂不支持|无效的?工具)/i.test(detail);
+}
+
+async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[], handlers: StreamHandlers, protocol: Exclude<LlmProtocol, 'chat-completions'>, signal?: AbortSignal, tools?: LlmToolDef[], enableSearch = false): Promise<void> {
   const url = protocolUrl(settings.llmBaseUrl, protocol);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (protocol === 'messages') { headers['x-api-key'] = settings.llmApiKey; headers['anthropic-version'] = '2023-06-01'; }
   else headers.Authorization = `Bearer ${settings.llmApiKey}`;
   let res: Response | null = null;
   let failureDetail = '';
+  const provider = searchProvider(settings);
+  let webSearch = protocol === 'responses' && enableSearch;
+  let searchUnavailable = false;
+  const noSearchMessage: LlmChatMessage = { role: 'system', content: '当前模型的联网搜索不可用。如果用户要求联网搜索或需要实时信息，请明确说明无法联网核实，不要假称已搜索；其他问题正常回答。' };
+  let actualMessages = protocol === 'responses' && enableSearch && !webSearch ? [noSearchMessage, ...messages] : messages;
   try {
     for (const maxTokens of [32768, 8192, 1024]) {
-      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(protocolPayload(settings, messages, protocol, tools, maxTokens)), signal });
+      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(protocolPayload(settings, actualMessages, protocol, tools, maxTokens, webSearch)), signal });
       if (res.ok) break;
       failureDetail = await errDetail(res);
+      if (res.status === 400 && webSearch && searchRejection(failureDetail)) {
+        webSearch = false;
+        searchUnavailable = true;
+        actualMessages = [noSearchMessage, ...messages];
+        res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(protocolPayload(settings, actualMessages, protocol, tools, maxTokens, false)), signal });
+        if (res.ok) break;
+        failureDetail = await errDetail(res);
+      }
       if (res.status !== 400 || !/max_tokens|max_output_tokens/i.test(failureDetail)) break;
     }
   } catch (e) {
@@ -138,11 +179,50 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '', full = '';
+  // 明确拒绝搜索时，展示确定的状态，不依赖模型遵循提示词。
+  if (searchUnavailable) {
+    handlers.onSearchUnavailable?.();
+    full = '当前模型不支持联网搜索，以下回答未联网核实。\n\n';
+    handlers.onDelta(full);
+  }
   let finishReason: StreamDoneMeta['finishReason'] = null;
   let terminal = false;
   const calls = new Map<number, LlmToolCall>();
   const thinking = new Map<number, Record<string, unknown>>();
   const reasoning = new Map<number, Record<string, unknown>>();
+  const responseItems = new Map<number, Record<string, unknown>>();
+  const activeSearchItems = new Map<number, 'search' | 'read'>();
+  const trace: SearchTrace = { provider, model: settings.llmModel, sources: [], citations: [], output: [], searched: false };
+  let sawSearch = false;
+  const snapshot = (): SearchTrace => {
+    const output = [...responseItems.entries()].sort((a,b)=>a[0]-b[0]).map(([,item])=>item);
+    // 不截断协议项本身；过大时回退到通用来源摘要，避免污染/撑爆本地会话。
+    return { ...trace, sources: trace.sources.slice(0,50), citations: trace.citations.slice(0,100), output: JSON.stringify(output).length <= 120000 ? output : [] };
+  };
+  function addSource(value: any): void {
+    const url = typeof value?.url === 'string' ? value.url : typeof value?.link === 'string' ? value.link : '';
+    if (!/^https?:\/\//i.test(url)) return;
+    const source: SearchSource = { url, ...(typeof value.title === 'string' && value.title ? {title:value.title} : {}), ...(typeof value.snippet === 'string' && value.snippet ? {snippet:value.snippet.slice(0, 2000)} : {}) };
+    const existing = trace.sources.findIndex(x => x.url === url);
+    if (existing < 0) trace.sources.push(source);
+    else trace.sources[existing] = { ...trace.sources[existing], ...source };
+  }
+  function addCitation(annotation: any): void {
+    const v = annotation?.url_citation ?? annotation;
+    if (annotation?.type !== 'url_citation' || typeof v?.url !== 'string' || !/^https?:\/\//i.test(v.url)) return;
+    const citation: SearchCitation = { url:v.url, ...(typeof v.title === 'string' && v.title ? {title:v.title} : {}), ...(typeof v.start_index === 'number' ? {start:v.start_index} : {}), ...(typeof v.end_index === 'number' ? {end:v.end_index} : {}) };
+    if (!trace.citations.some(c=>c.url===citation.url && c.start===citation.start && c.end===citation.end)) trace.citations.push(citation);
+    addSource(v);
+  }
+  function inspectItem(item: any): void {
+    if (item?.type === 'web_search_call') {
+      sawSearch = true;
+      if (item.status === 'completed' && (!item.action?.type || item.action.type === 'search')) trace.searched = true;
+      for (const s of [...(Array.isArray(item.action?.sources) ? item.action.sources : []), ...(Array.isArray(item.sources) ? item.sources : []), ...(Array.isArray(item.action?.results) ? item.action.results : []), ...(Array.isArray(item.results) ? item.results : [])]) addSource(s);
+      if (item.page) addSource(item.page);
+    }
+    if (item?.type === 'message' && Array.isArray(item.content)) for (const c of item.content) for (const a of Array.isArray(c.annotations) ? c.annotations : []) addCitation(a);
+  }
   let streamError: string | null = null;
   function processEvent(event: string) {
     const payload = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
@@ -164,6 +244,24 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
       }
       if (v.type === 'message_delta') { if (v.delta?.stop_reason === 'max_tokens') finishReason = 'length'; else if (v.delta?.stop_reason) finishReason = 'stop'; }
     } else {
+      if (v.type === 'response.output_item.added' && v.item?.type === 'web_search_call') {
+        sawSearch = true;
+        const stage = v.item.action?.type === 'open_page' || v.item.action?.type === 'find_in_page' ? 'read' : 'search';
+        if (typeof v.output_index === 'number') activeSearchItems.set(v.output_index, stage);
+        handlers.onSearchStatus?.(stage, 'running');
+      }
+      if (v.type === 'response.output_item.done' && v.item && typeof v.output_index === 'number') {
+        responseItems.set(v.output_index, v.item);
+        inspectItem(v.item);
+        if (v.item.type === 'web_search_call') {
+          const stage = activeSearchItems.get(v.output_index) ?? (v.item.action?.type === 'open_page' || v.item.action?.type === 'find_in_page' ? 'read' : 'search');
+          activeSearchItems.delete(v.output_index);
+          const pending = [...activeSearchItems.values()].at(-1);
+          handlers.onSearchStatus?.(pending ?? stage, pending ? 'running' : v.item.status === 'failed' ? 'failed' : 'done');
+        }
+        if (sawSearch) handlers.onSearchMeta?.(snapshot());
+      }
+      if (v.type === 'response.output_text.annotation.added') { addCitation(v.annotation); if (sawSearch) handlers.onSearchMeta?.(snapshot()); }
       if (v.type === 'response.output_item.done' && v.item?.type === 'reasoning') reasoning.set(v.output_index, v.item);
       if (v.type === 'response.output_text.delta' && typeof v.delta === 'string') { full += v.delta; handlers.onDelta(v.delta); }
       if (v.type === 'response.output_item.added' && v.item?.type === 'function_call') calls.set(v.output_index, { id: v.item.call_id, function: { name: v.item.name ?? '', arguments: v.item.arguments ?? '' } });
@@ -174,6 +272,15 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
         if (v.response?.incomplete_details?.reason === 'max_output_tokens') finishReason = 'length';
         else streamError = `模型响应未完成${v.response?.incomplete_details?.reason ? `：${v.response.incomplete_details.reason}` : ''}`;
       } else if (v.type === 'response.completed') { terminal = true; finishReason = 'stop'; }
+      if ((v.type === 'response.completed' || v.type === 'response.incomplete') && Array.isArray(v.response?.output)) {
+        v.response.output.forEach((item: any, index: number) => {
+          responseItems.set(index,item);
+          inspectItem(item);
+          if (item.type === 'function_call') calls.set(index, { id:item.call_id, function:{name:item.name ?? '',arguments:item.arguments ?? ''} });
+          if (item.type === 'reasoning') reasoning.set(index,item);
+        });
+        if (sawSearch) handlers.onSearchMeta?.(snapshot());
+      }
     }
   }
   try {
@@ -193,8 +300,10 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
     const toolCalls = [...calls.entries()].sort((a,b) => a[0]-b[0]).map(([,v]) => ({ ...v, function: { ...v.function, arguments: v.function.arguments || '{}' } }));
     if (protocol === 'messages' && toolCalls.length && thinking.size) toolCalls[0].anthropicThinking = [...thinking.entries()].sort((a,b)=>a[0]-b[0]).map(([,v])=>v);
     if (protocol === 'responses' && toolCalls.length && reasoning.size) toolCalls[0].responsesReasoning = [...reasoning.entries()].sort((a,b)=>a[0]-b[0]).map(([,v])=>v);
+    const orderedOutput = [...responseItems.entries()].sort((a,b)=>a[0]-b[0]).map(([,item])=>item);
+    if (protocol === 'responses' && toolCalls.length && toolCalls.every(c => orderedOutput.some(i => i.type === 'function_call' && i.call_id === c.id))) toolCalls[0].responsesOutput = orderedOutput;
     if (toolCalls.some(c => c.function.name)) handlers.onToolCalls?.(toolCalls);
-    handlers.onDone(full, { finishReason });
+    handlers.onDone(full, { finishReason, ...(orderedOutput.length ? {responsesOutput:orderedOutput} : {}), ...(sawSearch ? {search:snapshot()} : {}) });
   } catch (e) {
     if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) handlers.onAbort?.(full);
     else handlers.onError(`流式传输中断：${e instanceof Error ? e.message : String(e)}`);
@@ -276,11 +385,12 @@ export async function streamChat(
   handlers: StreamHandlers,
   signal?: AbortSignal,
   tools?: LlmToolDef[],
+  options?: { webSearch?: boolean },
 ): Promise<void> {
   if (!settings.llmApiKey) throw new LlmConfigError('尚未配置 LLM API Key，请到设置页填写');
   if (!settings.llmModel) throw new LlmConfigError('尚未配置模型名，请到设置页填写');
   const protocol = protocolOf(settings);
-  if (protocol !== 'chat-completions') return streamOtherProtocol(settings, messages, handlers, protocol, signal, tools);
+  if (protocol !== 'chat-completions') return streamOtherProtocol(settings, messages, handlers, protocol, signal, tools, !!options?.webSearch);
   const url = chatUrl(settings.llmBaseUrl); // 配置错误在 fetch 前显式抛出
 
   let res: Response | null = null;

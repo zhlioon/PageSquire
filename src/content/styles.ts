@@ -313,6 +313,24 @@ const SHELL_CSS = `
 .citation svg { width: 13px; height: 13px; }
 .citation:hover { background: var(--ps-surface-inset); border-radius: 5px; }
 
+/* 本轮联网资料与会话中原有的页面引用分别呈现。 */
+.answer-web-sources {
+  margin-top: 10px;
+  color: var(--ps-text-secondary);
+  font-size: var(--ps-font-caption);
+  line-height: 1.7;
+}
+.answer-web-sources summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--ps-action-text);
+  border-radius: var(--ps-radius-citation);
+}
+.answer-web-sources summary:focus-visible { outline: 3px solid var(--ps-focus-ring-soft); outline-offset: 3px; }
+.answer-web-sources ul { margin: 6px 0 0; padding-left: 18px; }
+.answer-web-sources li { margin: 3px 0; overflow-wrap: anywhere; }
+.answer-web-sources a { color: var(--ps-action-text); }
+
 .answer-actions { display: flex; align-items: center; gap: 18px; margin-top: 12px; flex-wrap: wrap; }
 .answer-actions button {
   font-size: var(--ps-font-caption);

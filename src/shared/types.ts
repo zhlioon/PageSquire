@@ -85,6 +85,30 @@ export interface PageStamp {
   biliState?: BiliStampState;
 }
 
+/** 联网结果的可展示信息；原始协议项仅用于同服务的历史回放。 */
+export interface SearchSource {
+  url: string;
+  title?: string;
+  snippet?: string;
+}
+
+export interface SearchCitation {
+  url: string;
+  title?: string;
+  start?: number;
+  end?: number;
+}
+
+export interface SearchTrace {
+  /** 不含凭据、查询参数和锚点的服务地址。 */
+  provider: string;
+  model: string;
+  sources: SearchSource[];
+  citations: SearchCitation[];
+  output: Array<Record<string, unknown>>;
+  searched: boolean;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -97,6 +121,8 @@ export interface ChatMessage {
   error?: string;
   /** 回复不完整标志：stopped=用户主动停止（保留已生成部分）；truncated=模型输出被 max_tokens 截断 */
   incomplete?: 'stopped' | 'truncated';
+  /** 本轮联网来源及服务商续聊所需的原始输出。旧消息没有此字段。 */
+  search?: SearchTrace;
   /** 已归档到 Obsidian：taskId 在入队时写入，notePath 在任务台确认写入成功后回填 */
   archived?: { taskId: string; notePath?: string };
 }
