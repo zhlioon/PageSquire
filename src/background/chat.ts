@@ -801,15 +801,21 @@ export function registerChatPort(): void {
             try {
               outcomes = [];
               for (const c of calls) {
-                outcomes.push(
-                  await executeChatTool(c.function.name, {
-                    session: deepSeekRoute && deepSeekStage === 'action' ? { ...(base ?? {}), messages:[...(base?.messages ?? []), {role:'assistant',content:searchAnswer,ts:Date.now(),...(search ? {search} : {})}] } : session,
-                    sessionId,
-                    pageCtx,
-                    senderTabId,
-                    toolArgs: c.function.arguments,
-                  }),
-                );
+                // 工具执行期间让浮窗显示对应动作（提取字幕等可能耗时数秒），与 search.status 同口径：页面已断开则不发
+                if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'running' });
+                try {
+                  outcomes.push(
+                    await executeChatTool(c.function.name, {
+                      session: deepSeekRoute && deepSeekStage === 'action' ? { ...(base ?? {}), messages:[...(base?.messages ?? []), {role:'assistant',content:searchAnswer,ts:Date.now(),...(search ? {search} : {})}] } : session,
+                      sessionId,
+                      pageCtx,
+                      senderTabId,
+                      toolArgs: c.function.arguments,
+                    }),
+                  );
+                } finally {
+                  if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'done' });
+                }
               }
             } catch (e) {
               finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);

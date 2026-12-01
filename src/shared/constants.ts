@@ -94,3 +94,14 @@ export const DEFAULT_TRANSCRIBE_PROMPT = `你是一位专业的笔记整理师�
 export const QUICK_COMMANDS = [
   { id: 'summarize', label: '页面总结', prompt: '请总结这个页面的核心内容，分点输出。' },
 ] as const;
+
+/** 流式回答的状态文字：书童执行工具期间，浮窗按工具名显示对应动作（未登记的工具用兜底文案） */
+export const TOOL_STATUS_LABELS: Record<string, string> = {
+  import_subtitle: '正在提取字幕',
+  inspect_page: '正在查看页面',
+  refresh_page: '正在重新读取网页',
+  convert_video_to_note: '正在准备转笔记',
+  save_note_draft: '正在存入笔记',
+  save_note_from_reply: '正在存入笔记',
+};
+export const TOOL_STATUS_FALLBACK = '正在处理';

@@ -14,7 +14,7 @@ import type {
   TaskStatus,
 } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
-import { QUICK_COMMANDS, taskKey } from '../shared/constants';
+import { QUICK_COMMANDS, taskKey, TOOL_STATUS_LABELS, TOOL_STATUS_FALLBACK } from '../shared/constants';
 import {
   getLocalUiSettings,
   getUiState,
@@ -116,6 +116,8 @@ export function App({ setHostPos, drainPending }: Props) {
   const [unread, setUnread] = useState<boolean>(() => readUiMirror()?.unread === true);
   const [streamText, setStreamText] = useState('');
   const [searchStage, setSearchStage] = useState<'search' | 'read' | null>(null);
+  /** 正在执行的工具状态文案（tool.status 端口消息驱动；null = 无工具在执行） */
+  const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
   const [cmdForm, setCmdForm] = useState(false);
@@ -1178,6 +1180,7 @@ export function App({ setHostPos, drainPending }: Props) {
     accRef.current = '';
     searchRef.current = undefined;
     setSearchStage(null);
+    setToolStatus(null);
     setPinnedBoth(true); // H1：新消息发出时恢复钉底跟随（用户可能在上方阅读，自己的新消息仍应滚入视野）
     forceFollowRef.current = true;
 
@@ -1196,7 +1199,7 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     portRef.current = port;
     let acc = '';
-    port.onMessage.addListener((m: { type: string; text?: string; full?: string; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated'; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; search?: SearchTrace }) => {
+    port.onMessage.addListener((m: { type: string; text?: string; full?: string; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated'; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; name?: string; search?: SearchTrace }) => {
       if (m.search) searchRef.current = m.search;
       if (m.type === 'delta' && m.text) {
         acc += m.text;
@@ -1206,9 +1209,13 @@ export function App({ setHostPos, drainPending }: Props) {
         acc = '';
         accRef.current = '';
         setStreamText('');
+        setToolStatus(null); // 工具轮结束、进入回喂轮：动作文案随之卸下，回到「思考中…」
       } else if (m.type === 'search.status' && m.stage) {
         if (m.state === 'running') setSearchStage(m.stage);
         else setSearchStage((current) => current === m.stage ? null : current);
+      } else if (m.type === 'tool.status' && m.name) {
+        // 工具执行期间头部标签与正文占位显示对应动作；执行完成（含抛错后的 finally）即恢复
+        setToolStatus(m.state === 'running' ? (TOOL_STATUS_LABELS[m.name] ?? TOOL_STATUS_FALLBACK) : null);
       } else if (m.type === 'done') {
         // 模型输出截断（finish_reason=length）：正文保留 + incomplete 徽标，不算错误（R3）
         finishAssistant(mid, sessionId, m.full ?? acc, undefined, m.incomplete);
@@ -1294,6 +1301,7 @@ export function App({ setHostPos, drainPending }: Props) {
     setStreaming(false);
     setStreamText('');
     setSearchStage(null);
+    setToolStatus(null);
     // 收尾帧跟随以用户最新阅读意图为准（DESIGN.md「阅读与滚动」：上滚即暂停自动跟随，收尾不能把阅读
     // 位置拉回底部）：此刻仍钉底才复用 H1 强制跟随通道——钉底用户的收尾照旧强制贴底，上面的
     // G2 同帧提交通道不变；已上滚则不置位，交给 H1 的未钉底分支（只刷新回底钮，不拉动）。
@@ -2191,21 +2199,23 @@ export function App({ setHostPos, drainPending }: Props) {
       replyCitations.push(m.role === 'assistant' ? last : null);
     }
   }
+  /** 流式状态文字的单一来源：工具动作优先于搜索阶段（两者正常不会同时出现）；null = 无进行中动作 */
+  const statusLabel = toolStatus ?? (searchStage ? (searchStage === 'search' ? '正在搜索' : '正在读取网页') : null);
   const streamingView = streaming ? (
     <article class="answer" data-testid="stream-answer">
       <div class="answer-head">
         <span class="answer-dot" />
         <span>书童</span>
-        <span class="generating" role="status" data-testid={searchStage ? 'stream-search-status' : undefined}>
+        <span class="generating" role="status" data-testid={toolStatus ? 'stream-tool-status' : searchStage ? 'stream-search-status' : undefined}>
           <span class="breathing" />
-          {searchStage ? (searchStage === 'search' ? '正在搜索' : '正在读取网页') : '正在回答'}
+          {statusLabel ?? '正在回答'}
         </span>
       </div>
       <div class={`answer-content${streamText ? ' stream-cursor' : ''}`}>
         {streamText ? (
           <div dangerouslySetInnerHTML={{ __html: renderMarkdown(streamText) }} />
         ) : (
-          <span style="color:var(--ps-text-secondary)">思考中…</span>
+          <span style="color:var(--ps-text-secondary)" data-testid="stream-placeholder">{statusLabel ? `${statusLabel}…` : '思考中…'}</span>
         )}
       </div>
     </article>
