@@ -1,7 +1,7 @@
-// 转写→打标→写入 管线（共享执行器：SW 与 offscreen 均可运行，storage 锁互斥）
-// 全部状态落盘 chrome.storage.local；串行消费 queued；waiting-rest 由独立轮询恢复
-import type { Settings, Task } from '../shared/types';
-import { DEFAULT_TRANSCRIBE_PROMPT, REST_POLL_INTERVAL } from '../shared/constants';
+// 转写→落笔记卡片 / 卡片写入 Obsidian 管线（共享执行器：SW 与 offscreen 均可运行，storage 锁互斥）
+// 全部状态落盘 chrome.storage.local；串行消费 queued
+import type { ChatMessage, Settings, Task } from '../shared/types';
+import { DEFAULT_TRANSCRIBE_PROMPT } from '../shared/constants';
 import {
   getSettings,
   getTasks,
@@ -10,12 +10,123 @@ import {
   putTaskRecord,
   updateTask,
 } from '../shared/storage';
-import { restConnFromSettings, probeRest, putNote, getVaultFile, type RestConn } from './localRest';
+import {
+  restConnFromSettings,
+  putNote,
+  getVaultFile,
+  translateRestError,
+  type RestConn,
+} from './localRest';
 import { getVideoInfo, fetchSubtitle, formatSubtitleText } from './bilibili';
 import { streamChat, type StreamDoneMeta } from './llm';
-import { runTagging, composeNote, composeRawSubtitleArchive, stripDuplicateH1 } from './tagging';
-import { markMessageArchived } from './sessions';
-import { sanitizeFileName, cleanBiliTitle, localDateTime, uid } from '../shared/util';
+import {
+  appendMessage,
+  createSession,
+  findDefaultNoteCard,
+  getSession,
+  updateNoteCard,
+} from './sessions';
+import { sanitizeFileName, cleanBiliTitle, localDateTime, normalizeDir, uid } from '../shared/util';
+
+/** yaml 字符串安全化（标签等短值）：去引号/控制字符/flow 语法字符，限长 40 */
+function yamlSafe(s: string): string {
+  return yamlEscape(s).slice(0, 40);
+}
+
+/** yaml 转义（不限长）：链接等需要保留完整文件名的场景 */
+function yamlEscape(s: string): string {
+  return s
+    .replace(/["'\\\n\r]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+/** 标题归一化（F8 剥重复 H1 用）：去全部空白与非字母数字字符（全/半角标点一并忽略），小写比较 */
+function normalizeTitleForDup(s: string): string {
+  return s
+    .replace(/[\s\u3000]/g, '')
+    .replace(/[^\p{L}\p{N}]/gu, '')
+    .toLowerCase();
+}
+
+/** 剥重复 H1 标题——若 body 首个非空行是「# X」，且 X 与标题归一化相等、
+ *  或一方是另一方的前缀（较短一方归一化后 ≥8 字符），剥掉该行（仅剥一次）。 */
+export function stripDuplicateH1(body: string, title: string): string {
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    const m = /^#\s+(.+?)\s*$/.exec(line);
+    if (m) {
+      const h = normalizeTitleForDup(m[1]!);
+      const t = normalizeTitleForDup(title);
+      const eq = h === t;
+      const prefixOk =
+        Math.min(h.length, t.length) >= 8 && (h.startsWith(t) || t.startsWith(h));
+      if (eq || prefixOk) lines.splice(i, 1);
+    }
+    break;
+  }
+  return lines.join('\n');
+}
+
+/** 合成最终 markdown（frontmatter + 正文 + 可选双链区） */
+export function composeNote(input: {
+  title: string;
+  url: string;
+  date: string;
+  body: string;
+  tags: string[];
+  links: string[];
+  sourceType?: 'bilibili' | 'web';
+}): string {
+  const fm: string[] = [
+    '---',
+    `title: "${yamlSafe(input.title)}"`,
+    `source: ${input.url}`,
+    `source_type: ${input.sourceType ?? 'bilibili'}`,
+    `date: "${input.date}"`,
+  ];
+  if (input.tags.length) {
+    fm.push('tags:');
+    for (const t of input.tags) fm.push(`  - "${yamlSafe(t)}"`);
+  }
+  if (input.links.length) {
+    fm.push('links:');
+    for (const l of input.links) fm.push(`  - "[[${yamlEscape(l)}]]"`);
+  }
+  fm.push('---', '');
+
+  let md = fm.join('\n') + `\n# ${input.title}\n\n${input.body.trim()}\n`;
+  if (input.links.length) {
+    md += `\n## 关联笔记\n\n${input.links.map((l) => `- [[${l}]]`).join('\n')}\n`;
+  }
+  return md;
+}
+
+/** 原始字幕归档文件内容 */
+export function composeRawSubtitleArchive(input: {
+  title: string;
+  url: string;
+  lang: string;
+  text: string;
+}): string {
+  return [
+    '---',
+    `title: "${yamlSafe(input.title)}-原始字幕"`,
+    `source: ${input.url}`,
+    'source_type: bilibili_subtitle_raw',
+    `subtitle_lang: "${yamlSafe(input.lang)}"`,
+    `date: "${new Date().toISOString().slice(0, 16).replace('T', ' ')}"`,
+    '---',
+    '',
+    `# ${input.title}（原始字幕：${input.lang}）`,
+    '',
+    input.text,
+    '',
+  ].join('\n');
+}
 
 /** 执行器标识：'sw' | 'offscreen'（初始化时注入） */
 let OWNER = 'sw';
@@ -117,8 +228,6 @@ async function loop(): Promise<void> {
   } finally {
     processing = false;
   }
-  // 循环退出后：可能存在 waiting-rest 任务，交给轮询器
-  void scheduleWaitingRestPoll();
 }
 
 async function pickNext(): Promise<Task | null> {
@@ -129,29 +238,6 @@ async function pickNext(): Promise<Task | null> {
   if (runnable.length === 0) return null;
   // 先进先出
   return runnable[0];
-}
-
-/** waiting-rest 恢复轮询（独立于串行执行器，不阻塞队列） */
-let waitingTimer: ReturnType<typeof setInterval> | null = null;
-function scheduleWaitingRestPoll(): void {
-  if (waitingTimer) return;
-  waitingTimer = setInterval(async () => {
-    const tasks = await getTasks();
-    const waiting = Object.values(tasks).filter((t) => t.status === 'waiting-rest');
-    if (waiting.length === 0) {
-      if (waitingTimer) clearInterval(waitingTimer);
-      waitingTimer = null;
-      return;
-    }
-    const settings = await getSettings();
-    const probe = await probeRest(restConnFromSettings(settings)).catch(() => null);
-    if (probe?.ok) {
-      for (const t of waiting) {
-        await updateTask(t.id, { status: 'queued', error: undefined });
-      }
-      kickPipeline();
-    }
-  }, REST_POLL_INTERVAL);
 }
 
 /** 启动时复位：崩溃/重启遗留的"进行中"任务回到 queued（幂等续跑；逐条记录写，不整表覆盖） */
@@ -364,9 +450,8 @@ async function processTask(task: Task): Promise<void> {
   const stopped = () => stopAc.signal.aborted;
   try {
     const settings = await getSettings();
-    const conn = restConnFromSettings(settings);
 
-    // chat 任务（网页回复归档）：noteBody 即回复正文，跳过抓取与转写，直接进打标→（预览/写入）
+    // chat 任务（旧队列兼容）：noteBody 即正文，跳过抓取与转写，直接落卡片
     if (task.kind !== 'chat') {
       // ---- 1. 抓字幕（已有字幕则跳过，用于重试/续跑）----
       if (!task.subtitle || task.subtitle.length === 0) {
@@ -439,53 +524,46 @@ async function processTask(task: Task): Promise<void> {
       }
     }
 
-    // ---- 3+4. 打标 + 写入（不通则 waiting-rest，由轮询恢复）----
-    const probe = await probeRest(conn);
-    if (!probe.ok) {
-      await updateTask(task.id, { status: 'waiting-rest', error: probe.message });
-      notifySw(
-        '书童：等待 Obsidian 连接',
-        '笔记还没写入——Local REST API 未连接，任务已在后台挂起。请在 Obsidian 中启用 Local REST API 插件（并保持 Obsidian 打开），恢复后自动继续，无需重试。',
-      );
-      return;
-    }
+    // ---- 3. 转写完成 → 笔记卡片落入会话（连接 Obsidian 推迟到用户点击/指令存入时刻）----
     if (stopped()) throw new LlmStoppedError('');
+    const sourceUrl =
+      task.kind === 'chat'
+        ? task.sourceUrl || task.pageUrl || ''
+        : task.pageUrl || `https://www.bilibili.com/video/${task.bvid}`;
+    const sourceType: 'bilibili' | 'web' = task.kind === 'chat' ? 'web' : 'bilibili';
+    const cleanTitle = cleanBiliTitle(task.title) || task.title || '未命名笔记';
 
-    await updateTask(task.id, { status: 'tagging' });
-    let tags: string[] = [];
-    let links: string[] = [];
-    let tagWarn: string | null = null;
-    try {
-      const r = await runTagging(settings, conn, task.title, task.noteBody!, (p) =>
-        llmOnce(settings, p, llmTimeoutMs(settings, 5 * 60_000), stopAc.signal),
-      );
-      tags = r.tags;
-      links = r.links;
-      if (r.skipped) tagWarn = r.skipReason ?? '打标被跳过';
-    } catch (e) {
-      // 打标失败不丢笔记：降级存原文并提示（决策日志）
-      tagWarn = e instanceof Error ? e.message : String(e);
+    // sessionId 回退链：task.sessionId 存在且会话有效 → 直接落入；否则新建会话并回写 task.sessionId
+    let targetSessionId = task.sessionId;
+    if (!targetSessionId || !(await getSession(targetSessionId))) {
+      const created = await createSession({ title: cleanTitle, url: sourceUrl, text: '' });
+      targetSessionId = created.id;
+      await updateTask(task.id, { sessionId: targetSessionId });
+      task.sessionId = targetSessionId;
     }
-    if (stopped()) throw new LlmStoppedError('');
-    await updateTask(task.id, { draftTags: tags, draftLinks: links, tagWarn: tagWarn ?? undefined });
-    await addStep(
-      task.id,
-      '打标完成',
-      tagWarn ? `已跳过：${tagWarn}` : `标签 ${tags.length} 个 · 双链 ${links.length} 条`,
+
+    const cardMsg: ChatMessage = {
+      role: 'assistant',
+      content: '',
+      ts: Date.now(),
+      mid: uid('m_'),
+      note: {
+        title: cleanTitle,
+        body: task.noteBody!,
+        sourceUrl,
+        sourceType,
+        taskId: task.id,
+        status: 'draft',
+      },
+    };
+    await appendMessage(targetSessionId, cardMsg);
+    await updateTask(task.id, { status: 'review', error: undefined });
+    await addStep(task.id, '笔记卡片已生成', '待存入 Obsidian');
+    void notifySw(
+      '书童：笔记卡片已生成',
+      `《${cleanTitle.slice(0, 40)}》笔记卡片已生成——回到页面聊天中预览或说“存入笔记”`,
+      `ps-task-review-${task.id}`,
     );
-
-    // ---- 预览确认流（默认开）：停在待确认，用户在浮窗审阅画布/任务台编辑后经对话指令或确认按钮写入 ----
-    if (settings.previewBeforeWrite) {
-      await updateTask(task.id, { status: 'review', error: undefined });
-      await addStep(task.id, '草稿就绪', '等待审阅确认');
-      notifySw(
-        '书童：笔记草稿已就绪',
-        `《${task.title.slice(0, 40)}》草稿已就绪。点此通知直接打开预览，说“存进去”即可写入 Obsidian。`,
-        `ps-task-review-${task.id}`,
-      );
-      return;
-    }
-    await writeReviewedNote(task.id);
   } catch (e) {
     if (e instanceof LlmStoppedError) {
       // 用户停止：cancelled 收尾（保留已生成部分，非失败态）
@@ -505,92 +583,97 @@ async function processTask(task: Task): Promise<void> {
   }
 }
 
-/** review → 用户确认（可选携带编辑后的正文/标签/双链）→ 写入 Obsidian → done。
- *  previewBeforeWrite 关闭时由 processTask 直呼（编辑为 undefined 即用管线产物）。
- *  写入失败向上抛出（R4）：任务置 failed 后 rethrow，调用方（task.confirm）回 ok:false。
- *  失败后允许从 failed 直接重确认（编辑内容在首次尝试时已持久化到任务记录，重试原样沿用）。
- *  成功返回最终落盘的 notePath（对话指令写入的回执与任务卡片要用）。 */
-export async function writeReviewedNote(
-  taskId: string,
-  edits?: { body?: string; tags?: string[]; links?: string[] },
-): Promise<string> {
-  const task = await getTaskRecord(taskId);
-  // 'failed' 仅指上次写入失败（noteBody 已在册）的重试入口；其余失败态由 task.retry 走完整管线
-  if (!task || !['review', 'tagging', 'failed'].includes(task.status)) {
-    throw new Error('任务不存在或不处于可写入状态');
-  }
-  try {
-    const settings = await getSettings();
-    const conn = restConnFromSettings(settings);
-    // 1g G3：写入前终局净化标题——存量任务/异构入队路径可能在标题里残留站点后缀
-    // （连字符「-UP主-稍后再看-哔哩哔哩视频」等），剥净后再用于 H1 比对、文件名与 frontmatter，
-    // 否则任务标题 ≠ 模型干净 H1，stripDuplicateH1 判非重复不剥 → 双标题残留
-    const title = cleanBiliTitle(task.title) || task.title;
-    // 1f F8：正文首个非空行若是与任务标题归一化相等/前缀关系的「# X」，剥掉该行（composeNote 会再写标题）
-    const body = stripDuplicateH1(edits?.body?.trim() || task.noteBody || '', title);
-    if (!body) throw new Error('笔记正文为空');
-    const tags = edits?.tags ?? task.draftTags ?? [];
-    const links = edits?.links ?? task.draftLinks ?? [];
+/** 统一笔记卡片写入 Obsidian（C4）：
+ *  1. 读会话定位卡片（mid 缺省按 C1 默认目标规则：editedAt ?? savedAt ?? 消息 ts 最大者）；
+ *  2. 应用可选 edits，净化标题并剥除正文首行重复 H1；
+ *  3. 通过 Local REST API 写入（uniquePath 永不覆盖；网络错误翻译为中文友好提示，不漏出 Failed to fetch）；
+ *  4. 卡片回写 status='saved' + notePath + savedAt；
+ *  5. 若关联 B 站转写任务：按 settings.archiveRawSubtitle 归档原始字幕，并回填任务 done + notePath。 */
+export async function saveNoteCard(
+  sessionId: string,
+  mid?: string,
+  edits?: { title?: string; body?: string },
+): Promise<{ notePath: string }> {
+  const session = await getSession(sessionId);
+  if (!session) throw new Error('会话不存在，无法存入笔记');
 
-    // 先把编辑结果持久化到任务记录（R4/R5：失败重试沿用编辑；只写本任务键，不覆盖并发任务）
-    await updateTask(task.id, { status: 'writing', noteBody: body, draftTags: tags, draftLinks: links });
-    const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
-    const dirNorm = dir.endsWith('/') ? dir : dir + '/';
-    const base = sanitizeFileName(title);
-    const notePath = await uniquePath(conn, dirNorm + base + '.md');
-    const sourceUrl =
-      task.kind === 'chat'
-        ? task.sourceUrl || task.pageUrl || ''
-        : task.pageUrl || `https://www.bilibili.com/video/${task.bvid}`;
+  const targetMsg = mid
+    ? session.messages.find((m) => m.mid === mid && !!m.note) ?? null
+    : findDefaultNoteCard(session.messages);
+  if (!targetMsg?.note) {
+    throw new Error(mid ? '未找到对应的笔记卡片' : '当前会话没有可存入的笔记卡片');
+  }
+
+  const card = targetMsg.note;
+  const rawTitle = (edits?.title !== undefined ? edits.title : card.title).trim();
+  const title = cleanBiliTitle(rawTitle) || rawTitle || '未命名笔记';
+  const rawBody = (edits?.body !== undefined ? edits.body : card.body).trim();
+  const body = stripDuplicateH1(rawBody, title).trim();
+  if (!body) throw new Error('笔记正文为空，无法存入');
+
+  const settings = await getSettings();
+  const conn = restConnFromSettings(settings);
+  const dirNorm = normalizeDir(settings.noteDir.trim() || '11_Generate/');
+  const base = sanitizeFileName(title);
+
+  let notePath: string;
+  try {
+    notePath = await uniquePath(conn, `${dirNorm}${base}.md`);
     const content = composeNote({
       title,
-      url: sourceUrl,
+      url: card.sourceUrl ?? '',
       date: localDateTime(),
       body,
-      tags,
-      links,
-      ...(task.kind === 'chat' ? { sourceType: 'web' as const } : {}),
+      tags: [],
+      links: [],
+      sourceType: card.sourceType ?? 'web',
     });
     await putNote(conn, notePath, content);
+  } catch (e) {
+    throw translateRestError(conn, e);
+  }
 
-    // 原始字幕归档（可选）
-    if (settings.archiveRawSubtitle && task.subtitle?.length) {
-      try {
+  // 原始字幕归档（可选，保留既有行为；归档失败不影响主写入）
+  if (card.taskId && settings.archiveRawSubtitle) {
+    try {
+      const task = await getTaskRecord(card.taskId);
+      if (task?.subtitle?.length) {
         const rawPath = `${dirNorm}.ps-raw/${base}-${uid().slice(0, 6)}.md`;
         await putNote(
           conn,
           rawPath,
           composeRawSubtitleArchive({
             title,
-            url: sourceUrl,
+            url: card.sourceUrl ?? '',
             lang: task.subtitleLang ?? '',
             text: formatSubtitleText(task.subtitle),
           }),
         );
-      } catch {
-        // 归档失败不影响主任务
       }
+    } catch {
+      // 归档失败不影响主写入
     }
-
-    await updateTask(task.id, { status: 'done', notePath, error: undefined, incomplete: undefined });
-    await addStep(task.id, '已写入', notePath);
-    // chat 任务：归档标识持久化回会话消息（浮窗据此显示"已归档/打开笔记"）
-    if (task.kind === 'chat' && task.sessionId && task.mid) {
-      await markMessageArchived(task.sessionId, task.mid, { taskId: task.id, notePath }).catch(
-        () => undefined,
-      );
-    }
-    notifySw(
-      '书童：笔记已写入 Obsidian',
-      `《${task.title.slice(0, 40)}》已保存到 ${notePath}${task.tagWarn ? `（打标失败已跳过：${task.tagWarn.slice(0, 60)}）` : ''}${links.length ? `，双链 ${links.length} 条` : ''}`,
-    );
-    return notePath;
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    await updateTask(task.id, { status: 'failed', error: message });
-    notifySw('书童：写入 Obsidian 失败', `《${task.title.slice(0, 40)}》未写入：${message.slice(0, 120)}（草稿已保留，可重试）`, `ps-task-fail-${task.id}`);
-    throw e; // 失败必须向上传递：不得让调用方误报成功（R4）
   }
+
+  // 回写卡片状态为 saved
+  if (targetMsg.mid) {
+    await updateNoteCard(sessionId, targetMsg.mid, {
+      title: rawTitle || title,
+      body: rawBody,
+      status: 'saved',
+      notePath,
+      savedAt: Date.now(),
+    });
+  }
+
+  // 若关联 B 站转写任务，回填任务 done + notePath
+  if (card.taskId) {
+    await updateTask(card.taskId, { status: 'done', notePath, error: undefined, incomplete: undefined });
+    await addStep(card.taskId, '已写入', notePath);
+  }
+
+  void notifySw('书童：笔记已写入 Obsidian', `《${title.slice(0, 40)}》已保存到 ${notePath}`);
+  return { notePath };
 }
 
 /** 用户在预览中放弃：标记 cancelled，不写入库（failed=写入失败后放弃） */
@@ -689,70 +772,4 @@ export async function enqueueChatTask(input: {
   await putTaskRecord(task);
   await addStep(task.id, '入队', `对话回复归档 · ${input.url}`);
   return task;
-}
-
-/** 1f F3：把对话回复直接写入 Obsidian（不经 review 确认流——用户明确说"把这份总结存到笔记"）。
- *  写库段参照 writeReviewedNote：composeNote + uniquePath + putNote；tags/links 一律为空
- *  （检索式打标下期加入，回执如实说明）。同时落一条 kind='chat' 的 done 任务记录——
- *  复用任务数据结构使卡片/任务 Tab 自然呈现（F7 修复后 done 卡可点开结果视图）；
- *  sessionId+mid 经 markMessageArchived 回填消息 archived.notePath（复用现有链路）。
- *  写入失败向上抛（不落任务记录），调用方（chat.ts）包装失败回执。 */
-export async function saveReplyNoteDirect(input: {
-  title: string;
-  url: string;
-  body: string;
-  sessionId?: string;
-  mid?: string;
-}): Promise<{ taskId: string; notePath: string }> {
-  if (!input.body.trim()) throw new Error('回复内容为空');
-  const settings = await getSettings();
-  const conn = restConnFromSettings(settings);
-  const title = cleanBiliTitle(input.title) || input.title || '网页笔记';
-  // F8：回复自己写的「# 标题」若与最终标题归一化相等，剥掉（composeNote 统一写标题）
-  const body = stripDuplicateH1(input.body.trim(), title);
-  const dir = (settings.noteDir.trim().replace(/^\/+/, '') || '11_Generate/').replace(/\\/g, '/');
-  const dirNorm = dir.endsWith('/') ? dir : dir + '/';
-  const notePath = await uniquePath(conn, dirNorm + sanitizeFileName(title) + '.md');
-  const content = composeNote({
-    title,
-    url: input.url,
-    date: localDateTime(),
-    body,
-    tags: [],
-    links: [],
-    sourceType: 'web',
-  });
-  await putNote(conn, notePath, content);
-
-  // 任务记录：直接以 done 终态落盘（轨迹呈现"由对话指令直接存入 → 已写入"两步）
-  const now = Date.now();
-  const task: Task = {
-    id: uid('t_'),
-    kind: 'chat',
-    bvid: '',
-    page: 1,
-    title,
-    status: 'done',
-    createdAt: now,
-    updatedAt: Date.now(),
-    attempts: 1,
-    noteBody: body,
-    sourceUrl: input.url,
-    notePath,
-    steps: [
-      { at: now, event: '入队', detail: '由对话指令直接存入' },
-      { at: Date.now(), event: '已写入', detail: notePath },
-    ],
-    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-    ...(input.mid ? { mid: input.mid } : {}),
-  };
-  await putTaskRecord(task);
-  // 消息回填 archived.notePath（浮窗"已归档/打开笔记"徽标走现有链路）
-  if (input.sessionId && input.mid) {
-    await markMessageArchived(input.sessionId, input.mid, { taskId: task.id, notePath }).catch(
-      () => undefined,
-    );
-  }
-  notifySw('书童：笔记已写入 Obsidian', `《${title.slice(0, 40)}》已保存到 ${notePath}`);
-  return { taskId: task.id, notePath };
 }

@@ -8,14 +8,15 @@ const HOST_ID = '__pagesquire_host__';
 
 // 模块级消息监听：脚本一执行即可收消息。
 // 若放在组件 useEffect 里，动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态。
-type UiCommand = { type: 'ui.show' | 'ui.toggle' | 'ui.newChat' } | { type: 'ui.openReview'; taskId?: string };
+type UiCommand = { type: 'ui.show' | 'ui.toggle' | 'ui.newChat' } | { type: 'task.locate' | 'ui.openReview'; taskId?: string };
 const pendingCommands: UiCommand[] = [];
 chrome.runtime.onMessage.addListener((msg) => {
   const m = msg as { type?: string; taskId?: string };
   if (m?.type === 'ui.show' || m?.type === 'ui.toggle' || m?.type === 'ui.newChat') {
     pendingCommands.push({ type: m.type });
-  } else if (m?.type === 'ui.openReview') {
-    pendingCommands.push({ type: 'ui.openReview', taskId: m.taskId });
+  } else if (m?.type === 'task.locate' || m?.type === 'ui.openReview') {
+    // task.locate=通知点击定位笔记卡片；ui.openReview 为旧消息兼容（App 消费端两者同路）
+    pendingCommands.push({ type: m.type, taskId: m.taskId });
   }
 });
 

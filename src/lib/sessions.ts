@@ -1,7 +1,7 @@
 // 会话 CRUD（供浮窗使用；全部立即落盘 chrome.storage.local）
 // R5 起会话为记录级键（ps.s.<id> + ps.sessions 索引）：写操作只碰目标会话自己的键，
 // 不同标签页并发操作不同会话互不覆盖；消息追加/回写不再整表读改写。
-import type { PageStamp, Session, SessionSubtitleSource } from '../shared/types';
+import type { ChatMessage, NoteCardData, PageStamp, Session, SessionSubtitleSource } from '../shared/types';
 import {
   getSessions,
   getSessionRecord,
@@ -18,7 +18,7 @@ export async function listSessions(): Promise<Session[]> {
   const list = Object.values(map);
   for (const s of list) {
     const cleaned = s.messages.filter(
-      (m) => !(m.role === 'assistant' && !m.content && !m.error && !m.incomplete),
+      (m) => !(m.role === 'assistant' && !m.content && !m.note && !m.error && !m.incomplete),
     );
     if (cleaned.length !== s.messages.length) {
       await putSessionRecord({ ...s, messages: cleaned }); // 只写该会话记录
@@ -152,6 +152,43 @@ export async function markMessageArchived(
   const messages = s.messages.map((m) =>
     m.role === 'assistant' && m.mid === mid ? { ...m, archived } : m,
   );
+  const next = { ...s, messages, updatedAt: Date.now() };
+  await putSessionRecord(next);
+  return next;
+}
+
+/** 默认目标卡片定位（C1）：会话内全部带 note 的消息中 (note.editedAt ?? note.savedAt ?? 消息 ts) 最大者 */
+export function findDefaultNoteCard(messages: ChatMessage[]): ChatMessage | null {
+  let best: ChatMessage | null = null;
+  let bestTs = -1;
+  for (const m of messages) {
+    if (!m.note) continue;
+    const score = m.note.editedAt ?? m.note.savedAt ?? m.ts;
+    if (score >= bestTs) {
+      bestTs = score;
+      best = m;
+    }
+  }
+  return best;
+}
+
+/** 更新会话内指定笔记卡片（记录级写）：按 mid 合并 patch 到 m.note；找不到返回 null */
+export async function updateNoteCard(
+  sessionId: string,
+  mid: string,
+  patch: Partial<NoteCardData>,
+): Promise<Session | null> {
+  const s = await getSessionRecord(sessionId);
+  if (!s) return null;
+  let found = false;
+  const messages = s.messages.map((m) => {
+    if (m.mid === mid && m.note) {
+      found = true;
+      return { ...m, note: { ...m.note, ...patch } };
+    }
+    return m;
+  });
+  if (!found) return null;
   const next = { ...s, messages, updatedAt: Date.now() };
   await putSessionRecord(next);
   return next;

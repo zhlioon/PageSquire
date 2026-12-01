@@ -23,8 +23,6 @@ export interface Settings {
   restApiKey: string;
   /** 笔记目标目录（vault 相对路径，默认 11_Generate/） */
   noteDir: string;
-  /** 打标规则文件路径（vault 相对路径，空 = 跳过打标） */
-  tagRulesPath: string;
   /** 会话自动清理天数 */
   sessionRetentionDays: number;
   /** 浮窗自动展开（切页后自动重新呼出） */
@@ -36,8 +34,6 @@ export interface Settings {
   archiveRawSubtitle: boolean;
   /** 转写提示词覆盖（空 = 使用内置默认） */
   transcribePromptOverride: string;
-  /** 转笔记写入前预览确认（默认开；关闭则转写完直接写入 Obsidian） */
-  previewBeforeWrite: boolean;
   /** 任务系统通知（D6 默认关）：review 就绪/写入完成/失败/等待 Obsidian/入队回执等系统通知；
    *  关闭时任务状态由悬浮球红点与任务 Tab 徽标呈现 */
   taskNotifications: boolean;
@@ -125,6 +121,32 @@ export interface ChatMessage {
   search?: SearchTrace;
   /** 已归档到 Obsidian：taskId 在入队时写入，notePath 在任务台确认写入成功后回填 */
   archived?: { taskId: string; notePath?: string };
+  /** 统一笔记卡片：存在时本条消息在气泡内渲染为内嵌笔记预览卡（content 为空串，
+   *  卡片文字一律以 note 为准）。旧消息没有此字段。 */
+  note?: NoteCardData;
+}
+
+/** 统一笔记草稿卡片（2026-12 收口）：聊天内嵌预览、原位编辑、自然语言修改与存入 Obsidian
+ *  共用此唯一载体，替代旧的「任务草稿确认写入 / 对话回复直接存入」双轨。
+ *  B 站转写完成后同样落成卡片进会话（全文字幕转写能力保留，连接 Obsidian 推迟到存入时刻）。 */
+export interface NoteCardData {
+  /** 笔记标题（纯文本，不含 #） */
+  title: string;
+  /** Markdown 正文（不含 H1 标题行；写入时由 composeNote 统一补标题） */
+  body: string;
+  /** 来源页面 URL */
+  sourceUrl?: string;
+  sourceType?: 'bilibili' | 'web';
+  /** 关联的 B 站转写任务 id（存入成功后回填任务 done + notePath；无任务关联时不填） */
+  taskId?: string;
+  /** draft=待存入；saved=已写入 Obsidian。同一卡片再次存入按「永不覆盖」另存时间戳新文件 */
+  status: 'draft' | 'saved';
+  /** 最近一次写入的 vault 相对路径（status=saved 时有值） */
+  notePath?: string;
+  /** 最近一次存入时间 */
+  savedAt?: number;
+  /** 最近一次手动编辑保存时间。「默认目标卡片」= 全部卡片中 editedAt ?? savedAt ?? 消息 ts 最大者 */
+  editedAt?: number;
 }
 
 export interface Session {
@@ -163,13 +185,13 @@ export type TaskStatus =
   | 'queued' // 排队中
   | 'fetching' // 抓字幕
   | 'transcribing' // 转写中
-  | 'tagging' // 打标中
-  | 'review' // 转写完成，待用户在任务台预览确认
-  | 'writing' // 写入 Obsidian
-  | 'waiting-rest' // Local REST 不可达，等待恢复后自动继续
+  | 'tagging' // 打标中（旧管线遗留状态，仅旧任务记录可能出现，新管线不再产生）
+  | 'review' // 转写完成，笔记卡片已落入会话待存入
+  | 'writing' // 写入 Obsidian（旧管线遗留状态，仅旧任务记录可能出现）
+  | 'waiting-rest' // Local REST 不可达（旧管线遗留状态，仅旧任务记录可能出现）
   | 'done'
   | 'failed'
-  | 'cancelled'; // 用户在预览中放弃
+  | 'cancelled'; // 用户放弃
 
 export interface SubtitleLine {
   from: number;

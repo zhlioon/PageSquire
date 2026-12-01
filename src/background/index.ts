@@ -13,18 +13,19 @@ import {
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { registerChatPort } from './chat';
 import {
+  composeNote,
   enqueueTask,
   enqueueChatTask,
   kickPipeline,
   recoverStaleTasks,
   setPipelineOwner,
   uniquePath,
-  writeReviewedNote,
+  saveNoteCard,
   cancelReviewedTask,
   stopRunningTask,
   retryTask,
 } from '../lib/pipeline';
-import { pruneExpiredSessions, markMessageArchived } from '../lib/sessions';
+import { pruneExpiredSessions, markMessageArchived, updateNoteCard } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
 import {
@@ -38,7 +39,6 @@ import {
 void chrome.storage.sync.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => undefined);
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
-import { composeNote } from '../lib/tagging';
 import { cleanBiliTitle, sanitizeFileName, localDateTime, normalizeDir } from '../shared/util';
 
 setPipelineOwner('sw');
@@ -137,14 +137,14 @@ chrome.notifications.onClicked.addListener((notifId) => {
   }
 });
 
-/** 通知直达审阅：优先唤起活动标签页的浮窗并展开该任务编辑器；
+/** 通知直达卡片定位：优先唤起活动标签页的浮窗并定位该任务的笔记卡片；
  *  活动页承载不了浮窗（新标签页/浏览器内部页/扩展页等）→ 静默回落任务台深链，绝不"点了没反应"。 */
 async function openTaskReview(taskId: string): Promise<void> {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (tab?.id && (await summonFloating(tab.id, 'ui.show')).ok) {
       await chrome.tabs
-        .sendMessage(tab.id, { type: 'ui.openReview', taskId })
+        .sendMessage(tab.id, { type: 'task.locate', taskId })
         .catch(() => undefined);
       return;
     }
@@ -536,17 +536,44 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         return;
       }
-      case 'task.confirm': {
-        // 预览确认：携带（可选）编辑后的正文/标签/双链，从 review 继续写入
-        const { taskId, body, tags, links } = msg as {
-          taskId: string;
-          body?: string;
-          tags?: string[];
-          links?: string[];
-        };
+      case 'note.save': {
+        // 统一笔记卡片写入 Obsidian（mid 缺省按默认目标规则定位）
+        const { sessionId, mid } = msg as { sessionId?: string; mid?: string };
+        if (!sessionId) {
+          sendResponse({ ok: false, message: '缺少会话 ID' });
+          return;
+        }
         try {
-          const notePath = await withKeepalive(() => writeReviewedNote(taskId, { body, tags, links }));
-          sendResponse({ ok: true, notePath }); // 回执（对话指令写入）需要最终落盘路径
+          const { notePath } = await withKeepalive(() => saveNoteCard(sessionId, mid));
+          sendResponse({ ok: true, notePath });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'note.updateCard': {
+        // 手动编辑笔记卡片后写回会话记录（置 editedAt，status 不变）
+        const { sessionId, mid, title, body } = msg as {
+          sessionId?: string;
+          mid?: string;
+          title?: string;
+          body?: string;
+        };
+        if (!sessionId || !mid) {
+          sendResponse({ ok: false, message: '缺少会话 ID 或消息 ID' });
+          return;
+        }
+        try {
+          const session = await updateNoteCard(sessionId, mid, {
+            title: title ?? '',
+            body: body ?? '',
+            editedAt: Date.now(),
+          });
+          if (!session) {
+            sendResponse({ ok: false, message: '未找到对应的笔记卡片' });
+            return;
+          }
+          sendResponse({ ok: true, session });
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
         }

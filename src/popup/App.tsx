@@ -1,16 +1,10 @@
-// popup：任务中心（A3 task-card 视觉；队列/重试/深链/预览确认编辑器 + 页面问答入口）
-// 1b：B 站「字幕转笔记」按钮已删（转笔记走浮窗对话指令）；任务台仍是状态视图完整版——
-// 编辑器保留确认按钮，并提示浮窗内也可用对话指令写入。
-// T1：预览编辑草稿防抖落盘到任务记录（重开恢复，与浮窗审阅画布共用 useNoteDraft）；
-// T2：待办置顶不受 30 条截断；T3：chat/bili 任务统一预览确认流 + 打开笔记（obsidian://）/返回来源。
-// 通知回落深链：popup.html?task=<id> 自动展开该任务的编辑器。
-// A3：任务行升级 task-card（整卡可点开编辑器/详情，操作按钮同级不嵌套；不加删除——保持现有操作集）。
-import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Task } from '../shared/types';
+// popup：任务中心（A3 task-card 视觉；任务进度/状态列表 + 取消/重试/打开笔记/返回来源 + 页面问答入口）
+// 统一笔记卡片收口：预览编辑与存入已统一到页面聊天内的笔记卡片；本页保留状态监控、取消与重试。
+// T2：待办置顶不受 30 条截断；T3：打开笔记（obsidian://）/返回来源。
+import { useEffect, useState } from 'preact/hooks';
+import type { Task, TaskStatus } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
 import { getTasks, getTaskIndex, getSettings, onStorageChanged, sweepOrphans, KEYS } from '../shared/storage';
-import { useNoteDraft } from '../shared/review-draft';
-import { renderMarkdown } from '../lib/md';
 import { Icon, Logo } from '../shared/ui/Icon';
 import '../shared/design/tokens.css';
 import '../shared/design/base.css';
@@ -20,11 +14,11 @@ import './styles.css';
 /** 标签页形态打开时的来源标签页 id（SW open.page 写入 ?summon=；工具栏弹窗形态为 null）。
  *  「页面问答」据此唤回来源页面的浮窗——任务台自己是扩展页，唤自身必失败。 */
 const summonFrom = Number(new URLSearchParams(location.search).get('summon')) || null;
-/** 深链任务 id（通知点击时活动页承载不了浮窗的回落路径）：review 态自动展开编辑器 */
-const deepTaskId = new URLSearchParams(location.search).get('task');
 
 /** 未完结状态（T2：全部置顶，时间正序） */
-const PENDING_STATUSES = ['queued', 'fetching', 'transcribing', 'tagging', 'review', 'writing', 'waiting-rest', 'failed'];
+const PENDING_STATUSES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'review', 'writing', 'waiting-rest', 'failed'];
+/** 运行中可停止的状态（发 task.stopRunning） */
+const STOPPABLE_STATUSES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'waiting-rest'];
 
 export function App() {
   /** 活动标签页是扩展自身（任务台标签页形态） */
@@ -138,7 +132,7 @@ export function App() {
       <div class="queue" data-testid="popup-queue">
         {tasks.length === 0 && <div class="empty-queue">暂无任务</div>}
         {tasks.map((t) => (
-          <TaskRow key={t.id} task={t} autoOpen={!!deepTaskId && t.id === deepTaskId} />
+          <TaskRow key={t.id} task={t} />
         ))}
         {doneCapped && <div class="done-capped">已完成任务较多，仅显示最近 30 条；未完结任务始终全部展示</div>}
       </div>
@@ -152,41 +146,22 @@ function sourceUrlOf(task: Task): string | undefined {
   return task.pageUrl || (task.bvid ? `https://www.bilibili.com/video/${task.bvid}` : undefined);
 }
 
-function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
+function TaskRow({ task }: { task: Task }) {
   const [busy, setBusy] = useState(false);
-  // 预览编辑态（review/写入失败任务）：正文 Markdown + 标签 + 双链（草稿逻辑与浮窗审阅抽屉共用）
-  const [editing, setEditing] = useState(false);
-  const d = useNoteDraft(task);
   // 打开笔记的提示（未配置 vault 名时显示路径）
   const [noteHint, setNoteHint] = useState('');
-  // U5：编辑/预览切换（预览用与浮窗同一 Markdown renderer，含表格）
-  const [previewing, setPreviewing] = useState(false);
-  // 深链（popup.html?task=<id>，通知回落路径）：review 态自动展开编辑器
-  const autoOpenedRef = useRef(false);
-  useEffect(() => {
-    if (autoOpen && !autoOpenedRef.current && task.status === 'review') {
-      autoOpenedRef.current = true;
-      startEdit();
-    }
-  }, [autoOpen, task.status]);
 
   async function retry() {
     setBusy(true);
-    await chrome.runtime.sendMessage({ type: 'task.retry', taskId: task.id });
+    await chrome.runtime.sendMessage({ type: 'task.retry', taskId: task.id }).catch(() => undefined);
     setBusy(false);
   }
 
-  function startEdit() {
-    d.resetFromTask(); // 每次进入重读任务记录（沿用已落盘的编辑，跨入口接力）
-    setEditing(true);
-  }
-
-  async function confirmWrite() {
-    if (await d.confirmWrite()) setEditing(false); // 失败保留编辑态与原因（R4），就地重试
-  }
-
-  async function discard() {
-    if (await d.discard()) setEditing(false);
+  async function cancel() {
+    setBusy(true);
+    const type = STOPPABLE_STATUSES.includes(task.status) ? 'task.stopRunning' : 'task.cancel';
+    await chrome.runtime.sendMessage({ type, taskId: task.id }).catch(() => undefined);
+    setBusy(false);
   }
 
   /** T3 打开笔记：配置 vault 名 → obsidian:// 直达；未配置 → 复制路径并提示 */
@@ -230,23 +205,15 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
               : 'run';
   const isChat = task.kind === 'chat';
   const srcUrl = sourceUrlOf(task);
-  // A3 整卡可点开：review/failed → 编辑器；done → 打开笔记。编辑器展开时移除覆盖层，避免遮挡输入。
-  const cardOpenable =
-    !editing && (task.status === 'review' || task.status === 'failed' || (task.status === 'done' && !!task.notePath));
-  const cardOpenLabel =
-    task.status === 'review'
-      ? '预览并确认'
-      : task.status === 'failed'
-        ? '查看任务详情'
-        : '打开笔记';
-  function onCardOpen() {
-    if (task.status === 'review' || task.status === 'failed') startEdit();
-    else void openNote();
-  }
+  const canRetry = task.status === 'failed' || task.status === 'waiting-rest';
+  const canCancel = STOPPABLE_STATUSES.includes(task.status) || task.status === 'review' || task.status === 'failed';
+  // A3 整卡可点开：仅 done 且有 notePath 时整卡打开笔记，其余展示态不提供无目标的整卡点击层
+  const cardOpenable = task.status === 'done' && !!task.notePath;
+
   return (
     <div class={`task-card ps-task ${statusCls}`} data-testid="task-row" data-status={task.status} data-kind={task.kind ?? 'bili'}>
       {cardOpenable && (
-        <button type="button" class="task-open" aria-label={cardOpenLabel} title={cardOpenLabel} onClick={onCardOpen} />
+        <button type="button" class="task-open" aria-label="打开笔记" title="打开笔记" onClick={openNote} />
       )}
       <div class="task-header">
         <span class="kind-chip" title={isChat ? '网页回复归档' : 'B站字幕转笔记'}>
@@ -263,27 +230,28 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
         </div>
       )}
       {task.status === 'done' && task.notePath && <div class="tpath">{task.notePath}</div>}
-      {task.status === 'review' && !editing && <div class="review-hint">草稿就绪，请预览确认后写入</div>}
-      {task.incomplete === 'truncated' && (task.status === 'review' || (task.status === 'failed' && editing)) && (
-        <div class="rev-warn">内容已截断：模型输出达到长度上限，正文可能不完整，可编辑补全后写入</div>
-      )}
-      {/* 限定 failed 态展示：重跑期间（queued/running）不再提示"上次超时"，避免误导。
-          文案如实区分：零输出时不称"已保留部分结果"（与错误行文案一致） */}
-      {task.status === 'failed' && task.incomplete === 'timeout' && (
-        <div class="rev-warn">
-          上次转写超时，点「↻ 重试」重新转写{task.partialBody ? '（超时前的部分内容可在浮窗画布查看）' : ''}
+      {task.status === 'review' && (
+        <div class="review-hint" data-testid="review-hint">
+          笔记卡片已在页面聊天中生成，回页面查看/存入
         </div>
       )}
-      {/* T3 返回来源：全状态统一显示、固定排在按钮行最右（各状态专属按钮在前，列表逐行对齐） */}
+      {task.incomplete === 'truncated' && task.status === 'review' && (
+        <div class="rev-warn">内容已截断：模型输出达到长度上限，正文可能不完整，可回页面聊天卡片中编辑补全后存入</div>
+      )}
+      {/* 限定 failed 态展示：重跑期间（queued/running）不再提示"上次超时"，避免误导 */}
+      {task.status === 'failed' && task.incomplete === 'timeout' && (
+        <div class="rev-warn">上次转写超时，点「↻ 重试」重新转写</div>
+      )}
+      {/* 操作按钮行：重试 / 取消 / 打开笔记 / 返回来源 */}
       <div class="t2 task-actions">
-        {(task.status === 'failed' && !editing) || task.status === 'waiting-rest' ? (
+        {canRetry && (
           <button class="card-btn retry" disabled={busy} onClick={retry} data-testid="btn-retry">
             {busy ? '重试中…' : '↻ 重试'}
           </button>
-        ) : null}
-        {task.status === 'review' && !editing && (
-          <button class="card-btn review-btn" disabled={busy} onClick={startEdit} data-testid="btn-review">
-            预览并确认
+        )}
+        {canCancel && (
+          <button class="card-btn" disabled={busy} onClick={cancel} data-testid="btn-cancel">
+            取消
           </button>
         )}
         {task.status === 'done' && task.notePath && (
@@ -299,68 +267,6 @@ function TaskRow({ task, autoOpen }: { task: Task; autoOpen?: boolean }) {
       </div>
       {noteHint && (
         <div class="rev-warn" data-testid="open-note-hint">{noteHint}</div>
-      )}
-      {((task.status === 'review' && editing) ||
-        // 写入失败后保留编辑器（R4）：编辑内容已持久化到任务，就地重试不丢弃
-        (task.status === 'failed' && editing)) && (
-        <div class="review-editor" data-testid="review-editor">
-          {/* 1b：任务台是状态视图完整版（保留确认按钮）；提示浮窗内的对话指令路径 */}
-          <div class="chat-cmd-tip">浮窗内也可用对话指令写入：对书童说「存进去」即可。</div>
-          <div class="rev-label">
-            笔记正文（Markdown{previewing ? ' · 预览' : '，可编辑；草稿自动保存'}）
-            <button
-              class="prev-toggle"
-              disabled={d.busy}
-              onClick={() => setPreviewing((v) => !v)}
-              data-testid="btn-preview-toggle"
-            >
-              {previewing ? '编辑' : '预览'}
-            </button>
-          </div>
-          {previewing ? (
-            <div
-              class="rev-preview"
-              data-testid="rev-preview"
-              dangerouslySetInnerHTML={{ __html: renderMarkdown(d.draftBody || '（空）') }}
-            />
-          ) : (
-            <textarea
-              class="rev-body"
-              rows={14}
-              value={d.draftBody}
-              onInput={(e) => d.setBody((e.target as HTMLTextAreaElement).value)}
-              data-testid="review-body"
-            />
-          )}
-          <div class="rev-label">标签（逗号分隔）</div>
-          <input
-            class="rev-tags"
-            value={d.draftTags}
-            onInput={(e) => d.setTags((e.target as HTMLInputElement).value)}
-            data-testid="review-tags"
-          />
-          <div class="rev-label">双链（逗号分隔，[[页面名]]）</div>
-          <input
-            class="rev-links"
-            value={d.draftLinks}
-            onInput={(e) => d.setLinks((e.target as HTMLInputElement).value)}
-            data-testid="review-links"
-          />
-          {task.tagWarn && <div class="rev-warn">打标提示：{task.tagWarn}</div>}
-          {d.writeError && (
-            <div class="rev-warn" data-testid="write-error">
-              写入失败：{d.writeError}（编辑内容已保留，可直接重试）
-            </div>
-          )}
-          <div class="rev-actions">
-            <button class="rev-ok" disabled={d.busy || !d.draftBody.trim()} onClick={confirmWrite} data-testid="btn-confirm-write">
-              {d.busy ? '写入中…' : '确认写入 Obsidian'}
-            </button>
-            <button class="rev-no" disabled={d.busy} onClick={discard} data-testid="btn-discard">
-              放弃
-            </button>
-          </div>
-        </div>
       )}
     </div>
   );

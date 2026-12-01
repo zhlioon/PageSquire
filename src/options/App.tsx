@@ -217,7 +217,7 @@ function DataScope() {
       <b>数据发送范围</b>
       <ul>
         <li>网页问答：把当前页面的<b>标题、URL、正文摘录</b>（或你选中的文本）与<b>本会话对话历史</b>发送给你配置的 LLM 服务生成回答；</li>
-        <li>B 站转笔记 / 网页归档：把<b>视频标题与字幕全文</b>（或归档正文）及你的<b>打标规则文件内容</b>发送给 LLM 服务；</li>
+        <li>B 站转笔记：把<b>视频标题与字幕全文</b>发送给 LLM 服务整理为笔记卡片；</li>
         <li>API Key 用于向配置的模型服务鉴权；启用模型配置同步时由浏览器提供同步服务；</li>
         <li>笔记写入仅经本机 127.0.0.1 的 Obsidian Local REST API，不经外网。</li>
       </ul>
@@ -1289,7 +1289,7 @@ export function App() {
           </section>
 
           <section class="settings-section" aria-label="笔记与归档设置" hidden={active !== 'notes'}>
-            {sectionTitle('笔记与归档', '确定笔记写到哪里，以及如何整理和确认。')}
+            {sectionTitle('笔记与归档', '确定笔记写到哪里，以及转写与归档方式。')}
             <FieldGroup id="setting-noteDir" label="笔记目标目录" hint="知识库内的相对路径，例如 11_Generate/。">
               <input
                 class="field"
@@ -1301,31 +1301,7 @@ export function App() {
                 onInput={(e) => patchField('noteDir', (e.target as HTMLInputElement).value)}
               />
             </FieldGroup>
-            <FieldGroup
-              id="setting-tagRulesPath"
-              label="打标规则文件路径"
-              hint="选填。留空时跳过打标；填写后按知识库内的规则文件生成标签与双链。"
-            >
-              <input
-                class="field"
-                type="text"
-                id="setting-tagRulesPath"
-                data-testid="tag-rules-path"
-                value={s.tagRulesPath}
-                placeholder="例如：00_Rules/打标规则.md"
-                onInput={(e) => patchField('tagRulesPath', (e.target as HTMLInputElement).value)}
-              />
-              <p class="hint">该文件需放在 vault 内，内容为自定义打标/双链规则，将由 AI 读取并执行。</p>
-            </FieldGroup>
             <div class="toggle-list">
-              <ToggleRow
-                id="setting-previewBeforeWrite"
-                label="写入前预览确认"
-                desc="转写/归档完成后停在「待确认」，在任务台预览/修改后再写入；关闭则直接写入 Obsidian。"
-                testid="preview-before-write"
-                checked={s.previewBeforeWrite}
-                onChange={(v) => patchField('previewBeforeWrite', v)}
-              />
               <ToggleRow
                 id="setting-archiveRawSubtitle"
                 label="转笔记时同步归档原始字幕"

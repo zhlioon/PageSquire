@@ -40,14 +40,12 @@ export const DEFAULT_SETTINGS: Settings = {
   restPort: 27123,
   restApiKey: '',
   noteDir: '11_Generate/',
-  tagRulesPath: '',
   sessionRetentionDays: 30,
   autoExpand: false,
   /** 会话按页面绑定默认开：换页面（URL 变了）即新会话，避免上一个页面的上下文串进下一个页面造成污染 */
   sessionPerTab: true,
   archiveRawSubtitle: false,
   transcribePromptOverride: '',
-  previewBeforeWrite: true,
   /** D6：任务系统通知默认全关（状态由悬浮球红点与任务 Tab 徽标呈现） */
   taskNotifications: false,
   obsidianVaultName: '',
@@ -101,7 +99,7 @@ export const TOOL_STATUS_LABELS: Record<string, string> = {
   inspect_page: '正在查看页面',
   refresh_page: '正在重新读取网页',
   convert_video_to_note: '正在准备转笔记',
-  save_note_draft: '正在存入笔记',
-  save_note_from_reply: '正在存入笔记',
+  present_note_draft: '正在整理笔记',
+  save_note: '正在存入笔记',
 };
 export const TOOL_STATUS_FALLBACK = '正在处理';
