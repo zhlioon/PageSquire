@@ -1,0 +1,293 @@
+{
+  "suite": "note-card-unit",
+  "timestamp": "2026-12-01T15:23:55.252Z",
+  "total": 42,
+  "pass": 42,
+  "fail": 0,
+  "byGroup": {
+    "normalizeNoteTags": {
+      "total": 9,
+      "pass": 9,
+      "fail": 0
+    },
+    "findDefaultNoteCard": {
+      "total": 7,
+      "pass": 7,
+      "fail": 0
+    },
+    "translateRestError": {
+      "total": 9,
+      "pass": 9,
+      "fail": 0
+    },
+    "stripDuplicateH1": {
+      "total": 8,
+      "pass": 8,
+      "fail": 0
+    },
+    "composeNote": {
+      "total": 4,
+      "pass": 4,
+      "fail": 0
+    },
+    "buildLlmMessages": {
+      "total": 5,
+      "pass": 5,
+      "fail": 0
+    }
+  },
+  "cases": [
+    {
+      "group": "normalizeNoteTags",
+      "name": "数组输入常规去重保序",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "中英文逗号/顿号/换行字符串拆分",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "前导 # 与 ### 清理 + 首尾空白与纯空白项过滤",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "字符串混合前导 # 与重复去重保序",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "超过 20 项上限截断",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "null 容错返回空数组",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "undefined 容错返回空数组",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "数字容错返回空数组",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "混合类型数组容错（忽略非字符串项）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "空数组返回 null",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "无 note 的普通消息返回 null",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "单卡返回该卡",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "多卡按 ts 取最新",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "savedAt 高于后卡 ts 时优先",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "editedAt 高于 savedAt 与后卡 ts（手改第2卡默认切换）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "同分值取后者",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "TypeError(Failed to fetch) 翻译为中文离线提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "AbortError 翻译为中文离线提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "ECONNREFUSED 翻译为中文离线提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "HTTP 401 翻译为认证失败提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "普通 HTTP 500 原样透传",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "非 Error 对象包装为 Error 透传",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "定量断言：网络/401 分支 100% 含「笔记内容已保留，可重试」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "定量断言：网络/401 分支「草稿」出现次数 === 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "定量断言：网络/401 分支 Failed to fetch 出现次数 === 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "完全一致 H1 剥离",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "全半角标点与大小写归一化剥离",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "长度 >= 8 的双向前缀剥离（H1 更长）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "长度 >= 8 的双向前缀剥离（标题更长）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "短标题 < 8 字不误剥",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "前导空行后首行 H1 剥离",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "非 H1（如 ##）不剥离",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "只剥一次（保留第二个 H1）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNote",
+      "name": "完整元信息输出精确 YAML frontmatter 与唯一 H1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNote",
+      "name": "空 tags 不输出 tags: 段",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNote",
+      "name": "sourceType=bilibili 正确输出",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNote",
+      "name": "title 与 tags 含引号/换行/超长截断的 YAML 安全转义（限长 40）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "无卡片会话 system 不追加【笔记卡片清单】块与默认目标全文",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "多卡会话 system 含【笔记卡片清单】及全部序号/字数/状态/默认目标标识",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "多卡会话 system 含默认目标元信息摘要行",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "多卡会话 system 含【默认目标笔记卡片全文】",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "卡片消息 content===\"\" 不作为空助手消息误入历史（上下文由 system 卡片清单承载）",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

@@ -529,7 +529,7 @@ try {
   const t7bMsg = String(t7bRes?.message ?? '');
   const t7bNoRaw = !/failed to fetch/i.test(t7bMsg);
   rec.record('T7b-write-fail-friendly-error',
-    t7bRes?.ok === false && t7bMsg.includes('无法连接 Obsidian') && t7bMsg.includes('草稿已保留') && t7bNoRaw,
+    t7bRes?.ok === false && t7bMsg.includes('无法连接 Obsidian') && t7bMsg.includes('笔记内容已保留，可重试') && !t7bMsg.includes('草稿') && t7bNoRaw,
     `ok=${t7bRes?.ok} msg="${t7bMsg.slice(0, 80)}"`);
 
   // ---- 清理 ----

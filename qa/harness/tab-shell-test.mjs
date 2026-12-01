@@ -346,7 +346,7 @@ try {
   await p.waitForTimeout(200);
   rec.record('TS2a-pending-dot-and-count', pending1 && menuCount1.trim() === '1',
     `hasPending=${pending1} menuCount="${menuCount1.trim()}"`);
-  // R4：就绪任务在对话流出现提醒卡片；运行中任务不渲染
+  // R2：review 任务不再在对话流插入多余 task-card（由内嵌 note-card 承接）；运行中任务亦不渲染
   const readyCards = await p.locator('[data-testid="task-card"][data-status="review"]').count();
   const runningCards = await p.getByTestId('task-card').evaluateAll(
     (els) =>
@@ -354,7 +354,7 @@ try {
         ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(el.dataset.status),
       ).length,
   );
-  rec.record('TS2a2-ready-card-in-chat', readyCards === 1 && runningCards === 0,
+  rec.record('TS2a2-ready-card-in-chat', readyCards === 0 && runningCards === 0,
     `readyCard=${readyCards} runningCards=${runningCards}`);
   // 统一笔记卡片收口：审阅画布已删除，点任务卡定位到聊天流内对应 note-card 并短暂高亮
   await openTasks();
@@ -701,20 +701,20 @@ try {
     const n16 = Date.now();
     await writeTaskRecord(ctrl, {
       id: 't_qa_ts16_legacy', kind: 'bili', bvid: 'BV1TS16LEGACY', page: 1,
-      title: 'TS16遗留孤儿卡', status: 'review',
+      title: 'TS16遗留孤儿卡', status: 'failed', error: '模拟失败',
       createdAt: n16 - 3000, updatedAt: n16, attempts: 1,
       noteBody: 'x', draftTags: [], draftLinks: [],
     });
     await writeTaskRecord(ctrl, {
       id: 't_qa_ts16_born', kind: 'bili', bvid: 'BV1TS16BORN', page: 1,
-      title: 'TS16出生会话A卡', status: 'review',
+      title: 'TS16出生会话A卡', status: 'failed', error: '模拟失败',
       createdAt: n16 - 2000, updatedAt: n16, attempts: 1,
       noteBody: 'x', draftTags: [], draftLinks: [],
       cardBirthSessionId: 'tabshell-a', cardAnchor: 1,
     });
     await writeTaskRecord(ctrl, {
       id: 't_qa_ts16_other', kind: 'bili', bvid: 'BV1TS16OTHER', page: 1,
-      title: 'TS16出生会话B卡', status: 'review',
+      title: 'TS16出生会话B卡', status: 'failed', error: '模拟失败',
       createdAt: n16 - 1000, updatedAt: n16, attempts: 1,
       noteBody: 'x', draftTags: [], draftLinks: [],
       sessionId: 'tabshell-b',

@@ -358,7 +358,8 @@ try {
       cardCount === 1 &&
       hasSaveBtn &&
       hasEditBtn &&
-      statusText.includes('草稿 · 未存入') &&
+      statusText.trim() === '未存入' &&
+      !statusText.includes('草稿') &&
       cardBodyText.trim().length > 10 &&
       !!noteMsg &&
       noteMsg.content === '' &&
@@ -734,29 +735,38 @@ try {
     const errText = ((await card.getByTestId('note-card-error').textContent()) ?? '').trim();
     const statusWhileFail = await card.getAttribute('data-status');
     const bodyKept = ((await card.getByTestId('note-card-body').textContent()) ?? '').includes('不应被疑问句误写');
-    const draftHintMatches = errText.match(/草稿(?:内容)?已保留/g) ?? [];
+    const keepHintMatches = errText.match(/已保留/g) ?? [];
+    const draftWordCount = (errText.match(/草稿/g) ?? []).length;
+    const fetchWordCount = (errText.match(/failed to fetch/gi) ?? []).length;
     const friendlyCn =
       errText.includes('无法连接 Obsidian') &&
       errText.includes('Local REST API') &&
-      draftHintMatches.length === 1 &&
-      !errText.includes('草稿内容已保留') &&
-      !/failed to fetch/i.test(errText);
+      errText.includes('笔记内容已保留，可重试') &&
+      keepHintMatches.length === 1 &&
+      draftWordCount === 0 &&
+      fetchWordCount === 0;
     await shot(page, 'note-card-08-obsidian-offline-error.png');
     rec.record(
       'N8a-obsidian-disconnected-friendly-error',
       friendlyCn && statusWhileFail === 'draft' && bodyKept,
-      `status=${statusWhileFail} bodyKept=${bodyKept} draftHintCount=${draftHintMatches.length} err="${errText}"`,
+      `status=${statusWhileFail} bodyKept=${bodyKept} keepCount=${keepHintMatches.length} draftCount=${draftWordCount} fetchCount=${fetchWordCount} err="${errText}"`,
     );
 
-    // 8a-quick：快速通道「存入笔记」在死端口离线时回执同样不重复「草稿已保留」
+    // 8a-quick：快速通道「存入笔记」在死端口离线时回执同样为「笔记内容已保留，可重试」且不重复
     await sendPrompt('存入笔记');
     await page.waitForTimeout(900);
     const quickOfflineErr = ((await page.locator('article.answer').last().textContent()) ?? '').trim();
-    const quickDraftMatches = quickOfflineErr.match(/草稿(?:内容)?已保留/g) ?? [];
+    const quickKeepMatches = quickOfflineErr.match(/已保留/g) ?? [];
+    const quickDraftCount = (quickOfflineErr.match(/草稿/g) ?? []).length;
+    const quickFetchCount = (quickOfflineErr.match(/failed to fetch/gi) ?? []).length;
     rec.record(
       'N8a2-quick-save-offline-no-dup-hint',
-      quickOfflineErr.includes('无法连接 Obsidian') && quickDraftMatches.length === 1 && !/failed to fetch/i.test(quickOfflineErr),
-      `draftHintCount=${quickDraftMatches.length} reply="${quickOfflineErr.slice(0, 100)}"`,
+      quickOfflineErr.includes('无法连接 Obsidian') &&
+        quickOfflineErr.includes('笔记内容已保留，可重试') &&
+        quickKeepMatches.length === 1 &&
+        quickDraftCount === 0 &&
+        quickFetchCount === 0,
+      `keepCount=${quickKeepMatches.length} draftCount=${quickDraftCount} fetchCount=${quickFetchCount} reply="${quickOfflineErr.slice(0, 100)}"`,
     );
 
     // 恢复 mock REST 端口后重存成功
@@ -1023,6 +1033,10 @@ try {
           note: {
             title: '超长标题测试统一笔记卡片在移动端窄视口下的折行与排版表现',
             body: '## 长段测试\n\n这是一段用于验证窄视口下卡片正文不会超出面板宽度的示例文本，含长链接 `https://example.org/very-long-segment-for-narrow-viewport-check/index.html`。',
+            sourceUrl: 'https://www.bilibili.com/video/BV1VeryLongSegmentForNarrowViewportOverflowCheck20261201/?p=1&spm_id_from=333.999.0.0',
+            sourceType: 'bilibili',
+            date: '2026-12-01 23:45',
+            tags: ['人工智能', '知识管理', '效率工具', '前端工程', '长标签窄视口折行验证'],
             status: 'saved',
             notePath: '11_Generate/.ps-qa-notecard/超长路径/超长标题测试统一笔记卡片-20261201-181500.md',
             savedAt: Date.now() - 500,
@@ -1074,11 +1088,11 @@ try {
     await shot(page, 'note-card-11b-narrow-edit.png');
     const narrowOk =
       !!previewOverflow &&
-      previewOverflow.scrollDiff <= 2 &&
+      previewOverflow.scrollDiff === 0 &&
       previewOverflow.rightOverflow <= 2 &&
       previewOverflow.viewportOverflow <= 0 &&
       !!editOverflow &&
-      editOverflow.scrollDiff <= 2 &&
+      editOverflow.scrollDiff === 0 &&
       editOverflow.rightOverflow <= 2 &&
       editOverflow.viewportOverflow <= 0;
     rec.record(
@@ -1087,6 +1101,394 @@ try {
       `preview=${JSON.stringify(previewOverflow)} edit=${JSON.stringify(editOverflow)}`,
     );
     await page.setViewportSize({ width: 1280, height: 900 });
+  }
+
+  // ==================== R12: 元信息预览与 6 字段编辑闭环 + YAML 逐字段校验 ====================
+  {
+    const R12_SID = 's_qa_r12_meta';
+    await writeSessionRecord(ctrl, {
+      id: R12_SID,
+      title: 'R12元信息测试',
+      createdAt: Date.now() - 3000,
+      updatedAt: Date.now(),
+      messages: [
+        { role: 'user', content: '整理笔记', ts: Date.now() - 2500 },
+        {
+          role: 'assistant',
+          content: '',
+          ts: Date.now() - 2000,
+          mid: 'm_r12_card',
+          note: {
+            title: 'R12初始标题',
+            body: 'R12初始正文内容',
+            sourceUrl: ARTICLE_URL,
+            sourceType: 'web',
+            date: '2026-12-01 10:00',
+            tags: ['初始标签'],
+            status: 'draft',
+          },
+        },
+      ],
+    });
+    await ctrl.evaluate(async (sid) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': sid });
+    }, R12_SID);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(900);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    const card = page.locator('[data-testid="note-card"][data-mid="m_r12_card"]');
+    await card.waitFor({ timeout: 6000 });
+
+    // 预览态 4 项元信息存在
+    const metaInitOk =
+      (await card.getByTestId('note-card-meta').count()) === 1 &&
+      (await card.getByTestId('note-meta-source').count()) === 1 &&
+      (await card.getByTestId('note-meta-type').count()) === 1 &&
+      (await card.getByTestId('note-meta-date').count()) === 1 &&
+      (await card.getByTestId('note-meta-tags').count()) === 1;
+
+    // 点编辑：题头徽标为「编辑笔记」且无 .note-card-title 重复渲染
+    await card.getByTestId('note-edit').click();
+    await card.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+    const editHeadCheck = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const c = root?.querySelector('[data-testid="note-card"][data-mid="m_r12_card"]');
+      const badge = (c?.querySelector('.note-card-badge')?.textContent ?? '').trim();
+      const titleCount = c?.querySelectorAll('.note-card-title').length ?? -1;
+      return { badge, titleCount };
+    });
+
+    // R13: 仅改元信息（标签）后点取消 → 弹 toast 且原元信息不变
+    await card.getByTestId('note-edit-tags').fill('临时标签A, 临时标签B');
+    await card.getByTestId('note-edit-cancel').click();
+    await page.getByTestId('ps-toast').waitFor({ timeout: 4000 });
+    const r13Toast = ((await page.getByTestId('ps-toast').textContent()) ?? '').trim();
+    const r13TagsAfterCancel = ((await card.getByTestId('note-meta-tags').textContent()) ?? '').trim();
+    rec.record(
+      'R13-meta-only-dirty-cancel',
+      r13Toast.includes('已放弃未保存的修改') && r13TagsAfterCancel.includes('初始标签') && !r13TagsAfterCancel.includes('临时标签A'),
+      `toast="${r13Toast}" tags="${r13TagsAfterCancel}"`,
+    );
+
+    // 重新进入编辑，改全 6 字段并保存
+    await card.getByTestId('note-edit').click();
+    await card.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+    const editedUrl = 'https://www.bilibili.com/video/BV1R12MetaEdit';
+    await card.getByTestId('note-edit-title').fill('R12手改六字段标题');
+    await card.getByTestId('note-edit-source').fill(editedUrl);
+    await card.getByTestId('note-edit-type').selectOption('bilibili');
+    await card.getByTestId('note-edit-date').fill('2026-12-01 23:45');
+    await card.getByTestId('note-edit-tags').fill('#AI, 工具，效率、AI');
+    await card.getByTestId('note-edit-body').fill('R12手改后的正文内容');
+    await card.getByTestId('note-edit-save').click();
+    await card.getByTestId('note-card-body').waitFor({ timeout: 5000 });
+
+    const previewAfterEdit = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const c = root?.querySelector('[data-testid="note-card"][data-mid="m_r12_card"]');
+      const typeText = (c?.querySelector('[data-testid="note-meta-type"]')?.textContent ?? '').trim();
+      const dateText = (c?.querySelector('[data-testid="note-meta-date"]')?.textContent ?? '').trim();
+      const tagEls = [...(c?.querySelectorAll('[data-testid="note-meta-tags"] .tag') ?? [])].map((el) => (el.textContent ?? '').trim());
+      return { typeText, dateText, tagEls };
+    });
+
+    // F5 持久化保留
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(900);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    const cardReloaded = page.locator('[data-testid="note-card"][data-mid="m_r12_card"]');
+    await cardReloaded.waitFor({ timeout: 6000 });
+    const persistedOk =
+      ((await cardReloaded.getByTestId('note-meta-type').textContent()) ?? '').includes('B站视频') &&
+      ((await cardReloaded.getByTestId('note-meta-date').textContent()) ?? '').includes('2026-12-01 23:45');
+
+    // 点存笔记 → 逐字段校验落盘 .md 的 YAML frontmatter
+    await setRestTarget(restPort, false);
+    const writesBeforeR12 = vaultWrites.length;
+    await cardReloaded.getByTestId('note-save').click();
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        return root?.querySelector('[data-testid="note-card"][data-mid="m_r12_card"]')?.getAttribute('data-status') === 'saved';
+      },
+      null,
+      { timeout: 15000 },
+    );
+    const r12Write = vaultWrites[writesBeforeR12];
+    const r12Md = r12Write ? fs.readFileSync(path.join(ISOLATED_VAULT, r12Write.rel), 'utf8') : '';
+    const yamlOk =
+      r12Md.includes('title: "R12手改六字段标题"') &&
+      r12Md.includes(`source: ${editedUrl}`) &&
+      r12Md.includes('source_type: bilibili') &&
+      r12Md.includes('date: "2026-12-01 23:45"') &&
+      r12Md.includes('tags:\n  - "AI"\n  - "工具"\n  - "效率"');
+
+    rec.record(
+      'R12-meta-edit-save-yaml',
+      metaInitOk &&
+        editHeadCheck.badge === '编辑笔记' &&
+        editHeadCheck.titleCount === 0 &&
+        previewAfterEdit.typeText.includes('B站视频') &&
+        previewAfterEdit.dateText.includes('2026-12-01 23:45') &&
+        JSON.stringify(previewAfterEdit.tagEls) === JSON.stringify(['AI', '工具', '效率']) &&
+        persistedOk &&
+        yamlOk,
+      `metaInit=${metaInitOk} editHead=${JSON.stringify(editHeadCheck)} preview=${JSON.stringify(previewAfterEdit)} persisted=${persistedOk} yamlOk=${yamlOk}`,
+    );
+
+    // ==================== R14: 同源页自然语言修改继承手改元信息 ====================
+    // 同源页前提：把默认目标卡的 sourceUrl 对齐当前页 ARTICLE_URL（保留手改的 sourceType/date/tags）
+    await ctrl.evaluate(
+      async ({ sid, mid, url }) => {
+        const key = `ps.s.${sid}`;
+        const s = (await chrome.storage.local.get(key))[key];
+        if (s) {
+          s.messages = s.messages.map((m) =>
+            m.mid === mid && m.note ? { ...m, note: { ...m.note, sourceUrl: url, editedAt: Date.now() } } : m,
+          );
+          await chrome.storage.local.set({ [key]: s });
+        }
+      },
+      { sid: R12_SID, mid: 'm_r12_card', url: ARTICLE_URL },
+    );
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(800);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    // 切换为 mock LLM，配置 mock 返回不带元信息参数的 present_note_draft
+    await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${localPort}/v1`, apiKey: 'qa-mock-key', model: 'qa-mock' });
+    const reqCountBeforeR14 = mockLlmReqs.length;
+    mockLlmMode = 'present_draft';
+    mockDraftPayload = {
+      title: 'R14自然语言修订后标题',
+      body: '这是自然语言修改后的新正文内容。',
+    };
+    await sendPrompt('把笔记正文润色一下');
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        return (root?.querySelectorAll('[data-testid="note-card"]').length ?? 0) >= 2;
+      },
+      null,
+      { timeout: 15000 },
+    );
+    mockLlmMode = 'chat';
+    const r14Req = mockLlmReqs[reqCountBeforeR14]?.body;
+    const r14Sys = String(r14Req?.messages?.[0]?.content ?? '');
+    const sysHasMeta =
+      r14Sys.includes(`元信息：来源=${ARTICLE_URL}｜类型=bilibili｜日期=2026-12-01 23:45｜标签=AI, 工具, 效率`);
+    const sMapR14 = await readSessionsMap(ctrl);
+    const r14Msgs = sMapR14[R12_SID]?.messages ?? [];
+    const newCardNote = r14Msgs[r14Msgs.length - 1]?.note;
+    const inheritedOk =
+      !!newCardNote &&
+      newCardNote.title === 'R14自然语言修订后标题' &&
+      newCardNote.sourceUrl === ARTICLE_URL &&
+      newCardNote.sourceType === 'bilibili' &&
+      newCardNote.date === '2026-12-01 23:45' &&
+      JSON.stringify(newCardNote.tags) === JSON.stringify(['AI', '工具', '效率']);
+    rec.record(
+      'R14-nl-edit-inherits-meta',
+      sysHasMeta && inheritedOk,
+      `sysHasMeta=${sysHasMeta} newCardMeta=${JSON.stringify({ sourceUrl: newCardNote?.sourceUrl, sourceType: newCardNote?.sourceType, date: newCardNote?.date, tags: newCardNote?.tags })}`,
+    );
+
+    // ==================== R15: DESIGN.md 样式定量核验 + 设置页通知文案 ====================
+    // 当前会话同时有 1 张 saved 卡（m_r12_card）和 1 张 draft 卡（刚生成的新卡），直接测 Shadow DOM 计算样式
+    const styleMetrics = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const draftStatus = root?.querySelector('.note-card-status.is-draft');
+      const savedStatus = root?.querySelector('.note-card-status.is-saved');
+      const badge = root?.querySelector('.note-card-badge');
+      const sampleTag = root?.querySelector('[data-testid="note-meta-tags"] .tag');
+      const actionSvg = root?.querySelector('.note-card-actions svg');
+      const svgRect = actionSvg?.getBoundingClientRect();
+      return {
+        draftColor: draftStatus ? getComputedStyle(draftStatus).color : null,
+        savedColor: savedStatus ? getComputedStyle(savedStatus).color : null,
+        badgeHasTagClass: badge?.classList.contains('tag') ?? false,
+        badgeColor: badge ? getComputedStyle(badge).color : null,
+        badgeBg: badge ? getComputedStyle(badge).backgroundColor : null,
+        tagColor: sampleTag ? getComputedStyle(sampleTag).color : null,
+        tagBg: sampleTag ? getComputedStyle(sampleTag).backgroundColor : null,
+        svgWidth: svgRect ? Math.round(svgRect.width) : null,
+        svgHeight: svgRect ? Math.round(svgRect.height) : null,
+      };
+    });
+    const designOk =
+      styleMetrics.draftColor === 'rgb(128, 90, 22)' &&
+      styleMetrics.savedColor === 'rgb(33, 99, 75)' &&
+      styleMetrics.badgeHasTagClass === true &&
+      styleMetrics.badgeColor === styleMetrics.tagColor &&
+      styleMetrics.badgeBg === styleMetrics.tagBg &&
+      styleMetrics.svgWidth === 16 &&
+      styleMetrics.svgHeight === 16;
+
+    // 设置页「任务系统通知」说明文案检查
+    const optPageR15 = await openExtPage(ctx, extId, 'options.html');
+    await optPageR15.waitForTimeout(500);
+    const optBodyText = ((await optPageR15.locator('body').textContent()) ?? '').trim();
+    const notifyCopyOk =
+      optBodyText.includes('提醒笔记就绪、写入完成或失败') &&
+      !optBodyText.includes('草稿') &&
+      !optBodyText.includes('等待连接');
+    await optPageR15.close();
+
+    rec.record(
+      'R15-design-styles-and-notify-copy',
+      designOk && notifyCopyOk,
+      `styles=${JSON.stringify(styleMetrics)} notifyCopyOk=${notifyCopyOk}`,
+    );
+  }
+
+  // ==================== R16: 多余卡片修复专项验证（核心） ====================
+  {
+    const R16_SID = 's_qa_r16_no_dup_task_card';
+    const R16_REVIEW_TID = 't_qa_r16_review';
+    const R16_FAIL_TID = 't_qa_r16_failed';
+    await clearTaskStorage(ctrl);
+    await writeSessionRecord(ctrl, {
+      id: R16_SID,
+      title: 'R16无多余任务卡验证',
+      createdAt: Date.now() - 4000,
+      updatedAt: Date.now(),
+      messages: [
+        { role: 'user', content: '把这个视频转成笔记', ts: Date.now() - 3500 },
+        {
+          role: 'assistant',
+          content: '',
+          ts: Date.now() - 3000,
+          mid: 'm_r16_note',
+          note: {
+            title: 'B站转写完成笔记',
+            body: '这是 B 站视频转写完成后落入会话的内嵌笔记卡片。',
+            sourceUrl: 'https://www.bilibili.com/video/BV1R16TEST001',
+            sourceType: 'bilibili',
+            date: '2026-12-01 22:00',
+            status: 'draft',
+            taskId: R16_REVIEW_TID,
+          },
+        },
+      ],
+    });
+    await writeTaskRecord(ctrl, {
+      id: R16_REVIEW_TID,
+      bvid: 'BV1R16TEST001',
+      page: 1,
+      title: 'B站转写完成笔记',
+      pageUrl: 'https://www.bilibili.com/video/BV1R16TEST001',
+      sessionId: R16_SID,
+      noteMid: 'm_r16_note',
+      status: 'review',
+      createdAt: Date.now() - 3200,
+      updatedAt: Date.now() - 2900,
+    });
+    await ctrl.evaluate(async (sid) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': sid });
+    }, R16_SID);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(900);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+
+    // 16a: 聊天流内 note-card === 1，task-card === 0；更多菜单红点感知 review 任务
+    const chatCounts = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const body = root?.querySelector('[data-testid="ps-messages"]');
+      const noteCards = body?.querySelectorAll('[data-testid="note-card"]').length ?? -1;
+      const taskCards = body?.querySelectorAll('[data-testid="task-card"]').length ?? -1;
+      const moreDot = !!root?.querySelector('[data-testid="btn-menu"] .menu-dot, [data-testid="btn-menu"] .dot, [data-testid="btn-menu"] .badge');
+      return { noteCards, taskCards, moreDot };
+    });
+
+    // 收起面板检查悬浮球红点
+    await page.getByTestId('btn-collapse').click();
+    await page.waitForTimeout(300);
+    const ballHasDot = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      return !!root?.querySelector('[data-testid="ball-dot"]');
+    });
+    await page.getByTestId('ps-ball').click();
+    await page.getByTestId('ps-panel').waitFor({ timeout: 6000 });
+
+    // 16b: 打开「更多 → 笔记与任务」列表，列表内该任务 task-card 存在，点击后切回会话并高亮 note-card
+    await page.getByTestId('btn-menu').click();
+    await page.getByTestId('ps-menu').waitFor({ timeout: 4000 });
+    await page.getByTestId('btn-tasks').click();
+    await page.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
+    const listTaskCard = page.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${R16_REVIEW_TID}"]`);
+    const listTaskExists = (await listTaskCard.count()) === 1;
+    await listTaskCard.locator('.task-open').click();
+    await page.waitForTimeout(400);
+    const highlightedAfterLocate = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const c = root?.querySelector('[data-testid="note-card"][data-mid="m_r16_note"]');
+      return c?.classList.contains('is-highlighted') ?? false;
+    });
+
+    // 16c: 构造 failed 任务 → 聊天流出现失败 task-card（含重试按钮）→ 改为 review 后自动从聊天流消失
+    await writeTaskRecord(ctrl, {
+      id: R16_FAIL_TID,
+      bvid: 'BV1R16FAIL002',
+      page: 1,
+      title: 'R16失败提醒测试',
+      pageUrl: 'https://www.bilibili.com/video/BV1R16FAIL002',
+      sessionId: R16_SID,
+      status: 'failed',
+      error: '模拟转写失败',
+      createdAt: Date.now() - 1000,
+      updatedAt: Date.now(),
+    });
+    await page.waitForTimeout(500);
+    const failCardInChat = await page.evaluate((tid) => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const body = root?.querySelector('[data-testid="ps-messages"]');
+      const card = body?.querySelector(`[data-testid="task-card"][data-task-id="${tid}"]`);
+      const hasRetry = !!card?.querySelector('[data-testid="btn-card-retry"]');
+      return { exists: !!card, hasRetry };
+    }, R16_FAIL_TID);
+
+    // 模拟重试成功：状态转为 review
+    await writeTaskRecord(ctrl, {
+      id: R16_FAIL_TID,
+      bvid: 'BV1R16FAIL002',
+      page: 1,
+      title: 'R16失败提醒测试',
+      pageUrl: 'https://www.bilibili.com/video/BV1R16FAIL002',
+      sessionId: R16_SID,
+      status: 'review',
+      createdAt: Date.now() - 1000,
+      updatedAt: Date.now() + 100,
+    });
+    await page.waitForTimeout(500);
+    const failCardGoneAfterReview = await page.evaluate((tid) => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const body = root?.querySelector('[data-testid="ps-messages"]');
+      return body?.querySelectorAll(`[data-testid="task-card"][data-task-id="${tid}"]`).length === 0;
+    }, R16_FAIL_TID);
+
+    rec.record(
+      'R16-no-redundant-task-card',
+      chatCounts.noteCards === 1 &&
+        chatCounts.taskCards === 0 &&
+        ballHasDot &&
+        listTaskExists &&
+        highlightedAfterLocate &&
+        failCardInChat.exists &&
+        failCardInChat.hasRetry &&
+        failCardGoneAfterReview,
+      `chat=${JSON.stringify(chatCounts)} ballHasDot=${ballHasDot} listTask=${listTaskExists} highlighted=${highlightedAfterLocate} failCard=${JSON.stringify(failCardInChat)} goneAfterReview=${failCardGoneAfterReview}`,
+    );
   }
 
   await clearTaskStorage(ctrl);

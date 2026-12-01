@@ -12,7 +12,7 @@
   {
     "id": "T2-slow-stream-not-killed",
     "pass": true,
-    "detail": "status=review reqs=1 elapsed=11285ms(需≥9000) partial=无 incomplete=无 body=550字"
+    "detail": "status=review reqs=1 elapsed=11221ms(需≥9000) partial=无 incomplete=无 body=550字"
   },
   {
     "id": "T3-mid-stream-stall",
@@ -27,7 +27,7 @@
   {
     "id": "T4-first-hang-retry-ok",
     "pass": true,
-    "detail": "status=review reqs=2 retryGap=3003ms(应≈3000) elapsed=3408ms partial=无 incomplete=无"
+    "detail": "status=review reqs=2 retryGap=3006ms(应≈3000) elapsed=3403ms partial=无 incomplete=无"
   },
   {
     "id": "T4b-success-cleans-partial",
@@ -62,6 +62,6 @@
   {
     "id": "T7b-write-fail-friendly-error",
     "pass": true,
-    "detail": "ok=false msg=\"无法连接 Obsidian（http://127.0.0.1:59901）：请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，\""
+    "detail": "ok=false msg=\"无法连接 Obsidian（http://127.0.0.1:59901）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保\""
   }
 ]

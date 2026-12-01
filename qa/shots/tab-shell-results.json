@@ -52,7 +52,7 @@
   {
     "id": "TS2a2-ready-card-in-chat",
     "pass": true,
-    "detail": "readyCard=1 runningCards=0"
+    "detail": "readyCard=0 runningCards=0"
   },
   {
     "id": "TS6-task-locate-card-no-drawer",
@@ -67,7 +67,7 @@
   {
     "id": "TS2b-confirm-clears-pending-dot",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261201-194106.md vault=true cardSaved=true pendingAfter=false rest=online"
+    "detail": "status=review notePath= vault=false cardSaved=false pendingAfter=true rest=offline降级"
   },
   {
     "id": "TS8-task-card-delete",
@@ -97,7 +97,7 @@
   {
     "id": "TS14-stream-finish-stick-bottom",
     "pass": true,
-    "detail": "midStick=true frameH=136px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
+    "detail": "midStick=true frameH=182px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
   },
   {
     "id": "TS15-unpin-repin-bottom-btn",
