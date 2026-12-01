@@ -801,6 +801,10 @@ export function registerChatPort(): void {
             try {
               outcomes = [];
               for (const c of calls) {
+                // 停止收尾（代际检查）：chat.stop 已递增 generation → 不再执行本轮剩余工具；
+                // 正在执行的工具不取消（跑完即止，见循环后的第二次检查）。detached（关页续答）
+                // 不递增代际，检查恒过——续答照常执行与回喂，不受影响
+                if (gen !== generation) return;
                 // 工具执行期间让浮窗显示对应动作（提取字幕等可能耗时数秒），与 search.status 同口径：页面已断开则不发
                 if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'running' });
                 try {
@@ -821,6 +825,10 @@ export function registerChatPort(): void {
               finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);
               return;
             }
+            // 停止收尾：在途工具全部跑完后，若已被停止则本轮直接结束——不再把结果回喂模型
+            // （浮窗已按「已停止」收尾，这次请求纯属浪费）。回执/落盘也不必做：finalized 已由
+            // chat.stop 置位，部分内容由页面侧自行落盘
+            if (gen !== generation) return;
             // refresh_page/inspect_page 成功的现场数据：留待回喂轮进入 system 引用块末尾
             for (const o of outcomes) {
               if (o.freshStamp) freshStamps.push(o.freshStamp);

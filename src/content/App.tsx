@@ -192,20 +192,28 @@ export function App({ setHostPos, drainPending }: Props) {
   const [anchorReady, setAnchorReady] = useState<boolean>(() => ballAnchorRef.current !== null);
   const ballPosRef = useRef(ballPos);
   ballPosRef.current = ballPos;
-  /** 面板宽度（U1：拖拽左缘调整，持久化 ps.ui.panelWidth） */
+  /** 面板宽度偏好（U1：拖拽左缘调整，持久化 ps.ui.panelWidth）。记忆真源——不按视口夹紧，
+   *  显示用有效宽度见 effW（B：窄窗口只收拢显示，夹紧值不落盘，窗口变宽自动恢复偏好宽度） */
   const [panelW, setPanelW] = useState<number>(() => {
     const w = readUiMirror()?.w;
-    // 无记忆宽度时默认 430，但窄视口先按视口钳制（验收 D4：390px 视口不再溢出 48px）
-    return w && w >= PANEL_MIN_W
-      ? clamp(w, PANEL_MIN_W, window.innerWidth - 16)
-      : Math.max(PANEL_MIN_W, Math.min(PANEL_DEFAULT_W, window.innerWidth - 16));
+    return w && w >= PANEL_MIN_W ? w : PANEL_DEFAULT_W;
   });
   const panelWRef = useRef(panelW);
   panelWRef.current = panelW;
+  /** 视口宽（B：resize 时更新）——有效宽度的钳制源；初值同步取当前视口，首帧即按窄视口收拢 */
+  const [viewportW, setViewportW] = useState<number>(() => window.innerWidth);
+  const viewportWRef = useRef(viewportW);
+  viewportWRef.current = viewportW;
+  /** 有效宽度 = clamp(偏好宽度, PANEL_MIN_W, 视口-16)（B）：渲染与布局计算一律用它，不改写 panelW。
+   *  与球位收拢同原则：记忆真源（偏好宽度/锚点）不动，只纠正显示，不给存储留下漂移值。
+   *  初帧即生效（无记忆宽度默认 430，390px 视口显示 374，验收 D4 不再溢出） */
+  const effW = Math.max(PANEL_MIN_W, Math.min(panelW, viewportW - 16));
+  const effWRef = useRef(effW);
+  effWRef.current = effW;
   /** 面板位置（U5：拖拽顶栏后记忆，收起重开回到此处；null = 从未拖过，按球锚点展开） */
   const [panelPos, setPanelPosState] = useState<Pos | null>(() => {
     const p = readUiMirror()?.panel;
-    return p ? clampPanelPos(p, panelW) : null;
+    return p ? clampPanelPos(p, effW) : null;
   });
   const panelPosRef = useRef(panelPos);
   panelPosRef.current = panelPos;
@@ -366,10 +374,10 @@ export function App({ setHostPos, drainPending }: Props) {
         if (ballAnchorRef.current == null) ballAnchorRef.current = toBallAnchor(defaultBallPos());
         setAnchorReady(true);
         if (ui.panelWidth && ui.panelWidth >= PANEL_MIN_W && !m?.w) {
-          // U1：恢复记忆宽度并夹紧到当前视口
-          const w = clamp(ui.panelWidth, PANEL_MIN_W, window.innerWidth - 16);
-          panelWRef.current = w;
-          setPanelW(w);
+          // U1：恢复记忆宽度。B：只恢复偏好真源、不按视口夹紧（显示收拢由 effW 承担，
+          // 夹紧值不落盘——窗口变宽后自动恢复偏好宽度）
+          panelWRef.current = ui.panelWidth;
+          setPanelW(ui.panelWidth);
         }
         if (ui.panelPos && !m?.panel) {
           // U5：恢复记忆的面板位置
@@ -397,6 +405,7 @@ export function App({ setHostPos, drainPending }: Props) {
           v: showInitial ? 1 : 0,
           ballA,
           panel: panelPosRef.current ?? undefined,
+          // B：镜像 w 记偏好宽度而非显示收拢值——窄窗口的夹紧只作用于显示（effW），不进任何存储
           w: Math.round(panelWRef.current),
         });
         await refreshSessions(true);
@@ -439,22 +448,35 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => clearInterval(timer);
   }, []);
 
-  // 宿主定位：面板优先用拖拽记忆位置（U5，夹进视口），无记忆再按球锚点展开；收起 → launcher 位置
+  // 宿主定位：面板优先用拖拽记忆位置（U5，夹进视口），无记忆再按球锚点展开；收起 → launcher 位置。
+  // B：位置按有效宽度（effW）计算，视口收拢/恢复随依赖项联动
   useEffect(() => {
     if (visible) {
       const p = panelPosRef.current
-        ? clampPanelPos(panelPosRef.current, panelWRef.current)
-        : anchorForPanel(ballPosRef.current, panelWRef.current);
+        ? clampPanelPos(panelPosRef.current, effWRef.current)
+        : anchorForPanel(ballPosRef.current, effWRef.current);
       setHostPos(p.x, p.y);
     } else {
       setHostPos(ballPosRef.current.x, ballPosRef.current.y);
     }
-  }, [visible, ballPos, panelPos, panelW]);
+  }, [visible, ballPos, panelPos, effW]);
 
-  // 视口变化（调窗口/缩放/开合 DevTools）：把记忆位置夹回视口——展开中即时回到可见区，
+  // 视口变化（调窗口/缩放/开合 DevTools）：把记忆位置夹回视口、宽度收拢进视口——展开中即时回到可见区，
   // 也不给下次展开留下屏外记忆（否则"上次位置"在改变窗口后彻底找不到）
   useEffect(() => {
     const onResize = () => {
+      // B：更新视口宽（有效宽度 = clamp(偏好宽度, MIN, 视口-16) 随渲染收拢，窗口变宽自动恢复
+      // 偏好宽度）；面板位置按新有效宽度重新夹紧。与球位同原则：只纠正显示，不落盘——
+      // panelW 偏好、ps.ui.panelWidth、镜像 w 都不被窄窗口的夹紧值污染
+      if (window.innerWidth !== viewportWRef.current) setViewportW(window.innerWidth);
+      const w = Math.max(PANEL_MIN_W, Math.min(panelWRef.current, window.innerWidth - 16));
+      if (panelPosRef.current) {
+        const p = clampPanelPos(panelPosRef.current, w);
+        if (p.x !== panelPosRef.current.x || p.y !== panelPosRef.current.y) {
+          panelPosRef.current = p;
+          setPanelPosState(p);
+        }
+      }
       // 从锚点重算显示坐标再夹紧：锚点（距边距离）不变 → 球贴边不动，滚动条出现/消失、
       // 窗口尺寸变化只纠正显示，不落盘（记忆真源仍是锚点，不给下次留下漂移过的值）；
       // 锚点未就位（挂载极早期）退回夹紧当前显示值
@@ -463,13 +485,6 @@ export function App({ setHostPos, drainPending }: Props) {
       if (b.x !== ballPosRef.current.x || b.y !== ballPosRef.current.y) {
         ballPosRef.current = b;
         setBallPosState(b);
-      }
-      if (panelPosRef.current) {
-        const p = clampPanelPos(panelPosRef.current, panelWRef.current);
-        if (p.x !== panelPosRef.current.x || p.y !== panelPosRef.current.y) {
-          panelPosRef.current = p;
-          setPanelPosState(p);
-        }
       }
     };
     window.addEventListener('resize', onResize);
@@ -522,6 +537,8 @@ export function App({ setHostPos, drainPending }: Props) {
       } catch { /* ignore */ }
       posBusyRef.current = false;
       if (moved) {
+        // B：拖拽结果是用户显式选择的新偏好宽度，即便发生在窄窗口也如实记忆（与 resize 的
+        // 被动收拢不同——主动选择可落盘）
         void setUiState({ panelWidth: Math.round(panelWRef.current) }); // 宽度记忆
         updateUiMirror({ w: Math.round(panelWRef.current) }); // 本页刷新首帧直达
       }
@@ -598,7 +615,7 @@ export function App({ setHostPos, drainPending }: Props) {
               }
             }
             if (ui.panelPos) {
-              const p = clampPanelPos(ui.panelPos, panelWRef.current);
+              const p = clampPanelPos(ui.panelPos, effWRef.current);
               if (!panelPosRef.current || p.x !== panelPosRef.current.x || p.y !== panelPosRef.current.y) {
                 panelPosRef.current = p;
                 setPanelPosState(p);
@@ -1603,7 +1620,7 @@ export function App({ setHostPos, drainPending }: Props) {
     const startX = e.clientX;
     const startY = e.clientY;
     // 从未拖过 → 以当前展开锚点为起点，拖动即产生记忆位置
-    const orig = panelPosRef.current ?? anchorForPanel(ballPosRef.current, panelWRef.current);
+    const orig = panelPosRef.current ?? anchorForPanel(ballPosRef.current, effWRef.current);
     let moved = false;
     let cur: Pos | null = null;
     posBusyRef.current = true;
@@ -1615,7 +1632,7 @@ export function App({ setHostPos, drainPending }: Props) {
       const dy = ev.clientY - startY;
       if (!moved && Math.hypot(dx, dy) < 3) return;
       moved = true;
-      const p = clampPanelPos({ x: orig.x + dx, y: orig.y + dy }, panelWRef.current);
+      const p = clampPanelPos({ x: orig.x + dx, y: orig.y + dy }, effWRef.current);
       cur = p;
       panelPosRef.current = p;
       setPanelPosState(p);
@@ -2199,23 +2216,46 @@ export function App({ setHostPos, drainPending }: Props) {
       replyCitations.push(m.role === 'assistant' ? last : null);
     }
   }
-  /** 流式状态文字的单一来源：工具动作优先于搜索阶段（两者正常不会同时出现）；null = 无进行中动作 */
+  /** 流式状态文字的单一来源：工具动作优先于搜索阶段（两者正常不会同时出现）；null = 无进行中动作。
+   *  A（状态收敛）：正文区是状态的唯一载体——头部只留「书童」+呼吸圆点、输入区不再有状态提示 */
   const statusLabel = toolStatus ?? (searchStage ? (searchStage === 'search' ? '正在搜索' : '正在读取网页') : null);
+  /** 状态行（呼吸圆点 + 状态文字 + testid）：占位形态（无正文）与正文下方形态（有正文）复用同一渲染。
+   *  testid 约定保持不变（stream-tool-status/stream-search-status，QA 按「可见」等待），两种形态同挂；
+   *  颜色次要文字色、字号沿用 .generating 的 caption，间距走共享尺度 token */
+  const renderStatusRow = (label: string, extraStyle?: string) => (
+    <span
+      class="generating"
+      role="status"
+      data-testid={toolStatus ? 'stream-tool-status' : searchStage ? 'stream-search-status' : undefined}
+      style={`color:var(--ps-text-secondary)${extraStyle ? `;${extraStyle}` : ''}`}
+    >
+      <span class="breathing" />
+      {`${label}…`}
+    </span>
+  );
   const streamingView = streaming ? (
     <article class="answer" data-testid="stream-answer">
       <div class="answer-head">
         <span class="answer-dot" />
         <span>书童</span>
-        <span class="generating" role="status" data-testid={toolStatus ? 'stream-tool-status' : searchStage ? 'stream-search-status' : undefined}>
+        {/* 头部只保留标识与呼吸圆点（.generating/.breathing 的既有克制重复动效），状态文字在正文区 */}
+        <span class="generating">
           <span class="breathing" />
-          {statusLabel ?? '正在回答'}
         </span>
       </div>
-      <div class={`answer-content${streamText ? ' stream-cursor' : ''}`}>
+      {/* 正文四态：①无正文无状态=占位「思考中…」②无正文有状态=占位「{状态}…」③有正文有状态=正文下方
+          追加状态行（状态结束随 stream.reset/tool.status done 移除）④有正文无状态=只有正文。
+          有状态行时不再挂打字光标（.stream-cursor 的伪元素会落到状态行下方，且此时并未在出字） */}
+      <div class={`answer-content${streamText && !statusLabel ? ' stream-cursor' : ''}`}>
         {streamText ? (
-          <div dangerouslySetInnerHTML={{ __html: renderMarkdown(streamText) }} />
+          <>
+            <div dangerouslySetInnerHTML={{ __html: renderMarkdown(streamText) }} />
+            {statusLabel ? renderStatusRow(statusLabel, 'margin-top:var(--ps-space-2)') : null}
+          </>
         ) : (
-          <span style="color:var(--ps-text-secondary)" data-testid="stream-placeholder">{statusLabel ? `${statusLabel}…` : '思考中…'}</span>
+          <span style="color:var(--ps-text-secondary)" data-testid="stream-placeholder">
+            {statusLabel ? renderStatusRow(statusLabel) : '思考中…'}
+          </span>
         )}
       </div>
     </article>
@@ -2508,8 +2548,8 @@ export function App({ setHostPos, drainPending }: Props) {
       class="panel"
       ref={panelRef}
       data-testid="ps-panel"
-      data-width={Math.round(panelW)}
-      style={{ width: `${Math.round(panelW)}px` }}
+      data-width={Math.round(effW)}
+      style={{ width: `${Math.round(effW)}px` }}
     >
       <div
         class="resize-handle"
@@ -2860,53 +2900,47 @@ export function App({ setHostPos, drainPending }: Props) {
                   <Icon name="down" size={10} />
                 </button>
               </div>
-              {streaming ? (
-                /* 生成中保留状态文字（DESIGN.md「状态与反馈」：文字说明当前阶段，并明确可停止），与头部状态标签
-                   同源（statusLabel）；动作状态下后缀取短「可停止」——整句与默认文案基本等宽，窄面板不挤压引用标签。
-                   非生成时该位置为当前模型切换入口（本轮：快捷键提示文字移除，按键行为不变） */
-                <span class="composer-status" data-testid="composer-status">
-                  {statusLabel ? `${statusLabel}，可停止` : '正在回答，可以随时停止'}
-                </span>
-              ) : (
-                <button
-                  class="source-trigger"
-                  ref={modelBtnRef}
-                  data-testid="btn-model-entry"
-                  aria-label={
-                    activeModelEntry
-                      ? `当前模型：${activeModelEntry.model}（配置「${activeModelEntry.name}」），点击切换`
-                      : modelInfo
-                        ? '未配置模型，点击打开设置'
-                        : '正在读取模型配置'
+              {/* A（状态收敛）：composer-status 已移除，流式状态文字唯一载体在正文区（DESIGN.md「状态与反馈」的
+                  阶段说明由正文区状态行承担）。该位置恒为当前模型切换入口，流式期间也可查看/切换模型
+                  （生成中切换只影响下一次请求，不打断本轮） */}
+              <button
+                class="source-trigger"
+                ref={modelBtnRef}
+                data-testid="btn-model-entry"
+                aria-label={
+                  activeModelEntry
+                    ? `当前模型：${activeModelEntry.model}（配置「${activeModelEntry.name}」），点击切换`
+                    : modelInfo
+                      ? '未配置模型，点击打开设置'
+                      : '正在读取模型配置'
+                }
+                aria-haspopup="menu"
+                aria-expanded={modelMenuOpen}
+                aria-controls="ps-model-menu"
+                title={
+                  activeModelEntry
+                    ? `${activeModelEntry.name} · ${activeModelEntry.provider} · ${activeModelEntry.model}`
+                    : modelInfo
+                      ? '未配置模型：点击打开设置页「AI 模型」分类'
+                      : '正在读取模型配置…'
+                }
+                style={{ maxWidth: '46%', minWidth: 0, flex: 'none', marginRight: '2px' }}
+                onClick={() => {
+                  if (modelInfo && modelInfo.profiles.length === 0) {
+                    openSettings(); // 无配置：引导打开设置页（默认落在 AI 模型分类）
+                    return;
                   }
-                  aria-haspopup="menu"
-                  aria-expanded={modelMenuOpen}
-                  aria-controls="ps-model-menu"
-                  title={
-                    activeModelEntry
-                      ? `${activeModelEntry.name} · ${activeModelEntry.provider} · ${activeModelEntry.model}`
-                      : modelInfo
-                        ? '未配置模型：点击打开设置页「AI 模型」分类'
-                        : '正在读取模型配置…'
-                  }
-                  style={{ maxWidth: '46%', minWidth: 0, flex: 'none', marginRight: '2px' }}
-                  onClick={() => {
-                    if (modelInfo && modelInfo.profiles.length === 0) {
-                      openSettings(); // 无配置：引导打开设置页（默认落在 AI 模型分类）
-                      return;
-                    }
-                    refreshModelInfo(); // 打开前取最新列表（设置页可能刚改过）
-                    setModelMenuOpen((v) => !v);
-                  }}
-                >
-                  <Icon name="message" size={12} />
-                  {/* 需求裁决：主文本显示模型名（用户据此知道当前用的什么模型；配置名相同的
-                      区分在菜单里完成）。配置名/厂家完整信息保留在 title；旧数据模型名为空
-                      时回退显示配置名 */}
-                  <span>{activeModelEntry ? (activeModelEntry.model || activeModelEntry.name) : modelInfo ? '未配置模型' : '当前模型…'}</span>
-                  <Icon name="down" size={10} />
-                </button>
-              )}
+                  refreshModelInfo(); // 打开前取最新列表（设置页可能刚改过）
+                  setModelMenuOpen((v) => !v);
+                }}
+              >
+                <Icon name="message" size={12} />
+                {/* 需求裁决：主文本显示模型名（用户据此知道当前用的什么模型；配置名相同的
+                    区分在菜单里完成）。配置名/厂家完整信息保留在 title；旧数据模型名为空
+                    时回退显示配置名 */}
+                <span>{activeModelEntry ? (activeModelEntry.model || activeModelEntry.name) : modelInfo ? '未配置模型' : '当前模型…'}</span>
+                <Icon name="down" size={10} />
+              </button>
               <button
                 class="send"
                 data-testid={streaming ? 'btn-stop' : 'btn-send'}
