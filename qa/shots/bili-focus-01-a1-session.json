@@ -1,22 +1,14 @@
 {
   "question": "我需要为这篇内容做一篇简短的笔记，你认为该怎么记？QA-A1",
   "stamp": {
-    "biliState": {
-      "bvid": "BV1bztn65ETc",
-      "duration": 694,
-      "page": 1,
-      "playing": true,
-      "position": 111,
-      "title": "Semantica：被称为\"开源版 Palantir\" 长什么样？"
-    },
-    "chars": 588,
+    "chars": 242,
     "mode": "page",
-    "text": "标题：Semantica：被称为\"开源版 Palantir\" 长什么样？\nUP 主：全球AI科技不费眼\n简介：原视频地址：https://www.youtube.com/watch?v=TfD0sMJGt2M\n发布时间：2026-08-17\n频道：DevsKingdom\n\n【内容提炼】\n- 定位：Semantica 是\"图原生\"的上下文基础设施，也被称作\"开源版 Palantir for AI Agents\"\n- 数据流：摄取原始数据 → 抽取关键信息 → 构建上下文图(Context Graph)与知识图谱(KG)\n- 推理层：在图谱上跑图分析(Graph Analytics)与因果推理(Causal Reasoning)\n- 可追溯性：把决策的全过程 provenance 内建进系统，设计上就可解释、可追踪、可信赖\n- 开源可部署：代码已在 GitHub(semantica-agi/semantica)公开，可自建自托管\n- 适用场景：需要\"accountable AI\"的企业级 Agent，而非黑箱问答\n\n核心洞察：想让 AI Agent 可信，关键不是更大的模型，而是把\"上下文+决策来路\"建成可被图谱追溯的结构\n\n【标签】\n#Semantica #知识图谱 #图原生 #上下文工程 #因果推理 #可溯源AI #开源 #AIAgent #Palantir",
-    "title": "Semantica：被称为\"开源版 Palantir\" 长什么样？-Yzti-稍后再看-哔哩哔哩视频",
+    "text": "首页番剧直播游戏中心会员购漫画赛事下载客户端登录登录后你可以:免费看高清视频多端同步播放记录发表弹幕/评论热门番剧影视看不停立即登录首次使用？点我注册大会员消息动态收藏历史创作中心投稿    播单列表请求错误：请登录后再查看稍后再看列表 -101 播单信息请求错误：无法获取播单信息/请求错误 -400 视频详情请求错误：无法获取稿件信息/播单列表相关数据获取失败进而中断详情请求 - \n          前往首页\n         休息一下，看看图吧~  \n        换一张",
+    "title": "视频去哪了？-创建者去哪了？-播单去哪了？-哔哩哔哩视频",
     "truncated": false,
-    "url": "https://www.bilibili.com/list/watchlater?bvid=BV1bztn65ETc&oid=117184709793804&vd_source=ec10f0e6649f0bfd30879549e9d68183"
+    "url": "https://www.bilibili.com/list/watchlater?bvid=BV1vLDsA6EVD"
   },
-  "answer": "根据引用1的内容，我建议这篇笔记这样记，重点是\"短而有用\"：\n\n**一、一句话定位（放最前面）**\nSemantica = 开源版 Palantir，图原生的上下文基础设施，面向需要\"可追责 AI\"的企业级 Agent。\n\n**二、核心架构（三步记忆）**\n1. 数据流：原始数据 → 抽取 → 上下文图 + 知识图谱\n2. 推理层：图分析 + 因果推理\n3. 可追溯性：决策 provenance 内建，可解释、可追踪\n\n**三、关键事实**\n- 开源：GitHub `semantica-agi/semantica`，可自托管\n- 场景：企业级可信 Agent，而非黑箱问答\n\n**四、核心洞察（自己的话，别照抄）**\n> 让 Agent 可信的关键不是更大的模型，而是把\"上下文 + 决策来路\"建成图谱可追溯的结构。\n\n**五、延伸问题（可选，帮你后续回顾）**\n- 上下文图和知识图谱在本方案中分工是什么？\n- provenance 具体如何落库与查询？\n\n这样记的好处：定贝论点、架构、事实、个人洞察分层，日后搜索\"知识图谱\"\"可溯源 AI\"等标签即可定位。如果你需要，我可以直接把当前视频转成一条笔记存入 Obsidian，或者等你确认结构后我再写入。",
+  "answer": "",
   "subtitleSource": null,
-  "error": null
+  "error": "尚未配置 LLM API Key，请到设置页填写"
 }

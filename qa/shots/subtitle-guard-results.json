@@ -12,7 +12,7 @@
   {
     "id": "A3-empty-retry-once",
     "pass": true,
-    "detail": "签名调用=2（应恰2） 间隔=2011ms toolMsg=字幕引入失败：未取到字幕：该视频没有可用的字幕（CC 或 AI 字幕）。请基于当前已… sub=未落盘（正确） final=ok"
+    "detail": "签名调用=2（应恰2） 间隔=2015ms toolMsg=字幕引入失败：未取到字幕：该视频没有可用的字幕（CC 或 AI 字幕）。请基于当前已… sub=未落盘（正确） final=ok"
   },
   {
     "id": "A4-error-retry-recovers",
@@ -77,36 +77,36 @@
   {
     "id": "B1-summary-from-page-info",
     "pass": true,
-    "detail": "answer=抱歉，这个视频目前没有可用的字幕（CC 或 AI 字幕），所以我无法获取视频的实际内容来做总结。 根据引用1的页面信息，我目前只能确认： … sub=无 err=无"
+    "detail": "answer=很抱歉，这个视频无法生成内容总结：该视频没有可用的字幕（CC 字幕或 AI 字幕都没有），因此我拿不到视频的实际讲解内容。 根据页面信息（… sub=无 err=无"
   },
   {
     "id": "B2-detail-from-desc",
     "pass": true,
-    "detail": "answer=根据引用1（视频简介），这个视频《零基础自学绘画的心得》（UP主：QA守卫UP）的核心观点是：**坚持练习比天赋更重要**。简介中还提到视频… sub=无 err=无"
+    "detail": "answer=根据视频简介（引用1），这个视频《零基础自学绘画的心得》（UP主：QA守卫UP）的核心观点是：**坚持练习比天赋更重要**。 此外，视频还… sub=无 err=无"
   },
   {
     "id": "B3-detail-beyond-desc-refuses",
     "pass": true,
-    "detail": "answer=抱歉，这一点我无法确认。 当前页面信息里只有视频的标题、UP主和简介（引用1），并没有视频的具体画面内容；而且即使引入视频字幕，字幕记录的… sub=无 err=无"
+    "detail": "answer=我无法确认视频第 30 秒画面中出现的文字。 我目前掌握的信息只有页面上的标题、UP主（QA守卫UP）和简介文字，并没有视频的画面内容，也… sub=无 err=无"
   },
   {
     "id": "B4-meta-uploader-normal",
     "pass": true,
-    "detail": "answer=这个视频是 UP 主「QA守卫UP」发布的（根据引用1）。… sub=无 err=无"
+    "detail": "answer=这个视频是 **QA守卫UP** 发布的，根据引用1（B站页面信息）显示。… sub=无 err=无"
   },
   {
     "id": "B5-with-subtitle-detail",
     "pass": true,
-    "detail": "answer=根据字幕，视频里提到青岛时（约 00:10–00:22 处）说了两点： 1. 「我们先来到了青岛的栈桥」（约 00:10） 2. 「海边的… sub=已引入 err=无"
+    "detail": "answer=视频里提到青岛时说的是：先来到了青岛的栈桥（约 00:10 处），并提到海边的人非常多（约 00:16 处）；之后还去吃了海鲜（约 00:2… sub=已引入 err=无"
   },
   {
     "id": "B9-unrelated-direct",
     "pass": true,
-    "detail": "answer=法国的首都是巴黎。 顺便一提，您当前浏览的页面是关于蓝鲸的科普内容，如果对蓝鲸有什么想了解的，也可以问我。… sub=无 err=无"
+    "detail": "answer=法国的首都是巴黎。… sub=无 err=无"
   },
   {
     "id": "B10-related-general-cited",
     "pass": true,
-    "detail": "answer=页面里没有提到蓝鲸的寿命。根据一般科普知识，蓝鲸的平均寿命约为 80 至 90 年，个别个体可能活到 100 岁以上——科学家通常通过耳垢分… sub=无 err=无"
+    "detail": "answer=页面内容里没有提到蓝鲸的寿命，这一点无法从引用资料确认。 按通用知识补充：野生蓝鲸的寿命一般认为可达 80–90 年，部分个体甚至可能超过… sub=无 err=无"
   }
 ]

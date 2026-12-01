@@ -42,9 +42,10 @@ try {
   // 阶段三适配：目录/规则字段在「高级设置」折叠区内，先展开（语义不变）
   await page.getByTestId('settings-nav-obsidian').click(); // A3：REST 配置在 Obsidian 分类
   await page.waitForTimeout(300);
-await page.getByTestId('settings-nav-notes').click(); // A3：noteDir 在「笔记与归档」分类
+  await page.getByTestId('settings-nav-notes').click(); // A3：noteDir 在「笔记与归档」分类
   await page.locator('[data-testid=note-dir]').fill('11_Generate/');
-  await page.locator('[data-testid=tag-rules-path]').fill('.ps-qa/rules-test.md');
+  const tagRulesGone = (await page.locator('[data-testid=tag-rules-path]').count()) === 0;
+  rec.record('tag-rules-removed', tagRulesGone, `tagRulesGone=${tagRulesGone}`);
   await page.getByTestId('settings-nav-conversation').click(); // A3：保留天数在「对话与通知」分类
   await page.locator('[data-testid=retention-days]').fill('30');
   await page.locator('[data-testid=auto-expand]').check();
@@ -92,7 +93,6 @@ await page.getByTestId('settings-nav-notes').click(); // A3：noteDir 在「笔�
     llmModel: 'glm-5.3-flash',
     restPort: readRestPort(),
     noteDir: '11_Generate/',
-    tagRulesPath: '.ps-qa/rules-test.md',
     sessionRetentionDays: 30,
     autoExpand: true,
   };

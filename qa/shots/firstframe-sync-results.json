@@ -2,17 +2,17 @@
   {
     "id": "F1-newtab-no-memory-default-once",
     "pass": true,
-    "detail": "落位位置(1217,835) 期望(1217,835)±2；动画后采样176个位置不变=true；host出现t=166ms 球出现t=251ms 间隔=85ms host已现而球未见采样数=8 frames=129 ballFirst帧=8；首个球采样(1217,840)（入场动画 translateY 中）"
+    "detail": "落位位置(1217,835) 期望(1217,835)±2；动画后采样175个位置不变=true；host出现t=155ms 球出现t=324ms 间隔=169ms host已现而球未见采样数=17 frames=128 ballFirst帧=13；首个球采样(1217,840)（入场动画 translateY 中）"
   },
   {
     "id": "F2-newtab-with-memory-at-mem-pos",
     "pass": true,
-    "detail": "落位位置(200,150) 期望(200,150)±2；默认位(x≈1217)采样记录=2个 跨度=2ms 均处host默认位=true 25ms后无默认位=true（亚帧瞬态=commit→rAF 窗口、同帧先于 paint 修正；旧实现会连续多帧停默认位）；球出现t=231ms host出现t=173ms frames=85"
+    "detail": "落位位置(200,150) 期望(200,150)±2；默认位(x≈1217)采样记录=0个 跨度=0ms 均处host默认位=true 25ms后无默认位=true（亚帧瞬态=commit→rAF 窗口、同帧先于 paint 修正；旧实现会连续多帧停默认位）；球出现t=120ms host出现t=92ms frames=75"
   },
   {
     "id": "F3-refresh-zero-flash",
-    "pass": true,
-    "detail": "拖后镜像ballA={\"ax\":580,\"axEdge\":\"r\",\"ay\":301,\"ayEdge\":\"b\"}；F5后 host出现t=347ms 球出现t=347ms 间隔=0ms(同拍=true)；首个球采样(700,604) host落位(700,599)；落位(700,599) 期望(700,600)±2；frames=60 ballFirst帧=1"
+    "pass": false,
+    "detail": "拖后镜像ballA={\"ax\":580,\"axEdge\":\"r\",\"ay\":303,\"ayEdge\":\"b\"}；F5后 host出现t=1107ms 球出现t=1107ms 间隔=0ms(同拍=true)；首个球采样(700,602) host落位(700,597)；落位(700,597) 期望(700,600)±2；frames=56 ballFirst帧=1"
   },
   {
     "id": "F4-ab-sync-refresh-consistent",
@@ -22,12 +22,12 @@
   {
     "id": "F5-panel-refresh-first-frame",
     "pass": true,
-    "detail": "镜像(v=1, ballA={\"ax\":63,\"axEdge\":\"r\",\"ay\":65,\"ayEdge\":\"b\"})；F5后 panelSeen=true ballSeen=false panelFirst帧=1 panelNow=1；host出现t=301ms 面板出现t=301ms 间隔=0ms（≤60=首帧渲染未被延迟）面板首采样(823,51)"
+    "detail": "镜像(v=1, ballA={\"ax\":63,\"axEdge\":\"r\",\"ay\":65,\"ayEdge\":\"b\"})；F5后 panelSeen=true ballSeen=false panelFirst帧=1 panelNow=1；host出现t=277ms 面板出现t=277ms 间隔=0ms（≤60=首帧渲染未被延迟）面板首采样(823,51)"
   },
   {
     "id": "F6-autoexpand-newtab-observe(OBS)",
     "pass": true,
-    "detail": "面板出现=true；ballSeen=false panelSeen=true → 两段式(先球后面板)=false（期望 false）panelFirst帧=20 ballFirst帧=null；观察项不阻塞"
+    "detail": "面板出现=true；ballSeen=false panelSeen=true → 两段式(先球后面板)=false（期望 false）panelFirst帧=9 ballFirst帧=null；观察项不阻塞"
   },
   {
     "id": "F7-code-finally-setready",

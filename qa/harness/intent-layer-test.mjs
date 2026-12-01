@@ -64,6 +64,7 @@ const rec = makeRecorder('intent-layer');
 //       slow=转写慢流（保持连接不结束）
 let mode = 'chat';
 let toolName = 'convert_video_to_note';
+let toolArgs = '{}';
 // F17：首轮请求已到达 mock（此刻提问快照必然已采集完毕，改 DOM 只影响 refresh 重抓）
 let f17FirstSeen = false;
 // F18a：empty-retry 模式的请求计数（奇数次掐断、偶数次正常作答）
@@ -84,7 +85,7 @@ const mock = http.createServer((req, res) => {
     if (mode === 'toolcall') {
       // glm 流式 tools：tool_calls 按 index 增量（name 一次给全、arguments 分片）
       chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_qa', type: 'function', function: { name: toolName, arguments: '' } }] } }] });
-      chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
+      chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: toolArgs } }] } }] });
       chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
     } else if (mode === 'agent-sub') {
       // E5 两幕剧：请求里出现 role:'tool'（SW 回喂的工具结果）→ 文字总结；否则 → import_subtitle 工具调用
@@ -351,127 +352,100 @@ try {
   await shot(p, 'intent-layer-03-subtitle.png');
   viewMock = false;
 
-  // ---------- F4. 写入短口令（对话「存进去」→ task.confirm 无编辑参数） ----------
-  const TASK_F4 = 't_qa_intent_f4';
+  /** 辅助：向当前活跃会话注入一张笔记卡片（测试统一卡片快速通道 / save_note / 剥重） */
+  async function seedNoteCardInActive(note, mid = 'm_qa_card_' + Date.now()) {
+    const sid = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId']);
+    const cur = (await readSessionsMap(ctrl))[sid];
+    if (!cur) throw new Error('active session missing');
+    cur.messages.push({ role: 'assistant', content: '', ts: Date.now(), mid, note });
+    cur.updatedAt = Date.now();
+    await writeSessionRecord(ctrl, cur);
+    await p.waitForTimeout(500);
+    return { sid, mid };
+  }
+
+  // ---------- F4. 写入短口令（对话「存进去」→ 零延迟 note.save 写默认目标卡片） ----------
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
-  await writeTaskRecord(ctrl, {
-    id: TASK_F4, kind: 'chat', bvid: '', page: 1,
-    title: '意图层写入测试', status: 'review',
-    createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+  const f4Seed = await seedNoteCardInActive({
+    title: '意图层写入测试',
+    body: 'QA-INTENT-WRITE 写入指令测试正文。',
     sourceUrl: 'https://example.com/qa-intent',
-    noteBody: 'QA-INTENT-WRITE 写入指令测试正文。', draftTags: ['意图层'], draftLinks: [],
-    steps: [{ at: Date.now() - 3000, event: '入队', detail: '对话回复归档' }],
-  });
-  await p.waitForTimeout(600); // 卡片与待确认入口经 storage 事件出现
+    sourceType: 'web',
+    status: 'draft',
+  }, 'm_qa_f4');
   mode = 'chat';
   await ask('存进去');
   if (restOk) {
     const f4Reply = await waitLastAi(p, '已存入 Obsidian：', 30000);
     await p.waitForTimeout(500);
-    const t4 = (await readTasksMap(ctrl))[TASK_F4];
-    const pathOk = t4?.status === 'done' && !!t4?.notePath;
+    const f4Sess = (await readSessionsMap(ctrl))[f4Seed.sid];
+    const f4Card = f4Sess?.messages?.find((m) => m.mid === f4Seed.mid)?.note;
     let fileOk = false;
-    if (pathOk) {
+    if (f4Card?.notePath) {
       try {
-        fileOk = fs.readFileSync(path.join(VAULT, t4.notePath), 'utf8').includes('QA-INTENT-WRITE');
+        fileOk = fs.readFileSync(path.join(VAULT, f4Card.notePath), 'utf8').includes('QA-INTENT-WRITE');
       } catch { /* 文件不存在 */ }
     }
-    const doneCard = await p.locator('[data-testid="task-card"][data-status="done"]').count();
-    rec.record('F4-write-command', !!f4Reply && pathOk && fileOk,
-      `reply=${f4Reply?.slice(0, 40) ?? '缺失'} status=${t4?.status} notePath=${t4?.notePath ?? ''} file=${fileOk} doneCard=${doneCard}`);
+    rec.record('F4-write-command', !!f4Reply && f4Card?.status === 'saved' && fileOk,
+      `reply=${f4Reply?.slice(0, 40) ?? '缺失'} status=${f4Card?.status} notePath=${f4Card?.notePath ?? ''} file=${fileOk}`);
   } else {
     const f4Reply = await waitLastAi(p, '写入失败：', 30000);
-    await p.waitForTimeout(500);
-    const t4 = (await readTasksMap(ctrl))[TASK_F4];
-    rec.record('F4-write-command', !!f4Reply && t4?.status === 'failed',
-      `SKIP(在线核验)：REST 离线，按降级断言 reply=${f4Reply?.slice(0, 40) ?? '缺失'} status=${t4?.status}`);
+    rec.record('F4-write-command', !!f4Reply && !/failed to fetch/i.test(f4Reply ?? ''),
+      `SKIP(在线核验)：REST 离线，按降级断言 reply=${f4Reply?.slice(0, 40) ?? '缺失'}`);
   }
-  await clearTaskStorage(ctrl);
-  await p.waitForTimeout(400);
 
-  // ---------- F7. 放宽写入正则（R6）：「存入笔记」指写入就绪草稿而非归档新回复 ----------
-  const TASK_F7 = 't_qa_intent_f7';
-  await writeTaskRecord(ctrl, {
-    id: TASK_F7, kind: 'chat', bvid: '', page: 1,
-    title: '意图层存入笔记测试', status: 'review',
-    createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+  // ---------- F7. 放宽写入正则（R6）：「存入笔记」写入当前默认目标卡片且不新建多余任务 ----------
+  const f7Seed = await seedNoteCardInActive({
+    title: '意图层存入笔记测试',
+    body: 'QA-INTENT-F7 放宽写入测试正文。',
     sourceUrl: 'https://example.com/qa-intent-f7',
-    noteBody: 'QA-INTENT-F7 放宽写入测试正文。', draftTags: ['意图层'], draftLinks: [],
-    steps: [{ at: Date.now() - 3000, event: '入队', detail: '对话回复归档' }],
-  });
-  await p.waitForTimeout(600);
+    sourceType: 'web',
+    status: 'draft',
+  }, 'm_qa_f7');
   mode = 'chat';
   const f7Count0 = Object.keys(await readTasksMap(ctrl)).length;
-  await ask('存入笔记'); // 短口令指写入就绪草稿；不得误建新任务
-  let t7 = null;
-  for (let i = 0; i < 30; i++) {
-    await p.waitForTimeout(500);
-    t7 = (await readTasksMap(ctrl))[TASK_F7];
-    if (t7 && (t7.status === 'done' || t7.status === 'failed')) break;
-  }
-  const f7Count1 = Object.keys(await readTasksMap(ctrl)).length;
-  const f7NoArchive = f7Count1 === f7Count0; // 任务总数不变 = 没有误建归档任务
-  const f7Wrote = restOk ? t7?.status === 'done' && !!t7?.notePath : t7?.status === 'failed';
-  rec.record('F7-relaxed-write-no-archive', f7NoArchive && f7Wrote,
-    `count=${f7Count0}→${f7Count1} status=${t7?.status ?? '未种入'} rest=${restOk ? 'online' : 'offline降级'}`);
-
-  // ---------- F8. 写入防误伤（审查补充）：有就绪任务时，疑问句不得触发写入 ----------
-  const TASK_F8 = 't_qa_intent_f8';
-  await writeTaskRecord(ctrl, {
-    id: TASK_F8, kind: 'chat', bvid: '', page: 1,
-    title: '意图层防误伤测试', status: 'review',
-    createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
-    sourceUrl: 'https://example.com/qa-intent-f8',
-    noteBody: 'QA-INTENT-F8 防误伤测试正文。', draftTags: ['意图层'], draftLinks: [],
-    steps: [{ at: Date.now() - 3000, event: '入队', detail: '对话回复归档' }],
-  });
-  await p.waitForTimeout(600);
-  const f8Count0 = Object.keys(await readTasksMap(ctrl)).length;
-  await ask('怎么保存网页'); // 以疑问词开头的短句：不是写入指令，应走普通聊天
-  const f8Reply = await waitLastAi(p, '普通回复：', 15000); // mock chat 回复前缀
-  await p.waitForTimeout(500);
-  const f8Map = await readTasksMap(ctrl);
-  const f8Count1 = Object.keys(f8Map).length;
-  const f8Untouched = f8Map[TASK_F8]?.status === 'review'; // 就绪任务原封不动
-  rec.record('F8-write-guard-no-misfire', !!f8Reply && f8Count1 === f8Count0 && f8Untouched,
-    `reply=${f8Reply ? 'chat' : '缺失'} count=${f8Count0}→${f8Count1} f8=${f8Map[TASK_F8]?.status ?? '无'}`);
-
-  await clearTaskStorage(ctrl);
+  await ask('存入笔记');
+  const f7Reply = await waitLastAi(p, restOk ? '已存入 Obsidian：' : '写入失败：', 30000);
   await p.waitForTimeout(400);
+  const f7Count1 = Object.keys(await readTasksMap(ctrl)).length;
+  const f7Card = (await readSessionsMap(ctrl))[f7Seed.sid]?.messages?.find((m) => m.mid === f7Seed.mid)?.note;
+  rec.record('F7-relaxed-write-no-archive', !!f7Reply && f7Count1 === f7Count0 && (restOk ? f7Card?.status === 'saved' : true),
+    `count=${f7Count0}→${f7Count1} cardStatus=${f7Card?.status} rest=${restOk ? 'online' : 'offline降级'}`);
 
-  // ---------- F11. 模型通道-存草稿（save_note_draft 新工具，D4） ----------
-  const TASK_F11 = 't_qa_intent_f11';
-  await writeTaskRecord(ctrl, {
-    id: TASK_F11, kind: 'chat', bvid: '', page: 1,
-    title: '意图层模型存入测试', status: 'review',
-    createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+  // ---------- F8. 写入防误伤：有待存卡片时，疑问句「怎么保存网页」不得触发写入 ----------
+  const f8Seed = await seedNoteCardInActive({
+    title: '意图层防误伤测试',
+    body: 'QA-INTENT-F8 防误伤测试正文。',
+    sourceUrl: 'https://example.com/qa-intent-f8',
+    sourceType: 'web',
+    status: 'draft',
+  }, 'm_qa_f8');
+  await ask('怎么保存网页');
+  const f8Reply = await waitLastAi(p, '普通回复：', 15000);
+  await p.waitForTimeout(500);
+  const f8Card = (await readSessionsMap(ctrl))[f8Seed.sid]?.messages?.find((m) => m.mid === f8Seed.mid)?.note;
+  rec.record('F8-write-guard-no-misfire', !!f8Reply && f8Card?.status === 'draft',
+    `reply=${f8Reply ? 'chat' : '缺失'} cardStatus=${f8Card?.status}`);
+
+  // ---------- F11. 模型通道-存笔记（save_note 新工具） ----------
+  const f11Seed = await seedNoteCardInActive({
+    title: '意图层模型存入测试',
+    body: 'QA-INTENT-F11 模型存入测试正文。',
     sourceUrl: 'https://example.com/qa-intent-f11',
-    noteBody: 'QA-INTENT-F11 模型存入测试正文。', draftTags: ['意图层'], draftLinks: [],
-    steps: [{ at: Date.now() - 3000, event: '入队', detail: '对话回复归档' }],
-  });
-  await p.waitForTimeout(600);
-  const f11Count0 = Object.keys(await readTasksMap(ctrl)).length;
+    sourceType: 'web',
+    status: 'draft',
+  }, 'm_qa_f11');
   mode = 'toolcall';
-  toolName = 'save_note_draft';
-  await ask('将笔记存入到笔记库里'); // 不命中写入短口令（非存入口吻开头）→ 模型通道工具
-  let t11 = null;
-  let f11Reply = null;
-  if (restOk) {
-    f11Reply = await waitLastAi(p, '已存入 Obsidian：', 30000);
-  } else {
-    f11Reply = await waitLastAi(p, '写入失败：', 30000);
-  }
-  for (let i = 0; i < 20; i++) {
-    t11 = (await readTasksMap(ctrl))[TASK_F11];
-    if (t11 && (t11.status === 'done' || t11.status === 'failed')) break;
-    await p.waitForTimeout(400);
-  }
-  const f11Count1 = Object.keys(await readTasksMap(ctrl)).length;
-  const f11StatusOk = restOk ? t11?.status === 'done' && !!t11?.notePath : t11?.status === 'failed';
-  rec.record('F11-save-note-draft-tool',
-    !!f11Reply && f11StatusOk && f11Count1 === f11Count0,
-    `reply=${f11Reply?.slice(0, 40) ?? '缺失'} status=${t11?.status} count=${f11Count0}→${f11Count1} rest=${restOk ? 'online' : 'offline降级'}`);
+  toolName = 'save_note';
+  toolArgs = '{}';
+  await ask('将笔记存入到笔记库里'); // 不命中短口令 → 走模型通道 save_note
+  const f11Reply = await waitLastAi(p, restOk ? '已存入 Obsidian：' : '无法连接 Obsidian', 30000);
+  await p.waitForTimeout(400);
+  const f11Card = (await readSessionsMap(ctrl))[f11Seed.sid]?.messages?.find((m) => m.mid === f11Seed.mid)?.note;
+  rec.record('F11-save-note-tool',
+    !!f11Reply && (restOk ? f11Card?.status === 'saved' && !!f11Card?.notePath : f11Card?.status === 'draft'),
+    `reply=${f11Reply?.slice(0, 40) ?? '缺失'} cardStatus=${f11Card?.status} rest=${restOk ? 'online' : 'offline降级'}`);
   mode = 'chat';
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
@@ -520,170 +494,102 @@ try {
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
 
-  // ---------- F14. 模型通道-回复直接存笔记（1f F3 新工具 save_note_from_reply） ----------
-  // 当前会话（F13 新建）已有一条带正文的 assistant 回复（F13总结…MRK13）——即目标回复。
-  // mock toolcall → SW 定位最近回复 → 直接写库 + 落 done 任务记录 + 回填消息 archived.notePath
-  if (!restOk) {
-    rec.record('F14-save-note-from-reply', true, 'SKIP：测试库 REST 离线（写入断言依赖真实落盘）');
-  } else {
+  // ---------- F14(适配). 模型通道-产出内嵌笔记卡片（present_note_draft 新工具） ----------
+  {
     const f14Sid = await ctrl.evaluate(async () =>
       (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'],
     );
-    const f14Cap0 = captured.length;
     mode = 'toolcall';
-    toolName = 'save_note_from_reply';
-    await ask('把这份总结存到笔记里');
-    const f14Reply = await waitLastAi(p, '已存入 Obsidian：', 30000);
-    await p.waitForTimeout(800); // 等任务记录/会话回填经 storage 事件回流
-    const f14Tasks = await readTasksMap(ctrl);
-    const f14Task = Object.values(f14Tasks).find((t) => t.kind === 'chat' && t.status === 'done');
-    const f14TaskOk =
-      !!f14Task &&
-      !!f14Task.notePath &&
-      !!f14Task.noteBody?.includes('MRK13') &&
-      f14Task.sessionId === f14Sid &&
-      !!f14Task.mid &&
-      f14Task.steps?.some((s) => s.event === '入队' && s.detail === '由对话指令直接存入') &&
-      f14Task.steps?.some((s) => s.event === '已写入');
-    let f14FileOk = false;
-    let f14FmOk = false;
-    if (f14Task?.notePath) {
-      try {
-        const md = fs.readFileSync(path.join(VAULT, f14Task.notePath), 'utf8');
-        // 回复原文 + frontmatter（web 来源、无 tags 字段）
-        f14FileOk = md.includes('MRK13') && md.includes('F13总结');
-        f14FmOk =
-          md.startsWith('---') &&
-          md.includes('title: "意图层测试视频"') &&
-          md.includes('source: https://www.bilibili.com/video/' + BVID) &&
-          md.includes('source_type: web') &&
-          !md.includes('tags:');
-      } catch { /* 文件不存在 */ }
-    }
-    // 消息 archived.notePath 回填（复用 markMessageArchived 链路）
-    const f14Sess = f14Sid ? (await readSessionsMap(ctrl))[f14Sid] : null;
-    const f14Msg = f14Sess?.messages?.find((m) => m.mid === f14Task?.mid);
-    const f14ArchOk = f14Msg?.archived?.notePath === f14Task?.notePath;
-    // 对话流出现 done 定格卡（F3 任务记录 + F7 全状态可点）
-    const f14DoneCard = await p.locator('[data-testid="task-card"][data-status="done"]').count();
-    // 回执如实说明未打标
-    const f14NoTagNote = (f14Reply ?? '').includes('未打标');
-    rec.record('F14-save-note-from-reply',
-      !!f14Reply && f14TaskOk && f14FileOk && f14FmOk && f14ArchOk && f14DoneCard >= 1 && f14NoTagNote,
-      `reply=${f14Reply?.slice(0, 44) ?? '缺失'} task=${f14TaskOk} file=${f14FileOk} fm=${f14FmOk} archived=${f14ArchOk} doneCard=${f14DoneCard} noTagNote=${f14NoTagNote}`);
-    await shot(p, 'intent-layer-08-save-from-reply.png');
-    mode = 'chat';
-    await clearTaskStorage(ctrl);
+    toolName = 'present_note_draft';
+    toolArgs = JSON.stringify({ title: '意图层测试视频', body: '## 要点\n\nF13总结与 MRK13 整理卡片正文。' });
+    await ask('把这份总结整理成笔记卡片');
+    await p.getByTestId('note-card').last().waitFor({ timeout: 20000 });
     await p.waitForTimeout(400);
+    const f14Sess = f14Sid ? (await readSessionsMap(ctrl))[f14Sid] : null;
+    const f14Msg = [...(f14Sess?.messages ?? [])].reverse().find((m) => !!m.note);
+    const f14Ok = !!f14Msg && f14Msg.content === '' && f14Msg.note?.title === '意图层测试视频' && f14Msg.note?.body?.includes('MRK13') && f14Msg.note?.status === 'draft';
+    rec.record('F14-present-note-draft-card', f14Ok,
+      `title=${f14Msg?.note?.title ?? '无'} contentLen=${f14Msg?.content?.length ?? -1} status=${f14Msg?.note?.status}`);
+    await shot(p, 'intent-layer-08-present-note-draft.png');
+    mode = 'chat';
+    toolArgs = '{}';
   }
 
-  // ---------- F15. 剥重复 H1（1f F8）：正文首行「# 标题」与任务标题归一化相等 → 写入只留一条 H1 ----------
+  // ---------- F15. 剥重复 H1：卡片正文首行「# 标题（全半角差异）」与标题归一化相等 → 写入只留一条 H1 ----------
   if (!restOk) {
     rec.record('F15-strip-dup-h1', true, 'SKIP：测试库 REST 离线');
   } else {
-    const TASK_F15 = 't_qa_intent_f15';
-    await writeTaskRecord(ctrl, {
-      id: TASK_F15, kind: 'chat', bvid: '', page: 1,
-      title: 'F8剥重复标题测试', status: 'review',
-      createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+    const f15Seed = await seedNoteCardInActive({
+      title: 'F8剥重复标题测试',
+      body: '# F8 剥重复标题测试！\n\nF15 正文要点。',
       sourceUrl: 'https://example.com/qa-intent-f15',
-      // 首行 H1 与标题仅差空格与全角叹号（归一化后相等）→ 应被剥掉
-      noteBody: '# F8 剥重复标题测试！\n\nF15 正文要点。', draftTags: [], draftLinks: [],
-    });
-    await p.waitForTimeout(600);
+      sourceType: 'web',
+      status: 'draft',
+    }, 'm_qa_f15');
     mode = 'chat';
     await ask('存进去');
-    let t15 = null;
-    for (let i = 0; i < 30; i++) {
-      await p.waitForTimeout(500);
-      t15 = (await readTasksMap(ctrl))[TASK_F15];
-      if (t15 && (t15.status === 'done' || t15.status === 'failed')) break;
-    }
+    await waitLastAi(p, '已存入 Obsidian：', 30000);
+    await p.waitForTimeout(400);
+    const f15Card = (await readSessionsMap(ctrl))[f15Seed.sid]?.messages?.find((m) => m.mid === f15Seed.mid)?.note;
     let f15H1Count = -1;
     let f15BodyKept = false;
-    if (t15?.status === 'done' && t15.notePath) {
+    if (f15Card?.notePath) {
       try {
-        const md = fs.readFileSync(path.join(VAULT, t15.notePath), 'utf8');
+        const md = fs.readFileSync(path.join(VAULT, f15Card.notePath), 'utf8');
         f15H1Count = (md.match(/^# /gm) ?? []).length;
         f15BodyKept = md.includes('F15 正文要点。') && !md.includes('# F8 剥重复标题测试！');
       } catch { /* 文件不存在 */ }
     }
     rec.record('F15-strip-dup-h1',
-      t15?.status === 'done' && f15H1Count === 1 && f15BodyKept,
-      `status=${t15?.status} h1Count=${f15H1Count} bodyKept=${f15BodyKept}`);
-    await clearTaskStorage(ctrl);
-    await p.waitForTimeout(400);
+      f15Card?.status === 'saved' && f15H1Count === 1 && f15BodyKept,
+      `status=${f15Card?.status} h1Count=${f15H1Count} bodyKept=${f15BodyKept}`);
   }
 
-  // ---------- F16. 1g G3 连字符后缀剥离 + 前缀剥重：稍后再看形态标题落盘单 H1、frontmatter 已剥 ----------
+  // ---------- F16. 连字符后缀剥离 + 前缀剥重：稍后再看形态标题落盘单 H1、frontmatter 已剥 ----------
   if (!restOk) {
     rec.record('F16-hyphen-suffix-strip', true, 'SKIP：测试库 REST 离线');
   } else {
-    const TASK_F16 = 't_qa_intent_f16';
-    const F16_TITLE = 'G3连字符后缀剥离测试'; // 归一化 11 字符 ≥8：前缀规则护栏放行
-    await writeTaskRecord(ctrl, {
-      id: TASK_F16, kind: 'chat', bvid: '', page: 1,
-      // 稍后再看页真实连字符形态（UP 名一段 + 稍后再看 + 站点尾巴）——旧入队路径剥不掉的存量形态
-      title: `${F16_TITLE}-Yzti-稍后再看-哔哩哔哩视频`, status: 'review',
-      createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
+    const F16_TITLE = 'G3连字符后缀剥离测试';
+    const f16Seed = await seedNoteCardInActive({
+      title: `${F16_TITLE}-Yzti-稍后再看-哔哩哔哩视频`,
+      body: `# ${F16_TITLE}（实测）\n\nF16 正文要点。`,
       sourceUrl: 'https://www.bilibili.com/list/watchlater',
-      // 首行 H1 = 干净标题 + 尾缀（实测）——与剥后缀后的任务标题构成前缀关系（非全等），
-      // 走 G3 新增的前缀规则剥除；短标题（归一化 <8 字符）不受前缀规则影响（护栏）
-      noteBody: `# ${F16_TITLE}（实测）\n\nF16 正文要点。`, draftTags: [], draftLinks: [],
-    });
-    await p.waitForTimeout(600);
+      sourceType: 'bilibili',
+      status: 'draft',
+    }, 'm_qa_f16');
     mode = 'chat';
     await ask('存进去');
-    let t16 = null;
-    for (let i = 0; i < 30; i++) {
-      await p.waitForTimeout(500);
-      t16 = (await readTasksMap(ctrl))[TASK_F16];
-      if (t16 && (t16.status === 'done' || t16.status === 'failed')) break;
-    }
+    await waitLastAi(p, '已存入 Obsidian：', 30000);
+    await p.waitForTimeout(400);
+    const f16Card = (await readSessionsMap(ctrl))[f16Seed.sid]?.messages?.find((m) => m.mid === f16Seed.mid)?.note;
     let f16H1Count = -1;
     let f16FmClean = false;
     let f16NoDup = false;
     let f16PathClean = false;
-    if (t16?.status === 'done' && t16.notePath) {
+    if (f16Card?.notePath) {
       try {
-        const md = fs.readFileSync(path.join(VAULT, t16.notePath), 'utf8');
+        const md = fs.readFileSync(path.join(VAULT, f16Card.notePath), 'utf8');
         f16H1Count = (md.match(/^# /gm) ?? []).length;
         f16FmClean = md.includes(`title: "${F16_TITLE}"`);
         f16NoDup = !md.includes(`# ${F16_TITLE}（实测）`);
-        // 文件名同样吃终局净化：不含「稍后再看/Yzti」后缀段
-        f16PathClean = !/稍后再看|Yzti|哔哩哔哩/.test(t16.notePath);
+        f16PathClean = !/稍后再看|Yzti|哔哩哔哩/.test(f16Card.notePath);
       } catch { /* 文件不存在 */ }
     }
     rec.record('F16-hyphen-suffix-strip',
-      t16?.status === 'done' && f16H1Count === 1 && f16FmClean && f16NoDup && f16PathClean,
-      `status=${t16?.status} h1=${f16H1Count} fmClean=${f16FmClean} noDup=${f16NoDup} pathClean=${f16PathClean}`);
-    await clearTaskStorage(ctrl);
-    await p.waitForTimeout(400);
+      f16Card?.status === 'saved' && f16H1Count === 1 && f16FmClean && f16NoDup && f16PathClean,
+      `status=${f16Card?.status} h1=${f16H1Count} fmClean=${f16FmClean} noDup=${f16NoDup} pathClean=${f16PathClean}`);
   }
 
-  // ---------- F2b. 空草稿守卫（1f F2）：noteBody 为空的 review 任务不算就绪，回执不撞"正文为空" ----------
+  // ---------- F2b(适配). 空参守卫：present_note_draft 缺正文返回明确失败回执，不生成残卡 ----------
   {
-    const TASK_F2B = 't_qa_intent_f2b';
-    await writeTaskRecord(ctrl, {
-      id: TASK_F2B, kind: 'chat', bvid: '', page: 1,
-      title: '意图层空草稿测试', status: 'review',
-      createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
-      sourceUrl: 'https://example.com/qa-intent-f2b',
-      noteBody: '', draftTags: [], draftLinks: [],
-    });
-    await p.waitForTimeout(600);
     mode = 'toolcall';
-    toolName = 'save_note_draft';
-    await ask('将笔记存入到笔记库里');
-    const f2bReply = await waitLastAi(p, '当前没有内容就绪的笔记草稿', 20000);
-    await p.waitForTimeout(500);
-    const t2b = (await readTasksMap(ctrl))[TASK_F2B];
-    rec.record('F2b-empty-draft-guard',
-      !!f2bReply && t2b?.status === 'review' && !t2b?.error,
-      `reply=${f2bReply ? 'ok' : '缺失'} status=${t2b?.status} error=${t2b?.error ?? '无'}`);
+    toolName = 'present_note_draft';
+    toolArgs = JSON.stringify({ title: '空正文卡片', body: '' });
+    await ask('生成一份空卡片');
+    const f2bReply = await waitLastAi(p, '缺少标题或正文内容', 20000);
+    rec.record('F2b-empty-draft-guard', !!f2bReply, `reply=${f2bReply ? 'ok' : '缺失'}`);
     mode = 'chat';
-    await clearTaskStorage(ctrl);
-    await p.waitForTimeout(400);
+    toolArgs = '{}';
   }
 
   // ---------- F17. refresh_page 页面重看（Phase2：工具重抓现场快照 → 回喂续答） ----------
@@ -816,26 +722,29 @@ try {
     });
     await p.waitForTimeout(600); // 面板经 storage 事件切到该会话
     mode = 'toolcall';
-    toolName = 'save_note_from_reply';
-    await ask('把刚才那条回复存为笔记');
-    const f19Reply = await waitLastAi(p, '已存入 Obsidian：', 30000);
-    const f19Sessions = await readSessionsMap(ctrl);
-    const f19Task = Object.values(await readTasksMap(ctrl)).find((t) => t.title.includes('F19')) ?? null;
-    // 命名应为提问时页面标题Y（剥站点后缀），绝不能是会话起源页X
-    const f19NamedY = !!f19Task && f19Task.title === 'F19跨页目标页Y';
-    const f19NoX = !f19Task?.title.includes('起源页X');
-    const f19Body = !!f19Task?.noteBody?.includes('MRK19');
-    rec.record('F19-reply-note-crosspage-title', !!f19Reply && f19NamedY && f19NoX && f19Body,
-      `reply=${f19Reply ? 'ok' : '缺失'} title="${f19Task?.title ?? '无'}" namedY=${f19NamedY} body=${f19Body}`);
+    toolName = 'present_note_draft';
+    toolArgs = JSON.stringify({ title: 'F19跨页目标页Y', body: 'F19目标回复：这是关于Y页的总结正文。MRK19' });
+    await ask('把刚才那条回复整理成笔记卡片');
+    await p.getByTestId('note-card').last().waitFor({ timeout: 20000 });
+    await p.waitForTimeout(400);
+    const f19Sess = (await readSessionsMap(ctrl))['s_qa_f19'];
+    const f19Card = [...(f19Sess?.messages ?? [])].reverse().find((m) => !!m.note)?.note;
+    rec.record('F19-card-title-and-body', !!f19Card && f19Card.title === 'F19跨页目标页Y' && f19Card.body.includes('MRK19'),
+      `title="${f19Card?.title ?? '无'}" body=${!!f19Card?.body?.includes('MRK19')}`);
     await shot(p, 'intent-layer-12-note-title.png');
     mode = 'chat';
+    toolArgs = '{}';
     await clearTaskStorage(ctrl);
     await p.waitForTimeout(400);
   }
 
-  // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话；工具注册五件套（Phase2 起） ----------
+  // ---------- F5. 模型通道：流式 tool_calls 增量 → 工具执行 → 回执落会话；工具注册新四件套+动态 save_note ----------
+  // 先开新会话（无卡片）：不应注入 save_note
+  await p.getByTestId('btn-new-chat').click();
+  await p.waitForTimeout(400);
   mode = 'toolcall';
   toolName = 'convert_video_to_note';
+  toolArgs = '{}';
   await ask('帮我把当前视频做成笔记可以吗');
   let f5Task = null;
   for (let i = 0; i < 40 && !f5Task; i++) {
@@ -847,11 +756,13 @@ try {
   const toolNames = Array.isArray(f5Req?.tools) ? f5Req.tools.map((t) => t?.function?.name) : [];
   const f5ToolsOk =
     toolNames.includes('convert_video_to_note') &&
-    toolNames.includes('save_note_draft') &&
+    toolNames.includes('present_note_draft') &&
     toolNames.includes('import_subtitle') &&
-    toolNames.includes('save_note_from_reply') && // 1f F3 新工具
-    toolNames.includes('refresh_page') && // Phase2 页面重看
-    !toolNames.includes('archive_last_reply'); // D4/D7：归档工具已删
+    toolNames.includes('refresh_page') &&
+    !toolNames.includes('save_note') && // 无卡片会话不注入 save_note
+    !toolNames.includes('save_note_draft') && // 已删除
+    !toolNames.includes('save_note_from_reply') && // 已删除
+    !toolNames.includes('archive_last_reply'); // 已删除
   // 1f F1：system 提示词带「不使用任何 emoji」风格约束（全局默认）
   const f5Sys = f5Req?.messages?.[0]?.content ?? '';
   const f5EmojiOk = f5Sys.includes('不使用任何 emoji');

@@ -2,12 +2,12 @@
   {
     "id": "P-A1-search-status-below-body",
     "pass": true,
-    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":\"正在搜索…\",\"searchBelowBody\":true,\"searchVisualBelow\":true,\"hasCursorClass\":false,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":553}"
+    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":\"正在搜索…\",\"searchBelowBody\":true,\"searchVisualBelow\":true,\"hasCursorClass\":false,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":521}"
   },
   {
     "id": "P-A2-search-status-removed-body-kept",
     "pass": true,
-    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":null,\"searchBelowBody\":false,\"searchVisualBelow\":false,\"hasCursorClass\":true,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":1584}"
+    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":null,\"searchBelowBody\":false,\"searchVisualBelow\":false,\"hasCursorClass\":true,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":1600}"
   },
   {
     "id": "P-A3-final-answer-with-citations",
@@ -32,6 +32,11 @@
   {
     "id": "P-B4-narrow-manual-drag-persists",
     "pass": true,
-    "detail": "{\"edgeProbeRight10\":{\"innerWidth\":440,\"rectW\":424,\"rectLeft\":8,\"rectRight\":432,\"dataWidth\":\"424\",\"mirrorW\":424,\"storageW\":424},\"shrunk\":{\"innerWidth\":440,\"rectW\":364,\"rectLeft\":49,\"rectRight\":413,\"dataWidth\":\"364\",\"mirrorW\":364,\"storageW\":364},\"widened\":{\"innerWidth\":440,\"rectW\":400,\"rectLeft\":13,\"rectRight\":413,\"dataWidth\":\"400\",\"mirrorW\":400,\"storageW\":400},\"afterRestore1280\":{\"innerWidth\":1280,\"rectW\":400,\"rectLeft\":853,\"rectRight\":1253,\"dataWidth\":\"400\",\"mirrorW\":400,\"storageW\":400}}"
+    "detail": "{\"edgeProbeRight10\":{\"innerWidth\":440,\"rectW\":414,\"rectLeft\":8,\"rectRight\":422,\"dataWidth\":\"414\",\"mirrorW\":414,\"storageW\":414},\"shrunk\":{\"innerWidth\":440,\"rectW\":360,\"rectLeft\":53,\"rectRight\":413,\"dataWidth\":\"360\",\"mirrorW\":360,\"storageW\":360},\"widened\":{\"innerWidth\":440,\"rectW\":396,\"rectLeft\":17,\"rectRight\":413,\"dataWidth\":\"396\",\"mirrorW\":396,\"storageW\":396},\"afterRestore1280\":{\"innerWidth\":1280,\"rectW\":396,\"rectLeft\":857,\"rectRight\":1253,\"dataWidth\":\"396\",\"mirrorW\":396,\"storageW\":396}}"
+  },
+  {
+    "id": "P-B5-drag-origin-is-effective-width",
+    "pass": true,
+    "detail": "{\"before440\":{\"innerWidth\":440,\"rectW\":396,\"rectLeft\":17,\"rectRight\":413,\"dataWidth\":\"396\",\"mirrorW\":396,\"storageW\":396},\"afterDrag10\":{\"innerWidth\":440,\"rectW\":386,\"rectLeft\":27,\"rectRight\":413,\"dataWidth\":\"386\",\"mirrorW\":386,\"storageW\":386},\"restore1280\":{\"innerWidth\":1280,\"rectW\":386,\"rectLeft\":867,\"rectRight\":1253,\"dataWidth\":\"386\",\"mirrorW\":386,\"storageW\":386}}"
   }
 ]

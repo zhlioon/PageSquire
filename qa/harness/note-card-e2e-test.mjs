@@ -1,0 +1,1107 @@
+// 统一笔记卡片 E2E 专项验收套件（2026-12-01，独立 QA 编写，不改产品代码）
+// 覆盖任务 B 全部 10 大场景，全部走真实扩展（dist-migration）+ 无头 Edge + 独立隔离测试库：
+//  N1. 聊天生成卡片（真实播种 LLM：glm-5.3-flash）：让模型出笔记 → 气泡内出现 note-card/note-save/note-edit，
+//      消息 content === ''（正文只在卡片内），状态行「草稿 · 未存入」。
+//  N2. 原位编辑：点 note-edit → 改标题/正文 → 点 note-edit-cancel 弹 ps-toast「已放弃未保存的修改」且原卡不动；
+//      再编辑 → note-edit-save → 预览刷新为新标题/正文、editedAt 落盘，刷新页面后仍保留。
+//  N3. 存笔记 + 永不覆盖：点 note-save → 隔离 mock vault 落盘 <noteDir><标题>.md（composeNote 格式：
+//      frontmatter + H1 + 正文，无 tags:/links:/## 关联笔记），状态行变「已存入」+路径+时间；
+//      再次点 note-save → 生成带时间戳的新文件、旧文件内容与字节不变。
+//  N4. 自然语言存入 + 3 卡默认目标切换：
+//      4a. 说「存入笔记」→ 零模型请求直接写入默认目标；
+//      4b. 构造 3 卡（ts 递增）→ 默认目标=卡3；手改第 2 卡保存（更新 editedAt）→ 默认目标切到第 2 卡。
+//  N5. 自然语言修改（真实 LLM + mock 契约双验）：
+//      5a. mock 模式验发给模型的 system prompt 含【笔记卡片清单】+【默认目标笔记卡片全文】及 tools 含 save_note；
+//      5b. 真实 LLM 发出修改指令 → 模型基于默认目标输出完整新卡片，旧卡片保留且各自仍可编辑/存入。
+//  N6. 无卡片守卫：无卡片新会话说「存入笔记」→ 不命中快速通道、走模型通道（tools 不含 save_note）、零文件写入、如实回复。
+//  N7. B 站合流：restPort 故意置死端口时播种 bili 任务（带字幕）→ 真实 LLM 转写照常完成、卡片落入会话（note.taskId）、
+//      任务变 review；通过任务卡点击 & task.locate（模拟通知点击）打开浮窗并定位高亮卡片（is-highlighted）；
+//      恢复 mock REST 后点卡片存笔记 → 卡片变 saved、任务回填 done + notePath、原始字幕归档 .ps-raw/ 同步落盘。
+//  N8. Obsidian 未连接：restPort 指到死端口再点 note-save → 卡片内 note-card-error 中文友好错误
+//      （「无法连接 Obsidian…请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，可重试」），
+//      绝不出现 Failed to fetch，草稿保留；恢复 mock 端口后重存成功、错误清零。
+//  N9. 旧入口清理 & 旧会话兼容：
+//      - 设置页「笔记与归档」仅保留 note-dir / archive-raw，无 preview-before-write / tag-rules-path 与对应文案；
+//      - popup 无 review-editor / btn-preview-toggle / btn-confirm-write，review 任务行展示 review-hint；
+//      - 注入含 archived 徽标的旧会话记录，打开面板无 console/page error 且正常渲染 arch-done。
+//  N10. 快速通道负例：有卡片会话发送「怎么保存网页」「如何存入笔记？」「保存一下可以吗？」→ 均不触发写入（零新文件，走模型回复）。
+//
+// 运行：node qa/harness/note-card-e2e-test.mjs
+import http from 'node:http';
+import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const ISOLATED_VAULT = path.join(ROOT, '.scratch', 'vault-psqa-notecard');
+const ISOLATED_PROFILE = path.join(ROOT, 'qa', 'tmp', 'edge-profile-notecard');
+
+// 强制独立 profile（不污染其他套件），先清理隔离测试库
+fs.rmSync(ISOLATED_VAULT, { recursive: true, force: true });
+fs.mkdirSync(ISOLATED_VAULT, { recursive: true });
+process.env.PS_QA_PROFILE = ISOLATED_PROFILE;
+
+const L = await import('./lib.mjs');
+const {
+  launchEdge,
+  getExtId,
+  openExtPage,
+  makeRecorder,
+  shot,
+  clearTaskStorage,
+  clearSessionStorage,
+  writeTaskRecord,
+  writeSessionRecord,
+  readTasksMap,
+  readSessionsMap,
+  seedLlmProfile,
+  readLlmApiKey,
+  readLlmModel,
+} = L;
+
+const rec = makeRecorder('note-card-e2e');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NOTE_DIR = '11_Generate/.ps-qa-notecard/';
+const MOCK_REST_KEY = 'qa-isolated-notecard-key';
+
+// ---------- 1. 本地隔离 Obsidian REST Vault Mock（绝不触碰用户 27123 真实库） ----------
+const vaultWrites = [];
+function decodeRel(raw) {
+  const segs = raw.split('/').map((s) => {
+    const d = decodeURIComponent(s);
+    if (d.includes('..') || d.includes('\\') || d.includes('\0')) throw new Error('bad-segment');
+    return d;
+  });
+  return segs.filter((s) => s !== '' && s !== '.').join('/');
+}
+const restMock = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const reply = (status, body = '', type = 'text/plain; charset=utf-8') => {
+    res.writeHead(status, { 'Content-Type': type });
+    res.end(body);
+  };
+  if (url.pathname === '/' || url.pathname === '') return reply(200, 'qa isolated rest vault mock');
+  if (req.headers.authorization !== `Bearer ${MOCK_REST_KEY}`) return reply(401, 'unauthorized');
+  if (!url.pathname.startsWith('/vault/')) return reply(404);
+  let rel = '';
+  try {
+    rel = decodeRel(url.pathname.slice('/vault/'.length));
+  } catch {
+    return reply(400);
+  }
+  const abs = rel ? path.join(ISOLATED_VAULT, rel) : ISOLATED_VAULT;
+  if (req.method === 'GET') {
+    if (!rel) {
+      const names = fs.existsSync(ISOLATED_VAULT) ? fs.readdirSync(ISOLATED_VAULT) : [];
+      return reply(
+        200,
+        JSON.stringify(
+          names
+            .filter((n) => !n.startsWith('.'))
+            .map((n) => (fs.statSync(path.join(ISOLATED_VAULT, n)).isDirectory() ? n + '/' : n)),
+        ),
+        'application/json',
+      );
+    }
+    let st = null;
+    try {
+      st = fs.statSync(abs);
+    } catch {
+      return reply(404);
+    }
+    if (st.isDirectory()) {
+      const names = fs.readdirSync(abs);
+      return reply(
+        200,
+        JSON.stringify(
+          names
+            .filter((n) => !n.startsWith('.'))
+            .map((n) => (fs.statSync(path.join(abs, n)).isDirectory() ? n + '/' : n)),
+        ),
+        'application/json',
+      );
+    }
+    return reply(200, fs.readFileSync(abs, 'utf8'));
+  }
+  if (req.method === 'PUT') {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      if (fs.existsSync(abs)) return reply(500, 'file exists'); // 与真实插件一致：防覆盖
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, body, 'utf8');
+      vaultWrites.push({ rel, body, at: Date.now() });
+      return reply(204);
+    });
+    return;
+  }
+  if (req.method === 'DELETE') {
+    if (fs.existsSync(abs)) fs.rmSync(abs, { recursive: true, force: true });
+    return reply(204);
+  }
+  return reply(405);
+});
+await new Promise((r) => restMock.listen(0, '127.0.0.1', r));
+const restPort = restMock.address().port;
+
+// 申请一个必死端口（bind 后立即关闭）用于模拟 Obsidian 未连接
+async function getDeadPort() {
+  const s = net.createServer();
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  const p = s.address().port;
+  await new Promise((r) => s.close(r));
+  return p;
+}
+const deadPort = await getDeadPort();
+
+// ---------- 2. 本地测试网页 + 可控 Mock LLM 服务 ----------
+let mockLlmMode = 'chat'; // 'chat' | 'present_draft' | 'save_note_target'
+let mockChatReply = '模拟模型回答：当前请求已按普通问答处理。';
+let mockDraftPayload = { title: 'Mock笔记标题', body: '## 要点\n\n- Mock 修改后正文条目' };
+let mockSaveTargetArgs = '{}';
+const mockLlmReqs = [];
+
+const localServer = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (req.method === 'GET' && url.pathname === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/article') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>架构演进实践：统一笔记卡片指南</title></head><body><article>
+      <h1>架构演进实践：统一笔记卡片指南</h1>
+      <p>本文介绍如何把分散的笔记预览、编辑与归档流程收敛到统一的内嵌笔记卡片。</p>
+      <h2>核心原则</h2>
+      <ul>
+        <li>单一载体：聊天流中的笔记卡片同时承担预览、原位编辑与存入功能。</li>
+        <li>默认目标：同一会话存在多张卡片时，以最近编辑或最新生成的卡片作为默认操作对象。</li>
+        <li>永不覆盖：重复存入同名笔记时自动追加时间戳生成新文件，保护已有知识资产。</li>
+      </ul>
+      <h2>离线韧性</h2>
+      <p>转写与整理过程不强依赖本地知识库连接，仅在用户触发存入时检查连接并保留草稿以便重试。</p>
+    </article></body></html>`);
+    return;
+  }
+  if (req.method === 'POST' && /\/chat\/completions$/.test(url.pathname)) {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(body);
+      } catch { /* ignore */ }
+      mockLlmReqs.push({ at: Date.now(), body: parsed });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+      if (mockLlmMode === 'present_draft') {
+        const argsStr = JSON.stringify(mockDraftPayload);
+        chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_mock_draft', type: 'function', function: { name: 'present_note_draft', arguments: '' } }] } }] });
+        chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: argsStr } }] } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+      } else if (mockLlmMode === 'save_note_target') {
+        chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_mock_save', type: 'function', function: { name: 'save_note', arguments: '' } }] } }] });
+        chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: mockSaveTargetArgs } }] } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+      } else {
+        chunk({ choices: [{ delta: { content: mockChatReply } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+      }
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+await new Promise((r) => localServer.listen(0, '127.0.0.1', r));
+const localPort = localServer.address().port;
+const ARTICLE_URL = `http://127.0.0.1:${localPort}/article`;
+
+// 检查真实 LLM key 可用性
+let realLlmAvailable = false;
+let realLlmKey = '';
+let realLlmModel = readLlmModel();
+const REAL_LLM_BASE = 'https://open.bigmodel.cn/api/paas/v4';
+try {
+  realLlmKey = readLlmApiKey();
+  const probe = await fetch(`${REAL_LLM_BASE}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${realLlmKey}` },
+    body: JSON.stringify({ model: realLlmModel, messages: [{ role: 'user', content: 'hi' }], max_tokens: 8 }),
+  });
+  realLlmAvailable = probe.ok;
+  console.log(`[env] real LLM (${realLlmModel}) probe status=${probe.status} available=${realLlmAvailable}`);
+} catch (e) {
+  console.log(`[env] real LLM probe failed: ${String(e)}`);
+}
+
+const ctx = await launchEdge({ width: 1280, height: 900 });
+const pageErrors = [];
+const consoleErrors = [];
+
+try {
+  const extId = await getExtId(ctx);
+  const ctrl = await openExtPage(ctx, extId, 'options.html');
+
+  async function setRestTarget(port, archiveRaw = false) {
+    await ctrl.evaluate(
+      async ({ port, key, dir, archiveRaw }) => {
+        const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+        await chrome.storage.local.set({
+          'ps.wizardDone': true,
+          'ps.settings': {
+            ...cur,
+            restPort: port,
+            restApiKey: key,
+            noteDir: dir,
+            archiveRawSubtitle: archiveRaw,
+            autoExpand: false,
+            sessionPerTab: false,
+            taskNotifications: false,
+          },
+        });
+      },
+      { port, key: MOCK_REST_KEY, dir: NOTE_DIR, archiveRaw },
+    );
+  }
+
+  async function useRealLlm() {
+    if (realLlmAvailable) {
+      await seedLlmProfile(ctrl, { baseUrl: REAL_LLM_BASE, apiKey: realLlmKey, model: realLlmModel });
+    } else {
+      await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${localPort}/v1`, apiKey: 'qa-mock-key', model: 'qa-mock' });
+    }
+  }
+
+  async function useMockLlm() {
+    await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${localPort}/v1`, apiKey: 'qa-mock-key', model: 'qa-mock' });
+  }
+
+  await clearTaskStorage(ctrl);
+  await clearSessionStorage(ctrl);
+  await ctrl.evaluate(() => chrome.storage.local.set({ 'ps.ui': { floatingVisible: false } }));
+  await setRestTarget(restPort, false);
+  await useRealLlm();
+
+  // 打开测试文章页并唤起浮窗
+  const page = await ctx.newPage();
+  page.on('pageerror', (err) => pageErrors.push(String(err)));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  await page.goto(ARTICLE_URL, { waitUntil: 'load' });
+  await page.waitForTimeout(1000);
+  await page.getByTestId('ps-ball').click({ timeout: 10000 });
+  await page.getByTestId('ps-panel').waitFor({ timeout: 10000 });
+
+  async function sendPrompt(text) {
+    await page.getByTestId('ps-composer').fill(text);
+    await page.getByTestId('btn-send').click();
+  }
+
+  async function waitStreamDone(maxMs = 90000) {
+    const t0 = Date.now();
+    // 先短暂等待流启动或快速通道落盘
+    await sleep(350);
+    while (Date.now() - t0 < maxMs) {
+      const streaming = await page.getByTestId('stream-answer').count();
+      const stopBtn = await page.getByTestId('btn-stop').count();
+      if (streaming === 0 && stopBtn === 0) return true;
+      await sleep(250);
+    }
+    return false;
+  }
+
+  async function getActiveSession() {
+    const sid = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId']);
+    const map = await readSessionsMap(ctrl);
+    return { sid, session: sid ? map[sid] : null };
+  }
+
+  // ==================== N1: 聊天生成卡片（真实 LLM） ====================
+  {
+    if (!realLlmAvailable) {
+      mockLlmMode = 'present_draft';
+      mockDraftPayload = {
+        title: '统一笔记卡片核心架构',
+        body: '## 核心原则\n\n- 单一载体承载预览、编辑与存入\n- 默认目标取最近编辑或生成卡片\n- 重复存入自动加时间戳永不覆盖',
+      };
+    }
+    await sendPrompt('请把当前页面整理成一份结构清晰的笔记卡片，包含核心原则和离线韧性要点。');
+    const done = await waitStreamDone(90000);
+    await page.waitForTimeout(500);
+    const cardCount = await page.getByTestId('note-card').count();
+    const card = page.getByTestId('note-card').first();
+    const hasSaveBtn = (await card.getByTestId('note-save').count()) === 1;
+    const hasEditBtn = (await card.getByTestId('note-edit').count()) === 1;
+    const statusText = (await card.getByTestId('note-card-status').textContent().catch(() => '')) ?? '';
+    const cardBodyText = (await card.getByTestId('note-card-body').textContent().catch(() => '')) ?? '';
+    const { session } = await getActiveSession();
+    const noteMsg = [...(session?.messages ?? [])].reverse().find((m) => !!m.note);
+    // 核验气泡内除了 note-card 之外没有多余普通正文输出（content 必须为空串）
+    const bubbleHasRawAnswer = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const cards = root?.querySelectorAll('[data-testid="note-card"]') ?? [];
+      if (!cards.length) return true;
+      const article = cards[cards.length - 1].closest('article.answer');
+      if (!article) return true;
+      // 卡片外是否存在 .answer-content 节点
+      const outer = [...article.querySelectorAll('.answer-content')].filter((el) => !el.closest('[data-testid="note-card"]'));
+      return outer.some((el) => (el.textContent ?? '').trim().length > 0);
+    });
+    const passN1 =
+      done &&
+      cardCount === 1 &&
+      hasSaveBtn &&
+      hasEditBtn &&
+      statusText.includes('草稿 · 未存入') &&
+      cardBodyText.trim().length > 10 &&
+      !!noteMsg &&
+      noteMsg.content === '' &&
+      !bubbleHasRawAnswer;
+    rec.record(
+      'N1-chat-generate-note-card',
+      passN1,
+      `llm=${realLlmAvailable ? realLlmModel : 'mock'} cards=${cardCount} saveBtn=${hasSaveBtn} editBtn=${hasEditBtn} status="${statusText.trim()}" msgContentLen=${noteMsg?.content?.length ?? -1} outerText=${bubbleHasRawAnswer} title="${noteMsg?.note?.title ?? ''}"`,
+    );
+    await shot(page, 'note-card-01-generated.png');
+  }
+
+  // ==================== N2: 原位编辑 + 取消 toast + 保存持久化 ====================
+  {
+    const card = page.getByTestId('note-card').first();
+    const origTitle = ((await card.locator('.note-card-title').textContent()) ?? '').trim();
+    // 2a. 取消路径：改内容 → 点取消 → toast「已放弃未保存的修改」且内容还原
+    await card.getByTestId('note-edit').click();
+    await card.getByTestId('note-edit-title').waitFor({ timeout: 5000 });
+    await card.getByTestId('note-edit-title').fill('临时放弃标题');
+    await card.getByTestId('note-edit-body').fill('这段修改应该被取消放弃。');
+    await card.getByTestId('note-edit-cancel').click();
+    await page.getByTestId('ps-toast').waitFor({ timeout: 4000 });
+    const cancelToast = (await page.getByTestId('ps-toast').textContent().catch(() => '')) ?? '';
+    const titleAfterCancel = ((await card.locator('.note-card-title').textContent()) ?? '').trim();
+    const formGoneAfterCancel = (await card.getByTestId('note-edit-form').count()) === 0;
+    const passN2a = cancelToast.includes('已放弃未保存的修改') && titleAfterCancel === origTitle && formGoneAfterCancel;
+    rec.record(
+      'N2a-inline-edit-cancel-toast',
+      passN2a,
+      `toast="${cancelToast.trim()}" titleKept=${titleAfterCancel === origTitle} formGone=${formGoneAfterCancel}`,
+    );
+
+    // 2b. 保存路径：改标题与正文 → 点保存 → 预览刷新 + editedAt 落盘 + 页面刷新保留
+    const NEW_TITLE = 'QA原位编辑后标题';
+    const NEW_BODY = '## 编辑后小节\n\n- 要点Alpha：确认 Markdown 渲染生效\n- 要点Beta：确认持久化不丢失';
+    await card.getByTestId('note-edit').click();
+    // 复测 BUG-01：点编辑后零等待立即连续改标题与正文，验证 useLayoutEffect 同步初始化 + 不抢焦点
+    await card.getByTestId('note-edit-title').fill(NEW_TITLE);
+    await card.getByTestId('note-edit-body').fill(NEW_BODY);
+    await shot(page, 'note-card-02-editing.png');
+    await card.getByTestId('note-edit-save').click();
+    await card.getByTestId('note-card-body').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(350);
+    const titleAfterSave = ((await card.locator('.note-card-title').textContent()) ?? '').trim();
+    const bodyHtmlAfterSave = await card.getByTestId('note-card-body').innerHTML();
+    const { session: sessAfterEdit } = await getActiveSession();
+    const editedMsg = sessAfterEdit?.messages?.find((m) => !!m.note);
+    const hasEditedAt = typeof editedMsg?.note?.editedAt === 'number' && editedMsg.note.editedAt > 0;
+    // 刷新页面验证持久化
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    const persistedTitle = ((await page.getByTestId('note-card').first().locator('.note-card-title').textContent()) ?? '').trim();
+    const persistedBody = ((await page.getByTestId('note-card').first().getByTestId('note-card-body').textContent()) ?? '').trim();
+    const passN2b =
+      titleAfterSave === NEW_TITLE &&
+      bodyHtmlAfterSave.includes('<h2>') &&
+      bodyHtmlAfterSave.includes('要点Alpha') &&
+      hasEditedAt &&
+      persistedTitle === NEW_TITLE &&
+      persistedBody.includes('要点Beta');
+    rec.record(
+      'N2b-inline-edit-save-and-persist',
+      passN2b,
+      `title="${titleAfterSave}" hasH2=${bodyHtmlAfterSave.includes('<h2>')} editedAt=${editedMsg?.note?.editedAt ?? '无'} persisted=${persistedTitle === NEW_TITLE}`,
+    );
+    await shot(page, 'note-card-02b-edited.png');
+  }
+
+  // ==================== N3: 存笔记 + 永不覆盖（再存生成时间戳新文件） ====================
+  {
+    const card = page.getByTestId('note-card').first();
+    const writes0 = vaultWrites.length;
+    await card.getByTestId('note-save').click();
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const c = root?.querySelector('[data-testid="note-card"]');
+        return c?.getAttribute('data-status') === 'saved';
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await page.waitForTimeout(300);
+    const statusText1 = ((await card.getByTestId('note-card-status').textContent()) ?? '').trim();
+    const firstWrite = vaultWrites[writes0];
+    const firstAbs = firstWrite ? path.join(ISOLATED_VAULT, firstWrite.rel) : '';
+    const firstContent = firstAbs && fs.existsSync(firstAbs) ? fs.readFileSync(firstAbs, 'utf8') : '';
+    const formatOk =
+      firstWrite?.rel === `${NOTE_DIR}QA原位编辑后标题.md` &&
+      firstContent.startsWith('---\n') &&
+      firstContent.includes('title: "QA原位编辑后标题"') &&
+      firstContent.includes(`source: ${ARTICLE_URL}`) &&
+      firstContent.includes('source_type: web') &&
+      firstContent.includes('date: "') &&
+      !firstContent.includes('\ntags:') &&
+      !firstContent.includes('\nlinks:') &&
+      !firstContent.includes('## 关联笔记') &&
+      firstContent.includes('\n# QA原位编辑后标题\n') &&
+      firstContent.includes('要点Alpha');
+    const statusOk1 =
+      statusText1.includes('已存入') &&
+      statusText1.includes('QA原位编辑后标题.md') &&
+      /\d{2}-\d{2}\s+\d{2}:\d{2}/.test(statusText1);
+    rec.record(
+      'N3a-save-note-compose-format',
+      formatOk && statusOk1,
+      `rel="${firstWrite?.rel ?? '无'}" formatOk=${formatOk} status="${statusText1}"`,
+    );
+    await shot(page, 'note-card-03-saved.png');
+
+    // 3b. 再次点存笔记 → 永不覆盖，生成带时间戳新文件，旧文件纹丝不动
+    const writesBefore2 = vaultWrites.length;
+    await card.getByTestId('note-save').click();
+    const t0 = Date.now();
+    while (vaultWrites.length <= writesBefore2 && Date.now() - t0 < 15000) await sleep(150);
+    await page.waitForTimeout(300);
+    const secondWrite = vaultWrites[writesBefore2];
+    const firstStillSame = firstAbs && fs.readFileSync(firstAbs, 'utf8') === firstContent;
+    const secondExists = secondWrite && fs.existsSync(path.join(ISOLATED_VAULT, secondWrite.rel));
+    const distinctWithTs =
+      !!secondWrite &&
+      secondWrite.rel !== firstWrite?.rel &&
+      /QA原位编辑后标题-\d{8}-\d{6}\.md$/.test(secondWrite.rel);
+    rec.record(
+      'N3b-resave-never-overwrite',
+      !!secondExists && firstStillSame && distinctWithTs,
+      `first="${firstWrite?.rel}" second="${secondWrite?.rel ?? '无'}" firstUntouched=${firstStillSame}`,
+    );
+  }
+
+  // ==================== N4: 自然语言存入（零模型延迟）+ 3 卡默认目标切换 ====================
+  {
+    await useMockLlm();
+    mockLlmMode = 'chat';
+    mockChatReply = '若看到此句说明未命中快速通道';
+    const { sid } = await getActiveSession();
+    const baseTs = Date.now() - 10000;
+    // 构造 3 张卡片会话（卡1 < 卡2 < 卡3）
+    await writeSessionRecord(ctrl, {
+      id: sid,
+      title: '多卡片默认目标会话',
+      createdAt: baseTs - 5000,
+      updatedAt: baseTs + 3000,
+      messages: [
+        { role: 'user', content: '生成三张卡片测试默认目标', ts: baseTs - 4000 },
+        {
+          role: 'assistant',
+          content: '',
+          ts: baseTs + 1000,
+          mid: 'm_n4_c1',
+          note: { title: 'N4卡片一', body: '正文标记_CARD_ONE', sourceUrl: ARTICLE_URL, sourceType: 'web', status: 'draft' },
+        },
+        {
+          role: 'assistant',
+          content: '',
+          ts: baseTs + 2000,
+          mid: 'm_n4_c2',
+          note: { title: 'N4卡片二', body: '正文标记_CARD_TWO_ORIG', sourceUrl: ARTICLE_URL, sourceType: 'web', status: 'draft' },
+        },
+        {
+          role: 'assistant',
+          content: '',
+          ts: baseTs + 3000,
+          mid: 'm_n4_c3',
+          note: { title: 'N4卡片三', body: '正文标记_CARD_THREE', sourceUrl: ARTICLE_URL, sourceType: 'web', status: 'draft' },
+        },
+      ],
+    });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    await page.locator('[data-testid="note-card"]').nth(2).waitFor({ timeout: 8000 });
+
+    // 4a. 说「存入笔记」→ 零模型请求写入默认目标（卡3）
+    const llmCount0 = mockLlmReqs.length;
+    const writes0 = vaultWrites.length;
+    await sendPrompt('存入笔记');
+    const t0 = Date.now();
+    while (vaultWrites.length <= writes0 && Date.now() - t0 < 10000) await sleep(150);
+    await page.waitForTimeout(400);
+    const llmCount1 = mockLlmReqs.length;
+    const w4a = vaultWrites[writes0];
+    const passN4a =
+      llmCount1 === llmCount0 &&
+      !!w4a &&
+      w4a.rel.includes('N4卡片三') &&
+      w4a.body.includes('正文标记_CARD_THREE');
+    rec.record(
+      'N4a-quick-save-zero-llm-hits-latest-card3',
+      passN4a,
+      `llmReqs=${llmCount0}→${llmCount1} wrote="${w4a?.rel ?? '无'}"`,
+    );
+
+    // 4b. 手动原位编辑保存第 2 张卡（更新 editedAt 为最大）→ 再说「存入笔记」→ 应切换写入第 2 张卡
+    const card2 = page.locator('[data-testid="note-card"][data-mid="m_n4_c2"]');
+    await card2.getByTestId('note-edit').click();
+    // 复测 BUG-01：点编辑后零等待立即连填标题和正文，验证 rAF 不把焦点从正文框抢回标题框
+    await card2.getByTestId('note-edit-title').fill('N4卡片二已手改');
+    await card2.getByTestId('note-edit-body').fill('正文标记_CARD_TWO_EDITED');
+    await card2.getByTestId('note-edit-save').click();
+    await card2.getByTestId('note-card-body').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(350);
+
+    const llmCount2 = mockLlmReqs.length;
+    const writes1 = vaultWrites.length;
+    await sendPrompt('存入笔记');
+    const t1 = Date.now();
+    while (vaultWrites.length <= writes1 && Date.now() - t1 < 10000) await sleep(150);
+    await page.waitForTimeout(400);
+    const llmCount3 = mockLlmReqs.length;
+    const w4b = vaultWrites[writes1];
+    const passN4b =
+      llmCount3 === llmCount2 &&
+      !!w4b &&
+      w4b.rel.includes('N4卡片二已手改') &&
+      w4b.body.includes('正文标记_CARD_TWO_EDITED');
+    rec.record(
+      'N4b-default-target-switches-after-manual-edit',
+      passN4b,
+      `llmReqs=${llmCount2}→${llmCount3} wrote="${w4b?.rel ?? '无'}"`,
+    );
+    await shot(page, 'note-card-04-multi-card-default.png');
+  }
+
+  // ==================== N5: 自然语言修改（系统提示清单契约 + 真实 LLM 输出新卡且旧卡保留 + save_note 显式目标） ====================
+  {
+    // 5a. Mock 模式先精确验证 system prompt 注入【笔记卡片清单】+ 默认目标全文（当前默认目标 = N4卡片二已手改），且 tools 含 save_note
+    await useMockLlm();
+    mockLlmMode = 'present_draft';
+    mockDraftPayload = { title: 'N5修订卡Mock', body: '## 修订后要点\n\n- 基于卡片二修订' };
+    const reqsBefore5a = mockLlmReqs.length;
+    await sendPrompt('请把默认目标笔记卡片增加一个修订总结段，输出完整新卡片。');
+    await waitStreamDone(20000);
+    await page.waitForTimeout(400);
+    const req5a = mockLlmReqs[reqsBefore5a]?.body;
+    const sys5a = req5a?.messages?.[0]?.content ?? '';
+    const tools5a = (req5a?.tools ?? []).map((t) => t?.function?.name);
+    const hasCardList = sys5a.includes('【笔记卡片清单】') && sys5a.includes('N4卡片二已手改') && sys5a.includes('默认目标');
+    const hasDefaultBody = sys5a.includes('【默认目标笔记卡片全文｜N4卡片二已手改】') && sys5a.includes('正文标记_CARD_TWO_EDITED');
+    const hasSaveTool = tools5a.includes('save_note') && tools5a.includes('present_note_draft');
+    const cardCount5a = await page.getByTestId('note-card').count();
+    rec.record(
+      'N5a-nl-modify-context-and-tools-contract',
+      hasCardList && hasDefaultBody && hasSaveTool && cardCount5a === 4,
+      `list=${hasCardList} defaultBody=${hasDefaultBody} tools=${JSON.stringify(tools5a)} cards=${cardCount5a}`,
+    );
+
+    // 4c. 模型通道 save_note 指定 target="1"（非默认目标）→ 精确写入第 1 张卡片
+    mockLlmMode = 'save_note_target';
+    mockSaveTargetArgs = JSON.stringify({ target: '1' });
+    const writes2 = vaultWrites.length;
+    await sendPrompt('请把第1张笔记卡片存入到我的知识库里面');
+    await waitStreamDone(20000);
+    await page.waitForTimeout(400);
+    const w4c = vaultWrites[writes2];
+    const passN4c = !!w4c && w4c.rel.includes('N4卡片一') && w4c.body.includes('正文标记_CARD_ONE');
+    rec.record(
+      'N4c-save-note-tool-explicit-target-index',
+      passN4c,
+      `wrote="${w4c?.rel ?? '无'}"`,
+    );
+    mockLlmMode = 'chat';
+
+    // 5b. 真实 LLM 发出自然语言修改 → 产出完整新卡片，且旧卡片（N4卡片一）仍在且可独立点存笔记
+    await useRealLlm();
+    const cardsBefore5b = await page.getByTestId('note-card').count();
+    await sendPrompt('把刚才最新的笔记卡片改写成包含「核心结论」与「行动项」两节的完整新笔记卡片，请直接调用工具输出新卡片。');
+    const done5b = await waitStreamDone(90000);
+    await page.waitForTimeout(500);
+    const cardsAfter5b = await page.getByTestId('note-card').count();
+    // 校验旧卡（卡1）仍在 DOM 中且能独立触发存入
+    const card1 = page.locator('[data-testid="note-card"][data-mid="m_n4_c1"]');
+    const card1StillThere = (await card1.count()) === 1;
+    const writesBeforeCard1 = vaultWrites.length;
+    if (card1StillThere) {
+      await card1.getByTestId('note-save').click();
+      const t0 = Date.now();
+      while (vaultWrites.length <= writesBeforeCard1 && Date.now() - t0 < 12000) await sleep(150);
+      await page.waitForTimeout(300);
+    }
+    const card1Saved = card1StillThere && vaultWrites[writesBeforeCard1]?.rel?.includes('N4卡片一');
+    rec.record(
+      'N5b-nl-modify-new-card-and-old-card-usable',
+      done5b && cardsAfter5b === cardsBefore5b + 1 && card1StillThere && !!card1Saved,
+      `llm=${realLlmAvailable ? realLlmModel : 'mock'} cards=${cardsBefore5b}→${cardsAfter5b} oldCard1Saved=${!!card1Saved}`,
+    );
+    await shot(page, 'note-card-05-nl-modified.png');
+  }
+
+  // ==================== N6: 无卡片守卫 ====================
+  {
+    await useMockLlm();
+    mockLlmMode = 'chat';
+    mockChatReply = '当前会话还没有笔记卡片，你可以先让我整理一份笔记再存入。';
+    await page.getByTestId('btn-new-chat').click();
+    await page.waitForTimeout(400);
+    const reqs0 = mockLlmReqs.length;
+    const writes0 = vaultWrites.length;
+    await sendPrompt('存入笔记');
+    await waitStreamDone(20000);
+    await page.waitForTimeout(400);
+    const req6 = mockLlmReqs[reqs0]?.body;
+    const tools6 = (req6?.tools ?? []).map((t) => t?.function?.name);
+    const noSaveNoteTool = Array.isArray(tools6) && !tools6.includes('save_note') && tools6.includes('present_note_draft');
+    const lastAnswer = ((await page.locator('article.answer').last().textContent()) ?? '').trim();
+    const passN6 =
+      mockLlmReqs.length === reqs0 + 1 &&
+      vaultWrites.length === writes0 &&
+      noSaveNoteTool &&
+      lastAnswer.includes('还没有笔记卡片');
+    rec.record(
+      'N6-no-card-guard',
+      passN6,
+      `llmReqs=${reqs0}→${mockLlmReqs.length} vaultWrites=${writes0}→${vaultWrites.length} tools=${JSON.stringify(tools6)}`,
+    );
+  }
+
+  // ==================== N10: 快速通道负例（有卡片会话里的疑问句不触发写入） ====================
+  {
+    await useMockLlm();
+    mockLlmMode = 'chat';
+    mockChatReply = '普通问答回复：这里是操作说明，不会执行写入。';
+    const { sid } = await getActiveSession();
+    const cur = (await readSessionsMap(ctrl))[sid];
+    cur.messages.push({
+      role: 'assistant',
+      content: '',
+      ts: Date.now(),
+      mid: 'm_n10_card',
+      note: { title: 'N10守卫测试卡', body: '不应被疑问句误写', sourceUrl: ARTICLE_URL, sourceType: 'web', status: 'draft' },
+    });
+    await writeSessionRecord(ctrl, cur);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(900);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    const negPhrases = ['怎么保存网页', '如何存入笔记？', '保存一下可以吗？'];
+    const writesBefore = vaultWrites.length;
+    const reqsBefore = mockLlmReqs.length;
+    for (const q of negPhrases) {
+      await sendPrompt(q);
+      await waitStreamDone(15000);
+      await page.waitForTimeout(250);
+    }
+    const cardStatus = await page.locator('[data-testid="note-card"][data-mid="m_n10_card"]').getAttribute('data-status');
+    const passN10 =
+      vaultWrites.length === writesBefore &&
+      mockLlmReqs.length === reqsBefore + negPhrases.length &&
+      cardStatus === 'draft';
+    rec.record(
+      'N10-quick-channel-negative-questions',
+      passN10,
+      `writes=${writesBefore}→${vaultWrites.length} llmReqs=${reqsBefore}→${mockLlmReqs.length}(want +${negPhrases.length}) cardStatus=${cardStatus}`,
+    );
+  }
+
+  // ==================== N8: Obsidian 未连接（中文错误、无 Failed to fetch、草稿保留、恢复重存） ====================
+  {
+    await setRestTarget(deadPort, false);
+    const card = page.locator('[data-testid="note-card"][data-mid="m_n10_card"]');
+    await card.getByTestId('note-save').click();
+    await card.getByTestId('note-card-error').waitFor({ timeout: 15000 });
+    const errText = ((await card.getByTestId('note-card-error').textContent()) ?? '').trim();
+    const statusWhileFail = await card.getAttribute('data-status');
+    const bodyKept = ((await card.getByTestId('note-card-body').textContent()) ?? '').includes('不应被疑问句误写');
+    const draftHintMatches = errText.match(/草稿(?:内容)?已保留/g) ?? [];
+    const friendlyCn =
+      errText.includes('无法连接 Obsidian') &&
+      errText.includes('Local REST API') &&
+      draftHintMatches.length === 1 &&
+      !errText.includes('草稿内容已保留') &&
+      !/failed to fetch/i.test(errText);
+    await shot(page, 'note-card-08-obsidian-offline-error.png');
+    rec.record(
+      'N8a-obsidian-disconnected-friendly-error',
+      friendlyCn && statusWhileFail === 'draft' && bodyKept,
+      `status=${statusWhileFail} bodyKept=${bodyKept} draftHintCount=${draftHintMatches.length} err="${errText}"`,
+    );
+
+    // 8a-quick：快速通道「存入笔记」在死端口离线时回执同样不重复「草稿已保留」
+    await sendPrompt('存入笔记');
+    await page.waitForTimeout(900);
+    const quickOfflineErr = ((await page.locator('article.answer').last().textContent()) ?? '').trim();
+    const quickDraftMatches = quickOfflineErr.match(/草稿(?:内容)?已保留/g) ?? [];
+    rec.record(
+      'N8a2-quick-save-offline-no-dup-hint',
+      quickOfflineErr.includes('无法连接 Obsidian') && quickDraftMatches.length === 1 && !/failed to fetch/i.test(quickOfflineErr),
+      `draftHintCount=${quickDraftMatches.length} reply="${quickOfflineErr.slice(0, 100)}"`,
+    );
+
+    // 恢复 mock REST 端口后重存成功
+    await setRestTarget(restPort, false);
+    const writes0 = vaultWrites.length;
+    await card.getByTestId('note-save').click();
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const c = root?.querySelector('[data-testid="note-card"][data-mid="m_n10_card"]');
+        return c?.getAttribute('data-status') === 'saved';
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await page.waitForTimeout(300);
+    const errGone = (await card.getByTestId('note-card-error').count()) === 0;
+    const savedOnRetry = vaultWrites.length > writes0 && vaultWrites[writes0].rel.includes('N10守卫测试卡');
+    rec.record(
+      'N8b-obsidian-reconnect-retry-succeeds',
+      errGone && !!savedOnRetry,
+      `errGone=${errGone} rel="${vaultWrites[writes0]?.rel ?? '无'}"`,
+    );
+  }
+
+  // ==================== N7: B 站合流（离线转写照常完成→落卡片→任务卡点击/task.locate 定位高亮→存入回填 done+notePath） ====================
+  {
+    // 故意在 Obsidian 未连接（死端口）下跑 B 站转写，验证「连接 Obsidian 推迟到存入时刻，未连接时转写照常完成」
+    await setRestTarget(deadPort, true);
+    await useRealLlm();
+    if (!realLlmAvailable) {
+      mockLlmMode = 'chat';
+      mockChatReply = '## 视频核心内容\n\n- B站转写合流测试第一点：离线也能顺利完成转写\n- B站转写合流测试第二点：卡片直接落入会话';
+    }
+    const BILI_TASK_ID = 't_qa_notecard_bili';
+    const BILI_SESS_ID = 's_qa_notecard_bili';
+    const now7 = Date.now();
+    await writeSessionRecord(ctrl, {
+      id: BILI_SESS_ID,
+      title: 'B站合流目标会话',
+      createdAt: now7 - 5000,
+      updatedAt: now7 - 3000,
+      messages: [
+        { role: 'user', content: '帮我把这个 B 站视频转成笔记', ts: now7 - 4000 },
+        { role: 'assistant', content: '已开始转写《B站合流测试视频》', ts: now7 - 3500, mid: 'm_bili_ack' },
+      ],
+    });
+    await writeTaskRecord(ctrl, {
+      id: BILI_TASK_ID,
+      kind: 'bili',
+      bvid: 'BV1QANOTECARD',
+      page: 1,
+      title: 'B站合流测试视频',
+      status: 'waiting-rest',
+      createdAt: now7 - 3000,
+      updatedAt: now7 - 3000,
+      attempts: 0,
+      pageUrl: 'https://www.bilibili.com/video/BV1QANOTECARD',
+      sessionId: BILI_SESS_ID,
+      subtitleLang: '中文（人工）',
+      subtitle: [
+        { from: 0, to: 10, content: '大家好，今天讲三个关于本地知识库工作流的实践经验。' },
+        { from: 10, to: 25, content: '第一点，视频转写与整理不应该强依赖本地笔记软件启动。' },
+        { from: 25, to: 45, content: '第二点，笔记草稿统一沉淀成聊天内卡片，方便随时追问修改。' },
+        { from: 45, to: 60, content: '第三点，只有最后点击存入才真正落盘，且永不覆盖已有笔记。' },
+      ],
+      steps: [{ at: now7 - 3000, event: '入队', detail: 'B站合流测试视频' }],
+    });
+    // 经 task.retry 触发管线转写（真实 LLM，Obsidian 处于死端口离线状态）
+    const kickRes = await ctrl.evaluate(
+      async (tid) => chrome.runtime.sendMessage({ type: 'task.retry', taskId: tid }),
+      BILI_TASK_ID,
+    );
+    let biliTask = null;
+    for (let i = 0; i < 150; i++) {
+      biliTask = (await readTasksMap(ctrl))[BILI_TASK_ID];
+      if (biliTask && ['review', 'failed', 'done'].includes(biliTask.status)) break;
+      await sleep(500);
+    }
+    const biliSess = (await readSessionsMap(ctrl))[BILI_SESS_ID];
+    const biliCardMsg = (biliSess?.messages ?? []).find((m) => m.note?.taskId === BILI_TASK_ID);
+    const passN7a =
+      kickRes?.ok === true &&
+      biliTask?.status === 'review' &&
+      !!biliCardMsg &&
+      biliCardMsg.content === '' &&
+      biliCardMsg.note?.status === 'draft' &&
+      (biliCardMsg.note?.body?.trim().length ?? 0) > 10;
+    rec.record(
+      'N7a-bili-transcribe-offline-lands-card',
+      passN7a,
+      `taskStatus=${biliTask?.status} err=${biliTask?.error ?? '无'} cardMid=${biliCardMsg?.mid ?? '无'} bodyLen=${biliCardMsg?.note?.body?.length ?? 0}`,
+    );
+
+    // 7b. 留在其他会话时，从任务列表层点击该 B 站任务卡 → 自动切会话并定位高亮对应卡片
+    await page.getByTestId('btn-menu').click();
+    await page.getByTestId('ps-menu').waitFor({ timeout: 4000 });
+    await page.getByTestId('btn-tasks').click();
+    await page.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
+    await page
+      .locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${BILI_TASK_ID}"] .task-open`)
+      .click();
+    const biliCardLoc = page.locator(`[data-testid="note-card"][data-note-task-id="${BILI_TASK_ID}"]`);
+    await biliCardLoc.waitFor({ timeout: 8000 });
+    await page.waitForTimeout(250);
+    const highlightedByClick = await biliCardLoc.evaluate((el) => el.classList.contains('is-highlighted')).catch(() => false);
+    await shot(page, 'note-card-07-bili-located.png');
+
+    // 7c. 收起面板后，由 SW 侧模拟通知点击发送 task.locate → 自动展开浮窗并定位高亮卡片
+    await page.getByTestId('btn-collapse').click();
+    await page.waitForTimeout(400);
+    const collapsedBeforeLocate = (await page.getByTestId('ps-panel').count()) === 0;
+    // 切到别的会话以验证 task.locate 跨会话切换 + 展开浮窗
+    await ctrl.evaluate(async (tid) => {
+      const tabs = await chrome.tabs.query({});
+      const target = tabs.find((t) => (t.url ?? '').includes('/article'));
+      if (target?.id) {
+        await chrome.tabs.sendMessage(target.id, { type: 'ui.show' }).catch(() => undefined);
+        await chrome.tabs.sendMessage(target.id, { type: 'task.locate', taskId: tid }).catch(() => undefined);
+      }
+    }, BILI_TASK_ID);
+    await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    await biliCardLoc.waitFor({ timeout: 8000 });
+    await page.waitForTimeout(250);
+    const highlightedByLocate = await biliCardLoc.evaluate((el) => el.classList.contains('is-highlighted')).catch(() => false);
+    rec.record(
+      'N7b-task-click-and-locate-highlight',
+      highlightedByClick && collapsedBeforeLocate && highlightedByLocate,
+      `clickHighlight=${highlightedByClick} collapsed=${collapsedBeforeLocate} locateHighlight=${highlightedByLocate}`,
+    );
+
+    // 7d. 恢复 mock REST（archiveRawSubtitle=true）→ 点卡片存笔记 → 卡片变 saved、任务回填 done + notePath、原始字幕同步归档
+    await setRestTarget(restPort, true);
+    const writes0 = vaultWrites.length;
+    await biliCardLoc.getByTestId('note-save').click();
+    await page.waitForFunction(
+      (tid) => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const c = root?.querySelector(`[data-testid="note-card"][data-note-task-id="${tid}"]`);
+        return c?.getAttribute('data-status') === 'saved';
+      },
+      BILI_TASK_ID,
+      { timeout: 15000 },
+    );
+    await page.waitForTimeout(500);
+    const biliTaskDone = (await readTasksMap(ctrl))[BILI_TASK_ID];
+    const newWrites = vaultWrites.slice(writes0);
+    const rawArchived = newWrites.some((w) => w.rel.includes('.ps-raw/'));
+    const noteWritten = !!biliTaskDone?.notePath && fs.existsSync(path.join(ISOLATED_VAULT, biliTaskDone.notePath));
+    rec.record(
+      'N7c-bili-card-save-backfills-task-done-and-raw-subtitle',
+      biliTaskDone?.status === 'done' && noteWritten && rawArchived,
+      `taskStatus=${biliTaskDone?.status} notePath="${biliTaskDone?.notePath ?? ''}" rawArchived=${rawArchived}`,
+    );
+  }
+
+  // ==================== N9: 旧入口清理核验 + 旧会话记录（含 archived 徽标）兼容性 ====================
+  {
+    // 9a. 设置页清理核验
+    await ctrl.reload({ waitUntil: 'domcontentloaded' });
+    await ctrl.getByTestId('settings-nav-notes').waitFor({ timeout: 8000 });
+    await ctrl.getByTestId('settings-nav-notes').click();
+    await sleep(300);
+    const hasNoteDir = await ctrl.getByTestId('note-dir').isVisible();
+    const hasArchiveRaw = await ctrl.getByTestId('archive-raw').isVisible();
+    const noPreviewBeforeWrite = (await ctrl.getByTestId('preview-before-write').count()) === 0;
+    const noTagRulesPath = (await ctrl.getByTestId('tag-rules-path').count()) === 0;
+    const notesText = (await ctrl.locator('body').textContent()) ?? '';
+    const noLegacyLabels = !notesText.includes('写入前预览确认') && !notesText.includes('打标规则');
+    await shot(ctrl, 'note-card-09a-options-notes.png');
+    rec.record(
+      'N9a-options-legacy-removed',
+      hasNoteDir && hasArchiveRaw && noPreviewBeforeWrite && noTagRulesPath && noLegacyLabels,
+      `noteDir=${hasNoteDir} archiveRaw=${hasArchiveRaw} noPreview=${noPreviewBeforeWrite} noTagRules=${noTagRulesPath} noLabels=${noLegacyLabels}`,
+    );
+
+    // 9b. popup 无编辑器，review 行展示卡片提示语义
+    await writeTaskRecord(ctrl, {
+      id: 't_qa_n9_rev',
+      kind: 'bili',
+      bvid: 'BV1N9REV00000',
+      page: 1,
+      title: 'N9弹窗待确认卡片提示',
+      status: 'review',
+      createdAt: Date.now() - 1000,
+      updatedAt: Date.now(),
+      attempts: 1,
+      pageUrl: 'https://www.bilibili.com/video/BV1N9REV00000',
+    });
+    const pop = await openExtPage(ctx, extId, 'popup.html');
+    await pop.getByTestId('popup-queue').waitFor({ timeout: 8000 });
+    await sleep(400);
+    const popNoEditor =
+      (await pop.getByTestId('review-editor').count()) === 0 &&
+      (await pop.getByTestId('btn-preview-toggle').count()) === 0 &&
+      (await pop.getByTestId('btn-confirm-write').count()) === 0;
+    const popRevHint =
+      ((await pop
+        .locator('[data-testid="task-row"][data-status="review"] [data-testid="review-hint"]')
+        .first()
+        .textContent()
+        .catch(() => '')) ?? '').trim();
+    await shot(pop, 'note-card-09b-popup-no-editor.png');
+    await pop.close();
+    rec.record(
+      'N9b-popup-no-editor-card-hint',
+      popNoEditor && popRevHint.includes('笔记卡片已在页面聊天中生成'),
+      `noEditor=${popNoEditor} hint="${popRevHint}"`,
+    );
+
+    // 9c. 旧会话记录（含 archived 徽标旧消息）打开不报错
+    const errsBefore9c = pageErrors.length;
+    const LEGACY_SID = 's_qa_legacy_archived';
+    await writeSessionRecord(ctrl, {
+      id: LEGACY_SID,
+      title: '旧版归档兼容会话',
+      createdAt: Date.now() - 86400e3,
+      updatedAt: Date.now() - 3600e3,
+      messages: [
+        { role: 'user', content: '旧版提问内容', ts: Date.now() - 86300e3 },
+        {
+          role: 'assistant',
+          content: '旧版普通回复正文，带有旧 archived 归档字段。',
+          ts: Date.now() - 86200e3,
+          mid: 'm_legacy_arch',
+          archived: { taskId: 't_old_arch', notePath: `${NOTE_DIR}旧版已归档笔记.md` },
+        },
+      ],
+    });
+    await ctrl.evaluate(async (sid) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': sid });
+    }, LEGACY_SID);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    await page.getByTestId('arch-done').waitFor({ timeout: 6000 });
+    const legacyRendered =
+      (await page.getByTestId('arch-done').count()) === 1 &&
+      ((await page.locator('article.answer').textContent()) ?? '').includes('旧版普通回复正文');
+    const noNewPageErrors = pageErrors.length === errsBefore9c;
+    await shot(page, 'note-card-09c-legacy-archived.png');
+    rec.record(
+      'N9c-legacy-archived-session-compat',
+      legacyRendered && noNewPageErrors,
+      `rendered=${legacyRendered} pageErrors=${pageErrors.length - errsBefore9c} consoleErrors=${consoleErrors.length}(${consoleErrors.join('; ').slice(0, 80)})`,
+    );
+
+    // 11. 窄视口（390×844）下笔记卡片预览态 + 长路径状态行 + 编辑态零水平溢出
+    await writeSessionRecord(ctrl, {
+      id: 's_qa_narrow_card',
+      title: '窄视口卡片测试',
+      createdAt: Date.now() - 2000,
+      updatedAt: Date.now(),
+      messages: [
+        { role: 'user', content: '窄视口测试', ts: Date.now() - 1500 },
+        {
+          role: 'assistant',
+          content: '',
+          ts: Date.now() - 1000,
+          mid: 'm_narrow_1',
+          note: {
+            title: '超长标题测试统一笔记卡片在移动端窄视口下的折行与排版表现',
+            body: '## 长段测试\n\n这是一段用于验证窄视口下卡片正文不会超出面板宽度的示例文本，含长链接 `https://example.org/very-long-segment-for-narrow-viewport-check/index.html`。',
+            status: 'saved',
+            notePath: '11_Generate/.ps-qa-notecard/超长路径/超长标题测试统一笔记卡片-20261201-181500.md',
+            savedAt: Date.now() - 500,
+          },
+        },
+      ],
+    });
+    await ctrl.evaluate(async () => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': 's_qa_narrow_card' });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(900);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    const narrowCard = page.getByTestId('note-card').first();
+    await narrowCard.waitFor({ timeout: 6000 });
+    const previewOverflow = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const c = root?.querySelector('[data-testid="note-card"]');
+      const p = root?.querySelector('[data-testid="ps-panel"]');
+      if (!c || !p) return null;
+      const cr = c.getBoundingClientRect();
+      const pr = p.getBoundingClientRect();
+      return {
+        scrollDiff: c.scrollWidth - c.clientWidth,
+        rightOverflow: Math.round(cr.right - pr.right),
+        viewportOverflow: Math.round(cr.right - window.innerWidth),
+      };
+    });
+    await shot(page, 'note-card-11-narrow-preview.png');
+    await narrowCard.getByTestId('note-edit').click();
+    await narrowCard.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+    const editOverflow = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const c = root?.querySelector('[data-testid="note-card"]');
+      const p = root?.querySelector('[data-testid="ps-panel"]');
+      if (!c || !p) return null;
+      const cr = c.getBoundingClientRect();
+      const pr = p.getBoundingClientRect();
+      return {
+        scrollDiff: c.scrollWidth - c.clientWidth,
+        rightOverflow: Math.round(cr.right - pr.right),
+        viewportOverflow: Math.round(cr.right - window.innerWidth),
+      };
+    });
+    await shot(page, 'note-card-11b-narrow-edit.png');
+    const narrowOk =
+      !!previewOverflow &&
+      previewOverflow.scrollDiff <= 2 &&
+      previewOverflow.rightOverflow <= 2 &&
+      previewOverflow.viewportOverflow <= 0 &&
+      !!editOverflow &&
+      editOverflow.scrollDiff <= 2 &&
+      editOverflow.rightOverflow <= 2 &&
+      editOverflow.viewportOverflow <= 0;
+    rec.record(
+      'N11-narrow-viewport-card-layout',
+      narrowOk,
+      `preview=${JSON.stringify(previewOverflow)} edit=${JSON.stringify(editOverflow)}`,
+    );
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+
+  await clearTaskStorage(ctrl);
+  await clearSessionStorage(ctrl);
+  await page.close();
+  await ctrl.close();
+} catch (e) {
+  console.error('NOTE-CARD E2E FATAL:', e);
+  process.exitCode = 2;
+} finally {
+  await ctx.close().catch(() => {});
+  restMock.close();
+  localServer.close();
+}
+
+const ok = rec.finish();
+if (pageErrors.length) console.log('PAGE ERRORS:', pageErrors);
+process.exit(ok ? 0 : 1);

@@ -4,159 +4,111 @@
   "cpuRate": 1,
   "scenarios": {
     "p1-small": {
-      "gotoMs": 91,
+      "gotoMs": 49,
       "htmlBytes": 2807,
       "longTaskApi": true,
-      "firstReqSeen": true,
-      "appendAt": 140,
-      "samples": 45,
-      "liveSamples": 34,
+      "firstReqSeen": false,
+      "appendAt": 30110,
+      "samples": 1445,
+      "liveSamples": 0,
       "toolSamples": 0,
       "allMatch": false,
       "toolSampleSnapshot": null,
-      "thinkingAfterTool": 33,
-      "textAfterTool": 1,
-      "mockDeltaMs": 15,
+      "thinkingAfterTool": 0,
+      "textAfterTool": 0,
+      "mockDeltaMs": null,
       "captureLongTask": null,
       "longTasks": [],
-      "maxEvaluateRttMs": 8,
-      "feedSysHasRescan": true,
-      "feedSysHasV2": true,
+      "maxEvaluateRttMs": 124,
+      "feedSysHasRescan": false,
+      "feedSysHasV2": false,
       "firstSysHasV2": false,
-      "toolMsg": "已重新扫描页面（2412 字），继续分析",
-      "finalContent": "PROBE重扫作答：已基于刚重新扫描的页面内容作答。MRKP",
+      "toolMsg": "",
+      "finalContent": null,
       "finalStreaming": false,
       "finalTool": null,
       "timeline": [
-        "[7~54ms ×2] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-",
-        "[112~2100ms ×33] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
-        "[2154~2154ms ×1] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=- 输入区=正在回答，可以随时停止",
-        "[2208~2707ms ×9] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
+        "[15~90139ms ×1445] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
       ]
     },
     "p2-heavy-r1": {
-      "gotoMs": 2608,
+      "gotoMs": 1447,
       "htmlBytes": 4357933,
       "longTaskApi": true,
-      "firstReqSeen": true,
-      "appendAt": 2400,
-      "samples": 48,
-      "liveSamples": 30,
-      "toolSamples": 1,
-      "allMatch": true,
-      "toolSampleSnapshot": {
-        "at": 2908,
-        "rtt": 7,
-        "pn": 8221,
-        "streaming": true,
-        "tool": "正在重新读取网页",
-        "search": null,
-        "label": "正在重新读取网页",
-        "placeholder": "正在重新读取网页…",
-        "composer": "正在重新读取网页，可停止"
-      },
-      "thinkingAfterTool": 22,
-      "textAfterTool": 1,
-      "mockDeltaMs": 1284,
-      "captureLongTask": {
-        "start": 8221,
-        "dur": 1257,
-        "end": 9478
-      },
+      "firstReqSeen": false,
+      "appendAt": 30872,
+      "samples": 1398,
+      "liveSamples": 0,
+      "toolSamples": 0,
+      "allMatch": false,
+      "toolSampleSnapshot": null,
+      "thinkingAfterTool": 0,
+      "textAfterTool": 0,
+      "mockDeltaMs": null,
+      "captureLongTask": null,
       "longTasks": [
         {
-          "start": 4414,
-          "dur": 64,
-          "end": 4478
-        },
-        {
-          "start": 5510,
-          "dur": 1028,
-          "end": 6538
-        },
-        {
-          "start": 8221,
-          "dur": 1257,
-          "end": 9478
+          "start": 3907,
+          "dur": 712,
+          "end": 4619
         }
       ],
-      "maxEvaluateRttMs": 1013,
-      "feedSysHasRescan": true,
-      "feedSysHasV2": true,
+      "maxEvaluateRttMs": 1083,
+      "feedSysHasRescan": false,
+      "feedSysHasV2": false,
       "firstSysHasV2": false,
-      "toolMsg": "已重新扫描页面（12024 字），继续分析",
-      "finalContent": "PROBE重扫作答：已基于刚重新扫描的页面内容作答。MRKP",
+      "toolMsg": "",
+      "finalContent": null,
       "finalStreaming": false,
       "finalTool": null,
       "timeline": [
-        "[5~2344ms ×8] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-",
-        "[2425~2856ms ×6] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
-        "[2908~2908ms ×1] 气泡=1 工具=正在重新读取网页 搜索=- 头部=正在重新读取网页 占位=正在重新读取网页… 输入区=正在重新读取网页，可停止",
-        "[4351~5650ms ×22] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
-        "[5720~5720ms ×1] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=- 输入区=正在回答，可以随时停止",
-        "[5775~6335ms ×10] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
+        "[4~90893ms ×1398] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
       ]
     },
     "p2-heavy-r2": {
-      "gotoMs": 2488,
+      "gotoMs": 4019,
       "htmlBytes": 4357933,
       "longTaskApi": true,
-      "firstReqSeen": true,
-      "appendAt": 2419,
-      "samples": 48,
-      "liveSamples": 31,
-      "toolSamples": 1,
-      "allMatch": true,
-      "toolSampleSnapshot": {
-        "at": 3847,
-        "rtt": 916,
-        "pn": 8871,
-        "streaming": true,
-        "tool": "正在重新读取网页",
-        "search": null,
-        "label": "正在重新读取网页",
-        "placeholder": "正在重新读取网页…",
-        "composer": "正在重新读取网页，可停止"
-      },
-      "thinkingAfterTool": 23,
+      "firstReqSeen": false,
+      "appendAt": 32313,
+      "samples": 446,
+      "liveSamples": 2,
+      "toolSamples": 0,
+      "allMatch": false,
+      "toolSampleSnapshot": null,
+      "thinkingAfterTool": 2,
       "textAfterTool": 0,
-      "mockDeltaMs": 946,
-      "captureLongTask": {
-        "start": 7933,
-        "dur": 924,
-        "end": 8857
-      },
+      "mockDeltaMs": null,
+      "captureLongTask": null,
       "longTasks": [
         {
-          "start": 4293,
-          "dur": 57,
-          "end": 4350
+          "start": 6043,
+          "dur": 84,
+          "end": 6127
         },
         {
-          "start": 5210,
-          "dur": 1050,
-          "end": 6260
+          "start": 6762,
+          "dur": 52,
+          "end": 6814
         },
         {
-          "start": 7933,
-          "dur": 924,
-          "end": 8857
+          "start": 7464,
+          "dur": 1955,
+          "end": 9419
         }
       ],
-      "maxEvaluateRttMs": 1014,
-      "feedSysHasRescan": true,
-      "feedSysHasV2": true,
+      "maxEvaluateRttMs": 1930,
+      "feedSysHasRescan": false,
+      "feedSysHasV2": false,
       "firstSysHasV2": false,
-      "toolMsg": "已重新扫描页面（12024 字），继续分析",
-      "finalContent": "PROBE重扫作答：已基于刚重新扫描的页面内容作答。MRKP",
+      "toolMsg": "",
+      "finalContent": "错误:尚未配置 LLM API Key，请到设置页填写",
       "finalStreaming": false,
       "finalTool": null,
       "timeline": [
-        "[6~2357ms ×8] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-",
-        "[2452~2872ms ×7] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
-        "[3847~3847ms ×1] 气泡=1 工具=正在重新读取网页 搜索=- 头部=正在重新读取网页 占位=正在重新读取网页… 输入区=正在重新读取网页，可停止",
-        "[3996~5346ms ×23] 气泡=1 工具=- 搜索=- 头部=正在回答 占位=思考中… 输入区=正在回答，可以随时停止",
-        "[5407~5909ms ×9] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
+        "[7~4202ms ×10] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-",
+        "[4272~4350ms ×2] 气泡=1 工具=- 搜索=- 头部=- 占位=思考中… 输入区=-",
+        "[4397~32286ms ×434] 气泡=0 工具=- 搜索=- 头部=- 占位=- 输入区=-"
       ]
     }
   }

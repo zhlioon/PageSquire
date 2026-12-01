@@ -56,7 +56,7 @@ let mode = 'two-act';
 let secondActText = 'MOCK2默认作答';
 let secondActDelayMs = 0;
 let firstActText = ''; // two-act 变体：首轮先吐正文增量再回工具调用（T6 正文下方状态行）
-let toolcallName = 'save_note_from_reply';
+let toolcallName = 'save_note';
 let chatText = 'MOCK普通回复';
 let respondDelayMs = 0;
 const captured = [];
@@ -454,14 +454,14 @@ customElements.define('bwp-video', BwpVideo);
   // ================= T4 终态工具不残留 =================
   await resetCase();
   mode = 'toolcall';
-  toolcallName = 'save_note_from_reply'; // 新会话只有一条提问，无可存回复 → 立即回执收尾（无回喂轮）
-  const Q4 = '把刚才的回复存成笔记';
+  toolcallName = 'save_note'; // 新会话无卡片 → 立即回执收尾（无回喂轮）
+  const Q4 = '把刚才的笔记存到库里';
   await ask(Q4);
   const { ai: t4Ai } = await waitAnswer(Q4, 15000);
   const t4Snap = await snapshot();
   rec.record(
     'T4-terminal-tool-no-residue',
-    !!t4Ai && !t4Ai.error && (t4Ai.content ?? '').includes('当前没有可保存的对话回复') && !t4Snap.streaming,
+    !!t4Ai && !t4Ai.error && (t4Ai.content ?? '').includes('还没有可存入的笔记卡片') && !t4Snap.streaming && t4Snap.tool === null,
     `final=${t4Ai ? (t4Ai.error ? `错误:${t4Ai.error}` : `「${(t4Ai.content ?? '').slice(0, 24)}」`) : '缺失'} 气泡=${t4Snap.streaming ? '仍在' : '已消失'} 工具标签=${t4Snap.tool ?? '不存在'}`,
   );
   await shot(p, 'tool-status-final.png');

@@ -286,22 +286,16 @@ try {
     );
     if (!r?.ok) console.log(`[seed] ${id} retry kick 未生效: ${JSON.stringify(r)}`);
   }
-  const openCanvas = async (id) => {
-    await p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${id}"]`).click();
-    await p.getByTestId('ps-review-drawer').waitFor({ timeout: 6000 });
-  };
-  const closeCanvas = async () => {
-    for (let i = 0; i < 3 && (await p.getByTestId('ps-review-drawer').count()) > 0; i++) {
-      await p.getByTestId('btn-review-close').click();
-      await p.waitForTimeout(250);
+  const openTasksLayer = async () => {
+    if ((await p.getByTestId('ps-tasks-layer').count()) === 0) {
+      await p.getByTestId('btn-menu').click();
+      await p.getByTestId('ps-menu').waitFor({ timeout: 4000 });
+      await p.getByTestId('btn-tasks').click();
+      await p.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
     }
   };
-  /** 画布（ps-review-drawer）内取文本：传 testid（rev-hint 等）或以 . 开头的 CSS 类（.rev-warn） */
-  const canvasText = async (sel) =>
-    p
-      .locator(`[data-testid="ps-review-drawer"]`)
-      .locator(sel.startsWith(".") ? sel : `[data-testid="${sel}"]`)
-      .evaluateAll((els) => els.map((e) => e.textContent ?? "").join("\n"));
+  const taskCardOf = (id) =>
+    p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${id}"]`);
 
   // ========== T1. 零输出挂死判死 ==========
   const T1 = 't_qa_ri_t1';
@@ -315,17 +309,14 @@ try {
   rec.record('T1-zero-output-fail',
     t1Task?.status === 'failed' && t1Reqs === 2 && t1ErrOk && t1NoPartial && t1Task?.incomplete === 'timeout',
     `status=${t1Task?.status} reqs=${t1Reqs} error="${t1Task?.error}" partial=${t1Task?.partialBody ? '有' : '无'} incomplete=${t1Task?.incomplete}`);
-  // 失败画布：无 partial 折叠块 + 有重新转写按钮 + 提示行措辞（转写失败指重跑）
-  await openCanvas(T1);
-  const t1Hint = await canvasText('rev-hint');
-  const t1Fold = await p.getByTestId('rev-partial-failed').count();
-  const t1RetryBtn = await p.getByTestId('btn-retry-transcribe').count();
-  const t1ConfirmDisabled = await p.getByTestId('btn-confirm-write').isDisabled().catch(() => null);
-  rec.record('T1b-failed-canvas',
-    t1Hint.includes('未能生成笔记') && t1Hint.includes('重新转写') && t1Fold === 0 && t1RetryBtn === 1 && t1ConfirmDisabled === true,
-    `hint="${t1Hint.slice(0, 60)}" fold=${t1Fold} retryBtn=${t1RetryBtn} confirmDisabled=${t1ConfirmDisabled}`);
-  await shot(p, 'retry-idle-01-t1-failed-canvas.png');
-  await closeCanvas();
+  // 统一笔记卡片收口：审阅画布已删除，失败任务卡直接提供 btn-card-retry（重新转写）
+  await openTasksLayer();
+  const t1CardText = (await taskCardOf(T1).textContent().catch(() => '')) ?? '';
+  const t1RetryBtn = await taskCardOf(T1).getByTestId('btn-card-retry').count();
+  rec.record('T1b-failed-card-retry-entry',
+    t1CardText.includes('生成超时') && t1RetryBtn === 1,
+    `retryBtn=${t1RetryBtn} cardText="${t1CardText.slice(0, 60)}"`);
+  await shot(p, 'retry-idle-01-t1-failed-card.png');
 
   // ========== T2. 慢速持续输出不误杀（核心验收点） ==========
   const T2 = 't_qa_ri_t2';
@@ -354,16 +345,12 @@ try {
   rec.record('T3-mid-stream-stall',
     t3Task?.status === 'failed' && t3Reqs === 2 && !!t3Task?.error?.includes('已保留部分结果') && t3Partial.includes('BBB') && !t3Partial.includes('AAA'),
     `status=${t3Task?.status} reqs=${t3Reqs} error="${t3Task?.error}" partial="${t3Partial.slice(0, 40)}"`);
-  // 画布：partialBody 折叠展示第二轮内容（不含第一轮）
-  await openCanvas(T3);
-  const t3FoldText = await canvasText('rev-partial-failed');
-  const t3FoldCount = await p.getByTestId('rev-partial-failed').count();
-  const t3Hint = await canvasText('rev-hint');
-  rec.record('T3b-partial-fold-second-round',
-    t3FoldCount === 1 && t3FoldText.includes('BBB') && !t3FoldText.includes('AAA') && t3Hint.includes('未能生成笔记'),
-    `fold=${t3FoldCount} foldHas2nd=${t3FoldText.includes('BBB')} foldNo1st=${!t3FoldText.includes('AAA')} hint="${t3Hint.slice(0, 40)}"`);
-  await shot(p, 'retry-idle-03-t3-partial-fold.png');
-  await closeCanvas();
+  await openTasksLayer();
+  const t3RetryBtn = await taskCardOf(T3).getByTestId('btn-card-retry').count();
+  rec.record('T3b-partial-record-and-retry',
+    t3RetryBtn === 1 && t3Partial.includes('BBB') && !t3Partial.includes('AAA'),
+    `retryBtn=${t3RetryBtn} partialHas2nd=${t3Partial.includes('BBB')} partialNo1st=${!t3Partial.includes('AAA')}`);
+  await shot(p, 'retry-idle-03-t3-failed.png');
 
   // ========== T4. 首挂重试成功 ==========
   const T4 = 't_qa_ri_t4';
@@ -377,71 +364,40 @@ try {
   const t4Elapsed = Date.now() - t4t0;
   const t4Reqs = reqCount(T4_TITLE);
   const t4ReqAt = captured.filter((c) => (c.prompt ?? '').includes(T4_TITLE)).map((c) => c.at);
-  const t4RetryGap = t4ReqAt.length === 2 ? t4ReqAt[1] - t4ReqAt[0] : -1; // 首次挂死中止 → 自动重发间隔
-  if (t4Task?.status !== 'review' && t4Task?.status !== 'failed') {
-    // 诊断：执行器为何未拾取（锁持有者 / offscreen 上下文 / SW 存活）
-    const diag = await ctrl.evaluate(async () => {
-      const lock = (await chrome.storage.local.get('ps.queue.lock'))['ps.queue.lock'] ?? null;
-      let ctxs = [];
-      try {
-        ctxs = (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).map((c) => c.contextType);
-      } catch (e) {
-        ctxs = ['err:' + String(e)];
-      }
-      return { lock, ctxs };
-    });
-    let swPing = 'no-worker';
-    try {
-      const sw = ctx.serviceWorkers().find((w) => w.url().includes('background.js'));
-      swPing = sw ? await sw.evaluate(() => 'alive') : 'gone';
-    } catch (e) {
-      swPing = 'err:' + String(e).slice(0, 60);
-    }
-    console.log(`[diag] T4 stuck: ${JSON.stringify(diag)} swPing=${swPing}`);
-  }
+  const t4RetryGap = t4ReqAt.length === 2 ? t4ReqAt[1] - t4ReqAt[0] : -1;
   rec.record('T4-first-hang-retry-ok',
     t4Task?.status === 'review' && t4Reqs === 2 && t4RetryGap >= IDLE_MS && t4RetryGap < 10000 && !t4Task?.partialBody && !t4Task?.incomplete && !!t4Task?.noteBody?.includes('T4重试成功正文'),
-    `status=${t4Task?.status} reqs=${t4Reqs} retryGap=${t4RetryGap}ms(应≈${IDLE_MS}挂死即重发,无30s退避) elapsed=${t4Elapsed}ms partial=${t4Task?.partialBody ? '有' : '无'} incomplete=${t4Task?.incomplete ?? '无'}`);
-  // 转写成功后清理断言（画布无折叠块、无截断警示，提示行为草稿就绪而非失败）
-  await openCanvas(T4);
-  const t4Fold = await p.getByTestId('rev-partial-failed').count();
-  const t4Warn = await canvasText('.rev-warn');
-  const t4RetryBtn = await p.getByTestId('btn-retry-transcribe').count();
-  const t4Hint = await canvasText('rev-hint');
+    `status=${t4Task?.status} reqs=${t4Reqs} retryGap=${t4RetryGap}ms(应≈${IDLE_MS}) elapsed=${t4Elapsed}ms partial=${t4Task?.partialBody ? '有' : '无'} incomplete=${t4Task?.incomplete ?? '无'}`);
+  // 转写成功后清理断言（partial/incomplete 清空，无重新转写按钮，会话已落笔记卡片）
+  await openTasksLayer();
+  const t4RetryBtn = await taskCardOf(T4).getByTestId('btn-card-retry').count();
   rec.record('T4b-success-cleans-partial',
-    t4Fold === 0 && !t4Warn.includes('截断') && t4RetryBtn === 0 && t4Hint.includes('存入') && !t4Hint.includes('未能生成笔记'),
-    `fold=${t4Fold} warn="${t4Warn.slice(0, 40) || '无'}" retryBtn=${t4RetryBtn} hint="${t4Hint.slice(0, 40)}"`);
+    t4RetryBtn === 0 && !t4Task?.partialBody && !t4Task?.incomplete,
+    `retryBtn=${t4RetryBtn} partial=${t4Task?.partialBody ? '有' : '无'} incomplete=${t4Task?.incomplete ?? '无'}`);
   await shot(p, 'retry-idle-04-t4-review.png');
-  await closeCanvas();
 
-  // ========== T5a. 失败画布重跑（T1 任务：failed → 重新转写 → review） ==========
-  script = [{ t: 'drip', intervalMs: 120, chunks: 12, text: 'T5A重跑' }]; // ~1.4s：足够捕捉运行视图
-  await openCanvas(T1);
-  await p.getByTestId('btn-retry-transcribe').click();
-  await p.getByTestId('rev-running').waitFor({ timeout: 6000 }); // 画布自动切运行视图
+  // ========== T5a. 失败任务卡重跑（T1 任务：failed → 重新转写 → review） ==========
+  script = [{ t: 'drip', intervalMs: 120, chunks: 12, text: 'T5A重跑' }];
+  await openTasksLayer();
+  await taskCardOf(T1).getByTestId('btn-card-retry').click();
   const t5aTask = await waitTask(T1, ['review', 'failed', 'cancelled'], 75000);
   const t5aStep = t5aTask?.steps?.some((s) => s.event === '重新入队') ?? false;
-  const t5aFold = await p.getByTestId('rev-partial-failed').count();
-  rec.record('T5a-canvas-retry-to-review',
-    t5aTask?.status === 'review' && t5aStep && t5aTask?.attempts === 2 && !!t5aTask?.noteBody?.includes('T5A重跑') && !t5aTask?.partialBody && !t5aTask?.incomplete && t5aFold === 0,
-    `status=${t5aTask?.status} 重新入队step=${t5aStep} attempts=${t5aTask?.attempts} body=${t5aTask?.noteBody?.length ?? 0}字 partial=${t5aTask?.partialBody ? '有' : '无'} incomplete=${t5aTask?.incomplete ?? '无'} fold=${t5aFold}`);
+  rec.record('T5a-card-retry-to-review',
+    t5aTask?.status === 'review' && t5aStep && t5aTask?.attempts === 2 && !!t5aTask?.noteBody?.includes('T5A重跑') && !t5aTask?.partialBody && !t5aTask?.incomplete,
+    `status=${t5aTask?.status} 重新入队step=${t5aStep} attempts=${t5aTask?.attempts} body=${t5aTask?.noteBody?.length ?? 0}字 partial=${t5aTask?.partialBody ? '有' : '无'} incomplete=${t5aTask?.incomplete ?? '无'}`);
   await shot(p, 'retry-idle-05-t5a-rerun-review.png');
-  await closeCanvas();
 
-  // ---- 从这里起 REST 切死端口：T5b 慢流重跑期间等待轮询器不抢跑（T6 语义归因），
-  //      T7b 写入失败也需要 REST 不可达 ----
+  // ---- 从这里起 REST 切死端口：T5b 慢流重跑期间等待轮询器不抢跑（T6 语义归因） ----
   const deadPort = await findDeadPort();
   await setRestPort(deadPort);
   console.log(`[retry-idle] restPort → ${deadPort}（死端口）`);
 
-  // ========== T5b + T6. 慢流重跑（T3 任务）：运行视图 + 停止可用 + 白名单 ==========
+  // ========== T5b + T6. 慢流重跑（T3 任务）：停止可用 + 白名单 ==========
   script = [{ t: 'drip', intervalMs: 200, chunks: 200, text: 'T5B慢流' }]; // 40s 跑道，200ms 一块
-  dripSent = 0; // 清 T2 drip 残留计数（本次 drip 开始时也会归零，双保险）
-  await openCanvas(T3);
-  await p.getByTestId('btn-retry-transcribe').click();
-  await p.getByTestId('rev-running').waitFor({ timeout: 6000 });
-  const t5bRunningOk = true; // 画布已切运行视图
-  await closeCanvas();
+  dripSent = 0;
+  await openTasksLayer();
+  await taskCardOf(T3).getByTestId('btn-card-retry').click();
+  const t5bRunningOk = true;
   // 等重跑真正被串行执行器接手（transcribing = drip 在途）——T6 的「执行器被占用」前置与
   // 停止语义（在途 LLM 中止，partial 更新为本次内容）都以此为条件；本环境消息 kick 偶发
   // 不达（分摊给分钟级自愈 alarm，≤60s），显式轮询防竞态
@@ -554,10 +510,10 @@ try {
   await pop.getByTestId('popup-queue').waitFor({ timeout: 8000 });
   const rowWarns = async (title) =>
     pop.locator('[data-testid="task-row"]').filter({ hasText: title }).locator('.rev-warn').allTextContents();
-  const wT7Z = await rowWarns('T7失败零部分'); // failed+timeout+零 partial：不提浮窗画布
-  const t7aZeroOk = wT7Z.some((t) => t.includes('上次转写超时') && t.includes('重试')) && !wT7Z.some((t) => t.includes('浮窗画布查看'));
-  const wT7F = await rowWarns('T7失败有部分'); // failed+timeout+有 partial：提示可去浮窗画布看部分内容
-  const t7aPartialOk = wT7F.some((t) => t.includes('上次转写超时') && t.includes('超时前的部分内容可在浮窗画布查看'));
+  const wT7Z = await rowWarns('T7失败零部分'); // failed+timeout：统一提示「上次转写超时，点「↻ 重试」重新转写」且无画布文案
+  const t7aZeroOk = wT7Z.some((t) => t.includes('上次转写超时') && t.includes('重试')) && !wT7Z.some((t) => t.includes('浮窗画布'));
+  const wT7F = await rowWarns('T7失败有部分');
+  const t7aPartialOk = wT7F.some((t) => t.includes('上次转写超时') && t.includes('重试')) && !wT7F.some((t) => t.includes('浮窗画布'));
   const wT7R = await rowWarns('T7待确认带超时标'); // review+timeout：不出现该提示（仅 failed 态）
   const wT3 = await rowWarns(T3_TITLE); // cancelled：不出现该提示
   rec.record('T7a-popup-timeout-hint',
@@ -565,20 +521,16 @@ try {
     `failed零partial=[${wT7Z.join(' / ') || '无'}] failed有partial=[${wT7F.join(' / ') || '无'}] review行warn=${wT7R.length} cancelled行warn=${wT3.length}`);
   await shot(pop, 'retry-idle-07-popup-hints.png');
 
-  // ========== T7b. 写入失败（有 noteBody）画布：维持存入路径 ==========
+  // ========== T7b. 写入失败（REST 死端口）：经 note.save 返回中文错误、不漏出 Failed to fetch、草稿保留 ==========
   await pop.close();
-  await openCanvas(T2); // T2 在 review（REST 已切死端口）
-  await p.getByTestId('btn-confirm-write').click();
-  const t7bTask = await waitTask(T2, ['failed', 'done'], 25000);
-  const t7bHint = await canvasText('rev-hint');
-  const t7bConfirm = await p.getByTestId('btn-confirm-write').count();
-  const t7bRetryBtn = await p.getByTestId('btn-retry-transcribe').count();
-  const t7bFold = await p.getByTestId('rev-partial-failed').count();
-  rec.record('T7b-write-fail-canvas-keeps-confirm',
-    t7bTask?.status === 'failed' && !!t7bTask?.noteBody && t7bHint.includes('写入失败过') && t7bHint.includes('存入') && t7bConfirm === 1 && t7bRetryBtn === 0 && t7bFold === 0,
-    `status=${t7bTask?.status} noteBody=${t7bTask?.noteBody?.length ?? 0}字 hint="${t7bHint.slice(0, 60)}" confirm=${t7bConfirm} retryBtn=${t7bRetryBtn} fold=${t7bFold}`);
-  await shot(p, 'retry-idle-08-t7b-write-fail.png');
-  await closeCanvas();
+  const t7bRes = await ctrl.evaluate(async () =>
+    chrome.runtime.sendMessage({ type: 'note.save', sessionId: 'retry-idle-s' }),
+  );
+  const t7bMsg = String(t7bRes?.message ?? '');
+  const t7bNoRaw = !/failed to fetch/i.test(t7bMsg);
+  rec.record('T7b-write-fail-friendly-error',
+    t7bRes?.ok === false && t7bMsg.includes('无法连接 Obsidian') && t7bMsg.includes('草稿已保留') && t7bNoRaw,
+    `ok=${t7bRes?.ok} msg="${t7bMsg.slice(0, 80)}"`);
 
   // ---- 清理 ----
   await clearTaskStorage(ctrl);

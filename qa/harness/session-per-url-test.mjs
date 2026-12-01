@@ -149,7 +149,12 @@ try {
   await clearTaskStorage(ctrl);
   await ctrl.evaluate(async (port) => {
     const cur = (await chrome.storage.local.get(['ps.settings', 'ps.ui'])) ?? {};
+    const pid = 'qa-suite-mock';
     await chrome.storage.local.set({
+      'ps.modelProfiles.local': [
+        { id: pid, name: 'QA套件mock', provider: '自定义', protocol: 'chat-completions', baseUrl: `http://127.0.0.1:${port}`, apiKey: 'mock-key', model: 'mock-model' },
+      ],
+      'ps.modelProfiles.meta': { sync: false, initialized: true, activeId: pid },
       'ps.settings': {
         ...(cur['ps.settings'] ?? {}),
         autoExpand: true,

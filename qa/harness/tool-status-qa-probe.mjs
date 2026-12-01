@@ -113,7 +113,7 @@ try {
         { id: pid, name: 'QA tool-status probe', provider: '自定义', protocol: 'chat-completions', baseUrl: `http://127.0.0.1:${port}`, apiKey: 'mock-key', model: 'mock-model' },
       ],
       'ps.modelProfiles.meta': { sync: false, initialized: true, activeId: pid },
-      'ps.settings': { autoExpand: false, previewBeforeWrite: true, sessionPerTab: false, floatingVisible: false },
+      'ps.settings': { autoExpand: false, sessionPerTab: false, floatingVisible: false, llmBaseUrl: `http://127.0.0.1:${port}`, llmApiKey: 'mock-key', llmModel: 'mock-model' },
     });
   }, mockPort);
   await clearTaskStorage(ctrl);

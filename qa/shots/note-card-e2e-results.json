@@ -1,0 +1,112 @@
+[
+  {
+    "id": "N1-chat-generate-note-card",
+    "pass": true,
+    "detail": "llm=glm-5.3-flash cards=1 saveBtn=true editBtn=true status=\"草稿 · 未存入\" msgContentLen=0 outerText=false title=\"架构演进实践：统一笔记卡片指南\""
+  },
+  {
+    "id": "N2a-inline-edit-cancel-toast",
+    "pass": true,
+    "detail": "toast=\"已放弃未保存的修改\" titleKept=true formGone=true"
+  },
+  {
+    "id": "N2b-inline-edit-save-and-persist",
+    "pass": true,
+    "detail": "title=\"QA原位编辑后标题\" hasH2=true editedAt=1796124986714 persisted=true"
+  },
+  {
+    "id": "N3a-save-note-compose-format",
+    "pass": true,
+    "detail": "rel=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" formatOk=true status=\"已存入·11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-01 19:36\""
+  },
+  {
+    "id": "N3b-resave-never-overwrite",
+    "pass": true,
+    "detail": "first=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" second=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261201-193628.md\" firstUntouched=true"
+  },
+  {
+    "id": "N4a-quick-save-zero-llm-hits-latest-card3",
+    "pass": true,
+    "detail": "llmReqs=0→0 wrote=\"11_Generate/.ps-qa-notecard/N4卡片三.md\""
+  },
+  {
+    "id": "N4b-default-target-switches-after-manual-edit",
+    "pass": true,
+    "detail": "llmReqs=0→0 wrote=\"11_Generate/.ps-qa-notecard/N4卡片二已手改.md\""
+  },
+  {
+    "id": "N5a-nl-modify-context-and-tools-contract",
+    "pass": true,
+    "detail": "list=true defaultBody=true tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\",\"save_note\"] cards=4"
+  },
+  {
+    "id": "N4c-save-note-tool-explicit-target-index",
+    "pass": true,
+    "detail": "wrote=\"11_Generate/.ps-qa-notecard/N4卡片一.md\""
+  },
+  {
+    "id": "N5b-nl-modify-new-card-and-old-card-usable",
+    "pass": true,
+    "detail": "llm=glm-5.3-flash cards=4→5 oldCard1Saved=true"
+  },
+  {
+    "id": "N6-no-card-guard",
+    "pass": true,
+    "detail": "llmReqs=2→3 vaultWrites=6→6 tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"]"
+  },
+  {
+    "id": "N10-quick-channel-negative-questions",
+    "pass": true,
+    "detail": "writes=6→6 llmReqs=3→6(want +3) cardStatus=draft"
+  },
+  {
+    "id": "N8a-obsidian-disconnected-friendly-error",
+    "pass": true,
+    "detail": "status=draft bodyKept=true draftHintCount=1 err=\"存入失败：无法连接 Obsidian（http://127.0.0.1:2170）：请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，可重试\""
+  },
+  {
+    "id": "N8a2-quick-save-offline-no-dup-hint",
+    "pass": true,
+    "detail": "draftHintCount=1 reply=\"书童写入失败：无法连接 Obsidian（http://127.0.0.1:2170）：请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，可重试架构演进实践：统一笔记\""
+  },
+  {
+    "id": "N8b-obsidian-reconnect-retry-succeeds",
+    "pass": true,
+    "detail": "errGone=true rel=\"11_Generate/.ps-qa-notecard/N10守卫测试卡.md\""
+  },
+  {
+    "id": "N7a-bili-transcribe-offline-lands-card",
+    "pass": true,
+    "detail": "taskStatus=review err=无 cardMid=m_mx4mggydm6rzfkdv bodyLen=813"
+  },
+  {
+    "id": "N7b-task-click-and-locate-highlight",
+    "pass": true,
+    "detail": "clickHighlight=true collapsed=true locateHighlight=true"
+  },
+  {
+    "id": "N7c-bili-card-save-backfills-task-done-and-raw-subtitle",
+    "pass": true,
+    "detail": "taskStatus=done notePath=\"11_Generate/.ps-qa-notecard/B站合流测试视频.md\" rawArchived=true"
+  },
+  {
+    "id": "N9a-options-legacy-removed",
+    "pass": true,
+    "detail": "noteDir=true archiveRaw=true noPreview=true noTagRules=true noLabels=true"
+  },
+  {
+    "id": "N9b-popup-no-editor-card-hint",
+    "pass": true,
+    "detail": "noEditor=true hint=\"笔记卡片已在页面聊天中生成，回页面查看/存入\""
+  },
+  {
+    "id": "N9c-legacy-archived-session-compat",
+    "pass": true,
+    "detail": "rendered=true pageErrors=0 consoleErrors=0()"
+  },
+  {
+    "id": "N11-narrow-viewport-card-layout",
+    "pass": true,
+    "detail": "preview={\"scrollDiff\":0,\"rightOverflow\":-23,\"viewportOverflow\":-31} edit={\"scrollDiff\":0,\"rightOverflow\":-23,\"viewportOverflow\":-31}"
+  }
+]

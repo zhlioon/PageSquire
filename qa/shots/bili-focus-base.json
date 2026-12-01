@@ -1,120 +1,16 @@
 {
-  "url": "https://www.bilibili.com/list/watchlater?bvid=BV1bztn65ETc&oid=117184709793804&vd_source=ec10f0e6649f0bfd30879549e9d68183",
-  "bvid": "BV1bztn65ETc",
-  "focusTitle": "Semantica：被称为\"开源版 Palantir\" 长什么样？",
-  "up": "全球AI科技不费眼",
-  "desc": "原视频地址：https://www.youtube.com/watch?v=TfD0sMJGt2M\n发布时间：2026-08-17\n频道：DevsKingdom\n\n【内容提炼】\n- 定位：Semantica 是\"图原生\"的上下文基础设施，也被称作\"开源版 Palantir for AI Agents\"\n- 数据流：摄取原始数据 → 抽取关键信息 → 构建上下文图(Context Graph)与知识图谱(KG)\n- 推理层：在图谱上跑图分析(Graph Analytics)与因果推理(Causal Reasoning)\n- 可追溯性：把决策的全过程 provenance 内建进系统，设计上就可解释、可追踪、可信赖\n- 开源可部署：代码已在 GitHub(semantica-agi/semantica)公开，可自建自托管\n- 适用场景：需要\"accountable AI\"的企业级 Agent，而非黑箱问答\n\n核心洞察：想让 AI Agent 可信，关键不是更大的模型，而是把\"上下文+决策来路\"建成可被图谱追溯的结构\n\n【标签】\n#Semantica #知识图谱 #图原生 #上下文工程 #因果推理 #可溯源AI #开源 #AIAgent #Palantir",
+  "url": "https://www.bilibili.com/list/watchlater?bvid=BV1vLDsA6EVD",
+  "bvid": "BV1vLDsA6EVD",
+  "focusTitle": "",
+  "up": "",
+  "desc": "",
   "stats": {
-    "view": "1.2万",
-    "like": "221",
-    "coin": "77",
-    "fav": "1043",
-    "share": "192"
+    "view": "",
+    "like": "",
+    "coin": "",
+    "fav": "",
+    "share": ""
   },
-  "video": {
-    "paused": false,
-    "duration": 694.5349375
-  },
-  "playlist": [
-    {
-      "title": "Semantica：被称为\"开源版 Palantir\" 长什么样？",
-      "views": "1.2万",
-      "active": true
-    },
-    {
-      "title": "VibeCoding审美积累｜0基础做出高级感网站设计",
-      "views": "973",
-      "active": false
-    },
-    {
-      "title": "3个世界顶流语音合成大模型实测对比",
-      "views": "408",
-      "active": false
-    },
-    {
-      "title": "Anthropic崛起史：最强AI背后的矛与盾，布道者与伪君子【硅谷101】",
-      "views": "8.1万",
-      "active": false
-    },
-    {
-      "title": "2027年AI应用将迎来爆发",
-      "views": "1537",
-      "active": false
-    },
-    {
-      "title": "复盘Personal Agent集体诞生背后：和蔡伟聊AI产品史、需求真伪、入口与未来想象",
-      "views": "2.2万",
-      "active": false
-    },
-    {
-      "title": "为什么Personal Agent不是伪需求",
-      "views": "8864",
-      "active": false
-    },
-    {
-      "title": "《侠》｜对影之刃零制作人梁其伟6小时访谈",
-      "views": "32.2万",
-      "active": false
-    },
-    {
-      "title": "拯救注意力！Karpathy爆火项目HackerTube，我用Qoder做了一个中文版",
-      "views": "1.4万",
-      "active": false
-    },
-    {
-      "title": "AI撞上美国“新世界”：暴跌、监管、政治博弈，数据中心何去何从？【101视频播客】",
-      "views": "11.3万",
-      "active": false
-    },
-    {
-      "title": "在红果做AI漫剧的人，是骆驼祥子吗？一个人、16亿播放、七位数收入",
-      "views": "1.9万",
-      "active": false
-    },
-    {
-      "title": "聊聊中国版MUSE：蚂蚁灵光2.0，支付宝，超级App的生态优势与挑战｜对话蚂蚁灵光CTO【101视频播客】",
-      "views": "6.3万",
-      "active": false
-    },
-    {
-      "title": "字节拿大结果，你拿大红果",
-      "views": "65.6万",
-      "active": false
-    },
-    {
-      "title": "翻车到高质感，不懂建模用Codex做3D RPG游戏",
-      "views": "1.3万",
-      "active": false
-    },
-    {
-      "title": "【往期】黄仁勋：英伟达的护城河还守得住吗？",
-      "views": "7.6万",
-      "active": false
-    },
-    {
-      "title": "本体驱动的AI-PaaS一体化平台演示",
-      "views": "5117",
-      "active": false
-    },
-    {
-      "title": "本体论和本体建模_从哲学到工程",
-      "views": "1334",
-      "active": false
-    },
-    {
-      "title": "Vibe Coding 术语课：前端 UI 外观篇，11 个词让 AI 听懂你要什么",
-      "views": "5988",
-      "active": false
-    },
-    {
-      "title": "14分钟揭秘Palantir一堆文件如何变成Ontology",
-      "views": "3万",
-      "active": false
-    },
-    {
-      "title": "企业级AI赋能：别急着堆智能体，先想清楚精确代码、大模型与人的边界",
-      "views": "1548",
-      "active": false
-    }
-  ]
+  "video": null,
+  "playlist": []
 }

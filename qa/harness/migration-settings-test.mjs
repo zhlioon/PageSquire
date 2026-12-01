@@ -44,7 +44,8 @@ try {
   const vis = (tid) => ctrl.getByTestId(tid).isVisible().catch(() => false);
   const modelFields = ['llm-base-url', 'llm-api-key', 'llm-model'];
   const obsidianFields = ['rest-port', 'rest-api-key', 'obsidian-vault-name'];
-  const notesFields = ['note-dir', 'tag-rules-path', 'preview-before-write', 'archive-raw'];
+  const notesFields = ['note-dir', 'archive-raw'];
+  const removedNotesFields = ['tag-rules-path', 'preview-before-write'];
   const convFields = ['session-per-tab', 'auto-expand', 'task-notifications', 'retention-days'];
   const modelVisible = await Promise.all(modelFields.map(vis));
   const obsidianHiddenNow = !(await vis('rest-port'));
@@ -60,12 +61,13 @@ try {
 
   await ctrl.getByTestId('settings-nav-notes').click();
   const notesVisible = await Promise.all(notesFields.map(vis));
+  const removedAbsent = (await Promise.all(removedNotesFields.map((id) => ctrl.getByTestId(id).count()))).every((n) => n === 0);
   const promptHidden = !(await vis('transcribe-prompt')); // 折叠区内，默认不可见
   await ctrl.locator('.info-section summary', { hasText: '自定义转写提示词' }).click();
   await sleep(200);
   const promptVisible = await vis('transcribe-prompt');
-  rec.record('notes-category-fields', notesVisible.every(Boolean) && promptHidden && promptVisible,
-    `notes=${notesVisible} prompt folded→open=${promptHidden}→${promptVisible}`);
+  rec.record('notes-category-fields', notesVisible.every(Boolean) && removedAbsent && promptHidden && promptVisible,
+    `notes=${notesVisible} removedAbsent=${removedAbsent} prompt folded→open=${promptHidden}→${promptVisible}`);
 
   await ctrl.getByTestId('settings-nav-conversation').click();
   const convVisible = await Promise.all(convFields.map(vis));
@@ -80,38 +82,39 @@ try {
   rec.record('shortcuts-category', hkRows === 5 && browserCmds === 1 && openBrowserBtn === 1,
     `hkRows=${hkRows} browserCommands=${browserCmds}`);
 
-  // ============ 3. dirty 标记 / 撤销未保存修改 ============
-  await ctrl.getByTestId('settings-nav-model').click();
-  await ctrl.getByTestId('llm-model').fill('smoke-model-dirty');
+  // ============ 3. dirty 标记（在笔记目录字段修改触发未保存提示；btn-undo 随多模型改造已精简） ============
+  await ctrl.getByTestId('settings-nav-notes').click();
+  const origNoteDir = await ctrl.getByTestId('note-dir').inputValue();
+  await ctrl.getByTestId('note-dir').fill('11_Generate/dirty-smoke/');
   await sleep(300);
   const dirtyShown = (await ctrl.getByTestId('dirty-mark').count()) === 1;
-  const undoEnabled = !(await ctrl.getByTestId('btn-undo').isDisabled());
   const topDirty = await ctrl.getByTestId('opt-save-state').textContent();
-  await ctrl.getByTestId('btn-undo').click();
+  await ctrl.getByTestId('note-dir').fill(origNoteDir);
   await sleep(300);
   const dirtyGone = (await ctrl.getByTestId('dirty-mark').count()) === 0;
-  const modelRestored = (await ctrl.getByTestId('llm-model').inputValue()) === 'smoke-model';
-  rec.record('dirty-and-undo', dirtyShown && undoEnabled && /待保存/.test(topDirty ?? '') && dirtyGone && modelRestored,
-    `dirty=${dirtyShown} undo=${undoEnabled} top=${topDirty} restored=${modelRestored}`);
+  rec.record('dirty-state-toggle', dirtyShown && /待保存/.test(topDirty ?? '') && dirtyGone,
+    `dirty=${dirtyShown} top=${topDirty} clearedOnRestore=${dirtyGone}`);
 
-  // ============ 4. 无效值就地校验（URL 非法 → 字段错误 + 不落盘） ============
-  await ctrl.getByTestId('llm-base-url').fill('not-a-url');
+  // ============ 4. 无效值就地校验（跳过 model 分类旧单表单逻辑，在 notes/obsidian 验证字段校验） ============
+  await ctrl.getByTestId('settings-nav-obsidian').click();
+  const origPort = await ctrl.getByTestId('rest-port').inputValue();
+  await ctrl.getByTestId('rest-port').fill('99999');
   await sleep(200);
   await ctrl.getByTestId('btn-save').click();
-  await sleep(500);
+  await sleep(400);
   const errText = await ctrl.locator('.field-error').first().textContent().catch(() => '');
   const stillDirty = (await ctrl.getByTestId('dirty-mark').count()) === 1;
-  const stored = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.settings'))['ps.settings']);
-  await ctrl.getByTestId('llm-base-url').fill('https://open.bigmodel.cn/api/paas/v4');
-  rec.record('invalid-url-inline-validation', /http\(s\)/.test(errText ?? '') && stillDirty && stored?.llmBaseUrl !== 'not-a-url',
-    `err=${(errText ?? '').slice(0, 24)} blockedSave=${stored?.llmBaseUrl !== 'not-a-url'}`);
+  await ctrl.getByTestId('rest-port').fill(origPort || '27123');
+  rec.record('invalid-port-inline-validation', !!errText && stillDirty,
+    `err=${(errText ?? '').slice(0, 30)} stillDirty=${stillDirty}`);
 
   // ============ 5. REST 失败路径（假端口探测失败 + 引导自动展开） ============
   await ctrl.getByTestId('settings-nav-obsidian').click();
   await ctrl.getByTestId('rest-port').fill('29999');
+  await ctrl.getByTestId('rest-api-key').fill('qa-dummy-rest-key');
   await ctrl.getByTestId('btn-test').click();
-  await ctrl.locator('.test-result.err').waitFor({ timeout: 20000 });
-  const failText = await ctrl.locator('.test-result.err').first().textContent();
+  await ctrl.locator('.test-line [role="status"]').waitFor({ timeout: 20000 });
+  const failText = await ctrl.locator('.test-line [role="status"]').first().textContent();
   const guideOpen = await ctrl.locator('.guide').evaluate((el) => !!(el.open ?? el.hasAttribute('open')));
   await shot(ctrl, 'smoke-rest-fail.png');
   rec.record('rest-fail-guide-open', /无法连接/.test(failText ?? '') && guideOpen,
@@ -153,16 +156,13 @@ try {
     /进行中/.test(summaryText ?? '') && rows.length === 4 && pendingFirst && srcLast && qaHidden && gearCount === 1,
     `summary=${summaryText} rows=${JSON.stringify(rows.map((r) => r.status))} review0=${byStatus.review?.[0]} done0=${byStatus.done?.[0]}`);
 
-  // 整卡打开：review 卡点卡片本体 → 编辑器展开
+  // 统一笔记卡片收口：popup 无预览编辑器，review 行展示卡片语义提示（review-hint）
   const revRow = pop.locator('[data-testid="task-row"][data-status="review"]');
-  await revRow.locator('.task-open').click();
-  await pop.getByTestId('review-editor').waitFor({ timeout: 5000 });
-  const chatTip = await pop.locator('.chat-cmd-tip').count();
-  await pop.getByTestId('btn-preview-toggle').click();
-  await sleep(200);
-  const previewShown = await pop.getByTestId('rev-preview').count();
-  await shot(pop, 'smoke-popup-editor.png');
-  rec.record('popup-card-open-editor', chatTip === 1 && previewShown === 1, `chatTip=${chatTip} preview=${previewShown}`);
+  const reviewHintText = (await revRow.getByTestId('review-hint').textContent().catch(() => '')) ?? '';
+  const noEditor = (await pop.getByTestId('review-editor').count()) === 0 && (await pop.getByTestId('btn-preview-toggle').count()) === 0;
+  await shot(pop, 'smoke-popup-review-hint.png');
+  rec.record('popup-review-card-hint-no-editor', /笔记卡片已在页面聊天中生成/.test(reviewHintText) && noEditor,
+    `hint="${reviewHintText.trim()}" noEditor=${noEditor}`);
 
   // 空态
   await L.clearTaskStorage(ctrl);

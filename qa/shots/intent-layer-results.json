@@ -17,22 +17,22 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=done notePath=11_Generate/.ps-qa/意图层写入测试-20261201-140421.md file=true doneCard=0"
+    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=saved notePath=11_Generate/.ps-qa/意图层写入测试-20261201-183717.md file=true"
   },
   {
     "id": "F7-relaxed-write-no-archive",
     "pass": true,
-    "detail": "count=1→1 status=done rest=online"
+    "detail": "count=0→0 cardStatus=saved rest=online"
   },
   {
     "id": "F8-write-guard-no-misfire",
     "pass": true,
-    "detail": "reply=chat count=2→2 f8=review"
+    "detail": "reply=chat cardStatus=draft"
   },
   {
-    "id": "F11-save-note-draft-tool",
+    "id": "F11-save-note-tool",
     "pass": true,
-    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层模型存 status=done count=1→1 rest=online"
+    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层模型存 cardStatus=saved rest=online"
   },
   {
     "id": "F12-question-no-tool",
@@ -45,24 +45,24 @@
     "detail": "final=answer round2=有tool轮 sysHasSub=true sub=40条"
   },
   {
-    "id": "F14-save-note-from-reply",
+    "id": "F14-present-note-draft-card",
     "pass": true,
-    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层测试视频-20 task=true file=true fm=true archived=true doneCard=1 noTagNote=true"
+    "detail": "title=意图层测试视频 contentLen=0 status=draft"
   },
   {
     "id": "F15-strip-dup-h1",
     "pass": true,
-    "detail": "status=done h1Count=1 bodyKept=true"
+    "detail": "status=saved h1Count=1 bodyKept=true"
   },
   {
     "id": "F16-hyphen-suffix-strip",
     "pass": true,
-    "detail": "status=done h1=1 fmClean=true noDup=true pathClean=true"
+    "detail": "status=saved h1=1 fmClean=true noDup=true pathClean=true"
   },
   {
     "id": "F2b-empty-draft-guard",
     "pass": true,
-    "detail": "reply=ok status=review error=无"
+    "detail": "reply=ok"
   },
   {
     "id": "F17-refresh-page",
@@ -80,14 +80,14 @@
     "detail": "errBubble=ok reqs=2 lastError=模型未返回内容（已自动重试一次），请重发或换个问法 contentLen=0"
   },
   {
-    "id": "F19-reply-note-crosspage-title",
+    "id": "F19-card-title-and-body",
     "pass": true,
-    "detail": "reply=ok title=\"F19跨页目标页Y\" namedY=true body=true"
+    "detail": "title=\"F19跨页目标页Y\" body=true"
   },
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mx4ald3aet5fmpka reply=ok tools=[\"convert_video_to_note\",\"save_note_draft\",\"import_subtitle\",\"save_note_from_reply\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
+    "detail": "task=t_mx4kcafhmlddh47f reply=ok tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
   },
   {
     "id": "F6-stop-running",

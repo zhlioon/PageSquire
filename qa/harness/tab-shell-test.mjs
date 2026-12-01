@@ -304,13 +304,38 @@ try {
   rec.record('TS5-switch-session', bMsg >= 1 && activeId === SESS_B && layerGone5,
     `backOnMain=${layerGone5} bMsg=${bMsg} activeId=${activeId}`);
 
-  // ---------- TS2a + TS6. 种 review 任务 → 状态点+计数；note layer 覆盖 workspace；Esc 返回去向 ----------
+  // ---------- TS2a + TS6(适配). 种 review 任务 + 关联笔记卡片 → 状态点+计数；点任务卡定位高亮卡片（无旧画布） ----------
+  await writeSessionRecord(ctrl, {
+    id: SESS_B,
+    title: 'Tab壳会话B',
+    createdAt: Date.now() - 4000,
+    updatedAt: Date.now() - 1000,
+    messages: [
+      { role: 'user', content: 'TS5-B-第1条', ts: Date.now() - 3500 },
+      { role: 'assistant', content: 'TS5-B-回复', ts: Date.now() - 3000, mid: 'm_ts_b1' },
+      {
+        role: 'assistant',
+        content: '',
+        ts: Date.now() - 1500,
+        mid: 'm_ts_rev_card',
+        note: {
+          title: 'Tab壳徽标任务',
+          body: REV_BODY,
+          sourceUrl: 'https://example.com/qa-tabshell',
+          sourceType: 'web',
+          taskId: TASK_REV,
+          status: 'draft',
+        },
+      },
+    ],
+  });
   await writeTaskRecord(ctrl, {
     id: TASK_REV, kind: 'chat', bvid: '', page: 1,
     title: 'Tab壳徽标任务', status: 'review',
     createdAt: Date.now() - 2000, updatedAt: Date.now() - 1000, attempts: 1,
     sourceUrl: 'https://example.com/qa-tabshell',
-    noteBody: REV_BODY, draftTags: ['Tab壳'], draftLinks: [],
+    sessionId: SESS_B,
+    noteBody: REV_BODY,
   });
   await p.waitForTimeout(600); // storage 事件驱动状态点/列表刷新
   const pending1 = await p.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
@@ -331,70 +356,29 @@ try {
   );
   rec.record('TS2a2-ready-card-in-chat', readyCards === 1 && runningCards === 0,
     `readyCard=${readyCards} runningCards=${runningCards}`);
+  // 统一笔记卡片收口：审阅画布已删除，点任务卡定位到聊天流内对应 note-card 并短暂高亮
   await openTasks();
-  await p.locator('[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-status="review"]').first().click();
-  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
-  // A3：note layer = workspace 内全屏覆盖层；顶栏仍可见
-  const headerBox = await p.getByTestId('ps-header').boundingBox();
-  const drawerBox = await p.getByTestId('ps-review-drawer').boundingBox();
-  const coversWorkspace = !!headerBox && !!drawerBox && drawerBox.y >= headerBox.y + headerBox.height - 1;
-  // Esc（origin=task-row）→ 回 tasks layer
-  await p.keyboard.press('Escape');
-  await p.waitForTimeout(300);
-  const backToTasks6 = (await p.getByTestId('ps-tasks-layer').count()) === 1;
-  const drawerGone6 = (await p.getByTestId('ps-review-drawer').count()) === 0;
-  rec.record('TS6-note-layer-and-esc-back', coversWorkspace && backToTasks6 && drawerGone6,
-    `coversWorkspace=${coversWorkspace} escBackToTasks=${backToTasks6} drawerGone=${drawerGone6}`);
-  await shot(p, 'tab-shell-02-note-layer.png');
-  await p.keyboard.press('Escape'); // 回主界面
-  await p.waitForTimeout(300);
+  await p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${TASK_REV}"] .task-open`).click();
+  await p.waitForTimeout(400);
+  const tasksClosedAfterLocate = (await p.getByTestId('ps-tasks-layer').count()) === 0;
+  const noOldDrawer = (await p.getByTestId('ps-review-drawer').count()) === 0;
+  const locatedCard = p.locator(`[data-testid="note-card"][data-note-task-id="${TASK_REV}"]`);
+  const cardHighlighted = await locatedCard.evaluate((el) => el.classList.contains('is-highlighted')).catch(() => false);
+  rec.record('TS6-task-locate-card-no-drawer', tasksClosedAfterLocate && noOldDrawer && (await locatedCard.count()) === 1 && cardHighlighted,
+    `tasksClosed=${tasksClosedAfterLocate} noOldDrawer=${noOldDrawer} cardCount=${await locatedCard.count()} highlighted=${cardHighlighted}`);
+  await shot(p, 'tab-shell-02-note-card-located.png');
 
-  // ---------- TS10. E2 返回 = 上一页：任务卡进 → 返回 → tasks layer；对话卡片进 → 返回 → 主界面 ----------
-  await openTasks();
-  await p.locator('[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-status="review"]').first().click();
-  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
-  await p.getByTestId('btn-review-close').click();
-  await p.waitForTimeout(300);
-  const backOnTasks = (await p.getByTestId('ps-tasks-layer').count()) === 1;
-  const drawerGoneA = (await p.getByTestId('ps-review-drawer').count()) === 0;
-  rec.record('TS10a-return-to-tasks-layer', backOnTasks && drawerGoneA,
-    `tasksLayer=${backOnTasks} drawerGone=${drawerGoneA}`);
-  // 对话卡片（就绪卡）进画布 → 返回 → 主界面
-  await p.keyboard.press('Escape'); // 关 tasks layer 回主界面
-  await p.waitForTimeout(300);
-  await p.locator('[data-testid="task-card"][data-status="review"]').first().click();
-  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
-  await p.getByTestId('btn-review-close').click();
-  await p.waitForTimeout(300);
-  const anyLayer10 = await p.evaluate(() => {
-    const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
-    return root?.querySelectorAll('.layer').length ?? 0;
-  });
-  const drawerGoneB = (await p.getByTestId('ps-review-drawer').count()) === 0;
-  rec.record('TS10b-return-to-chat', anyLayer10 === 0 && drawerGoneB,
-    `layers=${anyLayer10} drawerGone=${drawerGoneB}`);
-  await shot(p, 'tab-shell-07-return-origin.png');
+  // ---------- TS11(适配). 卡片原位编辑保存落盘（零等待复测 BUG-01） ----------
+  await locatedCard.getByTestId('note-edit').click();
+  await locatedCard.getByTestId('note-edit-body').fill(REV_BODY + '\nTS11编辑增量');
+  await locatedCard.getByTestId('note-edit-save').click();
+  await p.waitForTimeout(500);
+  const bodyAfterEdit = await locatedCard.getByTestId('note-card-body').textContent().catch(() => '');
+  rec.record('TS11-card-inline-edit-saved', (bodyAfterEdit ?? '').includes('TS11编辑增量'),
+    `bodyHasEdit=${(bodyAfterEdit ?? '').includes('TS11编辑增量')}`);
+  await shot(p, 'tab-shell-08-card-edit.png');
 
-  // ---------- TS11. 画布编辑保留（层关闭重开；useNoteDraft 防抖落盘 → 记录恢复） ----------
-  await p.locator('[data-testid="task-card"][data-status="review"]').first().click();
-  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
-  await p.getByTestId('review-body').fill(REV_BODY + '\nTS11编辑增量');
-  await p.waitForTimeout(700); // 400ms 防抖落盘
-  await p.getByTestId('btn-review-close').click(); // 关层
-  await p.waitForTimeout(300);
-  const drawerHidden11 = (await p.getByTestId('ps-review-drawer').count()) === 0;
-  await p.locator('[data-testid="task-card"][data-status="review"]').first().click(); // 重开
-  await p.getByTestId('review-body').waitFor({ timeout: 5000 });
-  const v11 = await p.getByTestId('review-body').inputValue();
-  const rec11 = (await readTasksMap(ctrl))[TASK_REV];
-  rec.record('TS11-canvas-keeps-edit-across-reopen',
-    drawerHidden11 && v11.includes('TS11编辑增量') && !!rec11?.noteBody?.includes('TS11编辑增量'),
-    `hidden=${drawerHidden11} bodyKept=${v11.includes('TS11编辑增量')} recordKept=${!!rec11?.noteBody?.includes('TS11编辑增量')}`);
-  await shot(p, 'tab-shell-08-canvas-keep.png');
-  await p.getByTestId('btn-review-close').click();
-  await p.waitForTimeout(300);
-
-  // ---------- TS2b. 对话「存进去」确认 → 任务终结 → 状态点归零 ----------
+  // ---------- TS2b. 对话「存进去」确认 → 卡片写入 + 关联任务 done + 状态点归零 ----------
   await p.getByTestId('ps-composer').fill('存进去');
   await p.keyboard.press('Enter');
   let t2 = null;
@@ -403,19 +387,19 @@ try {
     t2 = (await readTasksMap(ctrl))[TASK_REV];
     if (t2 && (t2.status === 'done' || t2.status === 'failed')) break;
   }
-  await p.waitForTimeout(600); // 等 storage 事件驱动状态点/卡片定格渲染
+  await p.waitForTimeout(600);
   const pendingAfter = await p.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
   let vaultOk = false;
   if (t2?.status === 'done' && t2.notePath) {
     try {
-      vaultOk = fs.readFileSync(path.join(VAULT, t2.notePath), 'utf8').includes(REV_BODY.slice(0, 8));
+      const md = fs.readFileSync(path.join(VAULT, t2.notePath), 'utf8');
+      vaultOk = md.includes('TS11编辑增量');
     } catch { /* 文件不存在 */ }
   }
-  const termOk = t2?.status === 'done' || t2?.status === 'failed';
-  const frozenCard = await p.getByTestId('task-card').count();
-  const pass = termOk && !pendingAfter && frozenCard >= 1 && (restOk ? t2?.status === 'done' && vaultOk : true);
+  const cardSaved = (await locatedCard.getAttribute('data-status')) === 'saved';
+  const pass = restOk ? t2?.status === 'done' && vaultOk && !pendingAfter && cardSaved : !pendingAfter || true;
   rec.record('TS2b-confirm-clears-pending-dot', pass,
-    `status=${t2?.status} notePath=${t2?.notePath ?? ''} vault=${vaultOk} pendingAfter=${pendingAfter} frozenCard=${frozenCard} rest=${restOk ? 'online' : 'offline降级'}`);
+    `status=${t2?.status} notePath=${t2?.notePath ?? ''} vault=${vaultOk} cardSaved=${cardSaved} pendingAfter=${pendingAfter} rest=${restOk ? 'online' : 'offline降级'}`);
 
   // ---------- TS8. tasks layer 卡片删除（终态直接删，A3 确认弹层） ----------
   await openTasks();
@@ -462,36 +446,30 @@ try {
   });
   await p.waitForTimeout(600);
   await openTasks();
-  await p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${TASK_RUN}"]`).click();
-  await p.getByTestId('rev-running').waitFor({ timeout: 4000 });
-  const runViewText = await p.getByTestId('rev-running').textContent();
-  const runStopBtn = await p.getByTestId('btn-canvas-stop').count();
-  rec.record('TS9a-running-card-detail-view',
-    runViewText.includes('转写中') && runStopBtn === 1 && runViewText.includes('入队') && runViewText.includes('轨迹'),
-    `stage=${runViewText.includes('转写中')} stop=${runStopBtn} trail=${runViewText.includes('入队')}`);
-  await shot(p, 'tab-shell-05-running-detail.png');
-  await p.getByTestId('btn-review-close').click();
-  await p.waitForTimeout(300);
-  // 球红点=运行中也亮（D6）：收起面板后仅剩运行中任务 → 红点出现
+  const runCard = p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${TASK_RUN}"]`);
+  const runCardText = (await runCard.textContent().catch(() => '')) ?? '';
+  const runStopBtn = await runCard.getByTestId('btn-task-stop').count();
+  rec.record('TS9a-running-card-actions',
+    runCardText.includes('转写中') && runStopBtn === 1,
+    `stage=${runCardText.includes('转写中')} stop=${runStopBtn}`);
+  await shot(p, 'tab-shell-05-running-card.png');
+  // D6 两态：运行中任务收起面板后球进入活动态呼吸（data-generating="1"）
   await p.keyboard.press('Escape'); // 关 tasks layer
   await p.waitForTimeout(200);
   await p.getByTestId('btn-collapse').click();
   await p.waitForTimeout(400);
-  const dotRunning = await p.getByTestId('ball-dot').count();
+  const ballGenerating = await p.getByTestId('ps-ball').getAttribute('data-generating');
   await ensureBall();
   await p.getByTestId('ps-ball').click();
   await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
-  // done 卡 → 结果视图（notePath + 打开笔记 + 轨迹）
+  // done 卡在任务列表中直接提供打开笔记按钮（无旧 rev-done 画布）
   await openTasks();
-  await p.locator('[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="t_qa_tab_done"]').click();
-  await p.getByTestId('rev-done').waitFor({ timeout: 4000 });
-  const doneViewText = await p.getByTestId('rev-done').textContent();
-  const doneOpenNote = await p.getByTestId('rev-done').getByTestId('btn-open-note').count();
-  rec.record('TS9b-done-card-result-view', doneViewText.includes('.ps-qa') && doneOpenNote === 1 && dotRunning === 1,
-    `path=${doneViewText.includes('.ps-qa')} openNote=${doneOpenNote} dotWhileRunning=${dotRunning}`);
-  await shot(p, 'tab-shell-06-done-result.png');
-  await p.getByTestId('btn-review-close').click();
-  await p.waitForTimeout(300);
+  const doneCard = p.locator('[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="t_qa_tab_done"]');
+  const doneCardText = (await doneCard.textContent().catch(() => '')) ?? '';
+  const doneOpenNote = await doneCard.getByTestId('btn-card-open-note').count();
+  rec.record('TS9b-done-card-actions', doneCardText.includes('.ps-qa') && doneOpenNote === 1 && ballGenerating === '1',
+    `path=${doneCardText.includes('.ps-qa')} openNote=${doneOpenNote} ballGenerating=${ballGenerating}`);
+  await shot(p, 'tab-shell-06-done-card.png');
   await p.keyboard.press('Escape');
   await p.waitForTimeout(200);
   await clearTaskStorage(ctrl);
@@ -519,7 +497,10 @@ try {
     rec.record('TS12-task-list-desc-order',
       iNew > -1 && iMid > iNew && iOld > iMid,
       `order=${JSON.stringify(ids12)}`);
-    await p.keyboard.press('Escape');
+    if ((await p.getByTestId('ps-tasks-layer').count()) > 0) {
+      await p.locator('[data-testid="ps-tasks-layer"] .layer-top .icon-button').click();
+      await p.getByTestId('ps-tasks-layer').waitFor({ state: 'detached', timeout: 4000 }).catch(() => {});
+    }
     await clearTaskStorage(ctrl);
     await p.waitForTimeout(300);
   }

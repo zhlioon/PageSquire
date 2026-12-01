@@ -88,9 +88,11 @@ try {
     );
     const byStatus = Object.fromEntries(rows.map((r) => [r.status, r.btns]));
     const allHaveSrc = rows.length === 6 && rows.every((r) => r.btns[r.btns.length - 1] === 'btn-open-source');
-    const orderOk = byStatus.review?.[0] === 'btn-review' && byStatus.done?.[0] === 'btn-open-note';
+    const reviewHintCount = await p3.locator('[data-testid="task-row"][data-status="review"] [data-testid="review-hint"]').count();
+    const noOldReviewBtn = !byStatus.review?.includes('btn-review');
+    const orderOk = noOldReviewBtn && reviewHintCount === 1 && byStatus.done?.[0] === 'btn-open-note';
     rec.record('S3-source-btn-uniform', allHaveSrc && orderOk,
-      `rows=${rows.length} allSrcLast=${allHaveSrc} review=${JSON.stringify(byStatus.review)} done=${JSON.stringify(byStatus.done)} queued=${JSON.stringify(byStatus.queued)}`);
+      `rows=${rows.length} allSrcLast=${allHaveSrc} reviewHint=${reviewHintCount} review=${JSON.stringify(byStatus.review)} done=${JSON.stringify(byStatus.done)} queued=${JSON.stringify(byStatus.queued)}`);
     await shot(p3, 'popup-qa-02-src-uniform.png');
     await p3.close();
     await clearTaskStorage(ctrl);

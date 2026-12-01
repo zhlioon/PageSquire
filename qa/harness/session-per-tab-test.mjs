@@ -107,7 +107,12 @@ try {
     const cur = (await chrome.storage.local.get(['ps.settings', 'ps.ui'])) ?? {};
     const s = { ...(cur['ps.settings'] ?? {}) };
     delete s.sessionPerTab; // 模拟老存储：无此键
+    const pid = 'qa-suite-mock';
     await chrome.storage.local.set({
+      'ps.modelProfiles.local': [
+        { id: pid, name: 'QA套件mock', provider: '自定义', protocol: 'chat-completions', baseUrl: `http://127.0.0.1:${p}`, apiKey: 'mock-key', model: 'mock-model' },
+      ],
+      'ps.modelProfiles.meta': { sync: false, initialized: true, activeId: pid },
       'ps.settings': { ...s, autoExpand: true, llmBaseUrl: `http://127.0.0.1:${p}`, llmApiKey: 'mock-key', llmModel: 'mock-model' },
       'ps.ui': { floatingVisible: false },
     });

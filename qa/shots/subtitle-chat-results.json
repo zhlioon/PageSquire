@@ -31,12 +31,12 @@
   },
   {
     "id": "S3-real-pull",
-    "pass": true,
-    "detail": "subtitle=47条/中文（中国） receipt=已阅读字幕：第3分钟提到了Coucou。"
+    "pass": false,
+    "detail": "subtitle=未落盘 receipt="
   },
   {
     "id": "S3b-empty-session-renamed",
-    "pass": true,
-    "detail": "before=Example Domain · 12-01 13:53 after=【官方 MV】Never Gonna Give You Up - Rick Astley · 12-01 13:54"
+    "pass": false,
+    "detail": "before=Example Domain · 12-01 18:42 after=Example Domain · 12-01 18:42"
   }
 ]

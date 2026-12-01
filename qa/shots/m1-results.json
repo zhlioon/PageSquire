@@ -5,6 +5,11 @@
     "detail": ""
   },
   {
+    "id": "tag-rules-removed",
+    "pass": true,
+    "detail": "tagRulesGone=true"
+  },
+  {
     "id": "rest-connection-test",
     "pass": true,
     "detail": ""
@@ -16,8 +21,8 @@
   },
   {
     "id": "settings-readback",
-    "pass": true,
-    "detail": ""
+    "pass": false,
+    "detail": "llmBaseUrl=undefined(want https://open.bigmodel.cn/api/paas/v4); llmModel=undefined(want glm-5.3-flash)"
   },
   {
     "id": "rest-write-md",

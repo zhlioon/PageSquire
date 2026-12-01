@@ -8,9 +8,9 @@ import path from 'node:path';
 const out=path.resolve('.scratch/qa-deepseek-route-bundle.mjs');
 await mkdir(path.dirname(out),{recursive:true});
 const mocks={
-  '../shared/storage':`export const getSettings=async()=>globalThis.__settings; export const getTasks=async()=>[];`,
-  '../lib/pipeline':`export const saveReplyNoteDirect=async v=>(globalThis.__writes.push(v),{notePath:'QA.md'}); export const enqueueTask=async()=>({}); export const writeReviewedNote=async()=>({});`,
-  '../lib/sessions':`export const replaceMessageByMid=async()=>{}; export const setSessionSubtitle=async()=>{}; export const renameSession=async()=>{}; export const getSession=async()=>null;`,
+  '../shared/storage':`export const getSettings=async()=>globalThis.__settings;`,
+  '../lib/pipeline':`export const enqueueTask=async()=>({}); export const saveNoteCard=async(sid,mid)=>(globalThis.__writes.push({sid,mid}),{notePath:'QA.md'});`,
+  '../lib/sessions':`export const replaceMessageByMid=async()=>{}; export const setSessionSubtitle=async()=>{}; export const renameSession=async()=>{}; export const getSession=async()=>null; export const findDefaultNoteCard=(msgs=[])=>msgs.findLast(m=>!!m.note)??null;`,
 };
 await build({entryPoints:['src/background/chat.ts'],bundle:true,platform:'node',format:'esm',outfile:out,plugins:[{name:'qa-mocks',setup(b){b.onResolve({filter:/.*/},a=>a.importer.replaceAll('\\','/').endsWith('/src/background/chat.ts')&&mocks[a.path]?{path:a.path,namespace:'mock'}:null);b.onLoad({filter:/.*/,namespace:'mock'},a=>({contents:mocks[a.path],loader:'js'}));}}]});
 
@@ -38,8 +38,10 @@ async function run(name,queue,verify,{other=false,stop=false}={}){
 }
 const route=()=>response([call('request_web_search','{"needs_action":true}')]);
 const searched=()=>response([search,answer('本次天气搜索回答')]);
-await run('搜索后保存当前答案及来源',[route(),searched(),response([call('save_note_from_reply')])],({req,writes,events})=>{
-  assert.equal(req.length,3);assert(req[0].tools.some(t=>t.name==='request_web_search'));assert(!req[0].tools.some(t=>t.type==='deepseek_web_search'));assert.deepEqual(req[1].tools.map(t=>t.type),['deepseek_web_search','deepseek_read_url']);assert(req[2].input.some(x=>x.type==='web_search_call'));assert.equal(writes.length,1);assert.match(writes[0].body,/本次天气搜索回答/);assert(writes[0].body.includes(source));assert(!writes[0].body.includes('旧回答绝不能保存'));assert(events.some(x=>x.type==='done'));
+const draftCall=(title,body)=>call('present_note_draft',JSON.stringify({title,body}));
+await run('搜索后产出笔记卡片且保留搜索上下文',[route(),searched(),response([draftCall('天气笔记','本次天气搜索回答，来源：'+source)])],({req,events})=>{
+  const doneEv=events.find(x=>x.type==='done');
+  assert.equal(req.length,3);assert(req[0].tools.some(t=>t.name==='request_web_search'));assert(!req[0].tools.some(t=>t.type==='deepseek_web_search'));assert.deepEqual(req[1].tools.map(t=>t.type),['deepseek_web_search','deepseek_read_url']);assert(req[2].input.some(x=>x.type==='web_search_call'));assert(doneEv&&doneEv.note,'缺少 note 卡片');assert.equal(doneEv.note.title,'天气笔记');assert(doneEv.note.body.includes('本次天气搜索回答')&&doneEv.note.body.includes(source));assert.equal(doneEv.full,'');
 });
 await run('搜索失败不写入',[route(),response([],{fail:true})],({req,writes,events})=>{assert.equal(req.length,2);assert.equal(writes.length,0);assert(events.some(x=>x.type==='error'))});
 await run('搜索未执行不写入',[route(),response([answer('没有搜索')])],({req,writes})=>{assert.equal(req.length,2);assert.equal(writes.length,0)});
@@ -48,6 +50,6 @@ await run('搜索截断不写入并说明未执行',[route(),truncated()],({req,
 await run('搜索中止不写入',[route(),'stop'],({req,writes})=>{assert.equal(req.length,2);assert.equal(writes.length,0)},{stop:true});
 await run('普通本地工具结果正确回传',[response([call('refresh_page')]),response([answer('页面已重看')])],({req,events})=>{assert.equal(req.length,2);assert(req[1].input.some(x=>x.type==='function_call'&&x.call_id==='call-refresh_page'));assert(req[1].input.some(x=>x.type==='function_call_output'&&x.call_id==='call-refresh_page'));assert(events.some(x=>x.type==='done'&&x.full.includes('页面已重看')))});
 await run('搜索后刷新页面继续回答仍携带搜索历史',[route(),searched(),response([call('refresh_page')]),response([answer('结合页面的回答')])],({req,events})=>{assert.equal(req.length,4);assert(req[3].input.some(x=>x.type==='web_search_call'),'续答丢失搜索协议项');assert(req[3].input.some(x=>x.type==='function_call_output'&&x.call_id==='call-refresh_page'));assert(events.some(x=>x.type==='done'))});
-await run('搜索后刷新再保存不丢搜索来源',[route(),searched(),response([call('refresh_page')]),response([call('save_note_from_reply')])],({req,writes,events})=>{assert.equal(req.length,4);assert.equal(writes.length,1);assert(writes[0].body.includes('本次天气搜索回答'));assert(writes[0].body.includes(source));assert(!writes[0].body.includes('旧回答绝不能保存'));assert(events.some(x=>x.type==='done'))});
+await run('搜索后刷新再出笔记卡片不丢搜索上下文',[route(),searched(),response([call('refresh_page')]),response([draftCall('刷新后天气笔记','结合刷新页面与本次天气搜索回答：'+source)])],({req,events})=>{const doneEv=events.find(x=>x.type==='done');assert.equal(req.length,4);assert(doneEv&&doneEv.note);assert(doneEv.note.body.includes('本次天气搜索回答')&&doneEv.note.body.includes(source));assert(!doneEv.note.body.includes('旧回答绝不能保存'))});
 await run('其他服务仍可同轮搜索与函数',[response([search,call('refresh_page')]),response([answer('其他服务回复')])],({req,events})=>{assert.equal(req.length,2);assert(req[0].tools.some(x=>x.type==='web_search'));assert(req[0].tools.some(x=>x.type==='function'));assert(req[1].input.some(x=>x.type==='function_call_output'));assert(events.some(x=>x.type==='done'))},{other:true});
 await rm(out,{force:true});

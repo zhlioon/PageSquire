@@ -1,42 +1,47 @@
 [
   {
     "id": "ENV-prereq",
-    "pass": true,
-    "detail": "焦点=\"Semantica：被称为\"开源版 Palantir\" 长什么样？\" 清单=20条 登录态=ok"
+    "pass": false,
+    "detail": "页面基准异常：focus=\"\" playlist=0（登录态/渲染问题）"
   },
   {
     "id": "PIPE-page-inspect-data",
-    "pass": true,
-    "detail": "playlist ok=true items=20 与DOM一致=19条 active标记=true stats ok=true view=1.2万/DOM=1.2万 like=221/DOM=221 非法target回ok:false=true"
+    "pass": false,
+    "detail": "playlist ok=false items=0 与DOM一致=0条 active标记=false stats ok=false view=undefined/DOM= like=undefined/DOM= 非法target回ok:false=true"
   },
   {
     "id": "PIPE-no-subtitle-target-found",
     "pass": true,
-    "detail": "目标：BV1RPcderEj6 \"毛选：人生的至暗时刻，毛泽东又是如何熬过的？读懂《毛泽东的思想之路》！\"（A4 可用）"
+    "detail": "尾部 10 个均有字幕（A4 需扩大扫描或 SKIP）"
   },
   {
     "id": "A1a-stamp-focus-body",
-    "pass": true,
-    "detail": "mode=page title=true up=true desc=true 清单条目未混入=true chars=588"
+    "pass": false,
+    "detail": "mode=page title=false up=false desc=false 清单条目未混入=true chars=242"
   },
   {
     "id": "A1b-answer-on-focus-video",
-    "pass": true,
-    "detail": "answerLen=532 err=无 围绕焦点=true 字幕引入=false 清单命中=0条 无列表页判读=true"
+    "pass": false,
+    "detail": "answerLen=0 err=尚未配置 LLM API Key，请到设置页填写 围绕焦点=true 字幕引入=false 清单命中=0条 无列表页判读=true"
   },
   {
     "id": "A2-biliState-captured",
-    "pass": true,
-    "detail": "title=\"Semantica：被称为\"开源版 Palantir\" 长什\" bvid=BV1bztn65ETc P1 playing=true pos=111/694"
+    "pass": false,
+    "detail": "biliState 缺失"
   },
   {
     "id": "A3a-playlist-entries",
-    "pass": true,
-    "detail": "answerLen=892 err=无 DOM命中=18/19 样例=[\"VibeCoding审美积累｜0\",\"3个世界顶流语音合成大模型实测对\",\"Anthropic崛起史：最强A\"]"
+    "pass": false,
+    "detail": "answerLen=0 err=尚未配置 LLM API Key，请到设置页填写 DOM命中=0/0 样例=[]"
   },
   {
     "id": "A3b-stats-numbers",
+    "pass": false,
+    "detail": "DOM(view=/前= like=/前=) answer含view=false 含like=false err=尚未配置 LLM API Key，请到设置页填写"
+  },
+  {
+    "id": "A4-no-subtitle-degrade",
     "pass": true,
-    "detail": "DOM(view=1.2万/前=1.2万 like=221/前=221) answer含view=true 含like=true err=无"
+    "detail": "SKIP：列表尾部 40 个视频均探测有（AI）字幕，未找到无 CC 视频可测"
   }
 ]

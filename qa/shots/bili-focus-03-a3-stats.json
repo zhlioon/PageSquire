@@ -1,19 +1,19 @@
 {
-  "answer": "这个视频的播放量为 1.2 万，点赞数为 221。此外，投币 77、收藏 1043、转发 192。",
+  "answer": "",
   "domStatsBefore": {
-    "view": "1.2万",
-    "like": "221",
-    "coin": "77",
-    "fav": "1043",
-    "share": "192"
+    "view": "",
+    "like": "",
+    "coin": "",
+    "fav": "",
+    "share": ""
   },
   "domStatsAfter": {
-    "view": "1.2万",
-    "like": "221",
-    "coin": "77",
-    "fav": "1043",
-    "share": "192"
+    "view": "",
+    "like": "",
+    "coin": "",
+    "fav": "",
+    "share": ""
   },
-  "viewOk": true,
-  "likeOk": true
+  "viewOk": false,
+  "likeOk": false
 }

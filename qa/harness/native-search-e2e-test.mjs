@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-process.env.PS_DIST = '.scratch/qa-native-search-dist';
-process.env.PS_QA_PROFILE = path.join(root, '.scratch/qa-native-search-profile');
+process.env.PS_DIST = process.env.PS_DIST || 'dist-migration';
+process.env.PS_QA_PROFILE = process.env.PS_QA_PROFILE || path.join(root, '.scratch/qa-native-search-profile');
 const {launchEdge,getExtId,openExtPage} = await import('./lib.mjs');
 const source = 'https://example.org/official-source/' + 'long-url-'.repeat(28);
 const longTitle = '模拟官方来源' + '超长标题示例'.repeat(18);

@@ -27,7 +27,7 @@
   {
     "id": "F1-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/160 moCollapse=0/13 observerAttached=true"
+    "detail": "pollCollapse=0/159 moCollapse=0/13 observerAttached=true"
   },
   {
     "id": "F2-pre-unpinned-while-streaming",
@@ -107,7 +107,7 @@
   {
     "id": "F4-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/96 moCollapse=0/1 observerAttached=true"
+    "detail": "pollCollapse=0/95 moCollapse=0/1 observerAttached=true"
   },
   {
     "id": "F5-pre-unpinned-while-streaming",
@@ -167,6 +167,6 @@
   {
     "id": "G-poll-interval-le-80ms",
     "pass": true,
-    "detail": "finish窗口 p95=33ms avg=31.1ms max=37ms >80ms:0/759"
+    "detail": "finish窗口 p95=33ms avg=31.2ms max=45ms >80ms:0/757"
   }
 ]

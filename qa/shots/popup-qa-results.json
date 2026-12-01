@@ -7,7 +7,7 @@
   {
     "id": "S2a-opened-with-summon-param",
     "pass": true,
-    "detail": "url=chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/popup.html?summon=1278587233"
+    "detail": "url=chrome-extension://edfknkkimfbfdkjbgnfcpafkikpfnpho/popup.html?summon=1448350728"
   },
   {
     "id": "S2b-button-visible",
@@ -27,6 +27,6 @@
   {
     "id": "S3-source-btn-uniform",
     "pass": true,
-    "detail": "rows=6 allSrcLast=true review=[\"btn-review\",\"btn-open-source\"] done=[\"btn-open-note\",\"btn-open-source\"] queued=undefined"
+    "detail": "rows=6 allSrcLast=true reviewHint=1 review=[\"btn-cancel\",\"btn-open-source\"] done=[\"btn-open-note\",\"btn-open-source\"] queued=undefined"
   }
 ]

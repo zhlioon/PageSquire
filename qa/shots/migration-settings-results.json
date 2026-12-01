@@ -17,7 +17,7 @@
   {
     "id": "notes-category-fields",
     "pass": true,
-    "detail": "notes=true,true,true,true prompt folded→open=true→true"
+    "detail": "notes=true,true removedAbsent=true prompt folded→open=true→true"
   },
   {
     "id": "conversation-category-fields",
@@ -30,29 +30,29 @@
     "detail": "hkRows=5 browserCommands=1"
   },
   {
-    "id": "dirty-and-undo",
+    "id": "dirty-state-toggle",
     "pass": true,
-    "detail": "dirty=true undo=true top=待保存 restored=true"
+    "detail": "dirty=true top=待保存 clearedOnRestore=true"
   },
   {
-    "id": "invalid-url-inline-validation",
+    "id": "invalid-port-inline-validation",
     "pass": true,
-    "detail": "err=请输入有效的 http(s) 接口地址。 blockedSave=true"
+    "detail": "err=端口范围为 1–65535。 stillDirty=true"
   },
   {
     "id": "rest-fail-guide-open",
     "pass": true,
-    "detail": "fail=✗ 无法连接 http://127.0.0.1:29999， guideOpen=true"
+    "detail": "fail=无法连接 http://127.0.0.1:29999，请确 guideOpen=true"
   },
   {
     "id": "popup-header-and-cards",
     "pass": true,
-    "detail": "summary=3 进行中 · 1 待确认 rows=[\"transcribing\",\"review\",\"failed\",\"done\"] review0=btn-review done0=btn-open-note"
+    "detail": "summary=3 进行中 · 1 待确认 rows=[\"transcribing\",\"review\",\"failed\",\"done\"] review0=btn-cancel done0=btn-open-note"
   },
   {
-    "id": "popup-card-open-editor",
+    "id": "popup-review-card-hint-no-editor",
     "pass": true,
-    "detail": "chatTip=1 preview=1"
+    "detail": "hint=\"笔记卡片已在页面聊天中生成，回页面查看/存入\" noEditor=true"
   },
   {
     "id": "popup-empty-state",
