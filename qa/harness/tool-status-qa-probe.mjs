@@ -1,17 +1,18 @@
-// 独立 QA 探针（tool-status 轮次验收，2026-12-01；非开发者套件，不改产品代码）
+// 独立 QA 探针（tool-status 轮次验收，2026-12-01；A 状态收敛适配 2026-12-01；非开发者套件，不改产品代码）
 // 目的：开发者套件 tool-status-test.mjs 只实测了 import_subtitle 的文案；本探针验证 TOOL_STATUS_LABELS 里
-//       另一条工具文案（refresh_page → 「正在重新读取网页」）确实能上屏（头部标签 / 正文占位 / 输入区提示三处同帧）。
+//       另一条工具文案（refresh_page → 「正在重新读取网页」）确实能上屏（正文区状态行：占位形态 +
+//       stream-tool-status 同帧；头部/输入区按 A 收敛后无状态文字）。
 // 手段：mock LLM 首轮回 refresh_page toolcall、回喂轮延迟 1500ms 再出字。refresh_page 由 SW 向浮窗所在标签页发
 //       page.recapture，content 侧 setTimeout(0) 后同步执行 captureStamp（Readability 解析整页）——普通页面该工具
 //       仅数十毫秒、50ms 轮询捕捉不到；Playwright page.route 延迟子资源对它无效（耗时是 CPU 而非网络）。这里不改动
 //       产品代码，而是把假页做成超大文章（N 段），让 Readability 的同步解析拉长到数百毫秒量级，给状态文字留出
 //       可观测窗口：同步阻塞期间 evaluate 会排队，阻塞结束后、tool.status done 回到渲染进程之前至少能采到一帧。
 // 观测：50ms 轮询 shadow root 内 stream-tool-status / stream-placeholder / composer-status（单次 evaluate 原子读，
-//       附 performance.now() 与 evaluate 往返耗时）；页面侧 Long Tasks API 记录主线程 >50ms 长任务（量化工具耗时）；
-//       mock 侧记录「首轮响应写出 → 回喂请求到达」的时间差（工具耗时上界）。
+//       附 performance.now() 与 evaluate 往返耗时；composer-status 已删除，读到非空即违规）；页面侧 Long Tasks API
+//       记录主线程 >50ms 长任务（量化工具耗时）；mock 侧记录「首轮响应写出 → 回喂请求到达」的时间差（工具耗时上界）。
 // 场景：P1 普通小页面（基线：如实记录能否捕捉到 + 工具耗时量级，不因捕捉不到判失败）；
-//       P2 超大文章页：三处文案同帧可见（tool=正在重新读取网页 / 占位=正在重新读取网页… / 输入区=正在重新读取网页，可停止）；
-//       P3 工具完成后回到「正在回答 / 思考中… / 正在回答，可以随时停止」，回喂轮 system 含「（刚重新扫描）」，
+//       P2 超大文章页：正文区状态行同帧可见（tool=正在重新读取网页 / 占位=正在重新读取网页…；头部与输入区无状态文字）；
+//       P3 工具完成后回到「思考中…」（头部无状态文字、输入区无提示），回喂轮 system 含「（刚重新扫描）」，
 //          终答为回喂轮文字，气泡消失无残留。
 // 运行：PS_DIST=dist-qa-status PS_QA_PROFILE=<profile> node qa/harness/tool-status-qa-probe.mjs
 //       可选环境变量：PS_QA_PROBE_PARAS（超大页段数，默认 60000）、PS_QA_PROBE_CPU（CDP CPU 降速倍率，默认 1）
@@ -34,7 +35,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PARAS_SMALL = Number(process.env.PS_QA_PROBE_PARAS_SMALL ?? 40);
 const PARAS_HEAVY = Number(process.env.PS_QA_PROBE_PARAS ?? 60000);
 const CPU_RATE = Number(process.env.PS_QA_PROBE_CPU ?? 1);
-const EXPECT = { tool: '正在重新读取网页', placeholder: '正在重新读取网页…', composer: '正在重新读取网页，可停止' };
+// A 收敛后状态行统一渲染「{动作}…」：tool 与 placeholder 文本同形（带省略号）
+const EXPECT = { tool: '正在重新读取网页…', placeholder: '正在重新读取网页…' };
 
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；照搬 tool-status-test 的两幕剧，首轮工具名改为 refresh_page） ----------
 const captured = [];
@@ -117,11 +119,12 @@ try {
   await clearTaskStorage(ctrl);
   await clearSessionStorage(ctrl);
 
-  /** 单次 evaluate 内原子读取流式气泡三处文字（shadow root 手动穿透），附页面 performance.now() */
+  /** 单次 evaluate 内原子读取流式气泡各形态文字（shadow root 手动穿透），附页面 performance.now()。
+   *  A 后 composer-status 已删、头部无状态文字：两者读到非空即违规 */
   const snapshot = (pg) =>
     pg.evaluate(() => {
       const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
-      const text = (el, sel) => el.querySelector(sel)?.textContent?.trim() ?? null;
+      const text = (el, sel) => el.querySelector(sel)?.textContent?.trim() || null;
       const composer = root ? text(root, '[data-testid=composer-status]') : null;
       const art = root?.querySelector('[data-testid=stream-answer]');
       const pn = Math.round(performance.now());
@@ -295,10 +298,11 @@ try {
 
     const live = samples.filter((s) => s.streaming);
     const toolSamples = live.filter((s) => s.tool !== null);
-    const allMatch = toolSamples.length > 0 && toolSamples.every((s) => s.tool === EXPECT.tool && s.placeholder === EXPECT.placeholder && s.composer === EXPECT.composer && s.label === EXPECT.tool && s.search === null);
+    // A 收敛后：tool testid + 占位形态同帧；头部（label）与输入区（composer）读到状态文字即违规
+    const allMatch = toolSamples.length > 0 && toolSamples.every((s) => s.tool === EXPECT.tool && s.placeholder === EXPECT.placeholder && s.composer === null && s.label === null && s.search === null);
     const lastToolAt = toolSamples.at(-1)?.at ?? -1;
     const firstToolPn = toolSamples[0]?.pn ?? -1;
-    const thinkingAfterTool = live.filter((s) => s.at > lastToolAt && s.tool === null && s.placeholder === '思考中…' && s.label === '正在回答' && s.composer === '正在回答，可以随时停止');
+    const thinkingAfterTool = live.filter((s) => s.at > lastToolAt && s.tool === null && s.placeholder === '思考中…' && s.label === null && s.composer === null);
     const textAfterTool = live.filter((s) => s.at > lastToolAt && s.placeholder === null && s.tool === null);
     // 工具耗时量级：a) mock 时间差（首轮响应写出 → 回喂请求到达，含 SW 开销，为上界）；
     // b) 结束时刻最接近首个工具态采样 pn 的长任务（即 captureStamp 同步阻塞）；c) 采样里 evaluate 的最大往返耗时

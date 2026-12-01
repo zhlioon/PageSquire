@@ -71,23 +71,27 @@ try {
   );
   await shot(page, 'smoke-01-topbar.png');
 
-  // ---- 2. 来源入口在输入区（composer 内），＋按钮与发送/状态同排 ----
+  // ---- 2. 来源入口在输入区（composer 内），＋按钮与发送/模型入口同排 ----
+  // A（状态收敛）适配：composer-status 已删除（流式状态文字唯一载体在正文区），该槽位流式/非流式
+  // 恒为模型切换入口 btn-model-entry。本冒烟不发起对话（非流式），断言模型入口占据该位置即可点
   const composerBits = await page.evaluate(() => {
     const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
     const trigger = root?.querySelector('[data-testid=btn-source-trigger]');
     const composerBox = trigger?.closest('.composer-box');
+    const modelEntry = composerBox?.querySelector('[data-testid=btn-model-entry]');
     return {
       trigger: !!trigger,
       inComposer: !!composerBox,
       plus: !!composerBox?.querySelector('[data-testid=btn-plus]'),
-      status: !!composerBox?.querySelector('[data-testid=composer-status]'),
+      modelEntry: !!modelEntry,
+      modelEntryEnabled: modelEntry ? !modelEntry.disabled : false,
       send: !!composerBox?.querySelector('[data-testid=btn-send]'),
-      statusText: composerBox?.querySelector('[data-testid=composer-status]')?.textContent ?? '',
+      statusGone: !composerBox?.querySelector('[data-testid=composer-status]'),
     };
   });
   rec.record(
     'source-trigger-in-composer',
-    composerBits.trigger && composerBits.inComposer && composerBits.plus && composerBits.status && composerBits.send,
+    composerBits.trigger && composerBits.inComposer && composerBits.plus && composerBits.modelEntry && composerBits.modelEntryEnabled && composerBits.send && composerBits.statusGone,
     JSON.stringify(composerBits),
   );
 
