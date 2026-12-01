@@ -123,9 +123,6 @@ function pickTaskNoteMessage(messages: ChatMessage[], taskId: string): { msg: Ch
   return best ?? pickLatestNoteMessage(messages);
 }
 
-/** 「整理本次对话」填入输入框的可编辑指令（不直接执行，用户可改） */
-const SUMMARIZE_PROMPT = '请将我们刚才的讨论提炼成一篇笔记。';
-
 /** 模型配置脱敏条目（background modelProfiles.* 回执；绝不含 apiKey/baseUrl） */
 interface PanelModelEntry {
   id: string;
@@ -171,7 +168,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const [pagefullSrc, setPagefullSrc] = useState<SourceEntry | null>(null);
   /** 输入区「＋」弹出层（快捷指令/自定义指令/引用管理） */
   const [plusOpen, setPlusOpen] = useState(false);
-  /** 顶栏「更多」菜单（笔记与任务/整理本次对话/设置） */
+  /** 顶栏「更多」菜单（笔记与任务/设置） */
   const [menuOpen, setMenuOpen] = useState(false);
   /** 输入区模型切换入口（本轮）：当前使用配置 + 全部配置列表。同步存储区已设
    *  TRUSTED_CONTEXTS，内容脚本读不到——数据经 background 消息（modelProfiles.*）获取，
@@ -2706,13 +2703,6 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }
 
-  /** 更多菜单「整理本次对话」：仅填入可编辑指令到输入框并聚焦，不直接执行 */
-  function onSummarize(): void {
-    setMenuOpen(false);
-    setInput(SUMMARIZE_PROMPT);
-    setTimeout(() => inputRef.current?.focus(), 0);
-  }
-
   /** tasks layer 列表（createdAt 倒序，截断最近 30 条；更早去全屏任务台/popup 看） */
   const taskPaneList = [...tasks].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
 
@@ -2784,15 +2774,12 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       </div>
 
-      {/* 更多菜单：笔记与任务 / 整理本次对话 / 设置 */}
+      {/* 更多菜单：笔记与任务 / 设置 */}
       {menuOpen && (
         <div class="more-menu" id="ps-menu" data-testid="ps-menu" role="menu" aria-label="更多操作">
           <button role="menuitem" data-testid="btn-tasks" onClick={() => openLayer('tasks')}>
             <span>笔记与任务</span>
             {menuTaskCount > 0 && <span class="menu-count">{menuTaskCount}</span>}
-          </button>
-          <button role="menuitem" data-testid="btn-summarize" onClick={onSummarize}>
-            <span>整理本次对话</span>
           </button>
           <button
             role="menuitem"

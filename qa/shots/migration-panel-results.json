@@ -35,14 +35,9 @@
     "detail": "{\"panel\":true,\"againLocked\":true}"
   },
   {
-    "id": "more-menu-three-items",
+    "id": "more-menu-two-items",
     "pass": true,
-    "detail": "{\"open\":true,\"tasks\":true,\"summarize\":true,\"settings\":true}"
-  },
-  {
-    "id": "summarize-fills-composer",
-    "pass": true,
-    "detail": "{\"text\":\"请将我们刚才的讨论提炼成一篇笔记。\",\"menuClosed\":true}"
+    "detail": "{\"open\":true,\"count\":2,\"tasks\":true,\"summarize\":false,\"settings\":true}"
   },
   {
     "id": "tasks-layer-open",

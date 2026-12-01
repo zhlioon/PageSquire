@@ -103,7 +103,7 @@ const SHELL_CSS = `
   box-shadow: 0 0 0 2px var(--ps-surface-panel);
 }
 
-/* 更多菜单（笔记与任务 / 整理本次对话 / 设置） */
+/* 更多菜单（笔记与任务 / 设置） */
 .more-menu {
   position: absolute;
   right: 46px;

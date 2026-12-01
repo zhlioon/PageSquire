@@ -193,37 +193,20 @@ try {
     const m = root?.querySelector('[data-testid=ps-menu]');
     return {
       open: !!m,
+      count: m?.querySelectorAll('[role=menuitem]').length ?? 0,
       tasks: !!m?.querySelector('[data-testid=btn-tasks]'),
       summarize: !!m?.querySelector('[data-testid=btn-summarize]'),
       settings: !!m?.querySelector('[data-testid=btn-settings]'),
     };
   });
-  rec.record('more-menu-three-items', menu.open && menu.tasks && menu.summarize && menu.settings, JSON.stringify(menu));
+  rec.record(
+    'more-menu-two-items',
+    menu.open && menu.count === 2 && menu.tasks && !menu.summarize && menu.settings,
+    JSON.stringify(menu),
+  );
   await shot(page, 'smoke-05-more-menu.png');
 
-  // 「整理本次对话」：仅填入输入框
-  await page.evaluate(() => {
-    document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=btn-summarize]')?.click();
-  });
-  await page.waitForTimeout(300);
-  const summarized = await page.evaluate(() => {
-    const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
-    return {
-      text: root?.querySelector('[data-testid=ps-composer]')?.value ?? '',
-      menuClosed: !root?.querySelector('[data-testid=ps-menu]'),
-    };
-  });
-  rec.record(
-    'summarize-fills-composer',
-    summarized.text.includes('提炼成一篇笔记') && summarized.menuClosed,
-    JSON.stringify(summarized),
-  );
-
   // ---- 7. 更多菜单 → 笔记与任务（tasks layer，A3 任务卡形态 + 全屏打开） ----
-  await page.evaluate(() => {
-    document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=btn-menu]')?.click();
-  });
-  await page.waitForTimeout(200);
   await page.evaluate(() => {
     document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=btn-tasks]')?.click();
   });
