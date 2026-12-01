@@ -8,7 +8,7 @@ import { getActiveModelProfile, getModelProfiles, hasInitializedModelProfiles, s
 export { KEYS };
 
 export interface UiState {
-  /** 浮窗是否展开（用户上次手动操作的结果） */
+  /** 浮窗是否展开（历史兼容字段：仍随手动展开/收起同步写入，新标签页初始态不再读取它，改由 autoExpand 与标签页镜像决定） */
   floatingVisible: boolean;
   /** 悬浮球位置记忆（距边锚点：每轴「距较近边的距离 + 靠哪条边」；拖拽后记忆，跨页面/重启恢复）。
    *  旧记录残留视口坐标 {x,y}，读取处经 ballAnchorFromStored 按当前视口归一兼容，不做迁移写入 */
