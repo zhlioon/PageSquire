@@ -95,37 +95,34 @@ try {
     JSON.stringify(composerBits),
   );
 
-  // ---- 3. 拖拽输入框高度变化（上拖 60px → textarea 变高；aria-valuenow 同步） ----
-  const box = await page.evaluate(() => {
-    const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
-    const el = root?.querySelector('[data-testid=composer-resize]');
-    const r = el?.getBoundingClientRect();
-    return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
-  });
-  const before = await page.evaluate(() => {
+  // ---- 3. 输入框高度自适应（2026-12-01 轮：手动拖拽调高移除，改为随内容行数增减） ----
+  // 空输入恒 32px 单行；5 行文本（行间 Shift+Enter，末行不换行 → 恰 5 行≈119px；Enter=发送不能碰）；
+  // 拖拽条 testid 不存在（移除彻底，防止误测旧构建）
+  const taBits = await page.evaluate(() => {
     const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
     const ta = root?.querySelector('[data-testid=ps-composer]');
-    const handle = root?.querySelector('[data-testid=composer-resize]');
-    return { h: ta?.getBoundingClientRect().height ?? 0, now: handle?.getAttribute('aria-valuenow') };
+    if (!ta) return null;
+    ta.focus();
+    return {
+      h: Math.round(ta.getBoundingClientRect().height),
+      handleGone: !root?.querySelector('[data-testid=composer-resize]'),
+    };
   });
-  await page.mouse.move(box.x, box.y);
-  await page.mouse.down();
-  for (let i = 1; i <= 6; i++) {
-    await page.mouse.move(box.x, box.y - (60 * i) / 6);
-    await page.waitForTimeout(30);
+  const autoLines = ['自适应第一行', '自适应第二行', '自适应第三行', '自适应第四行', '自适应第五行'];
+  for (let i = 0; i < autoLines.length; i++) {
+    await page.keyboard.type(autoLines[i]);
+    if (i < autoLines.length - 1) await page.keyboard.press('Shift+Enter');
   }
-  await page.mouse.up();
-  await page.waitForTimeout(300);
-  const after = await page.evaluate(() => {
+  await page.waitForTimeout(200);
+  const grown = await page.evaluate(() => {
     const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
     const ta = root?.querySelector('[data-testid=ps-composer]');
-    const handle = root?.querySelector('[data-testid=composer-resize]');
-    return { h: ta?.getBoundingClientRect().height ?? 0, now: handle?.getAttribute('aria-valuenow') };
+    return Math.round(ta?.getBoundingClientRect().height ?? 0);
   });
   rec.record(
-    'composer-drag-height',
-    after.h > before.h + 40 && Number(after.now) > Number(before.now),
-    `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`,
+    'composer-autogrow-multiline',
+    !!taBits && taBits.h === 32 && taBits.handleGone && grown > 100 && grown < 140,
+    `empty=${taBits?.h} handleGone=${taBits?.handleGone} 5行=${grown}`,
   );
   await shot(page, 'smoke-02-composer-tall.png');
 

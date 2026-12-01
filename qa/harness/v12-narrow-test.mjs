@@ -1,5 +1,5 @@
-// V12/V3 快检套件：390px 窄视口 + 输入框键盘/双击/长内容内滚。
-// 依据 docs/migration-matrix.md V12（窄窗口）与交互基线 1（输入框高度）。
+// V12/V3 快检套件：390px 窄视口 + 输入框高度自适应（随内容增减/上限夹紧/长内容内滚）。
+// 依据 docs/migration-matrix.md V12（窄窗口）；V3 断言 2026-12-01 随手动拖拽调高移除改写。
 // 运行：PS_QA_PROFILE=<独立profile> timeout 300 node v12-narrow-test.mjs
 import { launchEdge, getExtId, openExtPage, makeRecorder } from './lib.mjs';
 
@@ -29,23 +29,31 @@ try {
     return { x: Math.round(r.x), w: Math.round(r.width), right: Math.round(r.right), vw: window.innerWidth, over: r.right > window.innerWidth + 1 || r.x < -1 };
   });
   rec.record('V12b-panel-clamped-390px', !panel.over, JSON.stringify(panel)); // 已知缺陷 D4：430 最小宽 > 视口
-  // V3：键盘 ArrowUp 调高 / End=上限（窄视口钳制）/ 双击恢复 32
+  // V3（2026-12-01 自适应轮）：随内容行数增减 + 清空回落 + 超上限停住转内滚；
+  // 键盘调高/双击复位已随手动拖拽一并移除（composer-resize testid 不应存在）
   const h = () => p.getByTestId('ps-composer').evaluate((el) => Math.round(el.getBoundingClientRect().height));
   const h0 = await h();
-  await p.getByTestId('composer-resize').focus();
-  await p.keyboard.press('ArrowUp'); await p.keyboard.press('ArrowUp'); await p.keyboard.press('ArrowUp');
+  await p.getByTestId('ps-composer').focus();
+  for (let i = 0; i < 2; i++) {
+    await p.keyboard.type(`行${i + 1}`);
+    await p.keyboard.press('Shift+Enter'); // Enter=发送，换行必须 Shift+Enter
+  }
   await p.waitForTimeout(200);
-  const hUp = await h();
-  await p.keyboard.press('End');
+  const h3 = await h(); // 3 行（含末尾空行）≈ 32~72px 带（23.8px/行 + 取整）
+  await p.getByTestId('ps-composer').fill('');
   await p.waitForTimeout(200);
-  const hEnd = await h();
-  const maxClamp = await p.getByTestId('composer-resize').getAttribute('aria-valuemax');
-  await p.getByTestId('composer-resize').dblclick();
-  await p.waitForTimeout(200);
-  const hDbl = await h();
-  rec.record('V3a-keyboard-height', h0 === 32 && hUp === 32 + 48 && Number(hEnd) <= Number(maxClamp) && Number(hEnd) > 32,
-    `h0=${h0} ↑×3=${hUp} End=${hEnd}(上限${maxClamp}) 双击=${hDbl}`);
-  rec.record('V3b-dblclick-reset-32', hDbl === 32, `h=${hDbl}`);
+  const hReset = await h();
+  const handleGone = (await p.getByTestId('composer-resize').count()) === 0;
+  rec.record('V3a-autogrow-and-reset', h0 === 32 && h3 > 64 && h3 < 92 && hReset === 32 && handleGone,
+    `h0=${h0} 3行=${h3} 清空=${hReset} handleGone=${handleGone}`);
+  // V3b 超上限：30 行 → 恰在本视口上限（280，workspace=644 时三项上限的最小值）停住并转框内滚动
+  await p.getByTestId('ps-composer').fill(Array.from({ length: 30 }, (_, i) => `第${i + 1}行`).join('\n'));
+  await p.waitForTimeout(300);
+  const capped = await p.getByTestId('ps-composer').evaluate((el) => ({
+    h: Math.round(el.getBoundingClientRect().height),
+    inner: el.scrollHeight > el.clientHeight,
+  }));
+  rec.record('V3b-over-cap-stops-at-280', capped.h === 280 && capped.inner, JSON.stringify(capped));
   // V3c 长内容：输入框自身内滚 + 输入框内滚动不联动消息区。注意 msgs 贴底（钉底程序
   // 滚动）是正常行为，其 scrollTop 终值随消息高度变化，不能作为「内容外泄」依据
   // （D1 修复去掉 smooth 后贴底瞬时完成，旧断言 <100 依赖动画中间态，不可靠）

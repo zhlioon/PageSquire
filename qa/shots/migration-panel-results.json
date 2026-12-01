@@ -10,9 +10,9 @@
     "detail": "{\"trigger\":true,\"inComposer\":true,\"plus\":true,\"modelEntry\":true,\"modelEntryEnabled\":true,\"send\":true,\"statusGone\":true}"
   },
   {
-    "id": "composer-drag-height",
+    "id": "composer-autogrow-multiline",
     "pass": true,
-    "detail": "before={\"h\":32,\"now\":\"32\"} after={\"h\":92,\"now\":\"92\"}"
+    "detail": "empty=32 handleGone=true 5行=119"
   },
   {
     "id": "host-scroll-locked-when-expanded",

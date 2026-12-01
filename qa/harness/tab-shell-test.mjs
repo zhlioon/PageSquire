@@ -37,6 +37,7 @@ import {
   QA_DIR,
   readRestPort,
   readRestApiKey,
+  seedLlmProfile,
 } from './lib.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -112,15 +113,12 @@ try {
     const s = cur['ps.settings'] ?? {};
     return { llmBaseUrl: s.llmBaseUrl, llmApiKey: s.llmApiKey, llmModel: s.llmModel };
   });
-  await ctrl.evaluate(async ({ llmPort, key, dir, port }) => {
+  await ctrl.evaluate(async ({ key, dir, port }) => {
     const cur = (await chrome.storage.local.get(['ps.settings', 'ps.ui'])) ?? {};
     await chrome.storage.local.set({
       'ps.ui': { floatingVisible: false },
       'ps.settings': {
         ...cur['ps.settings'],
-        llmBaseUrl: `http://127.0.0.1:${llmPort}`,
-        llmApiKey: 'mock-key',
-        llmModel: 'mock-model',
         restPort: port,
         restApiKey: key,
         noteDir: dir,
@@ -129,7 +127,9 @@ try {
         sessionPerTab: false,
       },
     });
-  }, { llmPort: mockPort, key: readRestApiKey(), dir: QA_DIR, port: readRestPort() });
+  }, { key: readRestApiKey(), dir: QA_DIR, port: readRestPort() });
+  // 多模型改造适配：生效 LLM 配置由 active 档案派生（见 lib.seedLlmProfile），旧式 ps.settings 播种会被清 key
+  await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: 'mock-key', model: 'mock-model' });
   await clearTaskStorage(ctrl);
   await ctrl.evaluate(async () => {
     const all = await chrome.storage.local.get(null);

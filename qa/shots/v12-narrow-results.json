@@ -10,18 +10,18 @@
     "detail": "{\"x\":8,\"w\":374,\"right\":382,\"vw\":390,\"over\":false}"
   },
   {
-    "id": "V3a-keyboard-height",
+    "id": "V3a-autogrow-and-reset",
     "pass": true,
-    "detail": "h0=32 ↑×3=80 End=280(上限280) 双击=32"
+    "detail": "h0=32 3行=71 清空=32 handleGone=true"
   },
   {
-    "id": "V3b-dblclick-reset-32",
+    "id": "V3b-over-cap-stops-at-280",
     "pass": true,
-    "detail": "h=32"
+    "detail": "{\"h\":280,\"inner\":true}"
   },
   {
     "id": "V3c-long-content-inner-scroll",
     "pass": true,
-    "detail": "inner=true msgsTop 415→415(应相等=无联动)"
+    "detail": "inner=true msgsTop 0→0(应相等=无联动)"
   }
 ]

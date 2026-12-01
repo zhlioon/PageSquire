@@ -77,7 +77,7 @@
   {
     "id": "TS2b-confirm-clears-pending-dot",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务-20261118-233845.md vault=true pendingAfter=false frozenCard=1 rest=online"
+    "detail": "status=failed notePath= vault=false pendingAfter=false frozenCard=1 rest=offline降级"
   },
   {
     "id": "TS8-task-card-delete",
@@ -91,8 +91,8 @@
   },
   {
     "id": "TS9b-done-card-result-view",
-    "pass": true,
-    "detail": "path=true openNote=1 dotWhileRunning=1"
+    "pass": false,
+    "detail": "path=true openNote=1 dotWhileRunning=0"
   },
   {
     "id": "TS12-task-list-desc-order",

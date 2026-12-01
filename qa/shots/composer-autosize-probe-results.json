@@ -1,0 +1,87 @@
+[
+  {
+    "id": "R1-handle-dom-and-style-gone",
+    "pass": true,
+    "detail": "handle=false separator=false styleResidue=false"
+  },
+  {
+    "id": "R4-caret-keys-no-height-jump",
+    "pass": true,
+    "detail": "h 71→71(expected=71) sel 8→↑5→Home3(行首=true)→End5(行尾=true)"
+  },
+  {
+    "id": "R4-tab-first-stop-plus",
+    "pass": true,
+    "detail": "firstTab=btn-plus"
+  },
+  {
+    "id": "R4-enter-sends",
+    "pass": true,
+    "detail": "questionAppeared=true finished=true hAfter=32"
+  },
+  {
+    "id": "R0-mock-received-request",
+    "pass": true,
+    "detail": "requests=1"
+  },
+  {
+    "id": "R2-cap-280-and-msgs-180",
+    "pass": true,
+    "detail": "h=280 cap=280 msgsH=391 ws=764 extra=93"
+  },
+  {
+    "id": "R2-cap-recompute-on-resize",
+    "pass": true,
+    "detail": "600h: h=191 cap=191(ws=464) | 900h: h=280 cap=280"
+  },
+  {
+    "id": "R2-plus-pop-clamps-height",
+    "pass": true,
+    "detail": "pre=191(cap=191) opened=146(cap=146 expected=146) valLines=40 msgsH=181"
+  },
+  {
+    "id": "R2-plus-pop-close-restores",
+    "pass": true,
+    "detail": "h=191 cap=191 valLen=150"
+  },
+  {
+    "id": "R5-send-collapses-pinned-kept",
+    "pass": true,
+    "detail": "asked=true collapsed=true finished=true h=32 nb=1 gap=0"
+  },
+  {
+    "id": "R5-typing-during-stream",
+    "pass": true,
+    "detail": "asked=true streamStarted=true duringH=119(expected=119) duringStream=true duringVal=28 nb=1 gap=0 finished=true"
+  },
+  {
+    "id": "R5-newchat-retains-input-height",
+    "pass": true,
+    "detail": "valLen 28→28 h 119→119 expected=119"
+  },
+  {
+    "id": "R5-collapse-reopen-consistent",
+    "pass": true,
+    "detail": "panelHidden=true valLen=28 h=119 expected=119"
+  },
+  {
+    "id": "R5-refresh-height-matches-content",
+    "pass": true,
+    "detail": "panelAutoRestored=true h=32 expected=32 needed=32 valLen=0(刷新后输入是否保留均按不变式判定)"
+  },
+  {
+    "id": "R6-stable-at-cap",
+    "pass": true,
+    "detail": "cap=280 30帧高度去重=[280]"
+  },
+  {
+    "id": "R6-paste-10k-fast",
+    "pass": true,
+    "detail": "dispatch=0ms h=280 cap=280 valLen=10000"
+  },
+  {
+    "id": "R6-clear-back-to-32",
+    "pass": true,
+    "detail": "h=32 valLen=0"
+  }
+]

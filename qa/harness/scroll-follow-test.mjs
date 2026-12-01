@@ -16,7 +16,7 @@
 //  注：send() 流式中不接受新问题（发送/停止共用主操作位），F6 的第二问在第一轮收尾后发出。
 // 运行：PS_DIST=<隔离构建目录> npm run build && PS_DIST=<隔离构建目录> node qa/harness/scroll-follow-test.mjs
 import http from 'node:http';
-import { launchEdge, getExtId, openExtPage, makeRecorder, shot, readSessionsMap, clearTaskStorage } from './lib.mjs';
+import { launchEdge, getExtId, openExtPage, makeRecorder, shot, readSessionsMap, clearTaskStorage, seedLlmProfile } from './lib.mjs';
 
 const rec = makeRecorder('scroll-follow');
 
@@ -334,27 +334,19 @@ try {
 
   // 会话存储清理 + 设置注入：LLM 指向本地 mock（chatUrl 会拼 /chat/completions）。
   // sessionPerTab 显式关掉：开着时新标签页进空会话，后续用例拿不到前面累积的可滚内容
-  await ctrl.evaluate(
-    async ({ port }) => {
-      const all = await chrome.storage.local.get(null);
-      const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
-      rm.push('ps.sessions', 'ps.activeSessionId');
-      await chrome.storage.local.remove(rm);
-      const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
-      await chrome.storage.local.set({
-        'ps.ui': { floatingVisible: false },
-        'ps.settings': {
-          ...cur,
-          autoExpand: false,
-          sessionPerTab: false,
-          llmBaseUrl: `http://127.0.0.1:${port}/v4`,
-          llmApiKey: 'mock',
-          llmModel: 'mock',
-        },
-      });
-    },
-    { port: mockPort },
-  );
+  await ctrl.evaluate(async () => {
+    const all = await chrome.storage.local.get(null);
+    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
+    rm.push('ps.sessions', 'ps.activeSessionId');
+    await chrome.storage.local.remove(rm);
+    const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+    await chrome.storage.local.set({
+      'ps.ui': { floatingVisible: false },
+      'ps.settings': { ...cur, autoExpand: false, sessionPerTab: false },
+    });
+  });
+  // 多模型改造适配：生效 LLM 配置由 active 档案派生（见 lib.seedLlmProfile），旧式 ps.settings 播种会被清 key
+  await seedLlmProfile(ctrl, { baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: 'mock', model: 'mock' });
   await clearTaskStorage(ctrl);
 
   const p = await ctx.newPage();
