@@ -453,7 +453,7 @@ const SHELL_CSS = `
 }
 .continue-more:hover { text-decoration: underline; }
 
-/* ===== 输入区（A3 composer：上沿拖拽条 + composer-box） ===== */
+/* ===== 输入区（composer-box，高度随内容自适应——JS 内联 style 驱动，此处为兜底） ===== */
 .composer-wrap {
   position: relative;
   flex-shrink: 0;
@@ -461,38 +461,13 @@ const SHELL_CSS = `
   background: var(--ps-surface-panel);
 }
 .composer-wrap .composer-box textarea {
-  height: var(--composer-height, 32px);
+  height: 32px;
   min-height: 32px;
   max-height: none;
   overflow-y: auto;
   overscroll-behavior: contain;
   resize: none;
 }
-.composer-resize {
-  height: 14px;
-  position: absolute;
-  top: 0;
-  left: 14px;
-  right: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: ns-resize;
-  touch-action: none;
-  border-radius: 4px;
-  z-index: 1;
-}
-.composer-resize span {
-  width: 28px;
-  height: 3px;
-  border-radius: 3px;
-  background: var(--ps-border-strong);
-  transition: width 0.12s, background 0.12s;
-}
-.composer-resize:hover span, .composer-resize:focus-visible span { width: 40px; background: var(--ps-action-primary); }
-.composer-resize:focus-visible { outline: 2px solid var(--ps-focus-ring); outline-offset: -1px; }
-.composer-resize.resizing span { width: 40px; background: var(--ps-action-primary); }
-.panel.resizing-composer, .panel.resizing-composer * { cursor: ns-resize !important; user-select: none !important; }
 
 .composer-box {
   border: 1px solid var(--ps-border-warm);

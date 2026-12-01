@@ -288,12 +288,6 @@ export function App({ setHostPos, drainPending }: Props) {
   /** R3 运行中任务「先停后删」窗口期（按钮显示"停止中…"并禁用） */
   const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
 
-  // ---- A3 输入框高度系统（a3.js 逐行移植） ----
-  /** 手动输入框高度（px；跨输入/发送/切会话/收起保持，重载恢复默认 32） */
-  const composerHeightRef = useRef(32);
-  /** composer 拖拽进行中（pointerId + 起点 + 起始高度；拖上=调高） */
-  const composerDragRef = useRef<{ id: number; y: number; height: number } | null>(null);
-
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   function showToast(kind: 'ok' | 'err', text: string): void {
     setToast({ kind, text });
@@ -306,7 +300,6 @@ export function App({ setHostPos, drainPending }: Props) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
-  const composerResizeRef = useRef<HTMLDivElement | null>(null);
   const workspaceOf = () => panelRef.current?.querySelector<HTMLElement>('.workspace') ?? null;
   const activeRef = useRef<Session | null>(null);
   activeRef.current = active;
@@ -792,11 +785,13 @@ export function App({ setHostPos, drainPending }: Props) {
     syncPinnedState();
   }, [visibleCards, tasks]);
 
-  // ---- A3 输入框高度系统（a3.js syncComposerHeight / 拖拽 / 双击 / 键盘 / ResizeObserver） ----
+  // ---- 输入框高度自适应：随内容行数增减，上限夹紧（手动拖拽调高已移除） ----
 
-  /** 同步输入框高度：上限 = min(280, workspace*0.45, workspace-extra-180)；设 --composer-height
-   *  与拖拽条 aria；贴底时保持贴底。手动高度跨输入/发送/切会话/收起保持（ref 存储）。 */
-  function syncComposerHeight(next: number = composerHeightRef.current): void {
+  /** 按内容实测高度同步输入框。上限 = max(80, min(280, workspace*0.45, workspace-extra-180))：
+   *  280 硬顶约 11 行；消息区保底 180px；极矮窗口保 3 行（80px）以免自适应失效。
+   *  extra = 输入区容器去掉文本框本体的高度（内边距/工具行/弹出表单），随弹层开合变化。
+   *  贴底时保持贴底；用户上滚阅读时高度变化不拉动阅读位置。 */
+  function syncComposerHeight(): void {
     const panel = panelRef.current;
     const inputEl = inputRef.current;
     const wrap = composerWrapRef.current;
@@ -804,19 +799,15 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!panel || !inputEl || !wrap || !workspace) return;
     const extra = wrap.getBoundingClientRect().height - inputEl.getBoundingClientRect().height;
     const maximum = Math.max(
-      32,
+      80,
       Math.min(280, Math.floor(workspace.clientHeight * 0.45), Math.floor(workspace.clientHeight - extra - 180)),
     );
     const el = scrollRef.current;
     const atBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight < 30 : true;
-    composerHeightRef.current = Math.round(Math.max(32, Math.min(maximum, next)));
-    wrap.style.setProperty('--composer-height', `${composerHeightRef.current}px`);
-    const handle = composerResizeRef.current;
-    if (handle) {
-      handle.setAttribute('aria-valuemax', String(maximum));
-      handle.setAttribute('aria-valuenow', String(composerHeightRef.current));
-      handle.setAttribute('aria-valuetext', `${composerHeightRef.current} 像素`);
-    }
+    // 实测内容高：先压到 0 再读 scrollHeight（同步读改，同一任务内完成，不产生中间帧）
+    inputEl.style.height = '0px';
+    const needed = inputEl.scrollHeight;
+    inputEl.style.height = `${Math.round(Math.min(maximum, Math.max(32, needed)))}px`;
     if (atBottom && el) {
       const previous = el.style.scrollBehavior;
       el.style.scrollBehavior = 'auto';
@@ -825,62 +816,17 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  function finishComposerResize(): void {
-    const drag = composerDragRef.current;
-    const handle = composerResizeRef.current;
-    if (drag && handle?.hasPointerCapture(drag.id)) {
-      try {
-        handle.releasePointerCapture(drag.id);
-      } catch { /* ignore */ }
-    }
-    composerDragRef.current = null;
-    handle?.classList.remove('resizing');
-    panelRef.current?.classList.remove('resizing-composer');
-  }
+  // 内容变化（输入/粘贴/删除/失败回填/发送清空）与弹层开合（＋弹出层/自定义指令表单改变
+  // extra→上限）立即重测；面板尺寸变化（拖宽/调窗口/浏览器缩放）经 ResizeObserver 重算夹紧
+  useEffect(() => {
+    if (!visible) return;
+    syncComposerHeight();
+  }, [visible, input, plusOpen, cmdForm]);
 
-  function onComposerResizePointerDown(e: preact.JSX.TargetedEvent<HTMLDivElement, PointerEvent>) {
-    if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    e.preventDefault();
-    const el = e.currentTarget;
-    composerDragRef.current = { id: e.pointerId, y: e.clientY, height: composerHeightRef.current };
-    try {
-      el.setPointerCapture(e.pointerId);
-    } catch { /* ignore */ }
-    el.classList.add('resizing');
-    panelRef.current?.classList.add('resizing-composer');
-    el.focus({ preventScroll: true });
-  }
-
-  function onComposerResizePointerMove(e: preact.JSX.TargetedEvent<HTMLDivElement, PointerEvent>) {
-    const drag = composerDragRef.current;
-    if (!drag || e.pointerId !== drag.id) return;
-    e.preventDefault();
-    syncComposerHeight(drag.height + drag.y - e.clientY); // 拖上 = 调高
-  }
-
-  function onComposerResizeKeyDown(e: preact.JSX.TargetedEvent<HTMLDivElement, KeyboardEvent>) {
-    const value =
-      e.key === 'ArrowUp'
-        ? composerHeightRef.current + 16
-        : e.key === 'ArrowDown'
-          ? composerHeightRef.current - 16
-          : e.key === 'Home'
-            ? 32
-            : e.key === 'End'
-              ? 280
-              : null;
-    if (value === null) return;
-    e.preventDefault();
-    e.stopPropagation();
-    syncComposerHeight(value);
-  }
-
-  // 展开时初始化/夹紧输入高度；面板尺寸变化（拖宽/调窗口）触发 ResizeObserver clamp
   useEffect(() => {
     if (!visible) return;
     const panel = panelRef.current;
     if (!panel) return;
-    syncComposerHeight();
     const ro = new ResizeObserver(() => syncComposerHeight());
     ro.observe(panel);
     return () => ro.disconnect();
@@ -2743,7 +2689,7 @@ export function App({ setHostPos, drainPending }: Props) {
           )}
         </div>
 
-        {/* 输入区：＋弹出层/自定义指令表单（composer 上方）+ 拖拽条 + composer-box */}
+        {/* 输入区：＋弹出层/自定义指令表单（composer 上方）+ composer-box（高度随内容自适应） */}
         <div class="composer-wrap" ref={composerWrapRef}>
           {plusOpen && (
             <div class="plus-pop" data-testid="plus-pop">
@@ -2829,33 +2775,6 @@ export function App({ setHostPos, drainPending }: Props) {
               </div>
             </div>
           )}
-          <div
-            class="composer-resize"
-            ref={composerResizeRef}
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="调整输入框高度"
-            aria-controls="ps-composer"
-            aria-valuemin={32}
-            aria-valuemax={280}
-            aria-valuenow={32}
-            tabindex={0}
-            title="上下拖动调整输入高度；双击恢复默认"
-            data-testid="composer-resize"
-            onPointerDown={onComposerResizePointerDown}
-            onPointerMove={onComposerResizePointerMove}
-            onPointerUp={finishComposerResize}
-            onPointerCancel={finishComposerResize}
-            onLostPointerCapture={() => {
-              composerDragRef.current = null;
-              composerResizeRef.current?.classList.remove('resizing');
-              panelRef.current?.classList.remove('resizing-composer');
-            }}
-            onDblClick={() => syncComposerHeight(32)}
-            onKeyDown={onComposerResizeKeyDown}
-          >
-            <span aria-hidden="true" />
-          </div>
           <div class="composer-box">
             <label class="sr" for="ps-composer">
               向书童提问
