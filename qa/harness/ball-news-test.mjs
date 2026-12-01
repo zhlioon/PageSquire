@@ -352,9 +352,15 @@ try {
   await p10.close();
 
   // ================= OBS. 生成中（面板展开、未完成）F5 → 如实报告 =================
+  // 新标签默认收起（autoExpand=false 不再继承 floatingVisible），先点球展开再发起流式提问
   const po = await ctx.newPage();
   await po.bringToFront();
   await po.goto(URL_P, { waitUntil: 'load' });
+  await po.waitForTimeout(600);
+  if ((await po.getByTestId('ps-panel').count()) !== 1) {
+    await po.getByTestId('ps-ball').waitFor({ timeout: 8000 });
+    await po.getByTestId('ps-ball').click();
+  }
   await po.getByTestId('ps-panel').waitFor({ timeout: 8000 });
   await po.locator('[data-testid=ps-composer]').fill('OBS 长流提问 MRK-OBS SLOW');
   await po.getByTestId('btn-send').click();

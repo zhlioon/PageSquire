@@ -74,11 +74,16 @@ try {
   for (let i = 0; i < 50 && reqs.length < 1; i++) await sleep(200);
   await sleep(600); // 流式中
   await pA.close(); // 关页（2.5s 后 mock 才收尾）
-  // 页B：跨站打开（无镜像 → 异步读回 floatingVisible=true 自动展开同会话）
+  // 页B：跨站打开（autoExpand=false 时新标签默认收起，点球展开查看后台续答结果）
   const pB = await ctx.newPage();
   await pB.bringToFront();
   await pB.goto('https://example.org/', { waitUntil: 'load', timeout: 45000 });
-  await pB.waitForTimeout(1500);
+  await pB.waitForTimeout(800);
+  if ((await pB.getByTestId('ps-panel').count()) !== 1) {
+    await pB.getByTestId('ps-ball').waitFor({ timeout: 8000 });
+    await pB.getByTestId('ps-ball').click();
+    await pB.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+  }
   // SW 续跑完成后落盘 → ps.s.* storage 事件 → 页B自动出现完整回复
   let reply = null;
   for (let i = 0; i < 40 && !reply; i++) {
@@ -112,7 +117,11 @@ try {
   const pA2 = await ctx.newPage();
   await pA2.bringToFront();
   await pA2.goto('https://example.com/', { waitUntil: 'load' });
-  await pA2.waitForTimeout(1500); // floatingVisible=true → 面板自动展开
+  await pA2.waitForTimeout(800);
+  if ((await pA2.getByTestId('ps-panel').count()) !== 1) {
+    await pA2.getByTestId('ps-ball').waitFor({ timeout: 8000 });
+    await pA2.getByTestId('ps-ball').click();
+  }
   await pA2.getByTestId('ps-panel').waitFor({ timeout: 5000 });
   await pA2.locator('[data-testid=ps-composer]').fill('失败兜底测试');
   await pA2.getByTestId('btn-send').click();

@@ -2,7 +2,7 @@
   {
     "id": "F1-mid-stream-pinned",
     "pass": true,
-    "detail": "streamStarted=true settledSamples=85 worstTopMinusMax=0 max=2446"
+    "detail": "streamStarted=true settledSamples=81 worstTopMinusMax=0 max=2446"
   },
   {
     "id": "F1-finish-bottom",
@@ -27,7 +27,7 @@
   {
     "id": "F1-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/159 moCollapse=0/13 observerAttached=true"
+    "detail": "pollCollapse=0/156 moCollapse=0/13 observerAttached=true"
   },
   {
     "id": "F2-pre-unpinned-while-streaming",
@@ -37,7 +37,7 @@
   {
     "id": "F2-stream-growth-no-pull",
     "pass": true,
-    "detail": "samples=108 maxDrift=0 lastSeg=12"
+    "detail": "samples=109 maxDrift=0 lastSeg=12"
   },
   {
     "id": "F2-finish-keeps-reading-position",
@@ -132,7 +132,7 @@
   {
     "id": "F5-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/129 moCollapse=0/12 observerAttached=true"
+    "detail": "pollCollapse=0/128 moCollapse=0/12 observerAttached=true"
   },
   {
     "id": "F6-pre-round1-unpinned-while-streaming",
@@ -142,7 +142,7 @@
   {
     "id": "F6a-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/129 moCollapse=0/12 observerAttached=true"
+    "detail": "pollCollapse=0/130 moCollapse=0/12 observerAttached=true"
   },
   {
     "id": "F6-new-question-enters-view",
@@ -167,6 +167,6 @@
   {
     "id": "G-poll-interval-le-80ms",
     "pass": true,
-    "detail": "finish窗口 p95=33ms avg=31.2ms max=45ms >80ms:0/757"
+    "detail": "finish窗口 p95=33ms avg=31.3ms max=151ms >80ms:1/754"
   }
 ]

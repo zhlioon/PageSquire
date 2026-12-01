@@ -17,7 +17,7 @@
   {
     "id": "S3b-panelpos-persisted",
     "pass": true,
-    "detail": "storage={\"x\":403,\"y\":8} mirror={\"v\":1,\"ballA\":{\"ax\":63,\"axEdge\":\"r\",\"ay\":65,\"ayEdge\":\"b\"},\"w\":430,\"unread\":false,\"panel\":{\"x\":403,\"y\":8}} p1(403,8)"
+    "detail": "storage={\"x\":403,\"y\":8} mirror={\"v\":1,\"ballA\":{\"ax\":63,\"axEdge\":\"r\",\"ay\":65,\"ayEdge\":\"b\"},\"w\":430,\"panel\":{\"x\":403,\"y\":8}} p1(403,8)"
   },
   {
     "id": "S3c-reopen-at-remembered-pos",
@@ -47,6 +47,6 @@
   {
     "id": "S6-refresh-first-frame-at-remembered",
     "pass": true,
-    "detail": "first(403,8) expect(403,8) outlier=false frames=93"
+    "detail": "first(403,8) expect(403,8) outlier=false frames=91"
   }
 ]

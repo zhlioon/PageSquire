@@ -12,17 +12,17 @@
   {
     "id": "N2b-inline-edit-save-and-persist",
     "pass": true,
-    "detail": "title=\"QA原位编辑后标题\" hasH2=true editedAt=1796124986714 persisted=true"
+    "detail": "title=\"QA原位编辑后标题\" hasH2=true editedAt=1796142125460 persisted=true"
   },
   {
     "id": "N3a-save-note-compose-format",
     "pass": true,
-    "detail": "rel=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" formatOk=true status=\"已存入·11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-01 19:36\""
+    "detail": "rel=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" formatOk=true status=\"已存入·11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-02 00:22\""
   },
   {
     "id": "N3b-resave-never-overwrite",
     "pass": true,
-    "detail": "first=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" second=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261201-193628.md\" firstUntouched=true"
+    "detail": "first=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" second=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261202-002207.md\" firstUntouched=true"
   },
   {
     "id": "N4a-quick-save-zero-llm-hits-latest-card3",
@@ -62,12 +62,12 @@
   {
     "id": "N8a-obsidian-disconnected-friendly-error",
     "pass": true,
-    "detail": "status=draft bodyKept=true draftHintCount=1 err=\"存入失败：无法连接 Obsidian（http://127.0.0.1:2170）：请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，可重试\""
+    "detail": "status=draft bodyKept=true draftHintCount=1 err=\"存入失败：无法连接 Obsidian（http://127.0.0.1:5860）：请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，可重试\""
   },
   {
     "id": "N8a2-quick-save-offline-no-dup-hint",
     "pass": true,
-    "detail": "draftHintCount=1 reply=\"书童写入失败：无法连接 Obsidian（http://127.0.0.1:2170）：请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，可重试架构演进实践：统一笔记\""
+    "detail": "draftHintCount=1 reply=\"书童写入失败：无法连接 Obsidian（http://127.0.0.1:5860）：请确认 Obsidian 与 Local REST API 插件已启动；草稿已保留，可重试架构演进实践：统一笔记\""
   },
   {
     "id": "N8b-obsidian-reconnect-retry-succeeds",
@@ -77,7 +77,7 @@
   {
     "id": "N7a-bili-transcribe-offline-lands-card",
     "pass": true,
-    "detail": "taskStatus=review err=无 cardMid=m_mx4mggydm6rzfkdv bodyLen=813"
+    "detail": "taskStatus=review err=无 cardMid=m_mx4wnwadokebazjo bodyLen=1107"
   },
   {
     "id": "N7b-task-click-and-locate-highlight",
