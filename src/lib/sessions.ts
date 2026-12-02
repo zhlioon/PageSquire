@@ -11,6 +11,7 @@ import {
   setActiveSessionId,
 } from '../shared/storage';
 import { uid, localDateTime } from '../shared/util';
+import { deleteSessionDraft } from '../shared/drafts';
 
 // ---- 同会话写操作串行队列（按 sessionId 分桶，FIFO 串行；不同会话并行） ----
 const sessionLocks = new Map<string, Promise<unknown>>();
@@ -159,6 +160,7 @@ export async function deleteSession(id: string): Promise<void> {
   }
   return withSessionLock(id, async () => {
     await deleteSessionRecord(id);
+    await deleteSessionDraft(id);
     if ((await getActiveSessionId()) === id) {
       const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
       await setActiveSessionId(rest[0]?.id);
@@ -176,6 +178,7 @@ export async function deleteSessionIfEmpty(sessionId: string): Promise<boolean> 
     if (!s) return false;
     if (s.messages.length > 0 || s.subtitleSource) return false;
     await deleteSessionRecord(sessionId);
+    await deleteSessionDraft(sessionId);
     return true;
   });
 }
@@ -190,6 +193,7 @@ export async function deleteSessionIfExpired(sessionId: string, cutoff: number):
     if (!s) return false;
     if (s.updatedAt >= cutoff) return false;
     await deleteSessionRecord(sessionId);
+    await deleteSessionDraft(sessionId);
     return true;
   });
 }

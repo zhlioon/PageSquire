@@ -1,0 +1,212 @@
+// 按会话草稿存储层：直接读写 chrome.storage.local 的 ps.d.<sessionId> 键。
+// 不同标签页/不同会话之间天然按独立键原子隔离；同一进程内按 sessionId 串行排队，
+// 避免 composer 与 noteEdit 快速交替写入相互覆盖。
+import { draftKey } from './constants';
+
+export interface NoteEditDraftData {
+  title: string;
+  body: string;
+  sourceUrl: string;
+  sourceType: 'bilibili' | 'web';
+  date: string;
+  tags: string;
+}
+
+export interface NoteEditDraftEntry {
+  /** 卡片对应消息的 mid（优先按 mid 匹配，刷新/增删消息后更稳） */
+  mid?: string;
+  /** 兜底定位键（noteKeyOf） */
+  noteKey: string;
+  draft: NoteEditDraftData;
+  updatedAt: number;
+}
+
+export interface SessionDraft {
+  /** 对话输入框未发送草稿 */
+  composer?: string;
+  /** 当前会话内正在编辑且有未提交改动的笔记卡片草稿 */
+  noteEdit?: NoteEditDraftEntry;
+  updatedAt: number;
+}
+
+/** 进程内按 sessionId 维护的串行队列尾部，确保同会话读写严格按序执行 */
+const sessionQueues = new Map<string, Promise<void>>();
+
+function enqueue<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+  const prev = sessionQueues.get(sessionId) ?? Promise.resolve();
+  const result = prev.then(task);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  sessionQueues.set(sessionId, tail);
+  tail.finally(() => {
+    if (sessionQueues.get(sessionId) === tail) {
+      sessionQueues.delete(sessionId);
+    }
+  });
+  return result;
+}
+
+function getLocalStorage(): chrome.storage.LocalStorageArea | null {
+  try {
+    return typeof chrome !== 'undefined' && chrome?.storage?.local ? chrome.storage.local : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeNoteEdit(value: unknown): NoteEditDraftEntry | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const e = value as Partial<NoteEditDraftEntry>;
+  if (typeof e.noteKey !== 'string' || !e.draft || typeof e.draft !== 'object') return undefined;
+  const d = e.draft as Partial<NoteEditDraftData>;
+  if (
+    typeof d.title !== 'string' ||
+    typeof d.body !== 'string' ||
+    typeof d.sourceUrl !== 'string' ||
+    (d.sourceType !== 'bilibili' && d.sourceType !== 'web') ||
+    typeof d.date !== 'string' ||
+    typeof d.tags !== 'string'
+  ) {
+    return undefined;
+  }
+  const entry: NoteEditDraftEntry = {
+    noteKey: e.noteKey,
+    draft: {
+      title: d.title,
+      body: d.body,
+      sourceUrl: d.sourceUrl,
+      sourceType: d.sourceType,
+      date: d.date,
+      tags: d.tags,
+    },
+    updatedAt: typeof e.updatedAt === 'number' ? e.updatedAt : 0,
+  };
+  if (typeof e.mid === 'string') entry.mid = e.mid;
+  return entry;
+}
+
+function normalizeSessionDraft(value: unknown): SessionDraft | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<SessionDraft>;
+  const composer =
+    typeof raw.composer === 'string' && raw.composer.length > 0 ? raw.composer : undefined;
+  const noteEdit = normalizeNoteEdit(raw.noteEdit);
+  if (composer === undefined && noteEdit === undefined) return null;
+  const draft: SessionDraft = {
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
+  };
+  if (composer !== undefined) draft.composer = composer;
+  if (noteEdit !== undefined) draft.noteEdit = noteEdit;
+  return draft;
+}
+
+async function readDraftRaw(
+  storage: chrome.storage.LocalStorageArea,
+  key: string,
+): Promise<SessionDraft | null> {
+  const bag = await storage.get(key);
+  const raw = bag && typeof bag === 'object' ? (bag as Record<string, unknown>)[key] : undefined;
+  return normalizeSessionDraft(raw);
+}
+
+/** 读取单会话草稿；不存在或两项（composer / noteEdit）均为空时返回 null。 */
+export function getSessionDraft(sessionId: string): Promise<SessionDraft | null> {
+  if (!sessionId) return Promise.resolve(null);
+  return enqueue(sessionId, async () => {
+    const storage = getLocalStorage();
+    if (!storage) return null;
+    try {
+      return await readDraftRaw(storage, draftKey(sessionId));
+    } catch {
+      return null;
+    }
+  });
+}
+
+/** 写入或清空单会话对话输入框草稿。清空且无 noteEdit 时直接移除存储键。 */
+export function setComposerDraft(sessionId: string, text: string): Promise<void> {
+  if (!sessionId) return Promise.resolve();
+  return enqueue(sessionId, async () => {
+    const storage = getLocalStorage();
+    if (!storage) return;
+    try {
+      const key = draftKey(sessionId);
+      const cur = await readDraftRaw(storage, key);
+      if (text.length > 0) {
+        const next: SessionDraft = {
+          ...(cur ?? {}),
+          composer: text,
+          updatedAt: Date.now(),
+        };
+        await storage.set({ [key]: next });
+      } else if (!cur?.noteEdit) {
+        await storage.remove(key);
+      } else {
+        const next: SessionDraft = {
+          noteEdit: cur.noteEdit,
+          updatedAt: Date.now(),
+        };
+        await storage.set({ [key]: next });
+      }
+    } catch {
+      // 存储不可用或异常时安全降级，不阻塞 UI
+    }
+  });
+}
+
+/** 写入或清空单会话笔记卡片编辑草稿。清空且无 composer 时直接移除存储键。 */
+export function setNoteEditDraft(
+  sessionId: string,
+  entry: Omit<NoteEditDraftEntry, 'updatedAt'> | null,
+): Promise<void> {
+  if (!sessionId) return Promise.resolve();
+  return enqueue(sessionId, async () => {
+    const storage = getLocalStorage();
+    if (!storage) return;
+    try {
+      const key = draftKey(sessionId);
+      const cur = await readDraftRaw(storage, key);
+      if (entry !== null) {
+        const now = Date.now();
+        const noteEdit: NoteEditDraftEntry = {
+          noteKey: entry.noteKey,
+          draft: { ...entry.draft },
+          updatedAt: now,
+        };
+        if (entry.mid !== undefined) noteEdit.mid = entry.mid;
+        const next: SessionDraft = {
+          ...(cur ?? {}),
+          noteEdit,
+          updatedAt: now,
+        };
+        await storage.set({ [key]: next });
+      } else if (!cur?.composer) {
+        await storage.remove(key);
+      } else {
+        const next: SessionDraft = {
+          composer: cur.composer,
+          updatedAt: Date.now(),
+        };
+        await storage.set({ [key]: next });
+      }
+    } catch {
+      // 存储不可用或异常时安全降级，不阻塞 UI
+    }
+  });
+}
+
+/** 删除指定会话的草稿键（供删除会话或过期清理时清理孤儿草稿）。 */
+export function deleteSessionDraft(sessionId: string): Promise<void> {
+  if (!sessionId) return Promise.resolve();
+  return enqueue(sessionId, async () => {
+    const storage = getLocalStorage();
+    if (!storage) return;
+    try {
+      await storage.remove(draftKey(sessionId));
+    } catch {
+      // 存储不可用或异常时安全降级，不阻塞 UI
+    }
+  });
+}

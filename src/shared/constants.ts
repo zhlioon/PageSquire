@@ -32,6 +32,16 @@ export function taskKey(id: string): string {
   return `ps.t.${id}`;
 }
 
+/** 空白新鲜态会话草稿 ID（对应键 ps.d.__blank__） */
+export const BLANK_DRAFT_SESSION_ID = '__blank__';
+
+/** 单会话草稿键。
+ *  每个会话独立占用一个 chrome.storage.local 键（ps.d.<sessionId>），与 ps.s.<id> 同风格，
+ *  不同标签页/不同会话并发写草稿天然原子隔离；空白新鲜态使用 ps.d.__blank__。 */
+export function draftKey(sessionId: string): string {
+  return `ps.d.${sessionId}`;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   /** 新建配置的 URL 与模型名初始为空，由用户/预设选择填充（占位提示在界面层） */
   llmBaseUrl: '',

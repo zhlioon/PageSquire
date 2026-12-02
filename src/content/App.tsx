@@ -15,7 +15,19 @@ import type {
   TaskStatus,
 } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
-import { QUICK_COMMANDS, taskKey, TOOL_STATUS_LABELS, TOOL_STATUS_FALLBACK } from '../shared/constants';
+import {
+  BLANK_DRAFT_SESSION_ID,
+  QUICK_COMMANDS,
+  taskKey,
+  TOOL_STATUS_LABELS,
+  TOOL_STATUS_FALLBACK,
+} from '../shared/constants';
+import {
+  getSessionDraft,
+  setComposerDraft,
+  setNoteEditDraft,
+  type NoteEditDraftData,
+} from '../shared/drafts';
 import {
   getLocalUiSettings,
   getUiState,
@@ -160,6 +172,18 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 正在执行的工具状态文案（tool.status 端口消息驱动；null = 无工具在执行） */
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [input, setInput] = useState('');
+  const inputRefValue = useRef(input);
+  inputRefValue.current = input;
+  /** 按会话草稿作用域键：已有会话用 s.id，空白新鲜态用 BLANK_DRAFT_SESSION_ID */
+  const draftSidOf = (s: Session | null | undefined): string => s?.id ?? BLANK_DRAFT_SESSION_ID;
+  const activeDraftSidRef = useRef<string>(BLANK_DRAFT_SESSION_ID);
+  const composerDraftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 对话框主动编辑序号（防止异步 getSessionDraft 返回时覆盖用户刚打的字） */
+  const composerTouchedSeqRef = useRef(0);
+  /** 递增加载序号（防止连续切换会话时异步读取乱序回写） */
+  const draftLoadSeqRef = useRef(0);
+  /** 最近一次已触发草稿加载的会话作用域键（null = 尚未完成首次加载） */
+  const lastLoadedDraftSidRef = useRef<string | null>(null);
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
   const [cmdForm, setCmdForm] = useState(false);
   const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
@@ -305,6 +329,21 @@ export function App({ setHostPos, drainPending }: Props) {
   const [tasks, setTasks] = useState<Task[]>([]);
   /** 当前处于原位编辑态的笔记卡片键（同一时刻至多一张，参与 Esc 逐层关闭） */
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
+  const editingNoteKeyRef = useRef<string | null>(null);
+  editingNoteKeyRef.current = editingNoteKey;
+  /** 从会话草稿恢复出的笔记卡片编辑草稿（切回会话/刷新/收起重开时喂给对应 NoteCard） */
+  const [restoredNoteDraft, setRestoredNoteDraft] = useState<{ noteKey: string; draft: NoteEditDraftData } | null>(null);
+  /** 内存实时追踪当前会话未提交的笔记卡片编辑草稿（切换会话/卸载前同步 flush 用） */
+  const pendingNoteEditRef = useRef<{
+    sid: string;
+    mid?: string;
+    noteKey: string;
+    draft: NoteEditDraftData;
+    dirty: boolean;
+  } | null>(null);
+  const noteEditDraftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 笔记卡片编辑态主动操作序号（防止异步恢复覆盖用户刚手动点开的编辑操作） */
+  const noteEditTouchedSeqRef = useRef(0);
   const cancelNoteEditRef = useRef<(() => void) | null>(null);
   /** 定位卡片后的短暂高亮键（任务卡点击 / task.locate 触发，约 2.2s 自动清除） */
   const [highlightedNoteKey, setHighlightedNoteKey] = useState<string | null>(null);
@@ -949,6 +988,211 @@ export function App({ setHostPos, drainPending }: Props) {
     clearUnreadIfRead();
   }, [visible, layer, active?.id, sessionsReady]);
 
+  // ---- 按会话自动暂存与恢复（composer 对话输入框 + noteEdit 笔记卡片编辑框） ----
+
+  function cancelComposerDraftTimer(): void {
+    if (composerDraftTimerRef.current) {
+      clearTimeout(composerDraftTimerRef.current);
+      composerDraftTimerRef.current = null;
+    }
+  }
+
+  function cancelNoteEditDraftTimer(): void {
+    if (noteEditDraftTimerRef.current) {
+      clearTimeout(noteEditDraftTimerRef.current);
+      noteEditDraftTimerRef.current = null;
+    }
+  }
+
+  /** 将当前会话未落盘的 composer 与 noteEdit 草稿立刻刷入 chrome.storage.local。
+   *  仅在有待写入防抖（composer）或存在脏编辑草稿（noteEdit）时写盘，避免误清未加载会话的既有草稿。 */
+  function flushCurrentDrafts(): Promise<void> {
+    const sid = activeDraftSidRef.current;
+    const ops: Promise<void>[] = [];
+    if (composerDraftTimerRef.current) {
+      clearTimeout(composerDraftTimerRef.current);
+      composerDraftTimerRef.current = null;
+      ops.push(setComposerDraft(sid, inputRefValue.current));
+    }
+    if (noteEditDraftTimerRef.current) {
+      clearTimeout(noteEditDraftTimerRef.current);
+      noteEditDraftTimerRef.current = null;
+    }
+    const pendingNote = pendingNoteEditRef.current;
+    if (pendingNote && pendingNote.dirty) {
+      ops.push(
+        setNoteEditDraft(pendingNote.sid, {
+          ...(pendingNote.mid !== undefined ? { mid: pendingNote.mid } : {}),
+          noteKey: pendingNote.noteKey,
+          draft: pendingNote.draft,
+        }),
+      );
+    }
+    return ops.length > 0 ? Promise.all(ops).then(() => undefined) : Promise.resolve();
+  }
+
+  /** 对话框输入：同步更新内存镜像并防抖 200ms 写入当前会话草稿（空串会自动移除键） */
+  function onComposerInput(val: string): void {
+    composerTouchedSeqRef.current += 1;
+    inputRefValue.current = val;
+    setInput(val);
+    const sid = activeDraftSidRef.current;
+    cancelComposerDraftTimer();
+    composerDraftTimerRef.current = setTimeout(() => {
+      composerDraftTimerRef.current = null;
+      void setComposerDraft(sid, val);
+    }, 200);
+  }
+
+  /** 笔记卡片编辑字段变更：脏状态防抖 200ms 暂存；手动改回原样（dirty=false）立即清理 */
+  function handleNoteDraftChange(
+    sid: string,
+    mid: string | undefined,
+    noteKey: string,
+    dirty: boolean,
+    nextDraft: NoteEditDraftData,
+  ): void {
+    noteEditTouchedSeqRef.current += 1;
+    cancelNoteEditDraftTimer();
+    if (dirty) {
+      const snapshot: NoteEditDraftData = { ...nextDraft };
+      pendingNoteEditRef.current = {
+        sid,
+        ...(mid !== undefined ? { mid } : {}),
+        noteKey,
+        draft: snapshot,
+        dirty: true,
+      };
+      noteEditDraftTimerRef.current = setTimeout(() => {
+        noteEditDraftTimerRef.current = null;
+        void setNoteEditDraft(sid, {
+          ...(mid !== undefined ? { mid } : {}),
+          noteKey,
+          draft: snapshot,
+        });
+      }, 200);
+    } else {
+      pendingNoteEditRef.current = null;
+      setRestoredNoteDraft((cur) => (cur?.noteKey === noteKey ? null : cur));
+      void setNoteEditDraft(sid, null);
+    }
+  }
+
+  /** 保存成功或取消编辑时：立即取消防抖、清空内存与存储中的 noteEdit 草稿 */
+  function handleNoteDraftClear(sid: string, noteKey?: string): void {
+    noteEditTouchedSeqRef.current += 1;
+    cancelNoteEditDraftTimer();
+    if (!noteKey || pendingNoteEditRef.current?.noteKey === noteKey) {
+      pendingNoteEditRef.current = null;
+    }
+    setRestoredNoteDraft((cur) => (!noteKey || cur?.noteKey === noteKey ? null : cur));
+    void setNoteEditDraft(sid, null);
+  }
+
+  /** 加载目标会话的草稿（composer + noteEdit），并按递增序号防乱序回写。
+   *  返回 { restoredNoteEdit } 供 onSwitch 决定是否聚焦聊天输入框（恢复卡片编辑态时不抢焦点）。 */
+  async function loadDraftForSession(
+    targetSession: Session | null,
+    opts?: { resetBeforeLoad?: boolean },
+  ): Promise<{ restoredNoteEdit: boolean }> {
+    const targetSid = draftSidOf(targetSession);
+    const seq = ++draftLoadSeqRef.current;
+    activeDraftSidRef.current = targetSid;
+    lastLoadedDraftSidRef.current = targetSid;
+    cancelComposerDraftTimer();
+    cancelNoteEditDraftTimer();
+
+    if (opts?.resetBeforeLoad) {
+      inputRefValue.current = '';
+      setInput('');
+      pendingNoteEditRef.current = null;
+      setRestoredNoteDraft(null);
+      setEditingNoteKey(null);
+    }
+
+    const touchedComposerSeq = composerTouchedSeqRef.current;
+    const touchedNoteSeq = noteEditTouchedSeqRef.current;
+    const saved = await getSessionDraft(targetSid);
+
+    if (seq !== draftLoadSeqRef.current) return { restoredNoteEdit: false };
+    if (draftSidOf(activeRef.current) !== targetSid) return { restoredNoteEdit: false };
+
+    if (composerTouchedSeqRef.current === touchedComposerSeq) {
+      const nextText = saved?.composer ?? '';
+      inputRefValue.current = nextText;
+      setInput(nextText);
+    }
+
+    if (noteEditTouchedSeqRef.current !== touchedNoteSeq) {
+      return { restoredNoteEdit: false };
+    }
+
+    const noteEdit = saved?.noteEdit;
+    if (noteEdit && targetSession) {
+      const msgs = targetSession.messages ?? [];
+      let matchedIdx = -1;
+      if (noteEdit.mid) {
+        matchedIdx = msgs.findIndex((m) => !!m.mid && m.mid === noteEdit.mid && !!m.note);
+      }
+      if (matchedIdx < 0) {
+        matchedIdx = msgs.findIndex((m, idx) => !!m.note && noteKeyOf(m, idx) === noteEdit.noteKey);
+      }
+      if (matchedIdx >= 0) {
+        const matchedMsg = msgs[matchedIdx]!;
+        const matchedKey = noteKeyOf(matchedMsg, matchedIdx);
+        const restoredDraft: NoteEditDraftData = { ...noteEdit.draft };
+        pendingNoteEditRef.current = {
+          sid: targetSid,
+          ...(matchedMsg.mid !== undefined ? { mid: matchedMsg.mid } : {}),
+          noteKey: matchedKey,
+          draft: restoredDraft,
+          dirty: true,
+        };
+        setRestoredNoteDraft({ noteKey: matchedKey, draft: restoredDraft });
+        setEditingNoteKey(matchedKey);
+        return { restoredNoteEdit: true };
+      }
+      // 对应卡片已不存在（如被截断重生成）→ 清理失效草稿
+      void setNoteEditDraft(targetSid, null);
+    } else if (noteEdit && !targetSession) {
+      void setNoteEditDraft(targetSid, null);
+    }
+
+    pendingNoteEditRef.current = null;
+    setRestoredNoteDraft(null);
+    setEditingNoteKey(null);
+    return { restoredNoteEdit: false };
+  }
+
+  // 页面卸载/隐藏前同步触发 flush，避免 200ms 防抖窗口内刷新/关闭丢草稿
+  useEffect(() => {
+    const onPageHide = () => {
+      void flushCurrentDrafts();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushCurrentDrafts();
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      cancelComposerDraftTimer();
+      cancelNoteEditDraftTimer();
+    };
+  }, []);
+
+  // 首次会话加载完成或活动会话切换（含空白新鲜态）时自动加载对应会话草稿；
+  // 已由 onSwitch / onNewChat / locateTaskCard / send 显式同步过 lastLoadedDraftSidRef 时自动跳过，避免重复读取
+  useEffect(() => {
+    if (!sessionsReady) return;
+    const targetSid = draftSidOf(activeRef.current);
+    if (lastLoadedDraftSidRef.current === targetSid) return;
+    void loadDraftForSession(activeRef.current, { resetBeforeLoad: lastLoadedDraftSidRef.current !== null });
+  }, [sessionsReady, active?.id]);
+
   async function refreshSessions(followActive: boolean) {
     const list = await listSessions();
     setSessions(list);
@@ -960,15 +1204,21 @@ export function App({ setHostPos, drainPending }: Props) {
         const sid = sidForPage(readUiMirror(), key);
         const found = sid ? list.find((s) => s.id === sid) ?? null : null;
         if (sid && !found) bindSidToPage(key, undefined);
+        activeRef.current = found;
         setActive(found);
       } else {
         const aid = await getActiveSessionId();
         const found = list.find((s) => s.id === aid) ?? list[0] ?? null;
+        activeRef.current = found;
         setActive(found);
       }
     } else {
       const cur = activeRef.current;
-      if (cur) setActive(list.find((s) => s.id === cur.id) ?? null);
+      if (cur) {
+        const next = list.find((s) => s.id === cur.id) ?? null;
+        activeRef.current = next;
+        setActive(next);
+      }
     }
   }
 
@@ -1179,7 +1429,9 @@ export function App({ setHostPos, drainPending }: Props) {
       }
     }
     if (targetSession) {
-      if (targetSession.id !== activeRef.current?.id) {
+      const switched = targetSession.id !== activeRef.current?.id;
+      if (switched) {
+        await flushCurrentDrafts();
         await stopStreamingAndWait();
         setStreaming(false);
         resetTaskCards();
@@ -1187,6 +1439,7 @@ export function App({ setHostPos, drainPending }: Props) {
         setEditingMsg(null);
         setEditConfirm(null);
         setEditingNoteKey(null);
+        setRestoredNoteDraft(null);
         if (!perTabRef.current) await setActiveSessionId(targetSession.id);
         bindSidToPage(pageKey(), targetSession.id);
       }
@@ -1196,6 +1449,9 @@ export function App({ setHostPos, drainPending }: Props) {
       }
       activeRef.current = targetSession;
       setActive({ ...targetSession });
+      if (switched) {
+        void loadDraftForSession(targetSession, { resetBeforeLoad: true });
+      }
       if (!hit) {
         if (RUNNING_STAGES.includes(task.status)) {
           showToast('ok', `「${task.title}」正在处理中，完成后笔记卡片将出现在此会话`);
@@ -1288,17 +1544,33 @@ export function App({ setHostPos, drainPending }: Props) {
     const q = text.trim();
     if (!q || streaming || sendingRef.current) return;
     sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
+    const fromDraftSid = activeDraftSidRef.current;
+    composerTouchedSeqRef.current += 1;
+    cancelComposerDraftTimer();
+    inputRefValue.current = '';
     setInput('');
+    void setComposerDraft(fromDraftSid, '');
+    if (fromDraftSid !== BLANK_DRAFT_SESSION_ID && !activeRef.current) {
+      void setComposerDraft(BLANK_DRAFT_SESSION_ID, '');
+    }
     try {
+      const wasBlank = activeRef.current == null;
       const session = await ensureSession();
+      if (wasBlank) {
+        activeDraftSidRef.current = session.id;
+        lastLoadedDraftSidRef.current = session.id;
+        void setComposerDraft(BLANK_DRAFT_SESSION_ID, '');
+      }
       const stamp = captureStamp();
       const userMsg: ChatMessage = { role: 'user', content: q, ts: Date.now(), stamp };
       const mid = uid('m_');
       // 立即落盘：用户消息 + 带 mid 的助手占位（完成/出错按 mid 回写，绝不覆盖他人消息）
       let updated = await appendMessage(session.id, userMsg);
       if (!updated) {
-        // 会话已被其他标签页删除等：中止，恢复输入
+        // 会话已被其他标签页删除等：中止，恢复输入并写回草稿
+        inputRefValue.current = q;
         setInput(q);
+        void setComposerDraft(activeDraftSidRef.current, q);
         await refreshSessions(true);
         return;
       }
@@ -1309,7 +1581,9 @@ export function App({ setHostPos, drainPending }: Props) {
         mid,
       });
       if (!updated) {
+        inputRefValue.current = q;
         setInput(q);
+        void setComposerDraft(activeDraftSidRef.current, q);
         await refreshSessions(true);
         return;
       }
@@ -1579,10 +1853,13 @@ export function App({ setHostPos, drainPending }: Props) {
       setTimeout(() => inputRef.current?.focus(), 50);
       return;
     }
+    await flushCurrentDrafts();
     settlePendingStream();
     setStreaming(false);
     resetTaskCards(); // B2：切会话 → 任务卡片消失
     setEditingNoteKey(null);
+    setRestoredNoteDraft(null);
+    pendingNoteEditRef.current = null;
     setSubPreview(null); // 字幕预览是打开时会话的快照，切会话即关（防展示错字幕）
     setPlusOpen(false);
     setCmdForm(false);
@@ -1590,9 +1867,11 @@ export function App({ setHostPos, drainPending }: Props) {
     setLayer(null);
     const s = await createSession(captureStamp());
     await refreshSessions(false);
+    activeRef.current = s;
     setActive(s);
     // 钉住规则：真正新建即绑定本页面（perTab 关时照写，作"本页上次会话"记录，无害）
     bindSidToPage(pageKey(), s.id);
+    await loadDraftForSession(s, { resetBeforeLoad: true });
     setTimeout(() => inputRef.current?.focus(), 50);
   }
 
@@ -1605,7 +1884,9 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   async function onSwitch(id: string) {
-    if (id !== active?.id) {
+    let restoredNoteEdit = false;
+    if (id !== activeRef.current?.id) {
+      await flushCurrentDrafts();
       // 生成中：先停流并等收尾落盘。收尾末尾的 setActive(旧会话) 必须早于下面的 setActive(目标) 落地——
       // 收尾要 3 次存储往返而切换只要 1 次，发后不管的 settlePendingStream 会让旧会话被设回当前
       //（存储与页面绑定已是目标会话，面板却停在旧会话）
@@ -1613,15 +1894,22 @@ export function App({ setHostPos, drainPending }: Props) {
       setStreaming(false);
       resetTaskCards(); // B2：切会话 → 任务卡片消失
       setEditingNoteKey(null);
+      setRestoredNoteDraft(null);
+      pendingNoteEditRef.current = null;
       setSubPreview(null); // 字幕预览随会话关（快照属于原会话）
       await setActiveSessionId(id);
       const s = sessions.find((x) => x.id === id) ?? null;
+      activeRef.current = s;
       setActive(s);
+      const loaded = await loadDraftForSession(s, { resetBeforeLoad: true });
+      restoredNoteEdit = loaded.restoredNoteEdit;
     }
     // 钉住规则：历史层/空白首屏 chips 切换即绑定本页面（perTab 关时照写，无害）
     bindSidToPage(pageKey(), id);
     setLayer(null); // 选中会话 → 回主对话查看
-    setTimeout(() => inputRef.current?.focus(), 0);
+    if (!restoredNoteEdit) {
+      setTimeout(() => inputRef.current?.focus(), 0);
+    }
   }
 
   /** 换页后切到该页面绑定的会话（perTab 开时由 SPA 轮询调用；整页导航会重载内容脚本，走挂载初始化，
@@ -1653,6 +1941,7 @@ export function App({ setHostPos, drainPending }: Props) {
       pageKeyRef.current = newKey;
       return;
     }
+    await flushCurrentDrafts();
     const settled = await stopStreamingAndWait();
     if (seq !== switchSeqRef.current) return;
     if (sendingRef.current || sidForPage(readUiMirror(), newKey) !== bound) return;
@@ -1664,6 +1953,8 @@ export function App({ setHostPos, drainPending }: Props) {
     setEditingMsg(null);
     setEditConfirm(null);
     setEditingNoteKey(null);
+    setRestoredNoteDraft(null);
+    pendingNoteEditRef.current = null;
     if (layerStateRef.current === 'transcript') {
       // 字幕层展示的就是 subPreview，清掉后不能留它开着（否则 Esc 链会从一个不存在的字幕层跳去参考资料）。
       // 焦点原在浮窗内时回到输入框——层卸载不得让焦点掉到网页（DESIGN.md「返回与焦点」）；不在浮窗内则不动
@@ -1677,11 +1968,19 @@ export function App({ setHostPos, drainPending }: Props) {
     activeRef.current = target;
     setActive(target);
     pageKeyRef.current = newKey;
+    void loadDraftForSession(target, { resetBeforeLoad: true });
     // 收尾改写了旧会话记录，而上面的列表取于收尾之前：回读刷新（历史层／续聊 chips 的数据源）
     if (settled) void refreshSessions(false);
   }
 
   async function onDeleteSession(id: string) {
+    if (activeDraftSidRef.current === id) {
+      cancelComposerDraftTimer();
+      cancelNoteEditDraftTimer();
+      pendingNoteEditRef.current = null;
+      setRestoredNoteDraft(null);
+      setEditingNoteKey(null);
+    }
     await deleteSession(id);
     // perTab 开且删的正是本页绑定的会话 → 清掉本页的绑定，本页回空白新鲜态
     //（不被 deleteSession 对全局 active 的重指带去别的会话）；perTab 关时维持原行为
@@ -2532,8 +2831,17 @@ export function App({ setHostPos, drainPending }: Props) {
             note={m.note}
             editing={editingNoteKey === nKey}
             highlighted={highlightedNoteKey === nKey}
-            onStartEdit={() => setEditingNoteKey(nKey)}
+            initialDraft={restoredNoteDraft?.noteKey === nKey ? restoredNoteDraft.draft : null}
+            onStartEdit={() => {
+              noteEditTouchedSeqRef.current += 1;
+              setRestoredNoteDraft(null);
+              setEditingNoteKey(nKey);
+            }}
             onExitEdit={() => setEditingNoteKey((cur) => (cur === nKey ? null : cur))}
+            onDraftChange={(dirty, nextDraft) =>
+              handleNoteDraftChange(active.id, m.mid, nKey, dirty, nextDraft)
+            }
+            onDraftClear={() => handleNoteDraftClear(active.id, nKey)}
             registerCancelEdit={(fn) => {
               cancelNoteEditRef.current = fn;
             }}
@@ -2984,7 +3292,7 @@ export function App({ setHostPos, drainPending }: Props) {
               placeholder="想问什么？"
               title="Enter 发送 · Shift + Enter 换行"
               value={input}
-              onInput={(e) => setInput((e.target as HTMLTextAreaElement).value)}
+              onInput={(e) => onComposerInput((e.target as HTMLTextAreaElement).value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
@@ -3662,8 +3970,11 @@ function NoteCard({
   note,
   editing,
   highlighted,
+  initialDraft,
   onStartEdit,
   onExitEdit,
+  onDraftChange,
+  onDraftClear,
   registerCancelEdit,
   onSessionUpdated,
   onNoteSaved,
@@ -3678,8 +3989,11 @@ function NoteCard({
   note: NoteCardData;
   editing: boolean;
   highlighted: boolean;
+  initialDraft?: NoteEditDraftData | null;
   onStartEdit: () => void;
   onExitEdit: () => void;
+  onDraftChange?: (dirty: boolean, draft: NoteEditDraftData) => void;
+  onDraftClear?: () => void;
   registerCancelEdit: (fn: (() => void) | null) => void;
   onSessionUpdated: (session: Session) => void;
   onNoteSaved: (notePath?: string, stalePreserved?: boolean) => void;
@@ -3687,7 +4001,9 @@ function NoteCard({
   onScrollIntoView: (el: HTMLElement | null) => void;
   showToast: (kind: 'ok' | 'err', text: string) => void;
 }) {
-  const [draft, setDraft] = useState<NoteEditDraft>(() => makeNoteEditDraft(note, msgTs));
+  const [draft, setDraft] = useState<NoteEditDraft>(() =>
+    initialDraft ? { ...initialDraft } : makeNoteEditDraft(note, msgTs),
+  );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [editSaving, setEditSaving] = useState(false);
@@ -3699,31 +4015,43 @@ function NoteCard({
   const savingRef = useRef(false);
   const draftRef = useRef<NoteEditDraft>(draft);
   draftRef.current = draft;
-  const editInitRef = useRef<NoteEditDraft>(draft);
+  const editInitRef = useRef<NoteEditDraft>(makeNoteEditDraft(note, msgTs));
+  const initialDraftRef = useRef<NoteEditDraftData | null | undefined>(initialDraft);
+  initialDraftRef.current = initialDraft;
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  const onDraftClearRef = useRef(onDraftClear);
+  onDraftClearRef.current = onDraftClear;
   const noteRef = useRef(note);
   noteRef.current = note;
   const msgTsRef = useRef(msgTs);
   msgTsRef.current = msgTs;
 
   function updateDraft<K extends keyof NoteEditDraft>(key: K, value: NoteEditDraft[K]): void {
-    draftRef.current = { ...draftRef.current, [key]: value };
-    setDraft((prev) => ({ ...prev, [key]: value }));
+    const next: NoteEditDraft = { ...draftRef.current, [key]: value };
+    draftRef.current = next;
+    setDraft(next);
+    const dirty = isNoteDraftDirty(next, editInitRef.current);
+    onDraftChangeRef.current?.(dirty, next);
   }
 
-  // 进入编辑态：以当前最新卡片内容初始化 6 字段表单，滚动到可见并聚焦首字段（DESIGN.md 7.2）。
+  // 进入编辑态：以当前最新卡片内容作为基线（恢复草稿时保留原卡片基线，展示暂存草稿），
+  // 滚动到可见并聚焦首字段（DESIGN.md 7.2）。
   // 用 layout effect：首次 paint 前同步初始化，杜绝"点编辑后首帧立即输入"被异步重置的竞态
   // （BUG-01 修复）；聚焦前检查当前焦点是否已落在卡片内（Shadow DOM 用 root.activeElement），
   // 用户已自行切到其他字段输入时不再抢回标题框
   useLayoutEffect(() => {
     if (!editing) return;
-    const init = makeNoteEditDraft(noteRef.current, msgTsRef.current);
-    editInitRef.current = init;
+    const base = makeNoteEditDraft(noteRef.current, msgTsRef.current);
+    editInitRef.current = base;
+    const init = initialDraftRef.current ? { ...initialDraftRef.current } : base;
     draftRef.current = init;
     setDraft(init);
     setEditError('');
     const cancelFn = () => {
       const dirty = isNoteDraftDirty(draftRef.current, editInitRef.current);
       setEditError('');
+      onDraftClearRef.current?.();
       onExitEdit();
       if (dirty) showToast('ok', '已放弃未保存的修改');
       setTimeout(() => editBtnRef.current?.focus({ preventScroll: true }), 0);
@@ -3808,6 +4136,7 @@ function NoteCard({
       })) as { ok: boolean; session?: Session; changed?: boolean; message?: string };
       if (r?.ok) {
         setEditError('');
+        onDraftClearRef.current?.();
         if (r.session) onSessionUpdated(r.session);
         onExitEdit();
         showToast('ok', r.changed === false ? '内容未修改' : '已保存修改');
@@ -3825,6 +4154,7 @@ function NoteCard({
   function handleCancelEdit(): void {
     const dirty = isNoteDraftDirty(draftRef.current, editInitRef.current);
     setEditError('');
+    onDraftClearRef.current?.();
     onExitEdit();
     if (dirty) showToast('ok', '已放弃未保存的修改');
     setTimeout(() => editBtnRef.current?.focus({ preventScroll: true }), 0);
