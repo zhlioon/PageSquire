@@ -612,13 +612,20 @@ try {
       `dirtyOk=${dirtyStateOk} dirtyStatus="${dirtyStatusText}" openVis=${dirtyOpenBtnVisible} second="${secondWrite?.rel ?? '无'}" inm=${secondWrite?.ifNoneMatch} firstUntouched=${firstStillSameAfter2} relocked=${relockedAfter2}`,
     );
 
-    // 3e. 按钮置灰「已存入」状态下，自然语言「存入笔记」不拦截 → 另存第 3 份带时间戳副本，前两份文件保持原样
+    // 3e. 按钮置灰「已存入」状态下，自然语言「存入笔记」走模型通道调 save_note 不拦截 → 另存第 3 份带时间戳副本，前两份文件保持原样
+    await useMockLlm();
+    mockLlmMode = 'save_note_target';
+    mockSaveTargetArgs = '{}';
+    const llmCountBefore3e = mockLlmReqs.length;
     const writesBefore3 = vaultWrites.length;
     const lockedBeforeNl = await saveBtn.isDisabled();
     await sendPrompt('存入笔记');
+    await waitStreamDone(20000);
     const t3 = Date.now();
     while (vaultWrites.length <= writesBefore3 && Date.now() - t3 < 15000) await sleep(150);
     await page.waitForTimeout(400);
+    const llmCountAfter3e = mockLlmReqs.length;
+    const req3eTools = (mockLlmReqs[llmCountBefore3e]?.body?.tools ?? []).map((t) => t?.function?.name);
     const thirdWrite = vaultWrites[writesBefore3];
     const thirdAbs = thirdWrite ? path.join(ISOLATED_VAULT, thirdWrite.rel) : '';
     const thirdExists = thirdAbs && fs.existsSync(thirdAbs);
@@ -632,16 +639,22 @@ try {
       /QA原位编辑后标题-\d{8}-\d{6}(-\d+)?\.md$/.test(thirdWrite.rel);
     rec.record(
       'N3e-nl-save-unblocked-when-button-locked-creates-third-copy',
-      lockedBeforeNl && !!thirdExists && distinctThird && firstStillSameAfter3 && secondStillSameAfter3,
-      `lockedBefore=${lockedBeforeNl} third="${thirdWrite?.rel ?? '无'}" inm=${thirdWrite?.ifNoneMatch} f1Untouched=${firstStillSameAfter3} f2Untouched=${secondStillSameAfter3}`,
+      lockedBeforeNl &&
+        llmCountAfter3e === llmCountBefore3e + 1 &&
+        req3eTools.includes('save_note') &&
+        !!thirdExists &&
+        distinctThird &&
+        firstStillSameAfter3 &&
+        secondStillSameAfter3,
+      `lockedBefore=${lockedBeforeNl} llmReqs=${llmCountBefore3e}→${llmCountAfter3e} hasSaveTool=${req3eTools.includes('save_note')} third="${thirdWrite?.rel ?? '无'}" inm=${thirdWrite?.ifNoneMatch} f1Untouched=${firstStillSameAfter3} f2Untouched=${secondStillSameAfter3}`,
     );
   }
 
-  // ==================== N4: 自然语言存入（零模型延迟）+ 3 卡默认目标切换 ====================
+  // ==================== N4: 自然语言存入（0.3.4 统一走模型 save_note 工具）+ 3 卡默认目标切换 ====================
   {
     await useMockLlm();
-    mockLlmMode = 'chat';
-    mockChatReply = '若看到此句说明未命中快速通道';
+    mockLlmMode = 'save_note_target';
+    mockSaveTargetArgs = '{}';
     const { sid } = await getActiveSession();
     const baseTs = Date.now() - 10000;
     // 构造 3 张卡片会话（卡1 < 卡2 < 卡3）
@@ -683,27 +696,30 @@ try {
     }
     await page.locator('[data-testid="note-card"]').nth(2).waitFor({ timeout: 8000 });
 
-    // 4a. 说「存入笔记」→ 零模型请求写入默认目标（卡3）
+    // 4a. 说「存入笔记」→ 走模型通道调用 save_note 写入默认目标（卡3）
     const llmCount0 = mockLlmReqs.length;
     const writes0 = vaultWrites.length;
     await sendPrompt('存入笔记');
+    await waitStreamDone(20000);
     const t0 = Date.now();
     while (vaultWrites.length <= writes0 && Date.now() - t0 < 10000) await sleep(150);
     await page.waitForTimeout(400);
     const llmCount1 = mockLlmReqs.length;
+    const tools4a = (mockLlmReqs[llmCount0]?.body?.tools ?? []).map((t) => t?.function?.name);
     const w4a = vaultWrites[writes0];
     const passN4a =
-      llmCount1 === llmCount0 &&
+      llmCount1 === llmCount0 + 1 &&
+      tools4a.includes('save_note') &&
       !!w4a &&
       w4a.rel.includes('N4卡片三') &&
       w4a.body.includes('正文标记_CARD_THREE');
     rec.record(
-      'N4a-quick-save-zero-llm-hits-latest-card3',
+      'N4a-model-save-note-hits-latest-card3',
       passN4a,
-      `llmReqs=${llmCount0}→${llmCount1} wrote="${w4a?.rel ?? '无'}"`,
+      `llmReqs=${llmCount0}→${llmCount1} hasSaveTool=${tools4a.includes('save_note')} wrote="${w4a?.rel ?? '无'}"`,
     );
 
-    // 4b. 手动原位编辑保存第 2 张卡（更新 editedAt 为最大）→ 再说「存入笔记」→ 应切换写入第 2 张卡
+    // 4b. 手动原位编辑保存第 2 张卡（更新 editedAt 为最大）→ 再说「存入笔记」→ 走模型 save_note 切换写入第 2 张卡
     const card2 = page.locator('[data-testid="note-card"][data-mid="m_n4_c2"]');
     await card2.getByTestId('note-edit').click();
     // 复测 BUG-01：点编辑后零等待立即连填标题和正文，验证 rAF 不把焦点从正文框抢回标题框
@@ -716,13 +732,14 @@ try {
     const llmCount2 = mockLlmReqs.length;
     const writes1 = vaultWrites.length;
     await sendPrompt('存入笔记');
+    await waitStreamDone(20000);
     const t1 = Date.now();
     while (vaultWrites.length <= writes1 && Date.now() - t1 < 10000) await sleep(150);
     await page.waitForTimeout(400);
     const llmCount3 = mockLlmReqs.length;
     const w4b = vaultWrites[writes1];
     const passN4b =
-      llmCount3 === llmCount2 &&
+      llmCount3 === llmCount2 + 1 &&
       !!w4b &&
       w4b.rel.includes('N4卡片二已手改') &&
       w4b.body.includes('正文标记_CARD_TWO_EDITED');
@@ -832,11 +849,11 @@ try {
     );
   }
 
-  // ==================== N10: 快速通道负例（有卡片会话里的疑问句不触发写入） ====================
+  // ==================== N10: 负例（疑问句 + 「不要了」「放弃」统一走模型通道、不写文件且不误杀其他会话待处理任务） ====================
   {
     await useMockLlm();
     mockLlmMode = 'chat';
-    mockChatReply = '普通问答回复：这里是操作说明，不会执行写入。';
+    mockChatReply = '普通问答回复：已收到，未执行写入或取消其他任务。';
     const { sid } = await getActiveSession();
     const cur = (await readSessionsMap(ctrl))[sid];
     cur.messages.push({
@@ -847,13 +864,31 @@ try {
       note: { title: 'N10守卫测试卡', body: '不应被疑问句误写', sourceUrl: ARTICLE_URL, sourceType: 'web', status: 'draft' },
     });
     await writeSessionRecord(ctrl, cur);
+    // 在另一会话中播种一条待处理（review）任务，验证当前会话发「不要了」「放弃」绝不跨会话误杀
+    const OTHER_TASK_ID = 't_qa_n10_other_pending';
+    await writeTaskRecord(ctrl, {
+      id: OTHER_TASK_ID,
+      kind: 'bili',
+      bvid: 'BV1N10OTHER1',
+      page: 1,
+      title: '其他会话待处理任务',
+      status: 'review',
+      createdAt: Date.now() - 2000,
+      updatedAt: Date.now() - 1000,
+      attempts: 1,
+      pageUrl: 'https://www.bilibili.com/video/BV1N10OTHER1',
+      sessionId: 's_other_session_n10',
+      noteTitle: '其他会话待处理任务',
+      noteBody: '其他会话任务正文',
+      steps: [{ at: Date.now() - 2000, event: '入队', detail: '其他会话任务' }],
+    });
     await page.reload({ waitUntil: 'load' });
     await page.waitForTimeout(900);
     if ((await page.getByTestId('ps-panel').count()) === 0) {
       await page.getByTestId('ps-ball').click();
       await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
     }
-    const negPhrases = ['怎么保存网页', '如何存入笔记？', '保存一下可以吗？'];
+    const negPhrases = ['怎么保存网页', '如何存入笔记？', '保存一下可以吗？', '不要了', '放弃'];
     const writesBefore = vaultWrites.length;
     const reqsBefore = mockLlmReqs.length;
     for (const q of negPhrases) {
@@ -862,15 +897,18 @@ try {
       await page.waitForTimeout(250);
     }
     const cardStatus = await page.locator('[data-testid="note-card"][data-mid="m_n10_card"]').getAttribute('data-status');
+    const otherTaskAfter = (await readTasksMap(ctrl))[OTHER_TASK_ID];
     const passN10 =
       vaultWrites.length === writesBefore &&
       mockLlmReqs.length === reqsBefore + negPhrases.length &&
-      cardStatus === 'draft';
+      cardStatus === 'draft' &&
+      otherTaskAfter?.status === 'review';
     rec.record(
-      'N10-quick-channel-negative-questions',
+      'N10-negative-questions-and-discard-no-cross-session-cancel',
       passN10,
-      `writes=${writesBefore}→${vaultWrites.length} llmReqs=${reqsBefore}→${mockLlmReqs.length}(want +${negPhrases.length}) cardStatus=${cardStatus}`,
+      `writes=${writesBefore}→${vaultWrites.length} llmReqs=${reqsBefore}→${mockLlmReqs.length}(want +${negPhrases.length}) cardStatus=${cardStatus} otherTaskStatus=${otherTaskAfter?.status}`,
     );
+    await clearTaskStorage(ctrl);
   }
 
   // ==================== N8: Obsidian 未连接（中文错误、无 Failed to fetch、草稿保留、恢复重存） ====================
@@ -899,15 +937,19 @@ try {
       `status=${statusWhileFail} bodyKept=${bodyKept} keepCount=${keepHintMatches.length} draftCount=${draftWordCount} fetchCount=${fetchWordCount} err="${errText}"`,
     );
 
-    // 8a-quick：快速通道「存入笔记」在死端口离线时回执同样为「笔记内容已保留，可重试」且不重复
+    // 8a-nl：自然语言「存入笔记」经模型通道调用 save_note 在死端口离线时，回执同样为「笔记内容已保留，可重试」且不重复
+    mockLlmMode = 'save_note_target';
+    mockSaveTargetArgs = '{}';
     await sendPrompt('存入笔记');
-    await page.waitForTimeout(900);
+    await waitStreamDone(20000);
+    await page.waitForTimeout(400);
+    mockLlmMode = 'chat';
     const quickOfflineErr = ((await page.locator('article.answer').last().textContent()) ?? '').trim();
     const quickKeepMatches = quickOfflineErr.match(/已保留/g) ?? [];
     const quickDraftCount = (quickOfflineErr.match(/草稿/g) ?? []).length;
     const quickFetchCount = (quickOfflineErr.match(/failed to fetch/gi) ?? []).length;
     rec.record(
-      'N8a2-quick-save-offline-no-dup-hint',
+      'N8a2-model-save-offline-no-dup-hint',
       quickOfflineErr.includes('无法连接 Obsidian') &&
         quickOfflineErr.includes('笔记内容已保留，可重试') &&
         quickKeepMatches.length === 1 &&
@@ -2061,7 +2103,8 @@ try {
       `newMeta=${JSON.stringify({ sourceUrl: inheritNote?.sourceUrl, date: inheritNote?.date })}`,
     );
 
-    // 8b 显式空串清空：新卡片 sourceUrl === ''（预览「未填写」）、date === ''（预览回落消息时间）
+    // 8b 显式空串清空（0.3.4 新语义）：新卡片 sourceUrl === ''、date === ''，预览均显示「未填写」；
+    // 点击「存笔记」后落盘文件含 date: "" 且卡片不回填当天时间
     mockDraftPayload = { title: 'A8清空来源卡', body: 'A8清空正文', sourceUrl: '', date: '' };
     await sendPrompt('这张卡不要来源和日期，清掉');
     await page.waitForFunction(
@@ -2084,17 +2127,38 @@ try {
         date: (last?.querySelector('[data-testid="note-meta-date"]')?.textContent ?? '').trim(),
       };
     });
-    const dateFmtOk = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(clearedPreview.date) && !clearedPreview.date.includes('2026-12-01 09:00');
+    // 点击「存笔记」验证落盘含 date: "" 且卡片 date 保持 ''、预览仍为「未填写」
+    await setRestTarget(restPort, false);
+    const writesBeforeA8 = vaultWrites.length;
+    const clearedCardLoc = page.getByTestId('note-card').last();
+    await clearedCardLoc.getByTestId('note-save').click();
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const cards = [...(root?.querySelectorAll('[data-testid="note-card"]') ?? [])];
+        return cards[cards.length - 1]?.getAttribute('data-status') === 'saved';
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await page.waitForTimeout(350);
+    const savedWriteA8 = vaultWrites[writesBeforeA8];
+    const savedCardA8 = ((await readSessionsMap(ctrl))[A8_SID]?.messages ?? []).at(-1)?.note;
+    const datePreviewAfterSave = ((await clearedCardLoc.getByTestId('note-meta-date').textContent()) ?? '').trim();
     const passA8b =
       clearedNote?.title === 'A8清空来源卡' &&
       clearedNote?.sourceUrl === '' &&
       clearedNote?.date === '' &&
       clearedPreview.source === '未填写' &&
-      dateFmtOk;
+      clearedPreview.date === '未填写' &&
+      !!savedWriteA8 &&
+      savedWriteA8.body.includes('date: ""') &&
+      savedCardA8?.date === '' &&
+      datePreviewAfterSave === '未填写';
     rec.record(
-      'A8b-empty-string-clears-source-and-date',
+      'A8b-empty-string-clears-source-and-date-preserved-on-save',
       passA8b,
-      `note=${JSON.stringify({ sourceUrl: clearedNote?.sourceUrl, date: clearedNote?.date })} preview=${JSON.stringify(clearedPreview)} dateFmtOk=${dateFmtOk}`,
+      `note=${JSON.stringify({ sourceUrl: clearedNote?.sourceUrl, date: clearedNote?.date })} preview=${JSON.stringify(clearedPreview)} savedDateField=${JSON.stringify(savedCardA8?.date)} fileHasEmptyDate=${savedWriteA8?.body.includes('date: ""')} previewAfterSave="${datePreviewAfterSave}"`,
     );
     await shot(page, 'note-card-r3-08-clear-meta.png');
     mockLlmMode = 'chat';
@@ -2172,6 +2236,205 @@ try {
       `metrics=${JSON.stringify(narrowMetrics)}`,
     );
     await page.setViewportSize({ width: 1280, height: 900 });
+  }
+
+  // ==================== 0.3.4 功能5: 笔记编辑框 + 对话输入框按会话暂存与恢复 ====================
+  {
+    await useMockLlm();
+    mockLlmMode = 'chat';
+    mockChatReply = '会话B发送后回复。';
+
+    const DRAFT_SID_A = 's_qa_034_draft_a';
+    await writeSessionRecord(ctrl, {
+      id: DRAFT_SID_A,
+      title: '0.3.4草稿测试会话A',
+      createdAt: Date.now() - 8000,
+      updatedAt: Date.now() - 1000,
+      messages: [
+        { role: 'user', content: '生成会话A笔记卡片', ts: Date.now() - 7000 },
+        {
+          role: 'assistant',
+          content: '',
+          ts: Date.now() - 6000,
+          mid: 'm_draft_a_1',
+          note: {
+            title: '会话A原始标题',
+            body: '会话A原始正文内容',
+            sourceUrl: ARTICLE_URL,
+            sourceType: 'web',
+            date: '2026-12-02 21:00',
+            tags: ['草稿测试'],
+            status: 'draft',
+          },
+        },
+      ],
+    });
+    await ctrl.evaluate(async (sid) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': sid });
+    }, DRAFT_SID_A);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    await page.locator('[data-testid="note-card"][data-mid="m_draft_a_1"]').waitFor({ timeout: 8000 });
+
+    const switchViaHistory = async (targetSid) => {
+      await page.getByTestId('btn-history').click();
+      await page.getByTestId('ps-history-layer').waitFor({ timeout: 5000 });
+      await page.locator(`[data-testid="history-item"][data-sid="${targetSid}"]`).click();
+      await page.waitForTimeout(500);
+    };
+
+    // 1. 在会话 A 打开卡片编辑、修改标题和正文（不点保存），同时在底部对话输入框输入未发送文字
+    const cardA = page.locator('[data-testid="note-card"][data-mid="m_draft_a_1"]');
+    await cardA.getByTestId('note-edit').click();
+    await cardA.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+    const DRAFT_TITLE_A = '会话A草稿标题-写到一半';
+    const DRAFT_BODY_A = '会话A草稿正文-尚未点击保存的内容';
+    const DRAFT_COMPOSER_A = '会话A底部输入框未发送草稿';
+    await cardA.getByTestId('note-edit-title').fill(DRAFT_TITLE_A);
+    await cardA.getByTestId('note-edit-body').fill(DRAFT_BODY_A);
+    await page.locator('[data-testid="ps-composer"]').fill(DRAFT_COMPOSER_A);
+    await page.waitForTimeout(300);
+
+    // 2. 点「新对话」新建会话 B → 验证会话 B 输入框为空、无卡片编辑框；在会话 B 输入另一段文字
+    await page.getByTestId('btn-new-chat').click();
+    await page.waitForTimeout(500);
+    const { sid: DRAFT_SID_B } = await getActiveSession();
+    const bInitialComposer = await page.locator('[data-testid="ps-composer"]').inputValue();
+    const bInitialEditForms = await page.getByTestId('note-edit-form').count();
+    const DRAFT_COMPOSER_B = '会话B专属未发送提问草稿';
+    await page.locator('[data-testid="ps-composer"]').fill(DRAFT_COMPOSER_B);
+    await page.waitForTimeout(300);
+
+    // 3. 经历史层切回会话 A → 验证卡片自动处于编辑态，标题/正文与底部输入框均完整恢复
+    await switchViaHistory(DRAFT_SID_A);
+    await page.locator('[data-testid="note-card"][data-mid="m_draft_a_1"] [data-testid="note-edit-form"]').waitFor({ timeout: 6000 });
+    const switchRestoredTitle = await cardA.getByTestId('note-edit-title').inputValue();
+    const switchRestoredBody = await cardA.getByTestId('note-edit-body').inputValue();
+    const switchRestoredComposer = await page.locator('[data-testid="ps-composer"]').inputValue();
+    const passD1 =
+      DRAFT_SID_B !== DRAFT_SID_A &&
+      bInitialComposer === '' &&
+      bInitialEditForms === 0 &&
+      switchRestoredTitle === DRAFT_TITLE_A &&
+      switchRestoredBody === DRAFT_BODY_A &&
+      switchRestoredComposer === DRAFT_COMPOSER_A;
+    rec.record(
+      'D1-draft-switch-session-restores-edit-and-composer',
+      passD1,
+      `bInitComposer="${bInitialComposer}" bEditForms=${bInitialEditForms} aTitle="${switchRestoredTitle}" aBody="${switchRestoredBody}" aComposer="${switchRestoredComposer}"`,
+    );
+    await shot(page, 'note-card-034-d1-switch-restore.png');
+
+    // 4. 刷新页面（F5）回到会话 A → 依然自动保持编辑状态、标题/正文草稿与底部输入框草稿全部完好
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    await page.locator('[data-testid="note-card"][data-mid="m_draft_a_1"] [data-testid="note-edit-form"]').waitFor({ timeout: 6000 });
+    const reloadTitle = await cardA.getByTestId('note-edit-title').inputValue();
+    const reloadBody = await cardA.getByTestId('note-edit-body').inputValue();
+    const reloadComposer = await page.locator('[data-testid="ps-composer"]').inputValue();
+    const passD2 =
+      reloadTitle === DRAFT_TITLE_A &&
+      reloadBody === DRAFT_BODY_A &&
+      reloadComposer === DRAFT_COMPOSER_A;
+    rec.record(
+      'D2-draft-f5-reload-restores-edit-and-composer',
+      passD2,
+      `reloadTitle="${reloadTitle}" reloadBody="${reloadBody}" reloadComposer="${reloadComposer}"`,
+    );
+
+    // 5. 在会话 A 点「取消」→ 弹「已放弃未保存的修改」、回到预览态；切去会话 B 验证 B 草稿完好，切回 A 保持预览态
+    await cardA.getByTestId('note-edit-cancel').click();
+    await page.getByTestId('ps-toast').waitFor({ timeout: 4000 });
+    const cancelToastD3 = ((await page.getByTestId('ps-toast').textContent()) ?? '').trim();
+    const formAfterCancelD3 = await cardA.getByTestId('note-edit-form').count();
+    const previewTitleAfterCancel = ((await cardA.locator('.note-card-title').textContent()) ?? '').trim();
+
+    await switchViaHistory(DRAFT_SID_B);
+    const bComposerKept = await page.locator('[data-testid="ps-composer"]').inputValue();
+
+    await switchViaHistory(DRAFT_SID_A);
+    const formAfterReturnA = await cardA.getByTestId('note-edit-form').count();
+    const aComposerStillKept = await page.locator('[data-testid="ps-composer"]').inputValue();
+    const passD3 =
+      cancelToastD3.includes('已放弃未保存的修改') &&
+      formAfterCancelD3 === 0 &&
+      previewTitleAfterCancel === '会话A原始标题' &&
+      bComposerKept === DRAFT_COMPOSER_B &&
+      formAfterReturnA === 0 &&
+      aComposerStillKept === DRAFT_COMPOSER_A;
+    rec.record(
+      'D3-cancel-clears-edit-draft-and-isolates-session-b',
+      passD3,
+      `toast="${cancelToastD3}" formAfterCancel=${formAfterCancelD3} bComposer="${bComposerKept}" formOnReturnA=${formAfterReturnA} aComposer="${aComposerStillKept}"`,
+    );
+
+    // 6. 会话 B 发送消息后输入框草稿被清空（刷新不再回填，且存储键已清）
+    await switchViaHistory(DRAFT_SID_B);
+    await page.getByTestId('btn-send').click();
+    await waitStreamDone(20000);
+    await page.waitForTimeout(400);
+    const bComposerAfterSend = await page.locator('[data-testid="ps-composer"]').inputValue();
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    const bComposerAfterReload = await page.locator('[data-testid="ps-composer"]').inputValue();
+    const bDraftStorage = await ctrl.evaluate(
+      async (sid) => (await chrome.storage.local.get('ps.d.' + sid))['ps.d.' + sid] ?? null,
+      DRAFT_SID_B,
+    );
+    const passD4 =
+      bComposerAfterSend === '' &&
+      bComposerAfterReload === '' &&
+      bDraftStorage === null;
+    rec.record(
+      'D4-send-clears-composer-draft-permanently',
+      passD4,
+      `afterSend="${bComposerAfterSend}" afterReload="${bComposerAfterReload}" storageDraft=${JSON.stringify(bDraftStorage)}`,
+    );
+
+    // 7. 会话 A 编辑保存成功后编辑草稿被清除（切走切回保持保存后的预览态）
+    await switchViaHistory(DRAFT_SID_A);
+    await cardA.getByTestId('note-edit').click();
+    await cardA.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+    const SAVED_TITLE_A = '会话A保存后的新标题';
+    const SAVED_BODY_A = '会话A保存后的新正文内容';
+    await cardA.getByTestId('note-edit-title').fill(SAVED_TITLE_A);
+    await cardA.getByTestId('note-edit-body').fill(SAVED_BODY_A);
+    await page.waitForTimeout(300); // 先让草稿落盘
+    await cardA.getByTestId('note-edit-save').click();
+    await cardA.getByTestId('note-card-body').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300);
+
+    await switchViaHistory(DRAFT_SID_B);
+    await switchViaHistory(DRAFT_SID_A);
+    const formAfterSaveReturn = await cardA.getByTestId('note-edit-form').count();
+    const finalTitleA = ((await cardA.locator('.note-card-title').textContent()) ?? '').trim();
+    const finalBodyA = ((await cardA.getByTestId('note-card-body').textContent()) ?? '').trim();
+    const aDraftStorage = await ctrl.evaluate(
+      async (sid) => (await chrome.storage.local.get('ps.d.' + sid))['ps.d.' + sid] ?? null,
+      DRAFT_SID_A,
+    );
+    const passD5 =
+      formAfterSaveReturn === 0 &&
+      finalTitleA === SAVED_TITLE_A &&
+      finalBodyA.includes(SAVED_BODY_A) &&
+      !aDraftStorage?.noteEdit;
+    rec.record(
+      'D5-save-clears-note-edit-draft-stays-preview',
+      passD5,
+      `formOnReturn=${formAfterSaveReturn} title="${finalTitleA}" hasNoteEditDraft=${Boolean(aDraftStorage?.noteEdit)}`,
+    );
   }
 
   // ==================== R3-A4: 关页续答（文字+卡片由 SW 落盘，页 B 完整恢复） ====================

@@ -12,12 +12,12 @@
   {
     "id": "N2b-inline-edit-save-and-persist",
     "pass": true,
-    "detail": "title=\"QA原位编辑后标题\" hasH2=true editedAt=1796210997222 persisted=true"
+    "detail": "title=\"QA原位编辑后标题\" hasH2=true editedAt=1796221244765 persisted=true"
   },
   {
     "id": "N3a-save-note-compose-format-and-button-locked",
     "pass": true,
-    "detail": "rel=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" inm=* formatOk=true status=\"已存入·11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-02 19:29\" btnDisabled=true btnText=\"已存入\""
+    "detail": "rel=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" inm=* formatOk=true status=\"已存入·11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-02 22:20\" btnDisabled=true btnText=\"已存入\""
   },
   {
     "id": "N3b-saved-button-disabled-ignores-clicks",
@@ -32,22 +32,22 @@
   {
     "id": "N3d-edit-reenables-save-and-creates-second-copy",
     "pass": true,
-    "detail": "dirtyOk=true dirtyStatus=\"未存入（有新修改）·上次：11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-02 19:29\" openVis=true second=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261202-193000.md\" inm=* firstUntouched=true relocked=true"
+    "detail": "dirtyOk=true dirtyStatus=\"未存入（有新修改）·上次：11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-02 22:20\" openVis=true second=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261202-222047.md\" inm=* firstUntouched=true relocked=true"
   },
   {
     "id": "N3e-nl-save-unblocked-when-button-locked-creates-third-copy",
     "pass": true,
-    "detail": "lockedBefore=true third=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261202-193000-2.md\" inm=* f1Untouched=true f2Untouched=true"
+    "detail": "lockedBefore=true llmReqs=0→1 hasSaveTool=true third=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261202-222048.md\" inm=* f1Untouched=true f2Untouched=true"
   },
   {
-    "id": "N4a-quick-save-zero-llm-hits-latest-card3",
+    "id": "N4a-model-save-note-hits-latest-card3",
     "pass": true,
-    "detail": "llmReqs=0→0 wrote=\"11_Generate/.ps-qa-notecard/N4卡片三.md\""
+    "detail": "llmReqs=1→2 hasSaveTool=true wrote=\"11_Generate/.ps-qa-notecard/N4卡片三.md\""
   },
   {
     "id": "N4b-default-target-switches-after-manual-edit",
     "pass": true,
-    "detail": "llmReqs=0→0 wrote=\"11_Generate/.ps-qa-notecard/N4卡片二已手改.md\""
+    "detail": "llmReqs=2→3 wrote=\"11_Generate/.ps-qa-notecard/N4卡片二已手改.md\""
   },
   {
     "id": "N5a-nl-modify-context-and-tools-contract",
@@ -67,22 +67,22 @@
   {
     "id": "N6-no-card-guard",
     "pass": true,
-    "detail": "llmReqs=2→3 vaultWrites=7→7 tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"]"
+    "detail": "llmReqs=5→6 vaultWrites=7→7 tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"]"
   },
   {
-    "id": "N10-quick-channel-negative-questions",
+    "id": "N10-negative-questions-and-discard-no-cross-session-cancel",
     "pass": true,
-    "detail": "writes=7→7 llmReqs=3→6(want +3) cardStatus=draft"
+    "detail": "writes=7→7 llmReqs=6→11(want +5) cardStatus=draft otherTaskStatus=review"
   },
   {
     "id": "N8a-obsidian-disconnected-friendly-error",
     "pass": true,
-    "detail": "status=draft bodyKept=true keepCount=1 draftCount=0 fetchCount=0 err=\"存入失败：无法连接 Obsidian（http://127.0.0.1:3861）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试\""
+    "detail": "status=draft bodyKept=true keepCount=1 draftCount=0 fetchCount=0 err=\"存入失败：无法连接 Obsidian（http://127.0.0.1:2146）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试\""
   },
   {
-    "id": "N8a2-quick-save-offline-no-dup-hint",
+    "id": "N8a2-model-save-offline-no-dup-hint",
     "pass": true,
-    "detail": "keepCount=1 draftCount=0 fetchCount=0 reply=\"书童写入失败：无法连接 Obsidian（http://127.0.0.1:3861）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试架构演进实践：统一\""
+    "detail": "keepCount=1 draftCount=0 fetchCount=0 reply=\"书童无法连接 Obsidian（http://127.0.0.1:2146）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试架构演进实践：统一笔记卡片指\""
   },
   {
     "id": "N8b-obsidian-reconnect-retry-succeeds",
@@ -92,7 +92,7 @@
   {
     "id": "N7a-bili-transcribe-offline-lands-card",
     "pass": true,
-    "detail": "taskStatus=review err=无 cardMid=m_mx61nxy6j5tpcx00 bodyLen=475"
+    "detail": "taskStatus=review err=无 cardMid=m_mx67rnt7ly59t0gp bodyLen=642"
   },
   {
     "id": "N7b-task-click-and-locate-highlight",
@@ -137,7 +137,7 @@
   {
     "id": "R14-nl-edit-inherits-meta",
     "pass": true,
-    "detail": "sysHasMeta=true newCardMeta={\"sourceUrl\":\"http://127.0.0.1:3862/article\",\"sourceType\":\"bilibili\",\"date\":\"2026-12-01 23:45\",\"tags\":[\"AI\",\"工具\",\"效率\"]}"
+    "detail": "sysHasMeta=true newCardMeta={\"sourceUrl\":\"http://127.0.0.1:2147/article\",\"sourceType\":\"bilibili\",\"date\":\"2026-12-01 23:45\",\"tags\":[\"AI\",\"工具\",\"效率\"]}"
   },
   {
     "id": "R15-design-styles-and-notify-copy",
@@ -197,17 +197,42 @@
   {
     "id": "A8a-no-args-still-inherits-old-meta",
     "pass": true,
-    "detail": "newMeta={\"sourceUrl\":\"http://127.0.0.1:3862/article\",\"date\":\"2026-12-01 09:00\"}"
+    "detail": "newMeta={\"sourceUrl\":\"http://127.0.0.1:2147/article\",\"date\":\"2026-12-01 09:00\"}"
   },
   {
-    "id": "A8b-empty-string-clears-source-and-date",
+    "id": "A8b-empty-string-clears-source-and-date-preserved-on-save",
     "pass": true,
-    "detail": "note={\"sourceUrl\":\"\",\"date\":\"\"} preview={\"source\":\"未填写\",\"date\":\"2026-12-02 19:30\"} dateFmtOk=true"
+    "detail": "note={\"sourceUrl\":\"\",\"date\":\"\"} preview={\"source\":\"未填写\",\"date\":\"未填写\"} savedDateField=\"\" fileHasEmptyDate=true previewAfterSave=\"未填写\""
   },
   {
     "id": "A9-narrow-viewport-text-card-same-bubble",
     "pass": true,
     "detail": "metrics={\"textScrollDiff\":0,\"cardScrollDiff\":0,\"textBottom\":227.078125,\"cardTop\":239.078125,\"rightOverflow\":-23,\"viewportOverflow\":-31}"
+  },
+  {
+    "id": "D1-draft-switch-session-restores-edit-and-composer",
+    "pass": true,
+    "detail": "bInitComposer=\"\" bEditForms=0 aTitle=\"会话A草稿标题-写到一半\" aBody=\"会话A草稿正文-尚未点击保存的内容\" aComposer=\"会话A底部输入框未发送草稿\""
+  },
+  {
+    "id": "D2-draft-f5-reload-restores-edit-and-composer",
+    "pass": true,
+    "detail": "reloadTitle=\"会话A草稿标题-写到一半\" reloadBody=\"会话A草稿正文-尚未点击保存的内容\" reloadComposer=\"会话A底部输入框未发送草稿\""
+  },
+  {
+    "id": "D3-cancel-clears-edit-draft-and-isolates-session-b",
+    "pass": true,
+    "detail": "toast=\"已放弃未保存的修改\" formAfterCancel=0 bComposer=\"会话B专属未发送提问草稿\" formOnReturnA=0 aComposer=\"会话A底部输入框未发送草稿\""
+  },
+  {
+    "id": "D4-send-clears-composer-draft-permanently",
+    "pass": true,
+    "detail": "afterSend=\"\" afterReload=\"\" storageDraft=null"
+  },
+  {
+    "id": "D5-save-clears-note-edit-draft-stays-preview",
+    "pass": true,
+    "detail": "formOnReturn=0 title=\"会话A保存后的新标题\" hasNoteEditDraft=false"
   },
   {
     "id": "A4-tabclose-detached-persists-text-and-card",

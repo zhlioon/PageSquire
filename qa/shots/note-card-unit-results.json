@@ -1,8 +1,8 @@
 {
   "suite": "note-card-unit",
-  "timestamp": "2026-12-02T11:25:13.900Z",
-  "total": 80,
-  "pass": 80,
+  "timestamp": "2026-12-02T14:01:38.936Z",
+  "total": 98,
+  "pass": 98,
   "fail": 0,
   "byGroup": {
     "normalizeNoteTags": {
@@ -63,6 +63,26 @@
     "0.3.3#5-inFlightMergeLock": {
       "total": 3,
       "pass": 3,
+      "fail": 0
+    },
+    "0.3.4#P1-01-crossCardNoMerge": {
+      "total": 3,
+      "pass": 3,
+      "fail": 0
+    },
+    "0.3.4#P1-02-sessionCleanupLockRecheck": {
+      "total": 4,
+      "pass": 4,
+      "fail": 0
+    },
+    "0.3.4#yamlC1AndEmptyDate": {
+      "total": 5,
+      "pass": 5,
+      "fail": 0
+    },
+    "0.3.4#sessionDrafts": {
+      "total": 6,
+      "pass": 6,
       "fail": 0
     }
   },
@@ -544,6 +564,114 @@
     {
       "group": "0.3.3#5-inFlightMergeLock",
       "name": "写完后锁已释放：再次调用 saveNoteCard(sid) 不拦截，正常发出新 PUT 并生成带时间戳新文件",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-01-crossCardNoMerge",
+      "name": "跨卡缺省 mid 并发触发 2 次独立 PUT（不把卡乙误并入卡甲在途锁）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-01-crossCardNoMerge",
+      "name": "两次 PUT 分别落盘卡甲内容与卡乙新版内容",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-01-crossCardNoMerge",
+      "name": "两次返回值拿到各自不同的 notePath 且均写入测试库",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-02-sessionCleanupLockRecheck",
+      "name": "createSession 屏障：竞态期间写入消息的旧会话完好保留（含刚追加消息与草稿）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-02-sessionCleanupLockRecheck",
+      "name": "createSession 屏障：确实仍为空的旧会话被正常清理且 ps.d.<id> 草稿同步删除",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-02-sessionCleanupLockRecheck",
+      "name": "pruneExpiredSessions(30) 屏障：竞态期间 updateNoteCard 的会话与新版卡片完好保留",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-02-sessionCleanupLockRecheck",
+      "name": "pruneExpiredSessions(30) 屏障：确实仍过期的会话被正常删除且 ps.d.<id> 草稿同步删除",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "yamlQuote 清理全部 C1 控制字符（U+0081 / U+0085 / U+009F）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "PyYAML 可用（用于 C1 控制字符 YAML 解析校验）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "PyYAML(6.0.2) 解析含 C1 控制字符的 composeNote 与 composeRawSubtitleArchive 零报错",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "date: \"\" 卡片存入后落盘含 date: \"\" 且回写卡片 date === \"\"（不回填当天时间）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "对照：date: undefined 老卡片存入时仍自动补全当天时间",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "同会话并发 setComposerDraft 与 setNoteEditDraft 互不覆盖",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "清空 composer 后 noteEdit 完好保留且键仍在",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "清空 noteEdit 后 composer 完好保留且键仍在",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "两项均空时自动删除 ps.d.<sid> 存储键并返回 null",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "deleteSession 顺手清理 ps.d.<sid> 孤儿草稿键",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "deleteSessionDraft 显式删除指定会话草稿键",
       "ok": true,
       "detail": ""
     }

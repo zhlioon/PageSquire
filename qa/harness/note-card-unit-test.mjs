@@ -17,7 +17,7 @@ fs.mkdirSync(path.dirname(RESULT_PATH), { recursive: true });
 const require = createRequire(path.join(ROOT, 'package.json'));
 const esbuild = require('esbuild');
 
-// 合并打包目标 TS 模块，确保 pipeline.ts / sessions.ts / localRest.ts 共享同一模块图与锁表（与真实 SW 一致）
+// 合并打包目标 TS 模块，确保 pipeline.ts / sessions.ts / localRest.ts / drafts.ts 共享同一模块图与锁表（与真实 SW 一致）
 async function bundleCombined() {
   const outfile = path.join(OUT_DIR, 'combined.bundle.mjs');
   const contents = [
@@ -25,6 +25,7 @@ async function bundleCombined() {
     `export * as sessionsMod from './src/lib/sessions.ts';`,
     `export * as localRestMod from './src/lib/localRest.ts';`,
     `export * as chatMod from './src/background/chat.ts';`,
+    `export * as draftsMod from './src/shared/drafts.ts';`,
   ].join('\n');
   await esbuild.build({
     stdin: {
@@ -43,7 +44,7 @@ async function bundleCombined() {
   return import(pathToFileURL(outfile).href + `?t=${Date.now()}`);
 }
 
-const { pipelineMod, sessionsMod, localRestMod, chatMod } = await bundleCombined();
+const { pipelineMod, sessionsMod, localRestMod, chatMod, draftsMod } = await bundleCombined();
 
 const {
   normalizeNoteTags,
@@ -58,6 +59,8 @@ const {
   findDefaultNoteCard,
   createSession,
   getSession,
+  deleteSession,
+  pruneExpiredSessions,
   appendMessage,
   replaceMessageByMid,
   updateNoteCard,
@@ -67,6 +70,7 @@ const {
 } = sessionsMod;
 const { translateRestError, RestConflictError } = localRestMod;
 const { buildLlmMessages, composeNoteTurnText, SEARCH_UNAVAILABLE_NOTICE } = chatMod;
+const { getSessionDraft, setComposerDraft, setNoteEditDraft, deleteSessionDraft } = draftsMod;
 
 const results = [];
 let pass = 0;
@@ -558,32 +562,29 @@ function makeDeferred() {
   return { promise, resolve, reject };
 }
 
-/** 带可控异步延迟的内存 chrome.storage.local/sync 替身（不注入 runtime.sendMessage，走本地 withSessionLock） */
-function installMockChrome({ getDelayMs = 15, setDelayMs = 15 } = {}) {
+/** 带可控异步延迟与读取钩子的内存 chrome.storage.local/sync 替身（不注入 runtime.sendMessage，走本地 withSessionLock） */
+function installMockChrome({ getDelayMs = 15, setDelayMs = 15, onAfterGet = null } = {}) {
   const localStore = new Map();
   const syncStore = new Map();
 
-  const makeArea = (store, delayGet, delaySet) => ({
+  const makeArea = (store, delayGet, delaySet, afterGetHook) => ({
     async get(keys) {
       if (delayGet > 0) await sleep(delayGet);
       const out = {};
       if (keys == null) {
         for (const [k, v] of store.entries()) out[k] = clone(v);
-        return out;
-      }
-      if (typeof keys === 'string') {
+      } else if (typeof keys === 'string') {
         if (store.has(keys)) out[keys] = clone(store.get(keys));
-        return out;
-      }
-      if (Array.isArray(keys)) {
+      } else if (Array.isArray(keys)) {
         for (const k of keys) {
           if (store.has(k)) out[k] = clone(store.get(k));
         }
-        return out;
+      } else {
+        for (const [k, defVal] of Object.entries(keys)) {
+          out[k] = store.has(k) ? clone(store.get(k)) : clone(defVal);
+        }
       }
-      for (const [k, defVal] of Object.entries(keys)) {
-        out[k] = store.has(k) ? clone(store.get(k)) : clone(defVal);
-      }
+      if (afterGetHook) await afterGetHook(keys, out);
       return out;
     },
     async set(obj) {
@@ -604,8 +605,8 @@ function installMockChrome({ getDelayMs = 15, setDelayMs = 15 } = {}) {
 
   globalThis.chrome = {
     storage: {
-      local: makeArea(localStore, getDelayMs, setDelayMs),
-      sync: makeArea(syncStore, 0, 0),
+      local: makeArea(localStore, getDelayMs, setDelayMs, onAfterGet),
+      sync: makeArea(syncStore, 0, 0, null),
     },
   };
   return { localStore, syncStore };
@@ -1250,6 +1251,580 @@ function parseYamlWithPyYaml(pyBin, yamlText) {
   } finally {
     globalThis.fetch = origFetch;
   }
+}
+
+// ============================================================
+// 13. 0.3.4 P1-01 跨卡不误合并 (src/lib/pipeline.ts)
+// ============================================================
+{
+  const g = '0.3.4#P1-01-crossCardNoMerge';
+  installMockChrome({ getDelayMs: 5, setDelayMs: 5 });
+  await chrome.storage.local.set({
+    'ps.settings': {
+      restPort: 27199,
+      restApiKey: 'unit-key',
+      noteDir: '11_Generate/',
+      taskNotifications: false,
+      archiveRawSubtitle: false,
+    },
+  });
+
+  const s = await createSession({ title: '跨卡并发去重会话' });
+  await appendMessage(s.id, {
+    role: 'assistant',
+    content: '',
+    ts: 6000,
+    mid: 'card_a',
+    note: {
+      title: '卡甲标题',
+      body: '卡甲独家正文内容',
+      status: 'draft',
+      sourceUrl: 'https://example.com/a',
+      sourceType: 'web',
+      date: '2026-12-02 20:00',
+      tags: ['甲标签'],
+      editedAt: 6500, // 初始使卡甲成为默认目标（6500 > 6100）
+    },
+  });
+  await appendMessage(s.id, {
+    role: 'assistant',
+    content: '',
+    ts: 6100,
+    mid: 'card_b',
+    note: {
+      title: '卡乙初始标题',
+      body: '卡乙初始正文内容',
+      status: 'draft',
+      sourceUrl: 'https://example.com/b',
+      sourceType: 'web',
+      date: '2026-12-02 20:01',
+      tags: ['乙标签'],
+    },
+  });
+
+  const vault = new Map();
+  const puts = [];
+  const firstPutHit = makeDeferred();
+  const secondPutHit = makeDeferred();
+  const releaseAllPuts = makeDeferred();
+  const origFetch = globalThis.fetch;
+
+  const extractRel = (urlStr) => {
+    const u = new URL(urlStr);
+    return decodeURIComponent(u.pathname.replace(/^\/vault\//, ''));
+  };
+
+  globalThis.fetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const rel = extractRel(String(url));
+    if (method === 'GET') {
+      if (vault.has(rel)) return new Response(vault.get(rel), { status: 200 });
+      return new Response('', { status: 404 });
+    }
+    if (method === 'PUT') {
+      const body = String(init.body ?? '');
+      const idx = puts.length;
+      puts.push({ rel, body });
+      if (idx === 0) firstPutHit.resolve();
+      if (idx === 1) secondPutHit.resolve();
+      await releaseAllPuts.promise;
+      const hdrs = init.headers || {};
+      const inm = hdrs['If-None-Match'] ?? hdrs['if-none-match'];
+      if (inm === '*' && vault.has(rel)) {
+        return new Response('Precondition Failed: file exists', { status: 412 });
+      }
+      vault.set(rel, body);
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+
+  try {
+    // 挂起缺省 mid 的 saveNoteCard(sid)（解析为卡甲）
+    const pA = saveNoteCard(s.id);
+    await firstPutHit.promise;
+
+    // 挂起期间编辑卡乙，使卡乙成为新的默认目标（editedAt 远大于卡甲）
+    await updateNoteCard(s.id, 'card_b', {
+      title: '卡乙新版标题',
+      body: '卡乙独家新版正文内容',
+      editedAt: 9000,
+    });
+
+    // 再调一次缺省 mid 的 saveNoteCard(sid)（应解析为卡乙并独立发起第 2 次 PUT，绝不并入卡甲）
+    const pB = saveNoteCard(s.id);
+    const hit2 = await Promise.race([
+      secondPutHit.promise.then(() => true),
+      sleep(500).then(() => false),
+    ]);
+    releaseAllPuts.resolve();
+    const [resA, resB] = await Promise.all([pA, pB]);
+
+    check(
+      g,
+      '跨卡缺省 mid 并发触发 2 次独立 PUT（不把卡乙误并入卡甲在途锁）',
+      hit2 && puts.length === 2,
+      JSON.stringify({ hit2, putsCount: puts.length, rels: puts.map((p) => p.rel) }),
+    );
+    check(
+      g,
+      '两次 PUT 分别落盘卡甲内容与卡乙新版内容',
+      puts[0]?.body.includes('卡甲标题') &&
+        puts[0]?.body.includes('卡甲独家正文内容') &&
+        !puts[0]?.body.includes('卡乙') &&
+        puts[1]?.body.includes('卡乙新版标题') &&
+        puts[1]?.body.includes('卡乙独家新版正文内容') &&
+        !puts[1]?.body.includes('卡甲'),
+      JSON.stringify({ put0: puts[0]?.body.slice(0, 120), put1: puts[1]?.body.slice(0, 120) }),
+    );
+    check(
+      g,
+      '两次返回值拿到各自不同的 notePath 且均写入测试库',
+      Boolean(resA?.notePath) &&
+        Boolean(resB?.notePath) &&
+        resA.notePath !== resB.notePath &&
+        vault.has(resA.notePath) &&
+        vault.has(resB.notePath) &&
+        vault.get(resA.notePath)?.includes('卡甲独家正文内容') &&
+        vault.get(resB.notePath)?.includes('卡乙独家新版正文内容'),
+      JSON.stringify({ resA, resB, vaultKeys: [...vault.keys()] }),
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+// ============================================================
+// 14. 0.3.4 P1-02 会话清理进锁复检 (src/lib/sessions.ts)
+// ============================================================
+{
+  const g = '0.3.4#P1-02-sessionCleanupLockRecheck';
+
+  // 14a: 新建会话清理屏障（createSession 读完旧会话快照后暂停，期间向原空会话 appendMessage）
+  {
+    let barrierArmed = false;
+    const snapshotPaused = makeDeferred();
+    const releaseCreate = makeDeferred();
+    const { localStore } = installMockChrome({
+      getDelayMs: 5,
+      setDelayMs: 5,
+      onAfterGet: async (keys) => {
+        if (barrierArmed && Array.isArray(keys) && keys.some((k) => String(k).startsWith('ps.s.'))) {
+          barrierArmed = false;
+          snapshotPaused.resolve();
+          await releaseCreate.promise;
+        }
+      },
+    });
+
+    const now = Date.now();
+    const sRescued = {
+      id: 's_empty_rescued',
+      title: '原本为空但即将写入',
+      createdAt: now - 5000,
+      updatedAt: now - 5000,
+      messages: [],
+    };
+    const sStillEmpty = {
+      id: 's_empty_drop',
+      title: '确实仍为空的旧会话',
+      createdAt: now - 6000,
+      updatedAt: now - 6000,
+      messages: [],
+    };
+    await chrome.storage.local.set({
+      'ps.sessions': [sRescued.id, sStillEmpty.id],
+      ['ps.s.' + sRescued.id]: sRescued,
+      ['ps.s.' + sStillEmpty.id]: sStillEmpty,
+    });
+    await setComposerDraft(sRescued.id, '救回会话的输入草稿');
+    await setComposerDraft(sStillEmpty.id, '待删空会话的孤儿草稿');
+
+    barrierArmed = true;
+    const createP = createSession({ title: '新对话页', url: 'https://example.com/new' });
+    await snapshotPaused.promise;
+
+    // 屏障暂停期间，向原本为空的 sRescued 写入新消息
+    await appendMessage(sRescued.id, {
+      role: 'user',
+      content: '竞态窗口刚写入的消息',
+      ts: Date.now(),
+      mid: 'm_rescued_1',
+    });
+
+    releaseCreate.resolve();
+    const created = await createP;
+
+    const afterRescued = await getSession(sRescued.id);
+    const afterDropped = await getSession(sStillEmpty.id);
+    check(
+      g,
+      'createSession 屏障：竞态期间写入消息的旧会话完好保留（含刚追加消息与草稿）',
+      Boolean(created?.id) &&
+        Boolean(afterRescued) &&
+        afterRescued.messages.length === 1 &&
+        afterRescued.messages[0]?.content === '竞态窗口刚写入的消息' &&
+        localStore.has('ps.d.' + sRescued.id),
+      JSON.stringify({
+        rescuedExists: Boolean(afterRescued),
+        msgCount: afterRescued?.messages.length,
+        hasDraft: localStore.has('ps.d.' + sRescued.id),
+      }),
+    );
+    check(
+      g,
+      'createSession 屏障：确实仍为空的旧会话被正常清理且 ps.d.<id> 草稿同步删除',
+      afterDropped === null && !localStore.has('ps.d.' + sStillEmpty.id),
+      JSON.stringify({
+        droppedExists: Boolean(afterDropped),
+        droppedDraftLeft: localStore.has('ps.d.' + sStillEmpty.id),
+      }),
+    );
+  }
+
+  // 14b: 过期清理屏障（pruneExpiredSessions(30) 读完过期快照后暂停，期间向该会话 updateNoteCard）
+  {
+    let barrierArmed = false;
+    const snapshotPaused = makeDeferred();
+    const releasePrune = makeDeferred();
+    const { localStore } = installMockChrome({
+      getDelayMs: 5,
+      setDelayMs: 5,
+      onAfterGet: async (keys) => {
+        if (barrierArmed && Array.isArray(keys) && keys.some((k) => String(k).startsWith('ps.s.'))) {
+          barrierArmed = false;
+          snapshotPaused.resolve();
+          await releasePrune.promise;
+        }
+      },
+    });
+
+    const oldTs = Date.now() - 45 * 24 * 60 * 60 * 1000;
+    const sSavedByEdit = {
+      id: 's_exp_rescued',
+      title: '原本过期但即将编辑卡片',
+      createdAt: oldTs,
+      updatedAt: oldTs,
+      messages: [
+        {
+          role: 'assistant',
+          content: '',
+          ts: oldTs,
+          mid: 'card_exp',
+          note: { title: '旧卡片标题', body: '旧正文', status: 'draft' },
+        },
+      ],
+    };
+    const sTrulyExpired = {
+      id: 's_exp_drop',
+      title: '确实仍过期的会话',
+      createdAt: oldTs - 1000,
+      updatedAt: oldTs - 1000,
+      messages: [{ role: 'user', content: '很久以前的问题', ts: oldTs - 1000 }],
+    };
+    await chrome.storage.local.set({
+      'ps.sessions': [sSavedByEdit.id, sTrulyExpired.id],
+      ['ps.s.' + sSavedByEdit.id]: sSavedByEdit,
+      ['ps.s.' + sTrulyExpired.id]: sTrulyExpired,
+    });
+    await setComposerDraft(sSavedByEdit.id, '救活过期会话的草稿');
+    await setComposerDraft(sTrulyExpired.id, '过期会话待删草稿');
+
+    barrierArmed = true;
+    const pruneP = pruneExpiredSessions(30);
+    await snapshotPaused.promise;
+
+    // 屏障暂停期间编辑卡片，刷新 sSavedByEdit.updatedAt
+    await updateNoteCard(sSavedByEdit.id, 'card_exp', {
+      title: '竞态期间更新的新版卡片',
+      body: '竞态期间的新版正文',
+      editedAt: Date.now(),
+    });
+
+    releasePrune.resolve();
+    const removed = await pruneP;
+
+    const afterSaved = await getSession(sSavedByEdit.id);
+    const afterExpired = await getSession(sTrulyExpired.id);
+    const cardAfter = afterSaved?.messages.find((m) => m.mid === 'card_exp')?.note;
+    check(
+      g,
+      'pruneExpiredSessions(30) 屏障：竞态期间 updateNoteCard 的会话与新版卡片完好保留',
+      !removed.includes(sSavedByEdit.id) &&
+        Boolean(afterSaved) &&
+        cardAfter?.title === '竞态期间更新的新版卡片' &&
+        cardAfter?.body === '竞态期间的新版正文' &&
+        localStore.has('ps.d.' + sSavedByEdit.id),
+      JSON.stringify({ removed, cardAfter, hasDraft: localStore.has('ps.d.' + sSavedByEdit.id) }),
+    );
+    check(
+      g,
+      'pruneExpiredSessions(30) 屏障：确实仍过期的会话被正常删除且 ps.d.<id> 草稿同步删除',
+      removed.includes(sTrulyExpired.id) &&
+        afterExpired === null &&
+        !localStore.has('ps.d.' + sTrulyExpired.id),
+      JSON.stringify({
+        removed,
+        expiredExists: Boolean(afterExpired),
+        expiredDraftLeft: localStore.has('ps.d.' + sTrulyExpired.id),
+      }),
+    );
+  }
+}
+
+// ============================================================
+// 15. 0.3.4 YAML C1 控制字符清理 + 清空日期留空 (src/lib/pipeline.ts)
+// ============================================================
+{
+  const g = '0.3.4#yamlC1AndEmptyDate';
+  const c1Source = 'https://example.com/c1\u0081test\u0085nel\u009fend';
+  const c1Date = '2026-12-02\u0081 21:00\u0085\u009f';
+  const c1Title = '标题含\u0081C1\u0085控制符\u009f';
+
+  const quotedSource = yamlQuote(c1Source);
+  const quotedDate = yamlQuote(c1Date);
+  check(
+    g,
+    'yamlQuote 清理全部 C1 控制字符（U+0081 / U+0085 / U+009F）',
+    !/[\x7f-\x9f]/.test(quotedSource) && !/[\x7f-\x9f]/.test(quotedDate),
+    JSON.stringify({ quotedSource, quotedDate }),
+  );
+
+  const noteC1Md = composeNote({
+    title: c1Title,
+    url: c1Source,
+    sourceType: 'web',
+    date: c1Date,
+    body: '正文内容',
+    tags: ['标签\u0085测试'],
+    links: [],
+  });
+  const rawC1Md = composeRawSubtitleArchive({
+    title: c1Title,
+    url: c1Source,
+    lang: 'zh-CN',
+    text: '00:01 字幕正文',
+  });
+
+  const extractFm = (md) => {
+    const m = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    return m ? m[1] : '';
+  };
+  const noteC1Fm = extractFm(noteC1Md);
+  const rawC1Fm = extractFm(rawC1Md);
+
+  const py = findPythonWithPyYaml();
+  check(g, 'PyYAML 可用（用于 C1 控制字符 YAML 解析校验）', Boolean(py), '未检测到 PyYAML');
+  if (py) {
+    let parsedNote = null;
+    let parsedRaw = null;
+    let errMsg = '';
+    try {
+      parsedNote = parseYamlWithPyYaml(py.bin, noteC1Fm);
+      parsedRaw = parseYamlWithPyYaml(py.bin, rawC1Fm);
+    } catch (e) {
+      errMsg = e instanceof Error ? e.message : String(e);
+    }
+    check(
+      g,
+      `PyYAML(${py.version}) 解析含 C1 控制字符的 composeNote 与 composeRawSubtitleArchive 零报错`,
+      !errMsg &&
+        Boolean(parsedNote) &&
+        Boolean(parsedRaw) &&
+        !/[\x7f-\x9f]/.test(String(parsedNote.source ?? '')) &&
+        !/[\x7f-\x9f]/.test(String(parsedNote.date ?? '')) &&
+        !/[\x7f-\x9f]/.test(String(parsedRaw.source ?? '')),
+      errMsg || JSON.stringify({ parsedNote, parsedRaw }),
+    );
+  }
+
+  // 清空日期留空（date: ''）vs 老卡片缺省（date: undefined）
+  installMockChrome({ getDelayMs: 3, setDelayMs: 3 });
+  await chrome.storage.local.set({
+    'ps.settings': {
+      restPort: 27199,
+      restApiKey: 'unit-key',
+      noteDir: '11_Generate/',
+      taskNotifications: false,
+      archiveRawSubtitle: false,
+    },
+  });
+  const sDate = await createSession({ title: '日期语义测试会话' });
+  await appendMessage(sDate.id, {
+    role: 'assistant',
+    content: '',
+    ts: 7000,
+    mid: 'card_empty_date',
+    note: {
+      title: '清空日期卡片',
+      body: '显式留空日期的正文',
+      status: 'draft',
+      sourceUrl: 'https://example.com/empty-date',
+      sourceType: 'web',
+      date: '',
+      tags: ['日期测试'],
+    },
+  });
+  await appendMessage(sDate.id, {
+    role: 'assistant',
+    content: '',
+    ts: 7100,
+    mid: 'card_undef_date',
+    note: {
+      title: '老卡片无日期字段',
+      body: 'undefined 日期自动补当天',
+      status: 'draft',
+      sourceUrl: 'https://example.com/undef-date',
+      sourceType: 'web',
+      tags: [],
+    },
+  });
+
+  const written = new Map();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const rel = decodeURIComponent(new URL(String(url)).pathname.replace(/^\/vault\//, ''));
+    if (method === 'GET') {
+      return written.has(rel) ? new Response(written.get(rel), { status: 200 }) : new Response('', { status: 404 });
+    }
+    if (method === 'PUT') {
+      written.set(rel, String(init.body ?? ''));
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+
+  try {
+    const rEmpty = await saveNoteCard(sDate.id, 'card_empty_date');
+    const mdEmpty = written.get(rEmpty.notePath) ?? '';
+    const afterEmpty = (await getSession(sDate.id))?.messages.find((m) => m.mid === 'card_empty_date')?.note;
+    let emptyDateParsed = null;
+    if (py) emptyDateParsed = parseYamlWithPyYaml(py.bin, extractFm(mdEmpty));
+
+    check(
+      g,
+      'date: "" 卡片存入后落盘含 date: "" 且回写卡片 date === ""（不回填当天时间）',
+      mdEmpty.includes('date: ""') &&
+        afterEmpty?.date === '' &&
+        (!py || emptyDateParsed?.date === ''),
+      JSON.stringify({ fm: extractFm(mdEmpty), cardDate: afterEmpty?.date, parsed: emptyDateParsed }),
+    );
+
+    const rUndef = await saveNoteCard(sDate.id, 'card_undef_date');
+    const mdUndef = written.get(rUndef.notePath) ?? '';
+    const afterUndef = (await getSession(sDate.id))?.messages.find((m) => m.mid === 'card_undef_date')?.note;
+    const dateRe = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+    check(
+      g,
+      '对照：date: undefined 老卡片存入时仍自动补全当天时间',
+      /date: "\d{4}-\d{2}-\d{2} \d{2}:\d{2}"/.test(mdUndef) &&
+        typeof afterUndef?.date === 'string' &&
+        dateRe.test(afterUndef.date),
+      JSON.stringify({ fm: extractFm(mdUndef), cardDate: afterUndef?.date }),
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+// ============================================================
+// 16. 0.3.4 按会话草稿存储 (src/shared/drafts.ts + sessions.ts)
+// ============================================================
+{
+  const g = '0.3.4#sessionDrafts';
+  const { localStore } = installMockChrome({ getDelayMs: 15, setDelayMs: 15 });
+
+  const sid = 's_draft_test_1';
+  const sampleNoteEdit = {
+    mid: 'm_card_1',
+    noteKey: 'm:m_card_1',
+    draft: {
+      title: '未保存标题草稿',
+      body: '未保存正文草稿内容',
+      sourceUrl: 'https://example.com/draft',
+      sourceType: 'web',
+      date: '2026-12-02 21:30',
+      tags: '标签1, 标签2',
+    },
+  };
+
+  // 同会话并发写入 composer 与 noteEdit，互不覆盖
+  await Promise.all([
+    setComposerDraft(sid, '输入框未发送草稿'),
+    setNoteEditDraft(sid, sampleNoteEdit),
+  ]);
+  const both = await getSessionDraft(sid);
+  check(
+    g,
+    '同会话并发 setComposerDraft 与 setNoteEditDraft 互不覆盖',
+    both?.composer === '输入框未发送草稿' &&
+      both?.noteEdit?.mid === 'm_card_1' &&
+      both?.noteEdit?.noteKey === 'm:m_card_1' &&
+      both?.noteEdit?.draft?.title === '未保存标题草稿' &&
+      both?.noteEdit?.draft?.body === '未保存正文草稿内容',
+    JSON.stringify(both),
+  );
+
+  // 清空 composer → noteEdit 保留
+  await setComposerDraft(sid, '');
+  const onlyNote = await getSessionDraft(sid);
+  check(
+    g,
+    '清空 composer 后 noteEdit 完好保留且键仍在',
+    onlyNote?.composer === undefined &&
+      onlyNote?.noteEdit?.draft?.title === '未保存标题草稿' &&
+      localStore.has('ps.d.' + sid),
+    JSON.stringify(onlyNote),
+  );
+
+  // 恢复 composer 后清空 noteEdit → composer 保留
+  await setComposerDraft(sid, '恢复后的输入框草稿');
+  await setNoteEditDraft(sid, null);
+  const onlyComposer = await getSessionDraft(sid);
+  check(
+    g,
+    '清空 noteEdit 后 composer 完好保留且键仍在',
+    onlyComposer?.composer === '恢复后的输入框草稿' &&
+      onlyComposer?.noteEdit === undefined &&
+      localStore.has('ps.d.' + sid),
+    JSON.stringify(onlyComposer),
+  );
+
+  // 两项均空时自动删除 ps.d.<sid> 键
+  await setComposerDraft(sid, '');
+  const emptyAfter = await getSessionDraft(sid);
+  check(
+    g,
+    '两项均空时自动删除 ps.d.<sid> 存储键并返回 null',
+    emptyAfter === null && !localStore.has('ps.d.' + sid),
+    JSON.stringify({ emptyAfter, keyExists: localStore.has('ps.d.' + sid) }),
+  );
+
+  // deleteSession 顺手清理 ps.d.<sid>
+  const sDel = await createSession({ title: '待删草稿会话' });
+  await Promise.all([
+    setComposerDraft(sDel.id, '待删会话输入草稿'),
+    setNoteEditDraft(sDel.id, sampleNoteEdit),
+  ]);
+  const existedBeforeDel = localStore.has('ps.d.' + sDel.id);
+  await deleteSession(sDel.id);
+  const draftAfterDel = await getSessionDraft(sDel.id);
+  check(
+    g,
+    'deleteSession 顺手清理 ps.d.<sid> 孤儿草稿键',
+    existedBeforeDel && !localStore.has('ps.d.' + sDel.id) && draftAfterDel === null,
+    JSON.stringify({ existedBeforeDel, keyExistsAfter: localStore.has('ps.d.' + sDel.id), draftAfterDel }),
+  );
+
+  // 显式 deleteSessionDraft 同样删除键
+  await setComposerDraft('s_manual_del', '测试手动删除');
+  await deleteSessionDraft('s_manual_del');
+  check(
+    g,
+    'deleteSessionDraft 显式删除指定会话草稿键',
+    !localStore.has('ps.d.s_manual_del') && (await getSessionDraft('s_manual_del')) === null,
+  );
 }
 
 // ============================================================

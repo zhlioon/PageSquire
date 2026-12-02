@@ -124,11 +124,11 @@ export async function clearTaskStorage(ctrl) {
   });
 }
 
-/** 清空会话存储（全部 ps.s.* 记录键 + 索引 + 活跃会话指针） */
+/** 清空会话存储（全部 ps.s.* 记录键 + ps.d.* 草稿键 + 索引 + 活跃会话指针） */
 export async function clearSessionStorage(ctrl) {
   return ctrl.evaluate(async () => {
     const all = await chrome.storage.local.get(null);
-    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.'));
+    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.') || k.startsWith('ps.d.'));
     rm.push('ps.sessions', 'ps.activeSessionId');
     await chrome.storage.local.remove(rm);
   });

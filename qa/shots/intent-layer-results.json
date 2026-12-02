@@ -17,17 +17,17 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=saved notePath=11_Generate/.ps-qa/意图层写入测试-20261202-194542.md file=true"
+    "detail": "reqs=1 hasSaveTool=true reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=saved notePath=11_Generate/.ps-qa/意图层写入测试.md file=true"
   },
   {
-    "id": "F7-relaxed-write-no-archive",
+    "id": "F7-model-save-note-no-archive",
     "pass": true,
-    "detail": "count=0→0 cardStatus=saved rest=online"
+    "detail": "reqs=1 count=0→0 cardStatus=saved rest=online"
   },
   {
-    "id": "F8-write-guard-no-misfire",
+    "id": "F8-write-and-discard-no-misfire",
     "pass": true,
-    "detail": "reply=chat cardStatus=draft"
+    "detail": "reqs=2 reply1=chat reply2=chat cardStatus=draft otherTask=review"
   },
   {
     "id": "F11-save-note-tool",
@@ -87,7 +87,7 @@
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mx62845vt5bfsby5 reply=ok tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
+    "detail": "task=t_mx67tqou2dky2tnh reply=ok tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
   },
   {
     "id": "F6-stop-running",

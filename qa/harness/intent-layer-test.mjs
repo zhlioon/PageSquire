@@ -364,7 +364,7 @@ try {
     return { sid, mid };
   }
 
-  // ---------- F4. 写入短口令（对话「存进去」→ 零延迟 note.save 写默认目标卡片） ----------
+  // ---------- F4. 存入短句走模型通道（0.3.4 移除前端正则拦截：发「存进去」走模型调 save_note） ----------
   await clearTaskStorage(ctrl);
   await p.waitForTimeout(400);
   const f4Seed = await seedNoteCardInActive({
@@ -374,11 +374,16 @@ try {
     sourceType: 'web',
     status: 'draft',
   }, 'm_qa_f4');
-  mode = 'chat';
+  mode = 'toolcall';
+  toolName = 'save_note';
+  toolArgs = '{}';
+  const f4Cap0 = captured.length;
   await ask('存进去');
   if (restOk) {
     const f4Reply = await waitLastAi(p, '已存入 Obsidian：', 30000);
     await p.waitForTimeout(500);
+    const f4Reqs = captured.length - f4Cap0;
+    const f4Tools = (captured[f4Cap0]?.tools ?? []).map((t) => t?.function?.name);
     const f4Sess = (await readSessionsMap(ctrl))[f4Seed.sid];
     const f4Card = f4Sess?.messages?.find((m) => m.mid === f4Seed.mid)?.note;
     let fileOk = false;
@@ -387,15 +392,16 @@ try {
         fileOk = fs.readFileSync(path.join(VAULT, f4Card.notePath), 'utf8').includes('QA-INTENT-WRITE');
       } catch { /* 文件不存在 */ }
     }
-    rec.record('F4-write-command', !!f4Reply && f4Card?.status === 'saved' && fileOk,
-      `reply=${f4Reply?.slice(0, 40) ?? '缺失'} status=${f4Card?.status} notePath=${f4Card?.notePath ?? ''} file=${fileOk}`);
+    rec.record('F4-write-command', !!f4Reply && f4Reqs === 1 && f4Tools.includes('save_note') && f4Card?.status === 'saved' && fileOk,
+      `reqs=${f4Reqs} hasSaveTool=${f4Tools.includes('save_note')} reply=${f4Reply?.slice(0, 40) ?? '缺失'} status=${f4Card?.status} notePath=${f4Card?.notePath ?? ''} file=${fileOk}`);
   } else {
-    const f4Reply = await waitLastAi(p, '写入失败：', 30000);
-    rec.record('F4-write-command', !!f4Reply && !/failed to fetch/i.test(f4Reply ?? ''),
-      `SKIP(在线核验)：REST 离线，按降级断言 reply=${f4Reply?.slice(0, 40) ?? '缺失'}`);
+    const f4Reply = await waitLastAi(p, '无法连接 Obsidian', 30000);
+    const f4Reqs = captured.length - f4Cap0;
+    rec.record('F4-write-command', !!f4Reply && f4Reqs === 1 && !/failed to fetch/i.test(f4Reply ?? ''),
+      `SKIP(在线核验)：REST 离线，走模型通道降级断言 reqs=${f4Reqs} reply=${f4Reply?.slice(0, 40) ?? '缺失'}`);
   }
 
-  // ---------- F7. 放宽写入正则（R6）：「存入笔记」写入当前默认目标卡片且不新建多余任务 ----------
+  // ---------- F7. 存入短句「存入笔记」（0.3.4 统一走模型 save_note，无前端正则拦截，不新建多余任务） ----------
   const f7Seed = await seedNoteCardInActive({
     title: '意图层存入笔记测试',
     body: 'QA-INTENT-F7 放宽写入测试正文。',
@@ -403,17 +409,22 @@ try {
     sourceType: 'web',
     status: 'draft',
   }, 'm_qa_f7');
-  mode = 'chat';
+  mode = 'toolcall';
+  toolName = 'save_note';
+  toolArgs = '{}';
+  const f7Cap0 = captured.length;
   const f7Count0 = Object.keys(await readTasksMap(ctrl)).length;
   await ask('存入笔记');
-  const f7Reply = await waitLastAi(p, restOk ? '已存入 Obsidian：' : '写入失败：', 30000);
+  const f7Reply = await waitLastAi(p, restOk ? '已存入 Obsidian：' : '无法连接 Obsidian', 30000);
   await p.waitForTimeout(400);
+  const f7Reqs = captured.length - f7Cap0;
   const f7Count1 = Object.keys(await readTasksMap(ctrl)).length;
   const f7Card = (await readSessionsMap(ctrl))[f7Seed.sid]?.messages?.find((m) => m.mid === f7Seed.mid)?.note;
-  rec.record('F7-relaxed-write-no-archive', !!f7Reply && f7Count1 === f7Count0 && (restOk ? f7Card?.status === 'saved' : true),
-    `count=${f7Count0}→${f7Count1} cardStatus=${f7Card?.status} rest=${restOk ? 'online' : 'offline降级'}`);
+  rec.record('F7-model-save-note-no-archive', !!f7Reply && f7Reqs === 1 && f7Count1 === f7Count0 && (restOk ? f7Card?.status === 'saved' : true),
+    `reqs=${f7Reqs} count=${f7Count0}→${f7Count1} cardStatus=${f7Card?.status} rest=${restOk ? 'online' : 'offline降级'}`);
 
-  // ---------- F8. 写入防误伤：有待存卡片时，疑问句「怎么保存网页」不得触发写入 ----------
+  // ---------- F8. 防误伤：有待存卡片与其他会话待处理任务时，「怎么保存网页」「不要了」均走模型通道、不触发写入且不误杀跨会话任务 ----------
+  mode = 'chat';
   const f8Seed = await seedNoteCardInActive({
     title: '意图层防误伤测试',
     body: 'QA-INTENT-F8 防误伤测试正文。',
@@ -421,12 +432,41 @@ try {
     sourceType: 'web',
     status: 'draft',
   }, 'm_qa_f8');
+  const F8_OTHER_TASK = 't_qa_f8_other_session';
+  await writeTaskRecord(ctrl, {
+    id: F8_OTHER_TASK,
+    kind: 'bili',
+    bvid: 'BV1F8OTHER01',
+    page: 1,
+    title: 'F8其他会话待处理任务',
+    status: 'review',
+    createdAt: Date.now() - 2000,
+    updatedAt: Date.now() - 1000,
+    attempts: 1,
+    pageUrl: 'https://www.bilibili.com/video/BV1F8OTHER01',
+    sessionId: 's_other_session_f8',
+    noteTitle: 'F8其他会话待处理任务',
+    noteBody: '其他会话待处理任务正文',
+    steps: [{ at: Date.now() - 2000, event: '入队', detail: '其他会话任务' }],
+  });
+  const f8Cap0 = captured.length;
+  const f8Ans0 = await p.locator('article.answer').count();
   await ask('怎么保存网页');
-  const f8Reply = await waitLastAi(p, '普通回复：', 15000);
+  await p.waitForFunction((n) => (document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelectorAll('article.answer').length ?? 0) > n, f8Ans0, { timeout: 10000 });
+  const f8Reply1 = await waitLastAi(p, '普通回复：', 15000);
+  await p.waitForTimeout(300);
+  const f8Ans1 = await p.locator('article.answer').count();
+  await ask('不要了');
+  await p.waitForFunction((n) => (document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelectorAll('article.answer').length ?? 0) > n, f8Ans1, { timeout: 10000 });
+  const f8Reply2 = await waitLastAi(p, '普通回复：', 15000);
   await p.waitForTimeout(500);
+  const f8Reqs = captured.length - f8Cap0;
   const f8Card = (await readSessionsMap(ctrl))[f8Seed.sid]?.messages?.find((m) => m.mid === f8Seed.mid)?.note;
-  rec.record('F8-write-guard-no-misfire', !!f8Reply && f8Card?.status === 'draft',
-    `reply=${f8Reply ? 'chat' : '缺失'} cardStatus=${f8Card?.status}`);
+  const f8OtherTask = (await readTasksMap(ctrl))[F8_OTHER_TASK];
+  rec.record('F8-write-and-discard-no-misfire',
+    !!f8Reply1 && !!f8Reply2 && f8Reqs === 2 && f8Card?.status === 'draft' && f8OtherTask?.status === 'review',
+    `reqs=${f8Reqs} reply1=${f8Reply1 ? 'chat' : '缺失'} reply2=${f8Reply2 ? 'chat' : '缺失'} cardStatus=${f8Card?.status} otherTask=${f8OtherTask?.status}`);
+  await clearTaskStorage(ctrl);
 
   // ---------- F11. 模型通道-存笔记（save_note 新工具） ----------
   const f11Seed = await seedNoteCardInActive({
@@ -526,9 +566,12 @@ try {
       sourceType: 'web',
       status: 'draft',
     }, 'm_qa_f15');
-    mode = 'chat';
+    mode = 'toolcall';
+    toolName = 'save_note';
+    toolArgs = '{}';
     await ask('存进去');
     await waitLastAi(p, '已存入 Obsidian：', 30000);
+    mode = 'chat';
     await p.waitForTimeout(400);
     const f15Card = (await readSessionsMap(ctrl))[f15Seed.sid]?.messages?.find((m) => m.mid === f15Seed.mid)?.note;
     let f15H1Count = -1;
@@ -557,9 +600,12 @@ try {
       sourceType: 'bilibili',
       status: 'draft',
     }, 'm_qa_f16');
-    mode = 'chat';
+    mode = 'toolcall';
+    toolName = 'save_note';
+    toolArgs = '{}';
     await ask('存进去');
     await waitLastAi(p, '已存入 Obsidian：', 30000);
+    mode = 'chat';
     await p.waitForTimeout(400);
     const f16Card = (await readSessionsMap(ctrl))[f16Seed.sid]?.messages?.find((m) => m.mid === f16Seed.mid)?.note;
     let f16H1Count = -1;

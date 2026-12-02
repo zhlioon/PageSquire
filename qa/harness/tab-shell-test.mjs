@@ -51,6 +51,14 @@ const mkStreamSegs = (tag, n) =>
 const mock = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
   const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  if (llmMode === 'save_note') {
+    chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_ts2b_save', type: 'function', function: { name: 'save_note', arguments: '' } }] } }] });
+    chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] });
+    chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+    res.write('data: [DONE]\n\n');
+    res.end();
+    return;
+  }
   if (llmMode === 'stream14' || llmMode === 'stream15') {
     const n = llmMode === 'stream14' ? 12 : 20;
     const gapMs = llmMode === 'stream14' ? 110 : 160;
@@ -378,7 +386,8 @@ try {
     `bodyHasEdit=${(bodyAfterEdit ?? '').includes('TS11编辑增量')}`);
   await shot(p, 'tab-shell-08-card-edit.png');
 
-  // ---------- TS2b. 对话「存进去」确认 → 卡片写入 + 关联任务 done + 状态点归零 ----------
+  // ---------- TS2b. 对话「存进去」经模型通道调 save_note 确认 → 卡片写入 + 关联任务 done + 状态点归零 ----------
+  llmMode = 'save_note';
   await p.getByTestId('ps-composer').fill('存进去');
   await p.keyboard.press('Enter');
   let t2 = null;
@@ -387,6 +396,7 @@ try {
     t2 = (await readTasksMap(ctrl))[TASK_REV];
     if (t2 && (t2.status === 'done' || t2.status === 'failed')) break;
   }
+  llmMode = 'single';
   await p.waitForTimeout(600);
   const pendingAfter = await p.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
   let vaultOk = false;
