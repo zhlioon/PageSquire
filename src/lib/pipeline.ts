@@ -15,6 +15,7 @@ import {
   putNote,
   getVaultFile,
   translateRestError,
+  RestConflictError,
   type RestConn,
 } from './localRest';
 import { getVideoInfo, fetchSubtitle, formatSubtitleText } from './bilibili';
@@ -24,7 +25,7 @@ import {
   createSession,
   findDefaultNoteCard,
   getSession,
-  updateNoteCard,
+  mutateNoteCard,
 } from './sessions';
 import { sanitizeFileName, cleanBiliTitle, localDateTime, normalizeDir, uid } from '../shared/util';
 
@@ -53,9 +54,23 @@ export function normalizeNoteTags(raw: unknown): string[] {
   return out;
 }
 
+/** yaml 双引号标量安全转义（不截断长度，适用于 URL、日期等）：
+ *  清理不合法控制字符，并转义反斜杠、双引号、换行与制表符。 */
+export function yamlQuote(s: string): string {
+  return s
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t');
+}
+
 /** yaml 转义（不限长）：链接等需要保留完整文件名的场景 */
 function yamlEscape(s: string): string {
   return s
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ')
     .replace(/["'\\\n\r]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -104,9 +119,9 @@ export function composeNote(input: {
   const fm: string[] = [
     '---',
     `title: "${yamlSafe(input.title)}"`,
-    `source: ${input.url}`,
+    `source: "${yamlQuote(input.url)}"`,
     `source_type: ${input.sourceType ?? 'bilibili'}`,
-    `date: "${input.date}"`,
+    `date: "${yamlQuote(input.date)}"`,
   ];
   if (input.tags.length) {
     fm.push('tags:');
@@ -135,7 +150,7 @@ export function composeRawSubtitleArchive(input: {
   return [
     '---',
     `title: "${yamlSafe(input.title)}-原始字幕"`,
-    `source: ${input.url}`,
+    `source: "${yamlQuote(input.url)}"`,
     'source_type: bilibili_subtitle_raw',
     `subtitle_lang: "${yamlSafe(input.lang)}"`,
     `date: "${new Date().toISOString().slice(0, 16).replace('T', ' ')}"`,
@@ -606,11 +621,14 @@ async function processTask(task: Task): Promise<void> {
   }
 }
 
+/** 后台在途写入合并锁：按 sessionId::mid 合并并发存入，写完即释放（不拦后续自然语言再次存入） */
+const inFlightNoteSaves = new Map<string, Promise<{ notePath: string; stalePreserved?: boolean }>>();
+
 /** 统一笔记卡片写入 Obsidian（C4）：
  *  1. 读会话定位卡片（mid 缺省按 C1 默认目标规则：editedAt ?? savedAt ?? 消息 ts 最大者）；
  *  2. 应用可选 edits，净化标题并剥除正文首行重复 H1；
- *  3. 通过 Local REST API 写入（uniquePath 永不覆盖；网络错误翻译为中文友好提示，不漏出 Failed to fetch）；
- *  4. 卡片回写 status='saved' + notePath + savedAt；
+ *  3. 通过 Local REST API 写入（writeUniqueNote 原子防覆盖；网络错误翻译为中文友好提示，不漏出 Failed to fetch）；
+ *  4. 写入期间若另一处保存了新编辑，绝不覆盖最新内容，仅记 notePath/savedAt 并保 status='draft'（返回 stalePreserved: true）；
  *  5. 若关联 B 站转写任务：按 settings.archiveRawSubtitle 归档原始字幕，并回填任务 done + notePath。 */
 export async function saveNoteCard(
   sessionId: string,
@@ -623,101 +641,169 @@ export async function saveNoteCard(
     date?: string;
     tags?: string[];
   },
-): Promise<{ notePath: string }> {
-  const session = await getSession(sessionId);
-  if (!session) throw new Error('会话不存在，无法存入笔记');
-
-  const targetMsg = mid
-    ? session.messages.find((m) => m.mid === mid && !!m.note) ?? null
-    : findDefaultNoteCard(session.messages);
-  if (!targetMsg?.note) {
-    throw new Error(mid ? '未找到对应的笔记卡片' : '当前会话没有可存入的笔记卡片');
+): Promise<{ notePath: string; stalePreserved?: boolean }> {
+  // 无自定义 edits 时，在首个 await 前即同步占坑，消除同毫秒双发绕过在途合并锁的缝隙
+  const preKey = !edits ? `${sessionId}::${mid ?? '__default__'}` : '';
+  if (preKey && inFlightNoteSaves.has(preKey)) {
+    return inFlightNoteSaves.get(preKey)!;
   }
 
-  const card = targetMsg.note;
-  const rawTitle = (edits?.title !== undefined ? edits.title : card.title).trim();
-  const title = cleanBiliTitle(rawTitle) || rawTitle || '未命名笔记';
-  const rawBody = (edits?.body !== undefined ? edits.body : card.body).trim();
-  const body = stripDuplicateH1(rawBody, title).trim();
-  if (!body) throw new Error('笔记正文为空，无法存入');
+  let resolvedKey = '';
+  const runSave = async (): Promise<{ notePath: string; stalePreserved?: boolean }> => {
+    const session = await getSession(sessionId);
+    if (!session) throw new Error('会话不存在，无法存入笔记');
 
-  const sourceUrl = (edits?.sourceUrl !== undefined ? edits.sourceUrl : card.sourceUrl ?? '').trim();
-  const sourceType: 'bilibili' | 'web' =
-    edits?.sourceType === 'bilibili' || edits?.sourceType === 'web'
-      ? edits.sourceType
-      : card.sourceType === 'bilibili' || card.sourceType === 'web'
-        ? card.sourceType
-        : 'web';
-  const date = (edits?.date !== undefined ? edits.date : card.date ?? '').trim() || localDateTime();
-  const tags = normalizeNoteTags(edits?.tags !== undefined ? edits.tags : card.tags ?? []);
+    const targetMsg = mid
+      ? session.messages.find((m) => m.mid === mid && !!m.note) ?? null
+      : findDefaultNoteCard(session.messages);
+    if (!targetMsg?.note) {
+      throw new Error(mid ? '未找到对应的笔记卡片' : '当前会话没有可存入的笔记卡片');
+    }
 
-  const settings = await getSettings();
-  const conn = restConnFromSettings(settings);
-  const dirNorm = normalizeDir(settings.noteDir.trim() || '11_Generate/');
-  const base = sanitizeFileName(title);
-
-  let notePath: string;
-  try {
-    notePath = await uniquePath(conn, `${dirNorm}${base}.md`);
-    const content = composeNote({
-      title,
-      url: sourceUrl,
-      date,
-      body,
-      tags,
-      links: [],
-      sourceType,
-    });
-    await putNote(conn, notePath, content);
-  } catch (e) {
-    throw translateRestError(conn, e);
-  }
-
-  // 原始字幕归档（可选，保留既有行为；归档失败不影响主写入）
-  if (card.taskId && settings.archiveRawSubtitle) {
-    try {
-      const task = await getTaskRecord(card.taskId);
-      if (task?.subtitle?.length) {
-        const rawPath = `${dirNorm}.ps-raw/${base}-${uid().slice(0, 6)}.md`;
-        await putNote(
-          conn,
-          rawPath,
-          composeRawSubtitleArchive({
-            title,
-            url: sourceUrl,
-            lang: task.subtitleLang ?? '',
-            text: formatSubtitleText(task.subtitle),
-          }),
-        );
+    const resolvedMid = targetMsg.mid;
+    if (!edits && resolvedMid) {
+      const exactKey = `${sessionId}::${resolvedMid}`;
+      if (exactKey !== preKey) {
+        const existing = inFlightNoteSaves.get(exactKey);
+        if (existing) return existing;
+        resolvedKey = exactKey;
+        inFlightNoteSaves.set(exactKey, taskPromise);
       }
-    } catch {
-      // 归档失败不影响主写入
+    }
+
+    const card = targetMsg.note;
+    const startEditedAt = card.editedAt;
+    const startSnap = {
+      title: card.title,
+      body: card.body,
+      sourceUrl: card.sourceUrl ?? '',
+      sourceType: card.sourceType ?? 'web',
+      date: card.date ?? '',
+      tags: [...(card.tags ?? [])],
+    };
+
+    const rawTitle = (edits?.title !== undefined ? edits.title : card.title).trim();
+    const title = cleanBiliTitle(rawTitle) || rawTitle || '未命名笔记';
+    const rawBody = (edits?.body !== undefined ? edits.body : card.body).trim();
+    const body = stripDuplicateH1(rawBody, title).trim();
+    if (!body) throw new Error('笔记正文为空，无法存入');
+
+    const sourceUrl = (edits?.sourceUrl !== undefined ? edits.sourceUrl : card.sourceUrl ?? '').trim();
+    const sourceType: 'bilibili' | 'web' =
+      edits?.sourceType === 'bilibili' || edits?.sourceType === 'web'
+        ? edits.sourceType
+        : card.sourceType === 'bilibili' || card.sourceType === 'web'
+          ? card.sourceType
+          : 'web';
+    const date = (edits?.date !== undefined ? edits.date : card.date ?? '').trim() || localDateTime();
+    const tags = normalizeNoteTags(edits?.tags !== undefined ? edits.tags : card.tags ?? []);
+
+    const settings = await getSettings();
+    const conn = restConnFromSettings(settings);
+    const dirNorm = normalizeDir(settings.noteDir.trim() || '11_Generate/');
+    const base = sanitizeFileName(title);
+
+    let notePath: string;
+    try {
+      const content = composeNote({
+        title,
+        url: sourceUrl,
+        date,
+        body,
+        tags,
+        links: [],
+        sourceType,
+      });
+      notePath = await writeUniqueNote(conn, `${dirNorm}${base}.md`, content);
+    } catch (e) {
+      throw translateRestError(conn, e);
+    }
+
+    // 原始字幕归档（可选，保留既有行为；归档失败不影响主写入）
+    if (card.taskId && settings.archiveRawSubtitle) {
+      try {
+        const task = await getTaskRecord(card.taskId);
+        if (task?.subtitle?.length) {
+          const rawPath = `${dirNorm}.ps-raw/${base}-${uid().slice(0, 6)}.md`;
+          await putNote(
+            conn,
+            rawPath,
+            composeRawSubtitleArchive({
+              title,
+              url: sourceUrl,
+              lang: task.subtitleLang ?? '',
+              text: formatSubtitleText(task.subtitle),
+            }),
+            { createOnly: true },
+          );
+        }
+      } catch {
+        // 归档失败不影响主写入
+      }
+    }
+
+    // 在会话锁内原子比对写入期间是否发生新编辑：若已改则不覆盖最新内容，仅落 notePath/savedAt 且保 draft
+    let stalePreserved = false;
+    if (resolvedMid) {
+      await mutateNoteCard(sessionId, resolvedMid, (latest) => {
+        const latestTags = latest.tags ?? [];
+        const tagsChanged =
+          latestTags.length !== startSnap.tags.length ||
+          latestTags.some((t, i) => t !== startSnap.tags[i]);
+        const editedDuringSave =
+          latest.editedAt !== startEditedAt ||
+          latest.title !== startSnap.title ||
+          latest.body !== startSnap.body ||
+          (latest.sourceUrl ?? '') !== startSnap.sourceUrl ||
+          (latest.sourceType ?? 'web') !== startSnap.sourceType ||
+          (latest.date ?? '') !== startSnap.date ||
+          tagsChanged;
+        if (editedDuringSave) {
+          stalePreserved = true;
+          return {
+            status: 'draft',
+            notePath,
+            savedAt: Date.now(),
+          };
+        }
+        return {
+          title: rawTitle || title,
+          body: rawBody,
+          sourceUrl,
+          sourceType,
+          date,
+          tags,
+          status: 'saved',
+          notePath,
+          savedAt: Date.now(),
+        };
+      });
+    }
+
+    // 若关联 B 站转写任务，回填任务 done + notePath
+    if (card.taskId) {
+      await updateTask(card.taskId, { status: 'done', notePath, error: undefined, incomplete: undefined });
+      await addStep(card.taskId, '已写入', notePath);
+    }
+
+    void notifySw('书童：笔记已写入 Obsidian', `《${title.slice(0, 40)}》已保存到 ${notePath}`);
+    return stalePreserved ? { notePath, stalePreserved: true } : { notePath };
+  };
+
+  if (!preKey) return runSave();
+
+  const taskPromise = runSave();
+  inFlightNoteSaves.set(preKey, taskPromise);
+  try {
+    return await taskPromise;
+  } finally {
+    if (inFlightNoteSaves.get(preKey) === taskPromise) {
+      inFlightNoteSaves.delete(preKey);
+    }
+    if (resolvedKey && inFlightNoteSaves.get(resolvedKey) === taskPromise) {
+      inFlightNoteSaves.delete(resolvedKey);
     }
   }
-
-  // 回写卡片状态为 saved（保留元信息最新值）
-  if (targetMsg.mid) {
-    await updateNoteCard(sessionId, targetMsg.mid, {
-      title: rawTitle || title,
-      body: rawBody,
-      sourceUrl,
-      sourceType,
-      date,
-      tags,
-      status: 'saved',
-      notePath,
-      savedAt: Date.now(),
-    });
-  }
-
-  // 若关联 B 站转写任务，回填任务 done + notePath
-  if (card.taskId) {
-    await updateTask(card.taskId, { status: 'done', notePath, error: undefined, incomplete: undefined });
-    await addStep(card.taskId, '已写入', notePath);
-  }
-
-  void notifySw('书童：笔记已写入 Obsidian', `《${title.slice(0, 40)}》已保存到 ${notePath}`);
-  return { notePath };
 }
 
 /** 用户在预览中放弃：标记 cancelled，不写入库（failed=写入失败后放弃） */
@@ -729,19 +815,47 @@ export async function cancelReviewedTask(taskId: string): Promise<boolean> {
 }
 
 /** 目标文件已存在则追加时间后缀（秒级+序号，逐个探测直至空闲），扩展永不覆盖库内既有文件 */
-export async function uniquePath(conn: RestConn, path: string): Promise<string> {
+export async function uniquePath(conn: RestConn, path: string, exclude?: Set<string>): Promise<string> {
   const dot = path.lastIndexOf('.');
   const insert = (suffix: string) =>
     dot > 0 ? path.slice(0, dot) + suffix + path.slice(dot) : path + suffix;
-  if ((await getVaultFile(conn, path)) === null) return path;
+  if (!exclude?.has(path) && (await getVaultFile(conn, path)) === null) return path;
   const stamp = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   const base = `-${stamp.getFullYear()}${p(stamp.getMonth() + 1)}${p(stamp.getDate())}-${p(stamp.getHours())}${p(stamp.getMinutes())}${p(stamp.getSeconds())}`;
   for (let i = 0; i < 8; i++) {
     const candidate = insert(i === 0 ? base : `${base}-${i + 1}`);
-    if ((await getVaultFile(conn, candidate)) === null) return candidate;
+    if (!exclude?.has(candidate) && (await getVaultFile(conn, candidate)) === null) return candidate;
   }
-  return insert(`-${uid().slice(0, 8)}`); // 兜底：随机后缀
+  for (let i = 0; i < 8; i++) {
+    const fallback = insert(`-${uid().slice(0, 8)}`);
+    if (!exclude?.has(fallback)) return fallback;
+  }
+  return insert(`-${uid()}`); // 兜底：完整随机后缀
+}
+
+/** 原子防同名覆盖写入：以 If-None-Match: *（createOnly）尝试写入，遇冲突换名重试 */
+export async function writeUniqueNote(
+  conn: RestConn,
+  basePath: string,
+  content: string,
+  maxAttempts = 8,
+): Promise<string> {
+  const tried = new Set<string>();
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const candidate = await uniquePath(conn, basePath, tried);
+    try {
+      await putNote(conn, candidate, content, { createOnly: true });
+      return candidate;
+    } catch (e) {
+      if (e instanceof RestConflictError) {
+        tried.add(candidate);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error('多次尝试避开同名文件仍冲突，笔记内容已保留，请重试');
 }
 
 /** 入队（由 SW 调用；记录级写：先写任务记录键，再并入索引——不同标签页并发入队互不覆盖） */

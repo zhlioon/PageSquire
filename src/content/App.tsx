@@ -1227,7 +1227,13 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** 笔记卡片存入成功后即时更新本地状态行（同时触发存储刷新与后端对齐） */
-  function markNoteSavedLocal(sessionId: string, mid: string | undefined, noteKey: string, notePath?: string): void {
+  function markNoteSavedLocal(
+    sessionId: string,
+    mid: string | undefined,
+    noteKey: string,
+    notePath?: string,
+    stalePreserved?: boolean,
+  ): void {
     const savedAt = Date.now();
     const patchSession = (s: Session): Session => {
       if (s.id !== sessionId) return s;
@@ -1241,7 +1247,7 @@ export function App({ setHostPos, drainPending }: Props) {
           ...m,
           note: {
             ...m.note,
-            status: 'saved' as const,
+            status: stalePreserved ? ('draft' as const) : ('saved' as const),
             notePath: notePath ?? m.note.notePath,
             savedAt,
           },
@@ -2629,7 +2635,9 @@ export function App({ setHostPos, drainPending }: Props) {
               cancelNoteEditRef.current = fn;
             }}
             onSessionUpdated={applyUpdatedSession}
-            onNoteSaved={(notePath) => markNoteSavedLocal(active.id, m.mid, nKey, notePath)}
+            onNoteSaved={(notePath, stalePreserved) =>
+              markNoteSavedLocal(active.id, m.mid, nKey, notePath, stalePreserved)
+            }
             onOpenNote={(p) => void openNote(p)}
             onScrollIntoView={(el) => scrollMessageChildIntoView(el, 'nearest')}
             showToast={showToast}
@@ -3771,7 +3779,7 @@ function NoteCard({
   onExitEdit: () => void;
   registerCancelEdit: (fn: (() => void) | null) => void;
   onSessionUpdated: (session: Session) => void;
-  onNoteSaved: (notePath?: string) => void;
+  onNoteSaved: (notePath?: string, stalePreserved?: boolean) => void;
   onOpenNote: (notePath: string) => void;
   onScrollIntoView: (el: HTMLElement | null) => void;
   showToast: (kind: 'ok' | 'err', text: string) => void;
@@ -3785,6 +3793,7 @@ function NoteCard({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const editBtnRef = useRef<HTMLButtonElement | null>(null);
+  const savingRef = useRef(false);
   const draftRef = useRef<NoteEditDraft>(draft);
   draftRef.current = draft;
   const editInitRef = useRef<NoteEditDraft>(draft);
@@ -3829,26 +3838,39 @@ function NoteCard({
     };
   }, [editing]);
 
-  /** 存笔记（note.save）：执行中防重复提交；失败持续保留错误与恢复提示，笔记内容不动 */
+  const isSavedLocked = note.status === 'saved';
+
+  /** 存笔记（note.save）：同步 ref 锁防同毫秒连点；已存入未改时禁用；失败持续保留错误与恢复提示，笔记内容不动 */
   async function handleSaveNote(): Promise<void> {
-    if (saving) return;
+    if (savingRef.current || isSavedLocked) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const r = (await chrome.runtime.sendMessage({
         type: 'note.save',
         sessionId,
         ...(mid ? { mid } : {}),
-      })) as { ok: boolean; notePath?: string; message?: string };
+      })) as { ok: boolean; notePath?: string; stalePreserved?: boolean; message?: string };
       if (r?.ok) {
         setSaveError('');
-        onNoteSaved(r.notePath);
-        showToast('ok', r.notePath ? `已存入 Obsidian：${r.notePath}` : '已存入 Obsidian');
+        onNoteSaved(r.notePath, r.stalePreserved);
+        if (r.stalePreserved === true) {
+          showToast(
+            'ok',
+            r.notePath
+              ? `旧版已存入 ${r.notePath}；卡片已保留最新编辑，可再次点击「存笔记」`
+              : '旧版已存入；卡片已保留最新编辑',
+          );
+        } else {
+          showToast('ok', r.notePath ? `已存入 Obsidian：${r.notePath}` : '已存入 Obsidian');
+        }
       } else {
         setSaveError(r?.message ?? '未知错误');
       }
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -3880,12 +3902,12 @@ function NoteCard({
         sourceType,
         date,
         tags,
-      })) as { ok: boolean; session?: Session; message?: string };
+      })) as { ok: boolean; session?: Session; changed?: boolean; message?: string };
       if (r?.ok) {
         setEditError('');
         if (r.session) onSessionUpdated(r.session);
         onExitEdit();
-        showToast('ok', '已保存修改');
+        showToast('ok', r.changed === false ? '内容未修改' : '已保存修改');
         setTimeout(() => editBtnRef.current?.focus({ preventScroll: true }), 0);
       } else {
         setEditError(r?.message ?? '未知错误');
@@ -4127,10 +4149,10 @@ function NoteCard({
             }}
           />
           <div
-            class={`note-card-status ${note.status === 'saved' ? 'is-saved' : 'is-draft'}`}
+            class={`note-card-status ${isSavedLocked ? 'is-saved' : 'is-draft'}`}
             data-testid="note-card-status"
           >
-            {note.status === 'saved' ? (
+            {isSavedLocked ? (
               <>
                 <span class="note-card-status-tag">已存入</span>
                 {note.notePath && (
@@ -4141,6 +4163,20 @@ function NoteCard({
                     </span>
                   </>
                 )}
+                {note.savedAt && (
+                  <>
+                    <span class="note-card-sep" aria-hidden="true">·</span>
+                    <span class="note-card-time">{localDateTime(note.savedAt).slice(5, 16)}</span>
+                  </>
+                )}
+              </>
+            ) : note.notePath ? (
+              <>
+                <span class="note-card-status-tag">未存入（有新修改）</span>
+                <span class="note-card-sep" aria-hidden="true">·</span>
+                <span class="note-card-path" title={note.notePath}>
+                  上次：{note.notePath}
+                </span>
                 {note.savedAt && (
                   <>
                     <span class="note-card-sep" aria-hidden="true">·</span>
@@ -4172,19 +4208,26 @@ function NoteCard({
             <button
               type="button"
               class="primary"
-              disabled={saving}
-              title={note.status === 'saved' ? '再次存入将另存为带时间戳的新文件，不会覆盖原文件' : '存入 Obsidian'}
+              disabled={saving || isSavedLocked}
+              title={
+                isSavedLocked
+                  ? '已存入 Obsidian；编辑内容后可另存新副本，或直接发消息指令存入'
+                  : note.notePath
+                    ? '将最新修改另存为带时间戳的新文件，不会覆盖原文件'
+                    : '存入 Obsidian'
+              }
               onClick={() => void handleSaveNote()}
               data-testid="note-save"
             >
               <Icon name="save" />
-              {saving ? '存入中…' : '存笔记'}
+              {saving ? '存入中…' : isSavedLocked ? '已存入' : '存笔记'}
             </button>
-            {note.status === 'saved' && note.notePath && (
+            {note.notePath && (
               <button
                 type="button"
                 class="text-button note-card-open"
                 disabled={saving}
+                title={isSavedLocked ? note.notePath : `打开上次存入的笔记：${note.notePath}`}
                 onClick={() => onOpenNote(note.notePath!)}
                 data-testid="note-open"
               >

@@ -12,16 +12,80 @@ import {
 } from '../shared/storage';
 import { uid, localDateTime } from '../shared/util';
 
+// ---- 同会话写操作串行队列（按 sessionId 分桶，FIFO 串行；不同会话并行） ----
+const sessionLocks = new Map<string, Promise<unknown>>();
+
+export function withSessionLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = sessionLocks.get(sessionId) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(() => fn());
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  sessionLocks.set(sessionId, tail);
+  void tail.then(() => {
+    if (sessionLocks.get(sessionId) === tail) {
+      sessionLocks.delete(sessionId);
+    }
+  });
+  return run;
+}
+
+/** 跨上下文写收口判断：扩展非 Service Worker 上下文（content/popup/offscreen）代理到 SW 排队；
+ *  SW 与 Node 单测环境直接走本地 withSessionLock。 */
+function shouldProxySessionWrite(): boolean {
+  if (typeof chrome === 'undefined' || typeof chrome.runtime?.sendMessage !== 'function') {
+    return false;
+  }
+  const swCtor = (globalThis as { ServiceWorkerGlobalScope?: Function }).ServiceWorkerGlobalScope;
+  if (typeof swCtor === 'function' && typeof self !== 'undefined' && self instanceof swCtor) {
+    return false;
+  }
+  return true;
+}
+
+async function proxySessionOp<T>(op: string, payload: Record<string, unknown>): Promise<T> {
+  const res = (await chrome.runtime.sendMessage({
+    type: 'session.op',
+    op,
+    ...payload,
+  })) as { ok?: boolean; result?: T; message?: string } | undefined;
+  if (!res?.ok) {
+    throw new Error(res?.message || `会话操作失败: ${op}`);
+  }
+  return res.result as T;
+}
+
+/** 清理单条会话中残留的空占位消息（走会话锁/SW 代理，避免裸写撞并发） */
+export async function cleanSessionEmptyPlaceholders(sessionId: string): Promise<Session | null> {
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('cleanSessionEmptyPlaceholders', { sessionId });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    const cleaned = s.messages.filter(
+      (m) => !(m.role === 'assistant' && !m.content && !m.note && !m.error && !m.incomplete),
+    );
+    if (cleaned.length === s.messages.length) return s;
+    const next = { ...s, messages: cleaned };
+    await putSessionRecord(next);
+    return next;
+  });
+}
+
 /** 按更新时间倒序列出；顺带清扫残留的空占位消息（页面中途关闭等场景遗留） */
 export async function listSessions(): Promise<Session[]> {
   const map = await getSessions();
   const list = Object.values(map);
-  for (const s of list) {
-    const cleaned = s.messages.filter(
-      (m) => !(m.role === 'assistant' && !m.content && !m.note && !m.error && !m.incomplete),
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i]!;
+    const hasEmpty = s.messages.some(
+      (m) => m.role === 'assistant' && !m.content && !m.note && !m.error && !m.incomplete,
     );
-    if (cleaned.length !== s.messages.length) {
-      await putSessionRecord({ ...s, messages: cleaned }); // 只写该会话记录
+    if (hasEmpty) {
+      const updated = await cleanSessionEmptyPlaceholders(s.id);
+      if (updated) list[i] = updated;
     }
   }
   return list.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -52,11 +116,16 @@ export async function getSession(id: string): Promise<Session | null> {
 
 /** 追加消息并落盘（只写该会话记录键） */
 export async function appendMessage(sessionId: string, msg: Session['messages'][number]): Promise<Session | null> {
-  const s = await getSessionRecord(sessionId);
-  if (!s) return null;
-  const next = { ...s, messages: [...s.messages, msg], updatedAt: Date.now() };
-  await putSessionRecord(next);
-  return next;
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('appendMessage', { sessionId, msg });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    const next = { ...s, messages: [...s.messages, msg], updatedAt: Date.now() };
+    await putSessionRecord(next);
+    return next;
+  });
 }
 
 /** 按 mid 替换指定占位消息（找不到时追加），只写该会话记录键 */
@@ -65,29 +134,46 @@ export async function replaceMessageByMid(
   mid: string,
   msg: Session['messages'][number],
 ): Promise<Session | null> {
-  const s = await getSessionRecord(sessionId);
-  if (!s) return null;
-  const idx = s.messages.findIndex((m) => m.mid === mid);
-  const messages = [...s.messages];
-  if (idx >= 0) messages[idx] = msg;
-  else messages.push(msg);
-  const next = { ...s, messages, updatedAt: Date.now() };
-  await putSessionRecord(next);
-  return next;
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('replaceMessageByMid', { sessionId, mid, msg });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    const idx = s.messages.findIndex((m) => m.mid === mid);
+    const messages = [...s.messages];
+    if (idx >= 0) messages[idx] = msg;
+    else messages.push(msg);
+    const next = { ...s, messages, updatedAt: Date.now() };
+    await putSessionRecord(next);
+    return next;
+  });
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  await deleteSessionRecord(id);
-  if ((await getActiveSessionId()) === id) {
-    const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
-    await setActiveSessionId(rest[0]?.id);
+  if (shouldProxySessionWrite()) {
+    await proxySessionOp<void>('deleteSession', { id });
+    return;
   }
+  return withSessionLock(id, async () => {
+    await deleteSessionRecord(id);
+    if ((await getActiveSessionId()) === id) {
+      const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
+      await setActiveSessionId(rest[0]?.id);
+    }
+  });
 }
 
 export async function renameSession(id: string, title: string): Promise<void> {
-  const s = await getSessionRecord(id);
-  if (!s) return;
-  await putSessionRecord({ ...s, title });
+  if (shouldProxySessionWrite()) {
+    await proxySessionOp<void>('renameSession', { id, title });
+    return;
+  }
+  return withSessionLock(id, async () => {
+    const s = await getSessionRecord(id);
+    if (!s) return;
+    await putSessionRecord({ ...s, title });
+  });
 }
 
 /** C2 固定来源：把归一化 URL 加入/移出会话的 pinnedSources（随会话记录持久化） */
@@ -96,14 +182,19 @@ export async function setSourcePinned(
   sourceKey: string,
   pinned: boolean,
 ): Promise<Session | null> {
-  const s = await getSessionRecord(sessionId);
-  if (!s) return null;
-  const cur = new Set(s.pinnedSources ?? []);
-  if (pinned) cur.add(sourceKey);
-  else cur.delete(sourceKey);
-  const next = { ...s, pinnedSources: [...cur] };
-  await putSessionRecord(next);
-  return next;
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('setSourcePinned', { sessionId, sourceKey, pinned });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    const cur = new Set(s.pinnedSources ?? []);
+    if (pinned) cur.add(sourceKey);
+    else cur.delete(sourceKey);
+    const next = { ...s, pinnedSources: [...cur] };
+    await putSessionRecord(next);
+    return next;
+  });
 }
 
 /** C5 引入视频字幕：写入/替换会话的字幕源（换视频重新引入即覆盖；随会话记录持久化） */
@@ -111,11 +202,16 @@ export async function setSessionSubtitle(
   sessionId: string,
   source: SessionSubtitleSource,
 ): Promise<Session | null> {
-  const s = await getSessionRecord(sessionId);
-  if (!s) return null;
-  const next = { ...s, subtitleSource: source, updatedAt: Date.now() };
-  await putSessionRecord(next);
-  return next;
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('setSessionSubtitle', { sessionId, source });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    const next = { ...s, subtitleSource: source, updatedAt: Date.now() };
+    await putSessionRecord(next);
+    return next;
+  });
 }
 
 /** 原位编辑+重生成（方案b）：截断该用户消息之后的全部内容，替换文本（保留原邮戳），
@@ -125,20 +221,29 @@ export async function editUserMessageAndRegenerate(
   index: number,
   newText: string,
 ): Promise<{ session: Session; mid: string } | null> {
-  const s = await getSessionRecord(sessionId);
-  if (!s) return null;
-  const target = s.messages[index];
-  if (!target || target.role !== 'user') return null;
-  const mid = uid('m_');
-  const edited: Session['messages'][number] = { ...target, content: newText, ts: Date.now() };
-  const messages: Session['messages'] = [
-    ...s.messages.slice(0, index),
-    edited,
-    { role: 'assistant', content: '', ts: Date.now(), mid },
-  ];
-  const next = { ...s, messages, updatedAt: Date.now() };
-  await putSessionRecord(next);
-  return { session: next, mid };
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<{ session: Session; mid: string } | null>('editUserMessageAndRegenerate', {
+      sessionId,
+      index,
+      newText,
+    });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    const target = s.messages[index];
+    if (!target || target.role !== 'user') return null;
+    const mid = uid('m_');
+    const edited: Session['messages'][number] = { ...target, content: newText, ts: Date.now() };
+    const messages: Session['messages'] = [
+      ...s.messages.slice(0, index),
+      edited,
+      { role: 'assistant', content: '', ts: Date.now(), mid },
+    ];
+    const next = { ...s, messages, updatedAt: Date.now() };
+    await putSessionRecord(next);
+    return { session: next, mid };
+  });
 }
 
 /** T3 归档标识持久化：按 mid 回写消息 archived（taskId 入队时写入；notePath 确认写入成功后回填） */
@@ -147,14 +252,19 @@ export async function markMessageArchived(
   mid: string,
   archived: { taskId: string; notePath?: string },
 ): Promise<Session | null> {
-  const s = await getSessionRecord(sessionId);
-  if (!s) return null;
-  const messages = s.messages.map((m) =>
-    m.role === 'assistant' && m.mid === mid ? { ...m, archived } : m,
-  );
-  const next = { ...s, messages, updatedAt: Date.now() };
-  await putSessionRecord(next);
-  return next;
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('markMessageArchived', { sessionId, mid, archived });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    const messages = s.messages.map((m) =>
+      m.role === 'assistant' && m.mid === mid ? { ...m, archived } : m,
+    );
+    const next = { ...s, messages, updatedAt: Date.now() };
+    await putSessionRecord(next);
+    return next;
+  });
 }
 
 /** 默认目标卡片定位（C1）：会话内全部带 note 的消息中 (note.editedAt ?? note.savedAt ?? 消息 ts) 最大者 */
@@ -178,20 +288,51 @@ export async function updateNoteCard(
   mid: string,
   patch: Partial<NoteCardData>,
 ): Promise<Session | null> {
-  const s = await getSessionRecord(sessionId);
-  if (!s) return null;
-  let found = false;
-  const messages = s.messages.map((m) => {
-    if (m.mid === mid && m.note) {
-      found = true;
-      return { ...m, note: { ...m.note, ...patch } };
-    }
-    return m;
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('updateNoteCard', { sessionId, mid, patch });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    let found = false;
+    const messages = s.messages.map((m) => {
+      if (m.mid === mid && m.note) {
+        found = true;
+        return { ...m, note: { ...m.note, ...patch } };
+      }
+      return m;
+    });
+    if (!found) return null;
+    const next = { ...s, messages, updatedAt: Date.now() };
+    await putSessionRecord(next);
+    return next;
   });
-  if (!found) return null;
-  const next = { ...s, messages, updatedAt: Date.now() };
-  await putSessionRecord(next);
-  return next;
+}
+
+/** 原子读改写会话内指定笔记卡片（仅本地/SW 使用）：在会话锁内读取最新卡片并调用 updater，
+ *  返回非 null patch 时合并写回；返回 null 时不写回并原样返回最新 session 与 card。 */
+export async function mutateNoteCard(
+  sessionId: string,
+  mid: string,
+  updater: (card: NoteCardData) => Partial<NoteCardData> | null,
+): Promise<{ session: Session | null; updated: boolean; card?: NoteCardData }> {
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return { session: null, updated: false };
+    const idx = s.messages.findIndex((m) => m.mid === mid && !!m.note);
+    if (idx < 0) return { session: null, updated: false };
+    const curCard = s.messages[idx]!.note!;
+    const patch = updater(curCard);
+    if (!patch) {
+      return { session: s, updated: false, card: curCard };
+    }
+    const nextCard: NoteCardData = { ...curCard, ...patch };
+    const messages = [...s.messages];
+    messages[idx] = { ...s.messages[idx]!, note: nextCard };
+    const next = { ...s, messages, updatedAt: Date.now() };
+    await putSessionRecord(next);
+    return { session: next, updated: true, card: nextCard };
+  });
 }
 
 /** 按保留天数清理过期会话；返回被删除的 id 列表 */

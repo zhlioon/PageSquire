@@ -8,6 +8,16 @@ export interface RestConn {
   apiKey: string;
 }
 
+/** createOnly 写入时目标路径已存在（412/409 或旧版插件 500 file exists） */
+export class RestConflictError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'RestConflictError';
+    this.status = status;
+  }
+}
+
 export function restConnFromSettings(s: Settings): RestConn {
   const p = Number(s.restPort);
   const port = Number.isInteger(p) && p >= 1 && p <= 65535 ? p : 27123;
@@ -76,20 +86,39 @@ export async function probeRest(
   }
 }
 
-/** 写入笔记（PUT，自动建目录）。relPath 为 vault 相对路径。 */
-export async function putNote(conn: RestConn, relPath: string, content: string): Promise<void> {
+/** 写入笔记（PUT，自动建目录）。relPath 为 vault 相对路径。
+ *  opts.createOnly=true 时附加 If-None-Match: *，若目标已存在抛出 RestConflictError。 */
+export async function putNote(
+  conn: RestConn,
+  relPath: string,
+  content: string,
+  opts?: { createOnly?: boolean },
+): Promise<void> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 30000);
   try {
+    const reqHeaders: Record<string, string> = {
+      ...(headers(conn) as Record<string, string>),
+      ...(opts?.createOnly ? { 'If-None-Match': '*' } : {}),
+    };
     const res = await fetch(vaultUrl(conn, relPath), {
       method: 'PUT',
-      headers: headers(conn),
+      headers: reqHeaders,
       body: content,
       signal: ac.signal,
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new Error(`写入失败 HTTP ${res.status}${body ? `：${body.slice(0, 200)}` : ''}`);
+      const msg = `写入失败 HTTP ${res.status}${body ? `：${body.slice(0, 200)}` : ''}`;
+      if (
+        opts?.createOnly &&
+        (res.status === 412 ||
+          res.status === 409 ||
+          (res.status === 500 && /file exists|already exists/i.test(body)))
+      ) {
+        throw new RestConflictError(msg, res.status);
+      }
+      throw new Error(msg);
     }
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') throw new Error('写入超时（30 秒）');

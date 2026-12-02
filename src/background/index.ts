@@ -26,8 +26,21 @@ import {
   stopRunningTask,
   retryTask,
 } from '../lib/pipeline';
-import type { NoteCardData } from '../shared/types';
-import { pruneExpiredSessions, markMessageArchived, updateNoteCard } from '../lib/sessions';
+import type { ChatMessage, NoteCardData, SessionSubtitleSource } from '../shared/types';
+import {
+  appendMessage,
+  cleanSessionEmptyPlaceholders,
+  deleteSession,
+  editUserMessageAndRegenerate,
+  markMessageArchived,
+  mutateNoteCard,
+  pruneExpiredSessions,
+  renameSession,
+  replaceMessageByMid,
+  setSessionSubtitle,
+  setSourcePinned,
+  updateNoteCard,
+} from '../lib/sessions';
 import { testLlm } from '../lib/llm';
 import { withKeepalive } from '../lib/keepalive';
 import {
@@ -389,6 +402,97 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: true });
         return;
       }
+      case 'session.op': {
+        // 跨上下文会话写收口：content/popup/offscreen 统一经 SW 串行排队，避免并发读改写丢消息
+        const op = (msg as { op?: string }).op;
+        try {
+          let result: unknown;
+          switch (op) {
+            case 'appendMessage': {
+              const { sessionId, msg: chatMsg } = msg as { sessionId: string; msg: ChatMessage };
+              result = await appendMessage(sessionId, chatMsg);
+              break;
+            }
+            case 'replaceMessageByMid': {
+              const { sessionId, mid, msg: chatMsg } = msg as {
+                sessionId: string;
+                mid: string;
+                msg: ChatMessage;
+              };
+              result = await replaceMessageByMid(sessionId, mid, chatMsg);
+              break;
+            }
+            case 'deleteSession': {
+              const { id } = msg as { id: string };
+              await deleteSession(id);
+              result = undefined;
+              break;
+            }
+            case 'renameSession': {
+              const { id, title } = msg as { id: string; title: string };
+              await renameSession(id, title);
+              result = undefined;
+              break;
+            }
+            case 'setSourcePinned': {
+              const { sessionId, sourceKey, pinned } = msg as {
+                sessionId: string;
+                sourceKey: string;
+                pinned: boolean;
+              };
+              result = await setSourcePinned(sessionId, sourceKey, pinned);
+              break;
+            }
+            case 'setSessionSubtitle': {
+              const { sessionId, source } = msg as {
+                sessionId: string;
+                source: SessionSubtitleSource;
+              };
+              result = await setSessionSubtitle(sessionId, source);
+              break;
+            }
+            case 'editUserMessageAndRegenerate': {
+              const { sessionId, index, newText } = msg as {
+                sessionId: string;
+                index: number;
+                newText: string;
+              };
+              result = await editUserMessageAndRegenerate(sessionId, index, newText);
+              break;
+            }
+            case 'markMessageArchived': {
+              const { sessionId, mid, archived } = msg as {
+                sessionId: string;
+                mid: string;
+                archived: { taskId: string; notePath?: string };
+              };
+              result = await markMessageArchived(sessionId, mid, archived);
+              break;
+            }
+            case 'updateNoteCard': {
+              const { sessionId, mid, patch } = msg as {
+                sessionId: string;
+                mid: string;
+                patch: Partial<NoteCardData>;
+              };
+              result = await updateNoteCard(sessionId, mid, patch);
+              break;
+            }
+            case 'cleanSessionEmptyPlaceholders': {
+              const { sessionId } = msg as { sessionId: string };
+              result = await cleanSessionEmptyPlaceholders(sessionId);
+              break;
+            }
+            default:
+              sendResponse({ ok: false, message: `未知会话操作: ${String(op)}` });
+              return;
+          }
+          sendResponse({ ok: true, result });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
       case 'ui.summon': {
         // popup「页面问答」等入口：唤起指定（或当前活动）标签页的浮窗
         const { tabId } = msg as { tabId?: number };
@@ -546,15 +650,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         try {
-          const { notePath } = await withKeepalive(() => saveNoteCard(sessionId, mid));
-          sendResponse({ ok: true, notePath });
+          const { notePath, stalePreserved } = await withKeepalive(() => saveNoteCard(sessionId, mid));
+          sendResponse({
+            ok: true,
+            notePath,
+            ...(stalePreserved ? { stalePreserved: true } : {}),
+          });
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
         }
         return;
       }
       case 'note.updateCard': {
-        // 手动编辑笔记卡片（含元信息）后写回会话记录（置 editedAt，status 不变）
+        // 手动编辑笔记卡片（含元信息）后原子写回：有实质变更时置 editedAt 且 saved→draft（保留 notePath/savedAt）
         const { sessionId, mid, title, body, sourceUrl, sourceType, date, tags } = msg as {
           sessionId?: string;
           mid?: string;
@@ -570,29 +678,50 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         try {
-          const patch: Partial<NoteCardData> = {
-            title: title ?? '',
-            body: body ?? '',
-            editedAt: Date.now(),
-          };
-          if (sourceUrl !== undefined) {
-            patch.sourceUrl = sourceUrl === null ? '' : String(sourceUrl).trim();
-          }
-          if (sourceType === 'bilibili' || sourceType === 'web') {
-            patch.sourceType = sourceType;
-          }
-          if (date !== undefined) {
-            patch.date = date === null ? '' : String(date).trim();
-          }
-          if (tags !== undefined) {
-            patch.tags = normalizeNoteTags(tags);
-          }
-          const session = await updateNoteCard(sessionId, mid, patch);
-          if (!session) {
+          const nextTitle = title ?? '';
+          const nextBody = body ?? '';
+          const hasSourceUrl = sourceUrl !== undefined;
+          const nextSourceUrl = hasSourceUrl ? (sourceUrl === null ? '' : String(sourceUrl).trim()) : undefined;
+          const hasSourceType = sourceType === 'bilibili' || sourceType === 'web';
+          const nextSourceType = hasSourceType ? sourceType : undefined;
+          const hasDate = date !== undefined;
+          const nextDate = hasDate ? (date === null ? '' : String(date).trim()) : undefined;
+          const hasTags = tags !== undefined;
+          const nextTags = hasTags ? normalizeNoteTags(tags) : undefined;
+
+          const res = await mutateNoteCard(sessionId, mid, (cur) => {
+            const curTags = cur.tags ?? [];
+            const tagsChanged =
+              hasTags &&
+              (nextTags!.length !== curTags.length || nextTags!.some((t, i) => t !== curTags[i]));
+            const changed =
+              nextTitle !== cur.title ||
+              nextBody !== cur.body ||
+              (hasSourceUrl && nextSourceUrl !== (cur.sourceUrl ?? '')) ||
+              (hasSourceType && nextSourceType !== (cur.sourceType ?? 'web')) ||
+              (hasDate && nextDate !== (cur.date ?? '')) ||
+              tagsChanged;
+            if (!changed) return null;
+
+            const patch: Partial<NoteCardData> = {
+              title: nextTitle,
+              body: nextBody,
+              editedAt: Date.now(),
+            };
+            if (hasSourceUrl) patch.sourceUrl = nextSourceUrl;
+            if (hasSourceType) patch.sourceType = nextSourceType;
+            if (hasDate) patch.date = nextDate;
+            if (hasTags) patch.tags = nextTags;
+            if (cur.status === 'saved') {
+              patch.status = 'draft';
+            }
+            return patch;
+          });
+          if (!res.session) {
             sendResponse({ ok: false, message: '未找到对应的笔记卡片' });
             return;
           }
-          sendResponse({ ok: true, session });
+          sendResponse({ ok: true, session: res.session, changed: res.updated });
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
         }
