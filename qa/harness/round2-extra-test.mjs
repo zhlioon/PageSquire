@@ -30,10 +30,10 @@ try {
     await chrome.tabs.sendMessage(tabs[0].id, { type: 'ui.show' });
   }, VIDEO_URL);
   await p.getByTestId('ps-panel').waitFor({ timeout: 5000 });
-  const lockedOpen = await p.evaluate(() => {
+  const unlockedOpen = await p.evaluate(() => {
     const cs = getComputedStyle(document.documentElement);
     const b = getComputedStyle(document.body);
-    return cs.overflow === 'hidden' && b.position === 'fixed';
+    return cs.overflow !== 'hidden' && b.position !== 'fixed';
   });
   // 进入全屏：直接 API（页面按钮点击的 pointerdown 在浮窗外会触发「外点收起」——
   // 那是既定行为且与全屏无关；本用例测全屏期间浮窗状态保持，须绕开页面点击）
@@ -57,10 +57,10 @@ try {
     return {
       exited: !document.fullscreenElement,
       panelAlive: !!panel,
-      lockHeld: cs.overflow === 'hidden' && b.position === 'fixed',
+      unlockedAfter: cs.overflow !== 'hidden' && b.position !== 'fixed',
     };
   });
-  // 收起浮窗：宿主滚动完全恢复
+  // 收起浮窗：宿主样式全程未受污染
   const clickDbg = await p.evaluate(() => {
     const host = document.getElementById('__pagesquire_host__');
     const btn = host?.shadowRoot?.querySelector('[data-testid="btn-collapse"]');
@@ -85,9 +85,9 @@ try {
     return cs.overflow !== 'hidden' && b.position !== 'fixed';
   });
   rec.record(
-    'V2-4-video-fullscreen-lock-restore',
-    lockedOpen && fs.fullscreen && fs.panelAlive && afterFs.exited && afterFs.panelAlive && afterFs.lockHeld && restored,
-    `locked=${lockedOpen} fs=${fs.fullscreen} panelAlive=${fs.panelAlive} exitFs=${afterFs.exited} panelAfter=${afterFs.panelAlive} lockHeld=${afterFs.lockHeld} restored=${restored}`,
+    'V2-4-video-fullscreen-panel-alive-no-host-lock',
+    unlockedOpen && fs.fullscreen && fs.panelAlive && afterFs.exited && afterFs.panelAlive && afterFs.unlockedAfter && restored,
+    `unlockedOpen=${unlockedOpen} fs=${fs.fullscreen} panelAlive=${fs.panelAlive} exitFs=${afterFs.exited} panelAfter=${afterFs.panelAlive} unlockedAfter=${afterFs.unlockedAfter} restored=${restored}`,
   );
   await L.shot(p, 'round2-01-fullscreen.png');
   await p.close().catch(() => {});

@@ -173,6 +173,13 @@ try {
   const pB = await ctx.newPage();
   await pB.bringToFront();
   await pB.goto('https://example.org/', { waitUntil: 'load', timeout: 45000 });
+  await pB.waitForTimeout(800);
+  // 新标签默认收起（autoExpand=false 不再继承 floatingVisible），点球展开查看后台续答结果
+  if ((await pB.getByTestId('ps-panel').count()) !== 1) {
+    await pB.getByTestId('ps-ball').waitFor({ timeout: 8000 });
+    await pB.getByTestId('ps-ball').click();
+    await pB.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+  }
   const recovered = await waitText(pB, 'article.answer .answer-content', '流式禁编辑测试（改）', 15000);
   rec.record('S5-edit-regen-survives-tabclose', recovered,
     recovered ? '页B自动出现按改后问题的完整回复' : '未恢复');

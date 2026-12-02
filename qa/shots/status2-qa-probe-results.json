@@ -2,12 +2,12 @@
   {
     "id": "P-A1-search-status-below-body",
     "pass": true,
-    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":\"正在搜索…\",\"searchBelowBody\":true,\"searchVisualBelow\":true,\"hasCursorClass\":false,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":521}"
+    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":\"正在搜索…\",\"searchBelowBody\":true,\"searchVisualBelow\":true,\"hasCursorClass\":false,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":556}"
   },
   {
     "id": "P-A2-search-status-removed-body-kept",
     "pass": true,
-    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":null,\"searchBelowBody\":false,\"searchVisualBelow\":false,\"hasCursorClass\":true,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":1600}"
+    "detail": "{\"streaming\":true,\"bodyText\":\"先给出初步说明，下面我联网核实最新信息。\",\"placeholderText\":null,\"searchStatusText\":null,\"searchBelowBody\":false,\"searchVisualBelow\":false,\"hasCursorClass\":true,\"headGenText\":\"\",\"composerStatusGone\":true,\"modelEntryPresent\":true,\"elapsedMs\":1592}"
   },
   {
     "id": "P-A3-final-answer-with-citations",

@@ -5,7 +5,6 @@
 //
 // A3 迁移（2026-11）：面板改为 430px 宽、上下留边近全高形态（top:58/bottom:22 量级）；
 // 收起态采用紧凑的纯图标 launcher，位置夹紧与展开锚点均按实际尺寸计算。
-// 本文件新增宿主页滚动锁定（A3 已验收方案，自原型 a3.js setPageScrollLocked 逐行移植）。
 import type { BallAnchor } from '../shared/types';
 
 export type { BallAnchor };
@@ -176,6 +175,12 @@ export function updateUiMirror(patch: Partial<UiMirror>): void {
   writeUiMirror({ ...(readUiMirror() ?? { v: 0 }), ...patch });
 }
 
+/** 初始展开判定：仅当 autoExpand 开启时默认展开；否则有本标签页镜像则沿用 m.v === 1
+ *  （同标签页刷新保持展开/收起态），无镜像（新标签页）一律默认为收起（悬浮球） */
+export function initialPanelVisible(autoExpand: boolean, mirror: { v: 0 | 1 } | null): boolean {
+  return autoExpand ? true : (mirror ? mirror.v === 1 : false);
+}
+
 // ===================== 会话按页面绑定（镜像 sids） =====================
 
 /** 按页面绑定条目上限（bindSidToPage 超出删最旧）：一个标签页的浏览过程里通常远达不到，
@@ -245,91 +250,4 @@ export function hostPosFromMirror(): Pos {
     return anchorForPanel(ballPosFromMirror(m) ?? fallback, w);
   }
   return ballPosFromMirror(m) ?? fallback;
-}
-
-// ===================== 宿主页滚动锁定（A3 已验收方案） =====================
-// 展开时锁住宿主滚动与阅读位置，收起/卸载/异常退出可靠恢复。
-// 方案自 design-demos/2026-10-29/a3.js setPageScrollLocked 逐行移植：
-// - 锁定：保存 html/body 内联样式（含 priority）→ html overflow:hidden（有滚动条时
-//   scrollbar-gutter:stable 防横向跳动）+ body position:fixed;top:-y;left:-x;right:0
-// - 解锁：恢复内联样式（scroll-behavior 留到最后，避免平滑滚动干扰恢复）+ scrollTo(x,y)
-// - wheel/touchmove 在浮窗外 preventDefault（document 捕获、passive:false、Ctrl+滚轮放行）
-// - 浮窗内部滚动区用 overscroll-behavior:contain（styles.ts）
-
-type SavedStyleProp = [name: string, value: string, priority: string];
-
-interface PageScrollLock {
-  x: number;
-  y: number;
-  root: SavedStyleProp[];
-  body: SavedStyleProp[];
-  release: () => void;
-}
-
-let pageScrollLock: PageScrollLock | null = null;
-
-function saveStyleProperties(style: CSSStyleDeclaration, names: string[]): SavedStyleProp[] {
-  return names.map((name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
-}
-
-function restoreStyleProperties(style: CSSStyleDeclaration, properties: SavedStyleProp[]): void {
-  for (const [name, value, priority] of properties) {
-    if (value) style.setProperty(name, value, priority);
-    else style.removeProperty(name);
-  }
-}
-
-/** 事件目标是否发生在书童浮窗内（Shadow DOM 重定向后目标是宿主 div 本身） */
-function eventInsideHost(e: Event): boolean {
-  const host = document.getElementById('__pagesquire_host__');
-  const t = e.target as Node | null;
-  return !!host && !!t && (host === t || host.contains(t));
-}
-
-export function setPageScrollLocked(locked: boolean): void {
-  const root = document.documentElement;
-  const body = document.body;
-  if (!root || !body) return;
-  if (locked) {
-    if (pageScrollLock) return;
-    // 浮窗外滚轮/触摸一律拦截（Ctrl+滚轮 = 页面缩放，放行）；浮窗内靠内部滚动区消化
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !eventInsideHost(e)) e.preventDefault();
-    };
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length === 1 && !eventInsideHost(e)) e.preventDefault();
-    };
-    document.addEventListener('wheel', onWheel, { capture: true, passive: false });
-    document.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
-    const release = () => {
-      document.removeEventListener('wheel', onWheel, { capture: true });
-      document.removeEventListener('touchmove', onTouchMove, { capture: true });
-    };
-    pageScrollLock = {
-      x: window.scrollX,
-      y: window.scrollY,
-      root: saveStyleProperties(root.style, ['overflow', 'scrollbar-gutter', 'scroll-behavior']),
-      body: saveStyleProperties(body.style, ['position', 'top', 'left', 'right', 'overflow']),
-      release,
-    };
-    const hadScrollbar = window.innerWidth > root.clientWidth;
-    if (hadScrollbar && getComputedStyle(root).scrollbarGutter === 'auto') {
-      root.style.scrollbarGutter = 'stable';
-    }
-    root.style.overflow = 'hidden';
-    body.style.position = 'fixed';
-    body.style.top = `${-pageScrollLock.y}px`;
-    body.style.left = `${-pageScrollLock.x}px`;
-    body.style.right = '0';
-    body.style.overflow = 'hidden';
-  } else if (pageScrollLock) {
-    const saved = pageScrollLock;
-    pageScrollLock = null;
-    saved.release();
-    restoreStyleProperties(body.style, saved.body);
-    // scroll-behavior 最后恢复：先以当前（默认/上次）行为 scrollTo 回阅读位置
-    restoreStyleProperties(root.style, saved.root.filter(([name]) => name !== 'scroll-behavior'));
-    window.scrollTo(saved.x, saved.y);
-    restoreStyleProperties(root.style, saved.root.filter(([name]) => name === 'scroll-behavior'));
-  }
 }

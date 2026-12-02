@@ -15,9 +15,9 @@
     "detail": "empty=32 handleGone=true 5行=119"
   },
   {
-    "id": "host-scroll-locked-when-expanded",
+    "id": "host-scroll-unlocked-when-expanded",
     "pass": true,
-    "detail": "{\"rootOverflow\":\"hidden\",\"bodyPosition\":\"fixed\",\"bodyTop\":\"0px\"}"
+    "detail": "{\"rootOverflow\":\"\",\"bodyPosition\":\"static\",\"bodyTop\":\"\"}"
   },
   {
     "id": "esc-layer-then-collapse",
@@ -30,9 +30,9 @@
     "detail": "{\"launcher\":true,\"panelGone\":true,\"rootOverflow\":\"\",\"bodyPosition\":\"static\"}"
   },
   {
-    "id": "launcher-reexpand-and-relock",
+    "id": "launcher-reexpand-without-host-lock",
     "pass": true,
-    "detail": "{\"panel\":true,\"againLocked\":true}"
+    "detail": "{\"panel\":true,\"hostUnlocked\":true}"
   },
   {
     "id": "more-menu-two-items",
@@ -55,8 +55,8 @@
     "detail": "{\"open\":true,\"chips\":3,\"custom\":true,\"sources\":true}"
   },
   {
-    "id": "reload-scroll-lock-consistent",
+    "id": "reload-preserves-panel-and-host-unlocked",
     "pass": true,
-    "detail": "{\"rootOverflow\":\"hidden\",\"bodyPosition\":\"fixed\",\"hasHost\":true,\"panelVisible\":true}"
+    "detail": "{\"rootOverflow\":\"\",\"bodyPosition\":\"static\",\"hasHost\":true,\"panelVisible\":true}"
   }
 ]

@@ -126,16 +126,16 @@ try {
   );
   await shot(page, 'smoke-02-composer-tall.png');
 
-  // ---- 4. 展开时宿主滚动锁定（html overflow hidden + body position fixed） ----
-  const locked = await page.evaluate(() => ({
+  // ---- 4. 展开时不锁住宿主页样式（2026-12 滚动跟着鼠标走：不再向 html/body 注入 overflow:hidden / position:fixed） ----
+  const hostUnlocked = await page.evaluate(() => ({
     rootOverflow: document.documentElement.style.overflow,
     bodyPosition: getComputedStyle(document.body).position,
     bodyTop: document.body.style.top,
   }));
   rec.record(
-    'host-scroll-locked-when-expanded',
-    locked.rootOverflow === 'hidden' && locked.bodyPosition === 'fixed',
-    JSON.stringify(locked),
+    'host-scroll-unlocked-when-expanded',
+    hostUnlocked.rootOverflow !== 'hidden' && hostUnlocked.bodyPosition !== 'fixed' && hostUnlocked.bodyTop === '',
+    JSON.stringify(hostUnlocked),
   );
 
   // ---- 5. Esc 逐层：sources layer → Esc 回主界面 → Esc 收起（launcher 出现 + 宿主恢复） ----
@@ -172,17 +172,17 @@ try {
   );
   await shot(page, 'smoke-04-launcher.png');
 
-  // ---- 6. launcher 纯图标点击展开 + 更多菜单三入口 ----
+  // ---- 6. launcher 纯图标点击展开（展开后仍不锁住宿主样式）+ 更多菜单 ----
   await page.getByTestId('ps-ball').click();
   await page.waitForTimeout(600);
   const reopened = await page.evaluate(() => {
     const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
     return {
       panel: !!root?.querySelector('[data-testid=ps-panel]'),
-      againLocked: document.documentElement.style.overflow === 'hidden',
+      hostUnlocked: document.documentElement.style.overflow !== 'hidden' && getComputedStyle(document.body).position !== 'fixed',
     };
   });
-  rec.record('launcher-reexpand-and-relock', reopened.panel && reopened.againLocked, JSON.stringify(reopened));
+  rec.record('launcher-reexpand-without-host-lock', reopened.panel && reopened.hostUnlocked, JSON.stringify(reopened));
 
   await page.evaluate(() => {
     document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=btn-menu]')?.click();
@@ -270,13 +270,10 @@ try {
       hasHost: !!root,
     };
   });
-  // autoExpand 默认 true → 刷新后浮窗自动展开，锁定应重新存在（视为合法）；
-  // 关键断言：宿主存在且样式与展开态自洽（展开=锁定，收起=恢复），此处只验证无"面板不在但锁死"的孤儿态
+  // 刷新后同标签保持展开态，且宿主页始终不被注入 overflow:hidden / position:fixed 锁定样式
   const panelVisible = await inShadow('[data-testid=ps-panel]');
-  const consistent = panelVisible
-    ? afterReload.rootOverflow === 'hidden'
-    : afterReload.rootOverflow !== 'hidden' && afterReload.bodyPosition !== 'fixed';
-  rec.record('reload-scroll-lock-consistent', afterReload.hasHost && consistent, JSON.stringify({ ...afterReload, panelVisible }));
+  const consistent = panelVisible && afterReload.rootOverflow !== 'hidden' && afterReload.bodyPosition !== 'fixed';
+  rec.record('reload-preserves-panel-and-host-unlocked', afterReload.hasHost && consistent, JSON.stringify({ ...afterReload, panelVisible }));
 
   await ctrl.close().catch(() => {});
   await page.close().catch(() => {});

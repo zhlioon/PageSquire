@@ -12,7 +12,7 @@
   {
     "id": "S1b-mirror-has-scroll",
     "pass": true,
-    "detail": "mirror={\"v\":0,\"ballA\":{\"ax\":63,\"axEdge\":\"r\",\"ay\":65,\"ayEdge\":\"b\"},\"w\":430,\"unread\":false,\"scroll\":{\"sid\":\"scrolltest-a\",\"top\":300,\"bottom\":false}}"
+    "detail": "mirror={\"v\":0,\"ballA\":{\"ax\":63,\"axEdge\":\"r\",\"ay\":65,\"ayEdge\":\"b\"},\"w\":430,\"scroll\":{\"sid\":\"scrolltest-a\",\"top\":300,\"bottom\":false}}"
   },
   {
     "id": "S1c-settled-position-restored",

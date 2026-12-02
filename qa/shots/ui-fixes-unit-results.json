@@ -1,0 +1,544 @@
+{
+  "suite": "ui-fixes-unit",
+  "timestamp": "2026-12-02T03:07:26.761Z",
+  "total": 83,
+  "pass": 83,
+  "fail": 0,
+  "byGroup": {
+    "canScrollAxis": {
+      "total": 27,
+      "pass": 27,
+      "fail": 0
+    },
+    "canScrollInWheelDirection": {
+      "total": 5,
+      "pass": 5,
+      "fail": 0
+    },
+    "decideWheel": {
+      "total": 12,
+      "pass": 12,
+      "fail": 0
+    },
+    "isAtBottom": {
+      "total": 9,
+      "pass": 9,
+      "fail": 0
+    },
+    "finishAction": {
+      "total": 16,
+      "pass": 16,
+      "fail": 0
+    },
+    "canClearUnread": {
+      "total": 8,
+      "pass": 8,
+      "fail": 0
+    },
+    "initialPanelVisible": {
+      "total": 6,
+      "pass": 6,
+      "fail": 0
+    }
+  },
+  "cases": [
+    {
+      "group": "canScrollAxis",
+      "name": "delta=0（y 轴）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "delta=0（x 轴）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "clientHeight=0（y 轴，delta>0）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "clientWidth=0（x 轴，delta<0）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "内容刚好装下（scrollHeight-clientHeight=0）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "内容刚好多 1px（差值=1，容差内视为装下）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "内容多 2px 且未到边界（差值=2）→ true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "向上（delta<0）scrollTop=0（已在顶）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "向上（delta<0）scrollTop=1（距顶 1px）→ true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "向左（delta<0）scrollLeft=0（已在左端）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "向下（delta>0）恰好在底（scrollTop+clientH===scrollH）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "向下（delta>0）距底 1px（容差内视为到底）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "向下（delta>0）距底 2px → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "overflowY='auto' → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "overflowY='scroll' → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "overflowY='overlay' → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "overflowY='visible' → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "overflowY='hidden' → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "overflowY='clip' → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "overflowY=''（空串）→ false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "两轴不同·y 向上（overflowY=auto / overflowX=visible）→ true（只看 y）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "两轴不同·y 向上（overflowY=hidden / overflowX=auto）→ false（不受 x 干扰）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "两轴不同·x 向右（overflowX=scroll / overflowY=hidden）→ true（只看 x）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "两轴不同·x 向右（overflowX=clip / overflowY=auto）→ false（不受 y 干扰）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "提前返回·delta=0 不读样式",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "提前返回·clientSize<=0 不读样式",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollAxis",
+      "name": "提前返回·已到边界（恰好在底）不读样式",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollInWheelDirection",
+      "name": "(0,5) 主方向 y（仅 y 可滚→true / 仅 x 可滚→false）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollInWheelDirection",
+      "name": "(3,3) 相等取 y（仅 y 可滚→true / 仅 x 可滚→false）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollInWheelDirection",
+      "name": "(-4,10) |deltaY| 大 → y 轴（仅 y 可滚→true / 仅 x 可滚→false）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollInWheelDirection",
+      "name": "(5,0) 主方向 x（仅 x 可滚→true / 仅 y 可滚→false）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canScrollInWheelDirection",
+      "name": "(4,-3) |deltaX| 大 → x 轴（仅 x 可滚→true / 仅 y 可滚→false）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": "ctrlKey=true → 'pass'（路径含 .panel 且有可滚元素，且不调用 getStyle）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": "deltaX=0 且 deltaY=0 → 'pass'（且不调用 getStyle）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": "路径不含 .panel（收起态悬浮球 + 普通网页节点，即使可滚）→ 'pass'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": "空 path → 'pass'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": ".panel 之前有主方向可滚元素 → 'scroll'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": "嵌套：内层不可滚、外层（.panel）可滚 → 'scroll'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": "嵌套：内层可滚、外层（.panel）不可滚 → 'scroll'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": ".panel 前元素在边界（到底）→ 'block'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": ".panel 前元素滚轮方向不符（只能纵向滚、主方向横向）→ 'block'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": ".panel 前元素 overflow 不符（overflowY=hidden）→ 'block'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": "可滚元素在 .panel 之后（只看 panel 之前的节点）→ 'block'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "decideWheel",
+      "name": "面板本体只能纵向滚、事件主方向横向 → 'block'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "null → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "undefined → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "距底 47 → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "距底 48（默认阈值 48，含边界）→ true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "距底 49 → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "距底 0（内容不满一屏）→ true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "负距底（过滚 -10）→ true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "自定义 threshold=10：距底 10 → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "isAtBottom",
+      "name": "自定义 threshold=10：距底 11 → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=false layerOpen=false pinned=false atBottom=false → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=false layerOpen=false pinned=false atBottom=true → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=false layerOpen=false pinned=true atBottom=false → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=false layerOpen=false pinned=true atBottom=true → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=false layerOpen=true pinned=false atBottom=false → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=false layerOpen=true pinned=false atBottom=true → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=false layerOpen=true pinned=true atBottom=false → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=false layerOpen=true pinned=true atBottom=true → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=true layerOpen=false pinned=false atBottom=false → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=true layerOpen=false pinned=false atBottom=true → 'recheck'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=true layerOpen=false pinned=true atBottom=false → 'none'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=true layerOpen=false pinned=true atBottom=true → 'none'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=true layerOpen=true pinned=false atBottom=false → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=true layerOpen=true pinned=false atBottom=true → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=true layerOpen=true pinned=true atBottom=false → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "finishAction",
+      "name": "visible=true layerOpen=true pinned=true atBottom=true → 'mark'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canClearUnread",
+      "name": "visible=false layerOpen=false atBottom=false → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canClearUnread",
+      "name": "visible=false layerOpen=false atBottom=true → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canClearUnread",
+      "name": "visible=false layerOpen=true atBottom=false → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canClearUnread",
+      "name": "visible=false layerOpen=true atBottom=true → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canClearUnread",
+      "name": "visible=true layerOpen=false atBottom=false → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canClearUnread",
+      "name": "visible=true layerOpen=false atBottom=true → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canClearUnread",
+      "name": "visible=true layerOpen=true atBottom=false → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "canClearUnread",
+      "name": "visible=true layerOpen=true atBottom=true → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "initialPanelVisible",
+      "name": "autoExpand=true 且 mirror=null → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "initialPanelVisible",
+      "name": "autoExpand=true 且 mirror={v:0} → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "initialPanelVisible",
+      "name": "autoExpand=true 且 mirror={v:1} → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "initialPanelVisible",
+      "name": "autoExpand=false 且 mirror=null → false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "initialPanelVisible",
+      "name": "autoExpand=false 且 mirror={v:1} → true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "initialPanelVisible",
+      "name": "autoExpand=false 且 mirror={v:0} → false",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

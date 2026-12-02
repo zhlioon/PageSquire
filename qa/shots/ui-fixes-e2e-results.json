@@ -1,0 +1,77 @@
+[
+  {
+    "id": "U1a-new-tab-collapsed-when-autoexpand-false",
+    "pass": true,
+    "detail": "tabA.expanded=true, ps.ui.floatingVisible=true, tabB.collapsed=true, tabB.expanded=false"
+  },
+  {
+    "id": "U1b-same-tab-reload-preserves-state",
+    "pass": true,
+    "detail": "expandedReload=true, collapsedReload=true"
+  },
+  {
+    "id": "U1c-new-tab-expanded-when-autoexpand-true",
+    "pass": true,
+    "detail": "tabC.expanded=true, tabC.collapsed=false"
+  },
+  {
+    "id": "U2a-dark-bg-breathing-glow-visible-and-no-transform",
+    "pass": true,
+    "detail": "{\"bodyBg\":\"rgb(0, 0, 0)\",\"dataGenerating\":\"1\",\"animName\":\"ps-arrive, ps-ball-glow\",\"anims\":[{\"name\":\"ps-ball-glow\",\"playState\":\"running\"}],\"transform\":\"none\",\"kf50Border\":\"color-mix(in srgb, var(--ps-action-primary) 85%, var(--ps-action-on))\",\"kf50ShadowLayers\":5,\"kf50HasInset\":true,\"kfHasTransform\":false}"
+  },
+  {
+    "id": "U2b-reduced-motion-disables-animation",
+    "pass": true,
+    "detail": "{\"dataGenerating\":\"1\",\"animationName\":\"none\",\"runningGlowAnims\":0}"
+  },
+  {
+    "id": "U3A-expanded-away-from-bottom-completes-shows-dot",
+    "pass": true,
+    "detail": "midDistBottom=1270, doneDistBottom=2000, collapsedDot=true, mirrorUnread=true"
+  },
+  {
+    "id": "U3B-collapsed-dot-reopen-not-bottom-recollapse-keeps-dot",
+    "pass": true,
+    "detail": "initialDot=true, reopenedDistBottom=7419, recollapsedDot=true, mirrorUnread=true"
+  },
+  {
+    "id": "U3C-scroll-to-bottom-clears-dot",
+    "pass": true,
+    "detail": "atBottomDist=0, openUnread=false, collapsedDot=false, collapsedUnread=false"
+  },
+  {
+    "id": "U3D-expanded-at-bottom-completes-no-dot",
+    "pass": true,
+    "detail": "doneDistBottom=0, collapsedDot=false, mirrorUnread=false"
+  },
+  {
+    "id": "U4a-host-page-not-locked-when-panel-expanded",
+    "pass": true,
+    "detail": "{\"htmlInlineOverflow\":\"\",\"htmlInlineGutter\":\"\",\"bodyInlinePosition\":\"\",\"bodyInlineOverflow\":\"\",\"bodyInlineTop\":\"\",\"htmlComputedOverflowY\":\"visible\",\"bodyComputedPosition\":\"static\",\"bodyComputedOverflowY\":\"visible\",\"scrollY\":400}"
+  },
+  {
+    "id": "U4b-host-scrolls-under-cursor-even-when-composer-focused",
+    "pass": true,
+    "detail": "focusOk=true, stillFocused=true, y: 400 -> 720 -> 540"
+  },
+  {
+    "id": "U4c-messages-scrolls-independently-and-no-chain-at-bounds",
+    "pass": true,
+    "detail": "msgTop: 4248->4008, hostY: base=540, mid=540, topOver=540, botOver=540"
+  },
+  {
+    "id": "U4d-multiline-composer-scrolls-internally-and-no-chain",
+    "pass": true,
+    "detail": "ta(sH=571,cH=280,ov=auto,top=180), hostY: base=540, down=540, botOver=540, topOver=540"
+  },
+  {
+    "id": "U4e-non-scrollable-header-and-toolbar-do-not-chain",
+    "pass": true,
+    "detail": "hostY: base=540, afterHead=540, afterBar=540"
+  },
+  {
+    "id": "U4f-collapsed-ball-wheel-passes-through-to-host",
+    "pass": true,
+    "detail": "hostY: 540 -> 800"
+  }
+]

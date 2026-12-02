@@ -35,6 +35,7 @@ const SHELL_CSS = `
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 /* U1：面板左缘拖拽调宽手柄 */
@@ -219,6 +220,7 @@ const SHELL_CSS = `
   border: 0;
   resize: vertical;
   outline: 0;
+  overscroll-behavior: contain;
   font-family: var(--ps-font);
   font-size: var(--ps-font-body);
   line-height: 1.8;
@@ -270,6 +272,7 @@ const SHELL_CSS = `
   border-radius: 9px;
   padding: 10px 12px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   margin: 0 0 15px;
   font-size: 12.5px;
   line-height: 1.6;
@@ -583,7 +586,7 @@ const SHELL_CSS = `
   color: var(--ps-text-primary);
   width: 100%;
 }
-.cmd-form textarea { min-height: 54px; resize: vertical; }
+.cmd-form textarea { min-height: 54px; resize: vertical; overscroll-behavior: contain; }
 .cmd-form .row { display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ===== layers（.layer 全屏覆盖：history / sources / transcript / pagefull / tasks / note） ===== */
@@ -951,6 +954,7 @@ const SHELL_CSS = `
 .note-card-edit-body {
   min-height: 180px;
   resize: vertical;
+  overscroll-behavior: contain;
   line-height: var(--ps-line-height-body);
   font-family: var(--ps-font);
 }
@@ -1020,16 +1024,30 @@ const SHELL_CSS = `
   border: 2px solid var(--ps-surface-panel);
   pointer-events: none;
 }
-/* E8：活动中（生成中或后台任务运行中）→ 朱砂光晕明暗呼吸；只动 box-shadow（每帧叠加并保留
-   基础面板阴影），禁止 transform 缩放/位移——球贴屏幕角落，位移会被误感知 */
+/* E8：活动中（生成中或后台任务运行中）→ 朱砂描边与多层亮环光晕明暗呼吸；只动
+   border-color 与 box-shadow（保留基础面板阴影，混入亮白以兼顾纯黑与纯白宿主页对比度），
+   禁止 transform 缩放/位移——球贴屏幕角落，位移会被误感知 */
 .launcher.is-generating { animation: ps-arrive 0.2s ease, ps-ball-glow 2.4s ease-in-out infinite; }
 
 @keyframes ps-breathe { 50% { opacity: 0.3; } }
 @keyframes ps-ball-glow {
-  0%, 100% { box-shadow: var(--ps-shadow-panel); }
+  0%, 100% {
+    border-color: var(--ps-border-warm);
+    box-shadow:
+      var(--ps-shadow-panel),
+      inset 0 0 0 0 color-mix(in srgb, var(--ps-action-primary) 0%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--ps-action-primary) 0%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--ps-action-primary) 0%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--ps-action-primary) 0%, transparent);
+  }
   50% {
-    box-shadow: var(--ps-shadow-panel),
-      0 0 10px 2px color-mix(in srgb, var(--ps-action-primary) 40%, transparent);
+    border-color: color-mix(in srgb, var(--ps-action-primary) 85%, var(--ps-action-on));
+    box-shadow:
+      var(--ps-shadow-panel),
+      inset 0 0 0 1px color-mix(in srgb, var(--ps-action-primary) 42%, transparent),
+      0 0 0 2px color-mix(in srgb, color-mix(in srgb, var(--ps-action-primary) 72%, var(--ps-action-on)) 90%, transparent),
+      0 0 12px 3px color-mix(in srgb, color-mix(in srgb, var(--ps-action-primary) 72%, var(--ps-action-on)) 78%, transparent),
+      0 0 20px 5px color-mix(in srgb, color-mix(in srgb, var(--ps-action-primary) 62%, var(--ps-action-on)) 45%, transparent);
   }
 }
 @keyframes ps-arrive {

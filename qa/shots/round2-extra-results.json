@@ -1,8 +1,8 @@
 [
   {
-    "id": "V2-4-video-fullscreen-lock-restore",
+    "id": "V2-4-video-fullscreen-panel-alive-no-host-lock",
     "pass": true,
-    "detail": "locked=true fs=true panelAlive=true exitFs=true panelAfter=true lockHeld=true restored=true"
+    "detail": "unlockedOpen=true fs=true panelAlive=true exitFs=true panelAfter=true unlockedAfter=true restored=true"
   },
   {
     "id": "V8-5-shortcut-record-conflict-esc",

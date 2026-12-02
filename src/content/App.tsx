@@ -64,13 +64,14 @@ import {
   sidForPage,
   bindSidToPage,
   migrateMirrorSid,
-  setPageScrollLocked,
+  initialPanelVisible,
   PANEL_MIN_W,
   PANEL_DEFAULT_W,
   type Pos,
   type BallAnchor,
   type ScrollMemo,
 } from './ui-layout';
+import { isAtBottom, canClearUnread, finishAction } from './unread-rules';
 import {
   PANEL_SHORTCUT_META,
   resolvePanelShortcuts,
@@ -141,15 +142,19 @@ interface Props {
 }
 
 export function App({ setHostPos, drainPending }: Props) {
-  // 初始可见性：镜像优先（同标签页刷新零闪现）；无镜像（跨站首次进入本标签页）
-  // 先按收起渲染，异步读回真实状态后再纠正——宁可晚点展开也不闪现收起
+  // 初始可见性：镜像优先（同标签页刷新零闪现）；无镜像（新标签页首次进入）
+  // 先按收起渲染，异步读回 autoExpand 等设置后再纠正——宁可晚点展开也不闪现收起
   const [visible, setVisible] = useState<boolean>(() => (readUiMirror()?.v ?? 0) === 1);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState<Session | null>(null);
   const [streaming, setStreaming] = useState(false);
-  /** D6 未读红点：收起期间回答收尾时置位（finishAssistant 统一收尾），点开面板清除；
-   *  初始从镜像恢复——刷新/站内跳转回来红点仍在，用户点开才清 */
+  /** D6 未读红点：回答收尾时若用户未读到最新输出（收起态、在覆盖层或上滚停在上方历史）置位，
+   *  仅当面板展开、位于主对话视图且消息区已滚到底部时清除；初始从镜像恢复 */
   const [unread, setUnread] = useState<boolean>(() => readUiMirror()?.unread === true);
+  const unreadRef = useRef(unread);
+  unreadRef.current = unread;
+  /** 挂载首次会话加载是否完成：防止刷新展开首帧 active 尚未读回（空容器）时提前误清 unread */
+  const [sessionsReady, setSessionsReady] = useState(false);
   const [streamText, setStreamText] = useState('');
   const [searchStage, setSearchStage] = useState<'search' | 'read' | null>(null);
   /** 正在执行的工具状态文案（tool.status 端口消息驱动；null = 无工具在执行） */
@@ -293,7 +298,7 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 发送新消息时强制跟随一次（用户可能在上方阅读，自己的新消息仍应滚入视野） */
   const forceFollowRef = useRef(false);
   /** U5b：消息区阅读位置记忆（收起/刷新后重开恢复）；sid 与当前会话一致才恢复 */
-  const scrollMemoRef = useRef<ScrollMemo | null>(null);
+  const scrollMemoRef = useRef<ScrollMemo | null>(readUiMirror()?.scroll ?? null);
   /** 阅读位置防抖写镜像（滚动停顿后落 sessionStorage，供展开态 F5 恢复） */
   const scrollSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 任务队列快照（storage 事件驱动刷新；tasks layer 与对话内任务卡数据源） */
@@ -343,7 +348,7 @@ export function App({ setHostPos, drainPending }: Props) {
   activeRef.current = active;
   const streamingRef = useRef(false);
   streamingRef.current = streaming;
-  /** 面板可见性实时镜像（finishAssistant 收尾时读取：收尾那一刻处于收起态才置未读红点） */
+  /** 面板可见性实时镜像（finishAssistant 收尾与已读判定时读取，避免异步闭包滞后一帧） */
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   /** 发送锁：在任何 await 之前同步置位，杜绝双发竞态 */
@@ -416,11 +421,11 @@ export function App({ setHostPos, drainPending }: Props) {
           panelPosRef.current = p;
           setPanelPosState(p);
         }
-        // 镜像 = 本标签页上次的用户选择，优先于全局 floatingVisible（另一标签页的收起不应牵连本页刷新）；
+        // 初始展开判定：仅当 autoExpand 开启时默认展开；否则有本标签页镜像则沿用 m.v === 1
+        // （同标签页刷新保持展开/收起态），无镜像（新标签页）一律默认为收起（悬浮球），不再沿用全局 floatingVisible。
         // 读回后回写完整快照：autoExpand 用户从未点过球/收起，不回写则每次加载都要"球→面板"纠偏一次
-        const showInitial = settings.autoExpand ? true : (m ? m.v === 1 : ui.floatingVisible);
+        const showInitial = initialPanelVisible(settings.autoExpand, m);
         setVisible(showInitial);
-        if (showInitial) clearUnread(); // D6：挂载即展开（镜像展开态/autoExpand）→ 面板可见视为已读
         // 挂载回写镜像（布局快照）：ballA 写的是「全局球位的本地缓存」初值——镜像/全局记忆
         // 解析出的最终锚点（无则默认位），刷新首帧同步直达；此后本页拖拽与 storage.onChanged
         // 的跨标签页同步都会刷新这份缓存（镜像不再是独立球位记忆源，刷新不回跳）。
@@ -440,6 +445,7 @@ export function App({ setHostPos, drainPending }: Props) {
           w: Math.round(panelWRef.current),
         });
         await refreshSessions(true);
+        setSessionsReady(true);
         void refreshTasks();
         refreshModelInfo(); // 输入区模型切换入口的初始数据（经 background，脱敏回执）
         const cmds = await getQuickCommands();
@@ -456,6 +462,7 @@ export function App({ setHostPos, drainPending }: Props) {
         // 默认位锚点渲染（ballPos state 首帧初值即 defaultBallPos），球绝不因存储故障永不出现
         if (ballAnchorRef.current == null) ballAnchorRef.current = toBallAnchor(defaultBallPos());
         setAnchorReady(true);
+        setSessionsReady(true);
       }
     })();
   }, []);
@@ -521,12 +528,6 @@ export function App({ setHostPos, drainPending }: Props) {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-
-  // A3 宿主页滚动锁定：展开锁、收起/卸载恢复（方案见 ui-layout.ts setPageScrollLocked）
-  useEffect(() => {
-    setPageScrollLocked(visible);
-  }, [visible]);
-  useEffect(() => () => setPageScrollLocked(false), []);
 
   /** U1：左缘拖拽调宽（宽度持久化 ps.ui.panelWidth，重开恢复并夹紧视口）。
    *  拖拽起点用当前显示宽度（effW）而非偏好宽度：窄视口收拢后从实际宽度起算，
@@ -711,7 +712,33 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => chrome.runtime.onMessage.removeListener(listener);
   }, []);
 
-  // ---- 1h H1/H2 支撑：程序滚动豁免与钉底状态同步 ----
+  // ---- 1h H1/H2 支撑：程序滚动豁免、已读到底部判定与钉底状态同步 ----
+
+  /** 判断消息区是否已滚动到底部（内容不满一屏自然满足；容器未挂载时视为未在底部） */
+  function isAtMessagesBottom(el: HTMLElement | null = scrollRef.current): boolean {
+    return isAtBottom(el);
+  }
+
+  /** D6：置位未读红点（ref + state + 镜像三写） */
+  function markUnread(): void {
+    unreadRef.current = true;
+    setUnread(true);
+    updateUiMirror({ unread: true });
+  }
+
+  /** D6：清除未读红点（ref + state + 镜像三写；仅在当前存在未读时写镜像，避免每次滚动无谓写存储） */
+  function clearUnread(): void {
+    if (!unreadRef.current && readUiMirror()?.unread !== true) return;
+    unreadRef.current = false;
+    setUnread(false);
+    updateUiMirror({ unread: false });
+  }
+
+  /** D6：仅当面板展开、位于主对话视图且消息区已滚到底部（含不满一屏）时清除未读红点 */
+  function clearUnreadIfRead(): void {
+    if (!canClearUnread({ visible: visibleRef.current, layerOpen: layerStateRef.current !== null, atBottom: isAtMessagesBottom(scrollRef.current) })) return;
+    clearUnread();
+  }
 
   /** 程序滚动封装：置豁免标志后设 scrollTop，rAF 复位（见 programmaticRef 注释） */
   function programmaticScrollTo(el: HTMLElement, top: number): void {
@@ -737,13 +764,14 @@ export function App({ setHostPos, drainPending }: Props) {
     syncPinnedState();
   }
 
-  /** H2：回底悬浮钮点击——滚到底 + 恢复钉底跟随 + 按钮消失 */
+  /** H2：回底悬浮钮点击——滚到底 + 恢复钉底跟随 + 按钮消失 + 若在主对话底部则清未读 */
   function onScrollBottomClick(): void {
     const el = scrollRef.current;
     if (!el) return;
     pinnedRef.current = true;
     programmaticScrollTo(el, el.scrollHeight);
     syncPinnedState();
+    clearUnreadIfRead();
   }
 
   // H1 stick-to-bottom（主流跟随方案）：钉底跟随状态只由用户真实滚动行为改变——滚轮/
@@ -758,6 +786,7 @@ export function App({ setHostPos, drainPending }: Props) {
       pinnedRef.current = true;
       programmaticScrollTo(el, el.scrollHeight);
       syncPinnedState();
+      clearUnreadIfRead();
       return;
     }
     if (pinnedRef.current) {
@@ -812,8 +841,9 @@ export function App({ setHostPos, drainPending }: Props) {
     requestAnimationFrame(() => {
       programmaticRef.current = false;
       lastScrollTopRef.current = el.scrollTop;
-      pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+      pinnedRef.current = isAtMessagesBottom(el);
       syncPinnedState();
+      clearUnreadIfRead();
     });
   }
 
@@ -858,8 +888,9 @@ export function App({ setHostPos, drainPending }: Props) {
         programmaticRef.current = false;
       });
     }
-    pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+    pinnedRef.current = isAtMessagesBottom(el);
     syncPinnedState();
+    clearUnreadIfRead();
   }, [visibleCards, tasks]);
 
   // ---- 输入框高度自适应：随内容行数增减，上限夹紧（手动拖拽调高已移除） ----
@@ -908,6 +939,15 @@ export function App({ setHostPos, drainPending }: Props) {
     ro.observe(panel);
     return () => ro.disconnect();
   }, [visible]);
+
+  // D6：仅当面板展开、位于主对话视图且消息区已滚到底部（含不满一屏）时清除未读红点。
+  // 声明在 U5b 滚动恢复与 syncComposerHeight 之后，确保基于恢复并布局完成后的真实位置判定；
+  // 挂载首次会话加载完成（sessionsReady）前不清除，避免把尚待恢复到上方历史位置的未读误清。
+  useEffect(() => {
+    if (!visible || layer !== null || !sessionsReady) return;
+    if (pendingLocateKeyRef.current) return; // 定位卡片后由 scrollMessageChildIntoView 的 rAF 复检
+    clearUnreadIfRead();
+  }, [visible, layer, active?.id, sessionsReady]);
 
   async function refreshSessions(followActive: boolean) {
     const list = await listSessions();
@@ -1054,21 +1094,15 @@ export function App({ setHostPos, drainPending }: Props) {
     }, 400);
   }
 
-  /** D6：打开面板即清未读红点（收起→展开的所有入口调用；与任务红点语义一致，ref+镜像双写） */
-  function clearUnread(): void {
-    setUnread(false);
-    updateUiMirror({ unread: false });
-  }
-
   function toggle() {
     captureScrollNow(); // U5b：收起前记录阅读位置（展开方向球态无容器，自动 no-op）
     resetTaskCards(); // B2：收起面板 → 任务卡片消失
     setEditingNoteKey(null);
     setMenuOpen(false);
     setLayer(null);
-    if (!visible) clearUnread(); // D6：收起→展开即清未读红点
     setVisible((v) => {
       const nv = !v;
+      visibleRef.current = nv;
       updateUiMirror({ v: nv ? 1 : 0 });
       setUiState({ floatingVisible: nv });
       if (nv) setTimeout(() => inputRef.current?.focus(), 50);
@@ -1077,7 +1111,6 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }
   function show(focusInput = true) {
-    clearUnread(); // D6：展开入口即清未读红点（已展开时重复清除无害）
     setVisible(true);
     updateUiMirror({ v: 1 });
     setUiState({ floatingVisible: true });
@@ -1453,11 +1486,28 @@ export function App({ setHostPos, drainPending }: Props) {
     pendingMidRef.current = null;
     accRef.current = '';
     searchRef.current = undefined;
-    // D6：收尾那一刻面板处于收起态 → 置未读红点（完成/错误/断连/停止同口径；点开面板清除）。
-    // 必须读实时 ref：上面 await 期间用户可能已点开面板，state 闭包可能滞后一帧。
-    if (!visibleRef.current) {
-      setUnread(true);
-      updateUiMirror({ unread: true });
+    // D6：收尾那一刻面板处于收起态，或面板虽展开但未处于主对话视图底部（在覆盖层或上滚看历史）
+    // → 置未读红点（完成/错误/断连/停止同口径；仅在真正读到底部时清除）。
+    // 必须读实时 ref：上面 await 期间用户可能已展开/收起/切层/滚动，state 闭包可能滞后一帧。
+    // 判定规则收在 unread-rules.ts 的 finishAction（纯函数，可单测）。
+    const action = finishAction({
+      visible: visibleRef.current,
+      layerOpen: layerStateRef.current !== null,
+      pinned: pinnedRef.current,
+      atBottom: isAtMessagesBottom(scrollRef.current),
+    });
+    if (action === 'mark') {
+      markUnread();
+    } else if (action === 'recheck') {
+      // 未钉底但渲染前刚好距底≤48（例如原本不满一屏时上拨过滚轮）：待本帧最终内容/卡片渲染
+      // 完成后复检一次，若内容撑出视口导致实际未在底部，补置未读红点。
+      const sid = sessionId;
+      requestAnimationFrame(() => {
+        if (activeRef.current?.id !== sid) return;
+        if (!visibleRef.current || layerStateRef.current !== null || !isAtMessagesBottom(scrollRef.current)) {
+          markUnread();
+        }
+      });
     }
   }
 
@@ -2017,6 +2067,7 @@ export function App({ setHostPos, drainPending }: Props) {
       if (host.contains(e.target as Node)) return; // 浮窗内（含胶囊）按下不收起
       captureScrollNow(); // U5b：收起前记录阅读位置
       resetTaskCards(); // B2：收起面板 → 任务卡片消失
+      visibleRef.current = false;
       setVisible(false);
       updateUiMirror({ v: 0 });
       void setUiState({ floatingVisible: false });
@@ -2293,7 +2344,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const activeModelEntry = modelInfo?.profiles.find((p) => p.id === modelInfo.activeId);
   /** D6 两态（仅收起态 launcher）：活动中 = 回答生成中或后台任务运行中（光晕呼吸，不渲染红点差异） */
   const ballActive = streaming || hasRunning;
-  /** D6 两态：有新事项 = 生成完成未读或任务待确认/失败（红点常亮，点开面板清除） */
+  /** D6 两态：有新事项 = 生成完成未读或任务待确认/失败（红点常亮，读到主对话底部清除） */
   const hasBallDot = unread || tasks.some((t) => t.status === 'review' || t.status === 'failed');
 
   if (!anchorReady) {
@@ -2318,7 +2369,7 @@ export function App({ setHostPos, drainPending }: Props) {
           onClick={onBallClick}
         >
           <Logo class="logo" size={20} />
-          {/* D6：有新事项（生成完成未读或任务待确认/失败）→ 红点常亮，点开面板清除（无脉动）；
+          {/* D6：有新事项（生成完成未读或任务待确认/失败）→ 红点常亮，读到主对话底部清除（无脉动）；
               E8：活动中（生成中或任务运行中）→ is-generating 光晕呼吸（reduced-motion 下 CSS 降级为常态） */}
           {hasBallDot && <span class="ball-dot" data-testid="ball-dot" />}
         </button>
@@ -2835,12 +2886,13 @@ export function App({ setHostPos, drainPending }: Props) {
                 lastScrollTopRef.current = top;
                 return;
               }
-              const away = el.scrollHeight - top - el.clientHeight;
+              const atBottom = isAtMessagesBottom(el);
               if (top < lastScrollTopRef.current - 1) {
                 setPinnedBoth(false); // 用户上滚回看上方 → 解除钉底（内容增长永不走到这里）
-              } else if (away <= 48) {
+              } else if (atBottom) {
                 setPinnedBoth(true); // 用户滚回底部附近 → 恢复钉底
               }
+              if (atBottom) clearUnreadIfRead();
               lastScrollTopRef.current = top;
               const sid = activeRef.current?.id;
               if (sid) {

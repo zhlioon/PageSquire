@@ -2,7 +2,7 @@
   {
     "id": "B1-f5-keeps-session",
     "pass": true,
-    "detail": "sent=true F5后 userB1=1 aiB1=1 sids=[{\"u\":\"http://127.0.0.1:59731/p1.html\",\"sid\":\"s_mx4kt2lp0era64mf\"}]"
+    "detail": "sent=true F5后 userB1=1 aiB1=1 sids=[{\"u\":\"http://127.0.0.1:59731/p1.html\",\"sid\":\"s_mx4wgkkg09s7g745\"}]"
   },
   {
     "id": "B2-new-path-blank-session",
@@ -12,7 +12,7 @@
   {
     "id": "B3-back-restores-session",
     "pass": true,
-    "detail": "回退后 userB1=1 aiB1=1 sids=[{\"u\":\"http://127.0.0.1:59731/p1.html\",\"sid\":\"s_mx4kt2lp0era64mf\"}]"
+    "detail": "回退后 userB1=1 aiB1=1 sids=[{\"u\":\"http://127.0.0.1:59731/p1.html\",\"sid\":\"s_mx4wgkkg09s7g745\"}]"
   },
   {
     "id": "B4-crossorigin-blank-then-restore",
@@ -22,12 +22,12 @@
   {
     "id": "B5-spa-pushstate-switches-blank",
     "pass": true,
-    "detail": "sent=true 切换前msgs=2 pushState→空白耗时=504ms（800ms 轮询检测） sids=[{\"u\":\"http://127.0.0.1:59731/spa.html\",\"sid\":\"s_mx4kt7ryz69hm8bx\"}]（/spa2 空白无绑定，/spa.html 绑定保留）"
+    "detail": "sent=true 切换前msgs=2 pushState→空白耗时=439ms（800ms 轮询检测） sids=[{\"u\":\"http://127.0.0.1:59731/spa.html\",\"sid\":\"s_mx4wgpvm4obo14mm\"}]（/spa2 空白无绑定，/spa.html 绑定保留）"
   },
   {
     "id": "B6-midstream-spa-switch",
     "pass": true,
-    "detail": "切换=true 旧会话msgs=2 末条role=assistant incomplete=stopped 保留部分=true 模型请求中止 0→1 sids=[{\"u\":\"http://127.0.0.1:59731/spa.html\",\"sid\":\"s_mx4kt7ryz69hm8bx\"},{\"u\":\"http://127.0.0.1:59731/spa2\",\"sid\":\"s_mx4kt8inef5b5sz9\"}]"
+    "detail": "切换=true 旧会话msgs=2 末条role=assistant incomplete=stopped 保留部分=true 模型请求中止 0→1 sids=[{\"u\":\"http://127.0.0.1:59731/spa.html\",\"sid\":\"s_mx4wgpvm4obo14mm\"},{\"u\":\"http://127.0.0.1:59731/spa2\",\"sid\":\"s_mx4wgqm0zzmivjis\"}]"
   },
   {
     "id": "B8-perTab-off-follows-global",
@@ -52,7 +52,7 @@
   {
     "id": "B12-continue-chips-regression",
     "pass": true,
-    "detail": "blank=true chip0=\"QA-SPA-路由页 · 12-01 18:502026-12-01 18:50\" toast=true 接续后msgs=2(已带消息) 追加发送=true sessions 4→4 msgs=2→4(+2) 本页绑定=[{\"u\":\"http://127.0.0.1:59731/p2.html\",\"sid\":\"s_mx4kt8inef5b5sz9\"}] 落入会话=s_mx4kt8inef5b5sz9"
+    "detail": "blank=true chip0=\"QA-SPA-路由页 · 12-02 00:172026-12-02 00:17\" toast=true 接续后msgs=2(已带消息) 追加发送=true sessions 4→4 msgs=2→4(+2) 本页绑定=[{\"u\":\"http://127.0.0.1:59731/p2.html\",\"sid\":\"s_mx4wgqm0zzmivjis\"}] 落入会话=s_mx4wgqm0zzmivjis"
   },
   {
     "id": "B13-options-label-text",
