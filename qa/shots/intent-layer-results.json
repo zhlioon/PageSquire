@@ -87,7 +87,7 @@
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mx4vdd1kz40cadr9 reply=ok tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
+    "detail": "task=t_mx5humn3k7yp6s0k reply=ok tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
   },
   {
     "id": "F6-stop-running",

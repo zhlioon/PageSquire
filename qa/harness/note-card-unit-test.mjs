@@ -39,7 +39,7 @@ const chatMod = await bundleModule('src/background/chat.ts', 'chat.bundle.mjs');
 const { normalizeNoteTags, stripDuplicateH1, composeNote } = pipelineMod;
 const { findDefaultNoteCard } = sessionsMod;
 const { translateRestError } = localRestMod;
-const { buildLlmMessages } = chatMod;
+const { buildLlmMessages, composeNoteTurnText, SEARCH_UNAVAILABLE_NOTICE } = chatMod;
 
 const results = [];
 let pass = 0;
@@ -362,6 +362,156 @@ function deepEq(a, b) {
     '卡片消息 content==="" 不作为空助手消息误入历史（上下文由 system 卡片清单承载）',
     emptyAssistant.length === 0 && nonSystem.length === 3 && sysMulti.includes('1. 第一张卡') && sysMulti.includes('2. 第二张卡'),
     JSON.stringify(nonSystem.map((m) => ({ role: m.role, content: m.content }))),
+  );
+
+  // R3 新增：带同轮文字（content 非空）的卡片消息——文字作为 assistant 消息进入上下文，卡片清单块仍存在
+  const withTextSession = {
+    messages: [
+      { role: 'user', content: '整理一份笔记', ts: 100 },
+      {
+        role: 'assistant',
+        content: '已按页面要点整理，主要依据「核心原则」一节。',
+        ts: 200,
+        mid: 'm_text_card',
+        note: {
+          title: '带文字的卡片',
+          body: '卡片正文内容',
+          status: 'draft',
+          sourceUrl: 'https://example.com/x',
+          sourceType: 'web',
+          date: '2026-12-02 10:00',
+          tags: [],
+        },
+      },
+      { role: 'user', content: '继续追问', ts: 300 },
+    ],
+  };
+  const withTextMsgs = buildLlmMessages(withTextSession);
+  const withTextSys = String(withTextMsgs[0]?.content ?? '');
+  const textAssistant = withTextMsgs.filter(
+    (m) => m.role === 'assistant' && m.content === '已按页面要点整理，主要依据「核心原则」一节。',
+  );
+  check(
+    g,
+    '带文字卡片消息：同轮文字作为 assistant 消息进入上下文',
+    textAssistant.length === 1,
+    JSON.stringify(withTextMsgs.map((m) => ({ role: m.role, content: String(m.content).slice(0, 40) }))),
+  );
+  check(
+    g,
+    '带文字卡片消息：system 卡片清单块仍存在（含卡片标题与默认目标标识）',
+    withTextSys.includes('【笔记卡片清单】') && withTextSys.includes('1. 带文字的卡片（6 字｜draft｜默认目标）'),
+    withTextSys.slice(withTextSys.indexOf('【笔记卡片清单】'), withTextSys.indexOf('【笔记卡片清单】') + 160),
+  );
+  check(
+    g,
+    '带文字卡片消息：system 默认目标全文块仍存在',
+    withTextSys.includes('【默认目标笔记卡片全文｜带文字的卡片】\n卡片正文内容'),
+  );
+  // 无文字卡片消息仍不进历史（与上一条合并核验既有的 continue 分支）
+  const mixedMsgs = buildLlmMessages({
+    messages: [
+      { role: 'user', content: '第一问', ts: 100 },
+      { role: 'assistant', content: '', ts: 200, mid: 'm_empty', note: { title: '空文字卡', body: 'x', status: 'draft' } },
+      { role: 'assistant', content: '有文字卡同轮说明', ts: 300, mid: 'm_full', note: { title: '有文字卡', body: 'y', status: 'draft' } },
+      { role: 'user', content: '第二问', ts: 400 },
+    ],
+  });
+  const mixedNonSystem = mixedMsgs.slice(1);
+  check(
+    g,
+    '混合会话：无文字卡片不进历史、有文字卡片进历史（user 两条 + assistant 文字一条 = 3 条）',
+    mixedNonSystem.length === 3 &&
+      mixedNonSystem.filter((m) => m.role === 'user').length === 2 &&
+      mixedNonSystem.some((m) => m.role === 'assistant' && m.content === '有文字卡同轮说明'),
+    JSON.stringify(mixedNonSystem.map((m) => ({ role: m.role, content: String(m.content).slice(0, 30) }))),
+  );
+}
+
+// ============================================================
+// 7. composeNoteTurnText + SEARCH_UNAVAILABLE_NOTICE (src/background/chat.ts, R3 新增)
+// ============================================================
+{
+  const g = 'composeNoteTurnText';
+  check(
+    g,
+    'SEARCH_UNAVAILABLE_NOTICE 常量值精确匹配',
+    SEARCH_UNAVAILABLE_NOTICE === '当前模型不支持联网搜索，以下回答未联网核实。\n\n',
+    JSON.stringify(SEARCH_UNAVAILABLE_NOTICE),
+  );
+  // 空文字不加前缀返回 ''（即使 searchUnavailable=true）
+  check(
+    g,
+    '空文字 + searchUnavailable=true → 返回 ""（不加任何前缀）',
+    composeNoteTurnText({ turnText: '', searchAnswer: '', actionStage: false, searchUnavailable: true }) === '',
+  );
+  // 普通路由纯文字
+  check(
+    g,
+    '普通路由纯文字原样返回',
+    composeNoteTurnText({ turnText: '这是卡片同轮说明。', searchAnswer: '', actionStage: false, searchUnavailable: false }) === '这是卡片同轮说明。',
+  );
+  // 首尾空白 trim
+  check(
+    g,
+    '普通路由首尾空白 trim',
+    composeNoteTurnText({ turnText: '  \n 说明文字 \n  ', searchAnswer: '', actionStage: false, searchUnavailable: false }) === '说明文字',
+  );
+  // actionStage 拼 searchAnswer
+  check(
+    g,
+    'actionStage 拼 searchAnswer + 本轮文字（\\n\\n 连接）',
+    composeNoteTurnText({ turnText: '卡片如下', searchAnswer: '搜索答复A', actionStage: true, searchUnavailable: false }) === '搜索答复A\n\n卡片如下',
+  );
+  // actionStage 且 turnText 为空 → 仅 searchAnswer
+  check(
+    g,
+    'actionStage 且 turnText 为空 → 仅 searchAnswer',
+    composeNoteTurnText({ turnText: '', searchAnswer: '仅搜索答复', actionStage: true, searchUnavailable: false }) === '仅搜索答复',
+  );
+  check(
+    g,
+    'actionStage 且 turnText 全空白 → 仅 searchAnswer（trim 生效）',
+    composeNoteTurnText({ turnText: '   ', searchAnswer: '仅搜索答复B', actionStage: true, searchUnavailable: false }) === '仅搜索答复B',
+  );
+  // actionStage 且两者皆空 → ''
+  check(
+    g,
+    'actionStage 且两者皆空 → 返回 ""',
+    composeNoteTurnText({ turnText: '', searchAnswer: '', actionStage: true, searchUnavailable: false }) === '',
+  );
+  // searchUnavailable 补前缀
+  check(
+    g,
+    'searchUnavailable 补 SEARCH_UNAVAILABLE_NOTICE 前缀',
+    composeNoteTurnText({ turnText: '回答正文', searchAnswer: '', actionStage: false, searchUnavailable: true }) ===
+      SEARCH_UNAVAILABLE_NOTICE + '回答正文',
+  );
+  // searchUnavailable 在 actionStage 下作用于拼接后的整体
+  check(
+    g,
+    'searchUnavailable + actionStage：前缀加在 searchAnswer 之前',
+    composeNoteTurnText({ turnText: '卡片', searchAnswer: '搜索答复C', actionStage: true, searchUnavailable: true }) ===
+      SEARCH_UNAVAILABLE_NOTICE + '搜索答复C\n\n卡片',
+  );
+  // 已带前缀不重复
+  check(
+    g,
+    '文字已带前缀时不重复追加',
+    composeNoteTurnText({ turnText: SEARCH_UNAVAILABLE_NOTICE + '回答正文', searchAnswer: '', actionStage: false, searchUnavailable: true }) ===
+      SEARCH_UNAVAILABLE_NOTICE + '回答正文',
+  );
+  check(
+    g,
+    'actionStage 拼接结果首段已是 searchAnswer 带前缀形态时不重复（searchAnswer 已带前缀）',
+    composeNoteTurnText({ turnText: '卡片', searchAnswer: SEARCH_UNAVAILABLE_NOTICE + '搜索答复D', actionStage: true, searchUnavailable: true }) ===
+      SEARCH_UNAVAILABLE_NOTICE + '搜索答复D\n\n卡片',
+  );
+  // searchUnavailable 但文字为空 → 仍为 ''
+  check(
+    g,
+    'searchUnavailable + actionStage 且两者皆空 → 返回 ""（不加前缀）',
+    composeNoteTurnText({ turnText: '  ', searchAnswer: '', actionStage: true, searchUnavailable: true }) === '',
   );
 }
 

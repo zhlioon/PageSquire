@@ -41,7 +41,13 @@ const searched=()=>response([search,answer('本次天气搜索回答')]);
 const draftCall=(title,body)=>call('present_note_draft',JSON.stringify({title,body}));
 await run('搜索后产出笔记卡片且保留搜索上下文',[route(),searched(),response([draftCall('天气笔记','本次天气搜索回答，来源：'+source)])],({req,events})=>{
   const doneEv=events.find(x=>x.type==='done');
-  assert.equal(req.length,3);assert(req[0].tools.some(t=>t.name==='request_web_search'));assert(!req[0].tools.some(t=>t.type==='deepseek_web_search'));assert.deepEqual(req[1].tools.map(t=>t.type),['deepseek_web_search','deepseek_read_url']);assert(req[2].input.some(x=>x.type==='web_search_call'));assert(doneEv&&doneEv.note,'缺少 note 卡片');assert.equal(doneEv.note.title,'天气笔记');assert(doneEv.note.body.includes('本次天气搜索回答')&&doneEv.note.body.includes(source));assert.equal(doneEv.full,'');
+  // R3 适配：卡片轮 done.full = 搜索答复+action 轮文字（本用例 action 轮无文字 → 仅搜索答复）
+  assert.equal(req.length,3);assert(req[0].tools.some(t=>t.name==='request_web_search'));assert(!req[0].tools.some(t=>t.type==='deepseek_web_search'));assert.deepEqual(req[1].tools.map(t=>t.type),['deepseek_web_search','deepseek_read_url']);assert(req[2].input.some(x=>x.type==='web_search_call'));assert(doneEv&&doneEv.note,'缺少 note 卡片');assert.equal(doneEv.note.title,'天气笔记');assert(doneEv.note.body.includes('本次天气搜索回答')&&doneEv.note.body.includes(source));assert.equal(doneEv.full,'本次天气搜索回答');
+});
+await run('搜索后 action 轮同轮文字一并拼入卡片轮 full',[route(),searched(),response([answer('已按来源整理完成，局限是仅取了一个来源'),draftCall('天气笔记','本次天气搜索回答，来源：'+source)])],({req,events})=>{
+  const doneEv=events.find(x=>x.type==='done');
+  // R3 新增：DeepSeek「搜索→action→出卡片」done.full = `${searchAnswer}\n\n${action轮文字}`
+  assert(doneEv&&doneEv.note,'缺少 note 卡片');assert.equal(doneEv.note.title,'天气笔记');assert.equal(doneEv.full,'本次天气搜索回答\n\n已按来源整理完成，局限是仅取了一个来源');
 });
 await run('搜索失败不写入',[route(),response([],{fail:true})],({req,writes,events})=>{assert.equal(req.length,2);assert.equal(writes.length,0);assert(events.some(x=>x.type==='error'))});
 await run('搜索未执行不写入',[route(),response([answer('没有搜索')])],({req,writes})=>{assert.equal(req.length,2);assert.equal(writes.length,0)});

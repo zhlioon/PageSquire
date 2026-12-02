@@ -97,7 +97,7 @@
   {
     "id": "TS14-stream-finish-stick-bottom",
     "pass": true,
-    "detail": "midStick=true frameH=182px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
+    "detail": "midStick=true frameH=136px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
   },
   {
     "id": "TS15-unpin-repin-bottom-btn",

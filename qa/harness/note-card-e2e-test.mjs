@@ -156,10 +156,14 @@ async function getDeadPort() {
 const deadPort = await getDeadPort();
 
 // ---------- 2. 本地测试网页 + 可控 Mock LLM 服务 ----------
-let mockLlmMode = 'chat'; // 'chat' | 'present_draft' | 'save_note_target'
+let mockLlmMode = 'chat'; // 'chat' | 'present_draft' | 'save_note_target' | 'text_then_draft'
 let mockChatReply = '模拟模型回答：当前请求已按普通问答处理。';
 let mockDraftPayload = { title: 'Mock笔记标题', body: '## 要点\n\n- Mock 修改后正文条目' };
 let mockSaveTargetArgs = '{}';
+// R3 text_then_draft：同一流先输出文字增量（两段），再发 present_note_draft 工具调用
+let mockCardTurnText = '';
+let mockStreamFirstDelay = 500;
+let mockStreamToolDelay = 500;
 const mockLlmReqs = [];
 
 const localServer = http.createServer((req, res) => {
@@ -201,6 +205,25 @@ const localServer = http.createServer((req, res) => {
         chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_mock_draft', type: 'function', function: { name: 'present_note_draft', arguments: '' } }] } }] });
         chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: argsStr } }] } }] });
         chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+      } else if (mockLlmMode === 'text_then_draft') {
+        // R3：同一流先输出文字增量（两段，段间留采样窗口），再发 present_note_draft 工具调用
+        const fullText = mockCardTurnText;
+        const cut = Math.max(1, Math.floor(fullText.length / 2));
+        const part1 = fullText.slice(0, cut);
+        const part2 = fullText.slice(cut);
+        const argsStr = JSON.stringify(mockDraftPayload);
+        chunk({ choices: [{ delta: { content: part1 } }] });
+        setTimeout(() => {
+          chunk({ choices: [{ delta: { content: part2 } }] });
+          setTimeout(() => {
+            chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_mock_text_draft', type: 'function', function: { name: 'present_note_draft', arguments: '' } }] } }] });
+            chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: argsStr } }] } }] });
+            chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+            res.write('data: [DONE]\n\n');
+            res.end();
+          }, mockStreamToolDelay);
+        }, mockStreamFirstDelay);
+        return;
       } else if (mockLlmMode === 'save_note_target') {
         chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_mock_save', type: 'function', function: { name: 'save_note', arguments: '' } }] } }] });
         chunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: mockSaveTargetArgs } }] } }] });
@@ -240,6 +263,8 @@ try {
 }
 
 const ctx = await launchEdge({ width: 1280, height: 900 });
+// R3-A6 复制快捷键需读取剪贴板内容做精确断言
+await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => undefined);
 const pageErrors = [];
 const consoleErrors = [];
 
@@ -342,17 +367,24 @@ try {
     const cardBodyText = (await card.getByTestId('note-card-body').textContent().catch(() => '')) ?? '';
     const { session } = await getActiveSession();
     const noteMsg = [...(session?.messages ?? [])].reverse().find((m) => !!m.note);
-    // 核验气泡内除了 note-card 之外没有多余普通正文输出（content 必须为空串）
-    const bubbleHasRawAnswer = await page.evaluate(() => {
+    // R3 适配：真实模型出卡片时不强制有无伴随文字（content 可为 '' 或同轮文字）。
+    // 若该气泡渲染了 note-card-text，其文本不得包含笔记正文大段内容（防模型把正文既写文字又写卡片）。
+    const bodyFirstPara = ((noteMsg?.note?.body ?? '').split('\n').map((s) => s.trim()).filter(Boolean).find((s) => !s.startsWith('#')) ?? '');
+    const bodyExcerpt = bodyFirstPara.slice(0, 40);
+    const textBlockInBubble = await page.evaluate(() => {
       const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
       const cards = root?.querySelectorAll('[data-testid="note-card"]') ?? [];
-      if (!cards.length) return true;
+      if (!cards.length) return null;
       const article = cards[cards.length - 1].closest('article.answer');
-      if (!article) return true;
-      // 卡片外是否存在 .answer-content 节点
-      const outer = [...article.querySelectorAll('.answer-content')].filter((el) => !el.closest('[data-testid="note-card"]'));
-      return outer.some((el) => (el.textContent ?? '').trim().length > 0);
+      if (!article) return null;
+      const el = article.querySelector('[data-testid="note-card-text"]');
+      return el ? (el.textContent ?? '') : '';
     });
+    const textBlockClean =
+      textBlockInBubble === null || !bodyExcerpt || !textBlockInBubble.includes(bodyExcerpt);
+    const contentIsString = typeof noteMsg?.content === 'string';
+    const contentRenderOk =
+      !(noteMsg?.content ?? '').trim() || (textBlockInBubble !== null && textBlockInBubble.trim().length > 0);
     const passN1 =
       done &&
       cardCount === 1 &&
@@ -362,12 +394,13 @@ try {
       !statusText.includes('草稿') &&
       cardBodyText.trim().length > 10 &&
       !!noteMsg &&
-      noteMsg.content === '' &&
-      !bubbleHasRawAnswer;
+      contentIsString &&
+      contentRenderOk &&
+      textBlockClean;
     rec.record(
       'N1-chat-generate-note-card',
       passN1,
-      `llm=${realLlmAvailable ? realLlmModel : 'mock'} cards=${cardCount} saveBtn=${hasSaveBtn} editBtn=${hasEditBtn} status="${statusText.trim()}" msgContentLen=${noteMsg?.content?.length ?? -1} outerText=${bubbleHasRawAnswer} title="${noteMsg?.note?.title ?? ''}"`,
+      `llm=${realLlmAvailable ? realLlmModel : 'mock'} cards=${cardCount} saveBtn=${hasSaveBtn} editBtn=${hasEditBtn} status="${statusText.trim()}" msgContentLen=${noteMsg?.content?.length ?? -1} textBlock=${textBlockInBubble === null ? '无' : `${textBlockInBubble.trim().length}字`} bodyExcerptInText=${textBlockInBubble !== null && !!bodyExcerpt && textBlockInBubble.includes(bodyExcerpt)} title="${noteMsg?.note?.title ?? ''}"`,
     );
     await shot(page, 'note-card-01-generated.png');
   }
@@ -1303,6 +1336,7 @@ try {
 
     // ==================== R15: DESIGN.md 样式定量核验 + 设置页通知文案 ====================
     // 当前会话同时有 1 张 saved 卡（m_r12_card）和 1 张 draft 卡（刚生成的新卡），直接测 Shadow DOM 计算样式
+    // R3 撤回误改：.note-card-actions svg 恢复 base.css 全局 18×18px，且注入样式文本不再含局部覆盖规则
     const styleMetrics = await page.evaluate(() => {
       const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
       const draftStatus = root?.querySelector('.note-card-status.is-draft');
@@ -1311,6 +1345,7 @@ try {
       const sampleTag = root?.querySelector('[data-testid="note-meta-tags"] .tag');
       const actionSvg = root?.querySelector('.note-card-actions svg');
       const svgRect = actionSvg?.getBoundingClientRect();
+      const styleText = [...(root?.querySelectorAll('style') ?? [])].map((s) => s.textContent ?? '').join('');
       return {
         draftColor: draftStatus ? getComputedStyle(draftStatus).color : null,
         savedColor: savedStatus ? getComputedStyle(savedStatus).color : null,
@@ -1321,6 +1356,7 @@ try {
         tagBg: sampleTag ? getComputedStyle(sampleTag).backgroundColor : null,
         svgWidth: svgRect ? Math.round(svgRect.width) : null,
         svgHeight: svgRect ? Math.round(svgRect.height) : null,
+        hasActionSvgRule: styleText.includes('.note-card-actions svg'),
       };
     });
     const designOk =
@@ -1329,8 +1365,9 @@ try {
       styleMetrics.badgeHasTagClass === true &&
       styleMetrics.badgeColor === styleMetrics.tagColor &&
       styleMetrics.badgeBg === styleMetrics.tagBg &&
-      styleMetrics.svgWidth === 16 &&
-      styleMetrics.svgHeight === 16;
+      styleMetrics.svgWidth === 18 &&
+      styleMetrics.svgHeight === 18 &&
+      styleMetrics.hasActionSvgRule === false;
 
     // 设置页「任务系统通知」说明文案检查
     const optPageR15 = await openExtPage(ctx, extId, 'options.html');
@@ -1491,9 +1528,595 @@ try {
     );
   }
 
+  // ==================== R3-A1/A3: 同气泡·有文字（文字在上卡片在下）+ 流式过程采样 ====================
+  {
+    await useMockLlm();
+    mockLlmMode = 'text_then_draft';
+    mockCardTurnText = '依据页面「核心原则」与「离线韧性」两节整理，共三条原则；未联网核对，请以页面原文为准。';
+    mockDraftPayload = {
+      title: 'A1同气泡卡片',
+      body: '## 核心原则\n\n- 单一载体：预览、编辑与存入同一张卡片\n- 默认目标：最近编辑或生成的卡片\n- 永不覆盖：重复存入追加时间戳',
+    };
+    mockStreamFirstDelay = 700;
+    mockStreamToolDelay = 700;
+    const part1 = mockCardTurnText.slice(0, Math.floor(mockCardTurnText.length / 2));
+    await page.getByTestId('btn-new-chat').click();
+    await page.waitForTimeout(400);
+    await sendPrompt('把当前页面整理成笔记卡片');
+    // A3 流式采样：文字增量先于卡片显示
+    await page.getByTestId('stream-answer').waitFor({ timeout: 8000 });
+    await page.waitForFunction(
+      (p1) => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const el = root?.querySelector('[data-testid="stream-answer"] .answer-content');
+        return (el?.textContent ?? '').includes(p1);
+      },
+      part1,
+      { timeout: 8000 },
+    );
+    const midSample = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      return {
+        cardCountDuring: root?.querySelectorAll('[data-testid="note-card"]').length ?? -1,
+        textDuring: (root?.querySelector('[data-testid="stream-answer"] .answer-content')?.textContent ?? '').trim(),
+      };
+    });
+    const done13 = await waitStreamDone(20000);
+    await page.waitForTimeout(400);
+    // A1 完成态：文字块与卡片同气泡、文字在上（几何断言）
+    const finalState = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const article = [...(root?.querySelectorAll('article.answer') ?? [])].find(
+        (a) => a.querySelector('[data-testid="note-card-text"]') && a.querySelector('[data-testid="note-card"]'),
+      );
+      if (!article) return null;
+      const text = article.querySelector('[data-testid="note-card-text"]');
+      const card = article.querySelector('[data-testid="note-card"]');
+      const tr = text.getBoundingClientRect();
+      const cr = card.getBoundingClientRect();
+      return {
+        textContent: (text.textContent ?? '').trim(),
+        textBottom: tr.bottom,
+        cardTop: cr.top,
+        textScrollDiff: text.scrollWidth - text.clientWidth,
+      };
+    });
+    const { session: sessA1 } = await getActiveSession();
+    const lastA1 = sessA1?.messages?.[sessA1.messages.length - 1];
+    const passA1 =
+      done13 &&
+      !!finalState &&
+      finalState.textContent === mockCardTurnText &&
+      finalState.textBottom <= finalState.cardTop + 0.5 &&
+      finalState.textScrollDiff === 0 &&
+      lastA1?.content === mockCardTurnText &&
+      lastA1?.note?.title === 'A1同气泡卡片' &&
+      (lastA1?.note?.body ?? '').includes('永不覆盖');
+    rec.record(
+      'A1-same-bubble-text-above-card',
+      passA1,
+      `done=${done13} state=${JSON.stringify(finalState)} persisted=${JSON.stringify({ contentEq: lastA1?.content === mockCardTurnText, title: lastA1?.note?.title })}`,
+    );
+    await shot(page, 'note-card-r3-01-text-above-card.png');
+
+    // A3 流式过程判定：采样时只有文字（无卡片）→ done 后 stream-answer 消失、文字保留不重复、卡片在其下
+    const finalSample = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const texts = [...(root?.querySelectorAll('[data-testid="note-card-text"]') ?? [])];
+      return {
+        textCount: texts.length,
+        streamGone: (root?.querySelectorAll('[data-testid="stream-answer"]') ?? []).length === 0,
+        lastText: texts.length ? (texts[texts.length - 1].textContent ?? '').trim() : '',
+      };
+    });
+    const noDup = !finalSample.lastText.includes(mockCardTurnText + mockCardTurnText.slice(0, 10));
+    const passA3 =
+      done13 &&
+      midSample.textDuring === part1 &&
+      midSample.cardCountDuring === 0 &&
+      finalSample.streamGone &&
+      finalSample.textCount === 1 &&
+      finalSample.lastText === mockCardTurnText &&
+      noDup;
+    rec.record(
+      'A3-stream-sampling-text-first',
+      passA3,
+      `mid=${JSON.stringify(midSample)} final=${JSON.stringify(finalSample)} noDup=${noDup}`,
+    );
+
+    // A1b F5 后保持
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    const afterReload = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const article = [...(root?.querySelectorAll('article.answer') ?? [])].find(
+        (a) => a.querySelector('[data-testid="note-card-text"]') && a.querySelector('[data-testid="note-card"]'),
+      );
+      const text = article?.querySelector('[data-testid="note-card-text"]');
+      const card = article?.querySelector('[data-testid="note-card"]');
+      return {
+        text: (text?.textContent ?? '').trim(),
+        cardAfterText: !!(text && card && text.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING),
+      };
+    });
+    rec.record(
+      'A1b-reload-keeps-text-and-card',
+      afterReload.text === mockCardTurnText && afterReload.cardAfterText,
+      `text=${afterReload.text === mockCardTurnText} cardAfterText=${afterReload.cardAfterText}`,
+    );
+
+    // A1c 卡片仍可编辑/存入（取消路径需真实改动才弹 toast：未 dirty 取消按设计不提示）
+    const cardA1 = page.getByTestId('note-card').last();
+    const origTitleA1 = ((await cardA1.locator('.note-card-title').textContent()) ?? '').trim();
+    await cardA1.getByTestId('note-edit').click();
+    await cardA1.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+    await cardA1.getByTestId('note-edit-title').fill('A1临时标题');
+    await cardA1.getByTestId('note-edit-cancel').click();
+    await page.getByTestId('ps-toast').waitFor({ timeout: 4000 });
+    const editToastA1 = ((await page.getByTestId('ps-toast').textContent()) ?? '').trim();
+    const titleKeptA1 = ((await cardA1.locator('.note-card-title').textContent()) ?? '').trim() === origTitleA1;
+    const writes0A1 = vaultWrites.length;
+    await cardA1.getByTestId('note-save').click();
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const cards = [...(root?.querySelectorAll('[data-testid="note-card"]') ?? [])];
+        return cards[cards.length - 1]?.getAttribute('data-status') === 'saved';
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await page.waitForTimeout(300);
+    const savedWriteA1 = vaultWrites.slice(writes0A1).find((w) => w.rel.includes('A1同气泡卡片'));
+    rec.record(
+      'A1c-card-still-editable-and-savable',
+      editToastA1.includes('已放弃未保存的修改') && titleKeptA1 && !!savedWriteA1,
+      `toast="${editToastA1}" titleKept=${titleKeptA1} write="${savedWriteA1?.rel ?? '无'}"`,
+    );
+    mockLlmMode = 'chat';
+  }
+
+  // ==================== R3-A2: 同气泡·无文字（旧行为不回归） ====================
+  {
+    await useMockLlm();
+    mockLlmMode = 'present_draft';
+    mockDraftPayload = { title: 'A2无文字卡片', body: '## 纯卡片\n\n- 本次模型未输出任何同轮文字' };
+    await page.getByTestId('btn-new-chat').click();
+    await page.waitForTimeout(400);
+    await sendPrompt('整理一张笔记卡片');
+    const doneA2 = await waitStreamDone(20000);
+    await page.waitForTimeout(400);
+    const textCountA2 = await page.getByTestId('note-card-text').count();
+    const cardCountA2 = await page.getByTestId('note-card').count();
+    const { session: sessA2 } = await getActiveSession();
+    const lastA2 = sessA2?.messages?.[sessA2.messages.length - 1];
+    const passA2 =
+      doneA2 && textCountA2 === 0 && cardCountA2 === 1 && lastA2?.content === '' && !!lastA2?.note?.title;
+    rec.record(
+      'A2-same-bubble-card-only',
+      passA2,
+      `done=${doneA2} textBlocks=${textCountA2} cards=${cardCountA2} content="${lastA2?.content ?? ''}" title="${lastA2?.note?.title ?? ''}"`,
+    );
+    await shot(page, 'note-card-r3-02-card-only.png');
+    mockLlmMode = 'chat';
+  }
+
+  // ==================== R3-A6: 复制快捷键（有文字=文字+笔记MD；无文字=仅笔记MD） ====================
+  {
+    await useMockLlm();
+    const COPY_SID = 's_qa_r3_copy';
+    await writeSessionRecord(ctrl, {
+      id: COPY_SID,
+      title: 'R3复制快捷键测试',
+      createdAt: Date.now() - 4000,
+      updatedAt: Date.now(),
+      messages: [
+        { role: 'user', content: '复制测试', ts: Date.now() - 3500 },
+        {
+          role: 'assistant',
+          content: '卡片同轮文字X：已按页面要点整理。',
+          ts: Date.now() - 3000,
+          mid: 'm_r3_copy_text',
+          note: { title: 'A6复制卡标题', body: 'A6卡片正文第一行', sourceUrl: ARTICLE_URL, sourceType: 'web', status: 'draft' },
+        },
+      ],
+    });
+    await ctrl.evaluate(async (sid) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': sid });
+    }, COPY_SID);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    await page.getByTestId('note-card-text').waitFor({ timeout: 6000 });
+    await page.getByTestId('ps-composer').click();
+    await page.keyboard.press('Alt+C');
+    await page.getByTestId('ps-toast').waitFor({ timeout: 4000 });
+    await page.waitForTimeout(300);
+    const clipWithText = await page.evaluate(() => navigator.clipboard.readText());
+    const expectWithText = '卡片同轮文字X：已按页面要点整理。\n\n# A6复制卡标题\n\nA6卡片正文第一行';
+    // Windows 剪贴板平台层会把 \n 归一化为 \r\n：按逻辑内容（归一化后）比对
+    const clipNorm = clipWithText.replace(/\r\n/g, '\n');
+    rec.record(
+      'A6a-copy-with-text-content-plus-note-md',
+      clipNorm === expectWithText,
+      `got=${JSON.stringify(clipWithText)} want=${JSON.stringify(expectWithText)}`,
+    );
+
+    // 追加一条无文字卡片成为最后一条 → 复制应仅返回笔记 Markdown
+    const curCopy = (await readSessionsMap(ctrl))[COPY_SID];
+    curCopy.messages.push({
+      role: 'assistant',
+      content: '',
+      ts: Date.now() - 1000,
+      mid: 'm_r3_copy_empty',
+      note: { title: 'A6无文字卡标题', body: 'A6无文字卡正文', sourceUrl: ARTICLE_URL, sourceType: 'web', status: 'draft' },
+    });
+    await writeSessionRecord(ctrl, curCopy);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    await page.getByTestId('ps-composer').click();
+    await page.keyboard.press('Alt+C');
+    await page.getByTestId('ps-toast').waitFor({ timeout: 4000 });
+    await page.waitForTimeout(300);
+    const clipCardOnly = await page.evaluate(() => navigator.clipboard.readText());
+    const expectCardOnly = '# A6无文字卡标题\n\nA6无文字卡正文';
+    rec.record(
+      'A6b-copy-card-only-note-md',
+      clipCardOnly.replace(/\r\n/g, '\n') === expectCardOnly,
+      `got=${JSON.stringify(clipCardOnly)} want=${JSON.stringify(expectCardOnly)}`,
+    );
+  }
+
+  // ==================== R3-A5/A7: DeepSeek 形态消息渲染（文字+来源区+卡片纵向次序） ====================
+  {
+    const DEEPSEEK_ANSWER = '本次天气搜索回答：今天晴，微风，适合户外活动。';
+    const DEEPSEEK_ACTION_TEXT = '已按搜索来源整理完成，如需改写或补充请告诉我。';
+    const DEEPSEEK_FULL = `${DEEPSEEK_ANSWER}\n\n${DEEPSEEK_ACTION_TEXT}`;
+    const DS_SID = 's_qa_r3_deepseek_render';
+    await writeSessionRecord(ctrl, {
+      id: DS_SID,
+      title: 'R3深链渲染测试',
+      createdAt: Date.now() - 5000,
+      updatedAt: Date.now(),
+      messages: [
+        {
+          role: 'user',
+          content: '搜索今天的天气并整理成笔记卡片',
+          ts: Date.now() - 4500,
+          stamp: { title: '天气参考页', url: 'https://example.org/weather', text: '示例正文', mode: 'page' },
+        },
+        {
+          role: 'assistant',
+          content: DEEPSEEK_FULL,
+          ts: Date.now() - 4000,
+          mid: 'm_r3_ds_card',
+          search: {
+            provider: 'https://api.deepseek.com',
+            model: 'deepseek-flash',
+            sources: [{ url: 'https://example.org/weather-report', title: '天气来源', snippet: '今日晴，微风。' }],
+            citations: [],
+            output: [],
+            searched: true,
+          },
+          note: {
+            title: 'A5深链天气卡片',
+            body: '## 天气笔记\n\n- 来自搜索来源的要点：今日晴\n- 微风，适合户外活动',
+            sourceUrl: 'https://example.org/weather-report',
+            sourceType: 'web',
+            date: '2026-12-02 09:00',
+            status: 'draft',
+          },
+        },
+      ],
+    });
+    await ctrl.evaluate(async (sid) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': sid });
+    }, DS_SID);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    const dsRender = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const article = [...(root?.querySelectorAll('article.answer') ?? [])].find(
+        (a) => a.querySelector('[data-testid="note-card-text"]') && a.querySelector('[data-testid="note-card"]'),
+      );
+      if (!article) return null;
+      const text = article.querySelector('[data-testid="note-card-text"]');
+      const card = article.querySelector('[data-testid="note-card"]');
+      const sources = article.querySelector('[data-testid="answer-search-sources"]');
+      const citation = article.querySelector('[data-testid="btn-citation"]');
+      const tr = text.getBoundingClientRect();
+      const cr = card.getBoundingClientRect();
+      const sr = sources?.getBoundingClientRect();
+      return {
+        fullText: (text.textContent ?? '').trim(),
+        // Markdown 渲染把 \n\n 变成 <p> 分段：textContent 里换行数会折叠，用段落数做结构断言
+        paraCount: text.querySelectorAll('p').length,
+        innerLen: (text.textContent ?? '').length,
+        textBottom: tr.bottom,
+        cardTop: cr.top,
+        hasSources: !!sources,
+        sourcesTop: sr?.top ?? null,
+        sourcesBottom: sr?.bottom ?? null,
+        hasCitation: !!citation,
+        textScrollDiff: text.scrollWidth - text.clientWidth,
+      };
+    });
+    const sourcesBetween =
+      !!dsRender?.hasSources &&
+      dsRender.textBottom <= dsRender.sourcesTop + 0.5 &&
+      dsRender.sourcesBottom <= dsRender.cardTop + 0.5;
+    const bothParas =
+      !!dsRender && dsRender.fullText.includes(DEEPSEEK_ANSWER) && dsRender.fullText.includes(DEEPSEEK_ACTION_TEXT);
+    const passA5 =
+      !!dsRender &&
+      bothParas &&
+      dsRender.paraCount >= 2 &&
+      // 段间 \n\n 渲染为 <p> 分段后 textContent 折叠为单换行（长度 -1）
+      dsRender.innerLen >= DEEPSEEK_FULL.length - 1 &&
+      dsRender.textBottom <= dsRender.cardTop + 0.5 &&
+      sourcesBetween &&
+      dsRender.hasCitation &&
+      dsRender.textScrollDiff === 0;
+    rec.record(
+      'A5-deepseek-shape-render-text-sources-card',
+      passA5,
+      `state=${JSON.stringify(dsRender)} bothParas=${bothParas} sourcesBetween=${sourcesBetween}`,
+    );
+    await shot(page, 'note-card-r3-05-deepseek-render.png');
+    // A7 单列来源区断言（与 A5 共用同一渲染路径，独立记录几何判定）
+    rec.record(
+      'A7-search-sources-between-text-and-card',
+      sourcesBetween,
+      `textBottom=${dsRender?.textBottom} sources=[${dsRender?.sourcesTop},${dsRender?.sourcesBottom}] cardTop=${dsRender?.cardTop}`,
+    );
+  }
+
+  // ==================== R3-A8: 模型显式空串清空 sourceUrl/date（对照继承） ====================
+  {
+    await useMockLlm();
+    mockLlmMode = 'present_draft';
+    const A8_SID = 's_qa_r3_clear_meta';
+    await writeSessionRecord(ctrl, {
+      id: A8_SID,
+      title: 'R3空串清空测试',
+      createdAt: Date.now() - 6000,
+      updatedAt: Date.now(),
+      messages: [
+        { role: 'user', content: '先整理一张带元信息的卡片', ts: Date.now() - 5500 },
+        {
+          role: 'assistant',
+          content: '',
+          ts: Date.now() - 5000,
+          mid: 'm_r3_a8_seed',
+          note: {
+            title: 'A8种子卡片',
+            body: 'A8种子正文',
+            sourceUrl: ARTICLE_URL,
+            sourceType: 'web',
+            date: '2026-12-01 09:00',
+            tags: ['旧标签'],
+            status: 'draft',
+          },
+        },
+      ],
+    });
+    await ctrl.evaluate(async (sid) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': sid });
+    }, A8_SID);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+
+    // 8a 对照：不传 sourceUrl/date → 仍继承默认目标卡旧值（既有行为不回归）
+    mockDraftPayload = { title: 'A8继承对照卡', body: 'A8对照正文' };
+    await sendPrompt('润色一下默认卡片');
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        return (root?.querySelectorAll('[data-testid="note-card"]').length ?? 0) >= 2;
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await page.waitForTimeout(400);
+    const inheritNote = ((await readSessionsMap(ctrl))[A8_SID]?.messages ?? []).at(-1)?.note;
+    rec.record(
+      'A8a-no-args-still-inherits-old-meta',
+      !!inheritNote &&
+        inheritNote.title === 'A8继承对照卡' &&
+        inheritNote.sourceUrl === ARTICLE_URL &&
+        inheritNote.date === '2026-12-01 09:00',
+      `newMeta=${JSON.stringify({ sourceUrl: inheritNote?.sourceUrl, date: inheritNote?.date })}`,
+    );
+
+    // 8b 显式空串清空：新卡片 sourceUrl === ''（预览「未填写」）、date === ''（预览回落消息时间）
+    mockDraftPayload = { title: 'A8清空来源卡', body: 'A8清空正文', sourceUrl: '', date: '' };
+    await sendPrompt('这张卡不要来源和日期，清掉');
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        return (root?.querySelectorAll('[data-testid="note-card"]').length ?? 0) >= 3;
+      },
+      null,
+      { timeout: 15000 },
+    );
+    await page.waitForTimeout(400);
+    const clearedMsg = ((await readSessionsMap(ctrl))[A8_SID]?.messages ?? []).at(-1);
+    const clearedNote = clearedMsg?.note;
+    const clearedPreview = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const cards = [...(root?.querySelectorAll('[data-testid="note-card"]') ?? [])];
+      const last = cards[cards.length - 1];
+      return {
+        source: (last?.querySelector('[data-testid="note-meta-source"]')?.textContent ?? '').trim(),
+        date: (last?.querySelector('[data-testid="note-meta-date"]')?.textContent ?? '').trim(),
+      };
+    });
+    const dateFmtOk = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(clearedPreview.date) && !clearedPreview.date.includes('2026-12-01 09:00');
+    const passA8b =
+      clearedNote?.title === 'A8清空来源卡' &&
+      clearedNote?.sourceUrl === '' &&
+      clearedNote?.date === '' &&
+      clearedPreview.source === '未填写' &&
+      dateFmtOk;
+    rec.record(
+      'A8b-empty-string-clears-source-and-date',
+      passA8b,
+      `note=${JSON.stringify({ sourceUrl: clearedNote?.sourceUrl, date: clearedNote?.date })} preview=${JSON.stringify(clearedPreview)} dateFmtOk=${dateFmtOk}`,
+    );
+    await shot(page, 'note-card-r3-08-clear-meta.png');
+    mockLlmMode = 'chat';
+  }
+
+  // ==================== R3-A9: 窄视口（390×844）同气泡长文字零溢出 ====================
+  {
+    const NARROW_SID = 's_qa_r3_narrow_text';
+    const LONG_TEXT =
+      '这是一段用于验证窄视口下「文字在上、卡片在下」同气泡排版的长文字。'.repeat(6) +
+      '其中包含一个很长的链接文本 https://example.org/very-long-segment-for-narrow-viewport-check/index.html?query=pageSquireQaLongText 用于检查折行。';
+    await writeSessionRecord(ctrl, {
+      id: NARROW_SID,
+      title: 'R3窄视口同气泡',
+      createdAt: Date.now() - 3000,
+      updatedAt: Date.now(),
+      messages: [
+        { role: 'user', content: '窄视口同气泡', ts: Date.now() - 2500 },
+        {
+          role: 'assistant',
+          content: LONG_TEXT,
+          ts: Date.now() - 2000,
+          mid: 'm_r3_narrow',
+          note: {
+            title: '窄视口同气泡卡片',
+            body: '## 长内容\n\n窄视口下卡片正文同样不应溢出面板宽度，含长链接 `https://example.org/very-long-segment-for-narrow-viewport-check/index.html`。',
+            sourceUrl: ARTICLE_URL,
+            sourceType: 'web',
+            status: 'draft',
+          },
+        },
+      ],
+    });
+    await ctrl.evaluate(async (sid) => {
+      await chrome.storage.local.set({ 'ps.activeSessionId': sid });
+    }, NARROW_SID);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(1000);
+    if ((await page.getByTestId('ps-panel').count()) === 0) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    await page.getByTestId('note-card-text').waitFor({ timeout: 6000 });
+    const narrowMetrics = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const article = [...(root?.querySelectorAll('article.answer') ?? [])].find(
+        (a) => a.querySelector('[data-testid="note-card-text"]') && a.querySelector('[data-testid="note-card"]'),
+      );
+      const text = article?.querySelector('[data-testid="note-card-text"]');
+      const card = article?.querySelector('[data-testid="note-card"]');
+      const panel = root?.querySelector('[data-testid="ps-panel"]');
+      const tr = text?.getBoundingClientRect();
+      const cr = card?.getBoundingClientRect();
+      const pr = panel?.getBoundingClientRect();
+      return {
+        textScrollDiff: text ? text.scrollWidth - text.clientWidth : -1,
+        cardScrollDiff: card ? card.scrollWidth - card.clientWidth : -1,
+        textBottom: tr?.bottom ?? null,
+        cardTop: cr?.top ?? null,
+        rightOverflow: tr && pr ? Math.round(tr.right - pr.right) : null,
+        viewportOverflow: tr ? Math.round(tr.right - window.innerWidth) : null,
+      };
+    });
+    await shot(page, 'note-card-r3-10-narrow-text-card.png');
+    const passA9 =
+      narrowMetrics.textScrollDiff === 0 &&
+      narrowMetrics.cardScrollDiff === 0 &&
+      narrowMetrics.textBottom <= narrowMetrics.cardTop + 0.5 &&
+      narrowMetrics.rightOverflow <= 2 &&
+      narrowMetrics.viewportOverflow <= 0;
+    rec.record(
+      'A9-narrow-viewport-text-card-same-bubble',
+      passA9,
+      `metrics=${JSON.stringify(narrowMetrics)}`,
+    );
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+
+  // ==================== R3-A4: 关页续答（文字+卡片由 SW 落盘，页 B 完整恢复） ====================
+  {
+    await useMockLlm();
+    mockLlmMode = 'text_then_draft';
+    mockCardTurnText = '关页续答同轮文字：卡片已按页面内容整理完毕。';
+    mockDraftPayload = { title: 'A4关页续答卡片', body: '## 关页续答\n\n- SW 落盘应保留同轮文字与卡片' };
+    mockStreamFirstDelay = 400;
+    mockStreamToolDelay = 3200; // 关页窗口：文字已显示、工具调用尚未到达
+    await page.getByTestId('btn-new-chat').click();
+    await page.waitForTimeout(400);
+    await sendPrompt('关页续答：把当前页面整理成笔记卡片');
+    await page.getByTestId('stream-answer').waitFor({ timeout: 8000 });
+    await page.waitForTimeout(900); // 文字增量已到达，工具调用未到
+    await page.close(); // 关页 → 端口断开 → SW detached 续跑
+    // 页 B：跨站打开（floatingVisible=true → 自动展开同会话）
+    const pB = await ctx.newPage();
+    await pB.bringToFront();
+    await pB.goto('https://example.org/', { waitUntil: 'load', timeout: 45000 });
+    await pB.waitForTimeout(1500);
+    let a4State = null;
+    for (let i = 0; i < 100 && !a4State; i++) {
+      await sleep(400);
+      a4State = await pB.evaluate(() => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const article = [...(root?.querySelectorAll('article.answer') ?? [])].find(
+          (a) => a.querySelector('[data-testid="note-card-text"]') && a.querySelector('[data-testid="note-card"]'),
+        );
+        if (!article) return null;
+        const text = article.querySelector('[data-testid="note-card-text"]');
+        const card = article.querySelector('[data-testid="note-card"]');
+        return {
+          text: (text.textContent ?? '').trim(),
+          cardAfterText: !!(text.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING),
+        };
+      }).catch(() => null);
+    }
+    const { session: sessA4 } = await getActiveSession();
+    const lastA4 = sessA4?.messages?.[sessA4.messages.length - 1];
+    const passA4 =
+      !!a4State &&
+      a4State.text === mockCardTurnText &&
+      a4State.cardAfterText &&
+      lastA4?.content === mockCardTurnText &&
+      lastA4?.note?.title === 'A4关页续答卡片';
+    rec.record(
+      'A4-tabclose-detached-persists-text-and-card',
+      passA4,
+      `render=${JSON.stringify(a4State)} persisted=${JSON.stringify({ contentEq: lastA4?.content === mockCardTurnText, title: lastA4?.note?.title })}`,
+    );
+    await shot(pB, 'note-card-r3-04-tabclose.png');
+    await pB.close();
+    mockLlmMode = 'chat';
+  }
+
   await clearTaskStorage(ctrl);
   await clearSessionStorage(ctrl);
-  await page.close();
+  await page.close().catch(() => {}); // A4 关页续答后 page 可能已关闭
   await ctrl.close();
 } catch (e) {
   console.error('NOTE-CARD E2E FATAL:', e);

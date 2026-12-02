@@ -1,8 +1,8 @@
 {
   "suite": "note-card-unit",
-  "timestamp": "2026-12-01T15:23:55.252Z",
-  "total": 42,
-  "pass": 42,
+  "timestamp": "2026-12-02T01:46:21.635Z",
+  "total": 59,
+  "pass": 59,
   "fail": 0,
   "byGroup": {
     "normalizeNoteTags": {
@@ -31,8 +31,13 @@
       "fail": 0
     },
     "buildLlmMessages": {
-      "total": 5,
-      "pass": 5,
+      "total": 9,
+      "pass": 9,
+      "fail": 0
+    },
+    "composeNoteTurnText": {
+      "total": 13,
+      "pass": 13,
       "fail": 0
     }
   },
@@ -286,6 +291,108 @@
     {
       "group": "buildLlmMessages",
       "name": "卡片消息 content===\"\" 不作为空助手消息误入历史（上下文由 system 卡片清单承载）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "带文字卡片消息：同轮文字作为 assistant 消息进入上下文",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "带文字卡片消息：system 卡片清单块仍存在（含卡片标题与默认目标标识）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "带文字卡片消息：system 默认目标全文块仍存在",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "混合会话：无文字卡片不进历史、有文字卡片进历史（user 两条 + assistant 文字一条 = 3 条）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "SEARCH_UNAVAILABLE_NOTICE 常量值精确匹配",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "空文字 + searchUnavailable=true → 返回 \"\"（不加任何前缀）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "普通路由纯文字原样返回",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "普通路由首尾空白 trim",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 拼 searchAnswer + 本轮文字（\\n\\n 连接）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 且 turnText 为空 → 仅 searchAnswer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 且 turnText 全空白 → 仅 searchAnswer（trim 生效）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 且两者皆空 → 返回 \"\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "searchUnavailable 补 SEARCH_UNAVAILABLE_NOTICE 前缀",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "searchUnavailable + actionStage：前缀加在 searchAnswer 之前",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "文字已带前缀时不重复追加",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 拼接结果首段已是 searchAnswer 带前缀形态时不重复（searchAnswer 已带前缀）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "searchUnavailable + actionStage 且两者皆空 → 返回 \"\"（不加前缀）",
       "ok": true,
       "detail": ""
     }

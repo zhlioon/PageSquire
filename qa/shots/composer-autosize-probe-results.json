@@ -77,7 +77,7 @@
   {
     "id": "R6-paste-10k-fast",
     "pass": true,
-    "detail": "dispatch=0ms h=280 cap=280 valLen=10000"
+    "detail": "dispatch=1ms h=280 cap=280 valLen=10000"
   },
   {
     "id": "R6-clear-back-to-32",

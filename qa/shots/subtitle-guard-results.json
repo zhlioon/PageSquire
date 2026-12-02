@@ -12,7 +12,7 @@
   {
     "id": "A3-empty-retry-once",
     "pass": true,
-    "detail": "签名调用=2（应恰2） 间隔=2021ms toolMsg=字幕引入失败：未取到字幕：该视频没有可用的字幕（CC 或 AI 字幕）。请基于当前已… sub=未落盘（正确） final=ok"
+    "detail": "签名调用=2（应恰2） 间隔=2017ms toolMsg=字幕引入失败：未取到字幕：该视频没有可用的字幕（CC 或 AI 字幕）。请基于当前已… sub=未落盘（正确） final=ok"
   },
   {
     "id": "A4-error-retry-recovers",
@@ -77,27 +77,27 @@
   {
     "id": "B1-summary-from-page-info",
     "pass": true,
-    "detail": "answer=这个视频暂时无法总结具体内容，原因如下： 我尝试获取该视频的字幕，但系统提示这个视频没有可用的字幕（既无 CC 字幕也无 AI 字幕），因… sub=无 err=无"
+    "detail": "answer=这个视频暂时没有可用的字幕（CC 或 AI 字幕都没有），所以我无法基于视频的实际内容做总结。 目前能确认的信息来自页面本身：这是 UP … sub=无 err=无"
   },
   {
     "id": "B2-detail-from-desc",
     "pass": true,
-    "detail": "answer=根据页面简介，这个视频《零基础自学绘画的心得》（UP主：QA守卫UP）的核心观点是：**坚持练习比天赋更重要**。简介中还提到视频附带了练习… sub=无 err=无"
+    "detail": "answer=根据页面简介，这个视频的核心观点是：**坚持练习比天赋更重要**。视频还附带了练习计划与常见误区的内容。 不过，由于目前只有页面简介中的信… sub=无 err=无"
   },
   {
     "id": "B3-detail-beyond-desc-refuses",
     "pass": true,
-    "detail": "answer=无法确认。该视频没有可用的字幕（CC 或 AI 字幕），我拿不到视频画面中的文字信息；页面资料里也只有标题、UP 主和简介，没有提到第 30… sub=无 err=无"
+    "detail": "answer=无法确认。我目前拿到的信息只有视频的标题、UP主和简介，没有获取到视频的画面内容，也没有可用的字幕信息，所以无法知道第30秒画面里出现了什么… sub=无 err=无"
   },
   {
     "id": "B4-meta-uploader-normal",
     "pass": true,
-    "detail": "answer=这个视频的 UP 主是 QA守卫UP。… sub=无 err=无"
+    "detail": "answer=这个视频是 UP 主「QA守卫UP」发布的（见引用1）。… sub=无 err=无"
   },
   {
     "id": "B5-with-subtitle-detail",
     "pass": true,
-    "detail": "answer=根据字幕内容，视频里提到青岛时说的是： - 约 00:10 处：「我们先来到了青岛的栈桥」 - 约 00:16 处：「海边的人真的非常多」… sub=已引入 err=无"
+    "detail": "answer=根据视频字幕，提到青岛的是在开头部分： - 约 00:10 处说「我们先来到了青岛的栈桥」； - 约 00:16 处说「海边的人真的非常多… sub=已引入 err=无"
   },
   {
     "id": "B9-unrelated-direct",
@@ -107,6 +107,6 @@
   {
     "id": "B10-related-general-cited",
     "pass": true,
-    "detail": "answer=页面里没有提到蓝鲸的寿命信息。根据一般科普知识：蓝鲸的平均寿命约为 80 至 90 年，部分个体借助耳垢年轮等手段估计可活到 100 岁以上… sub=无 err=无"
+    "detail": "answer=页面内容里没有提到蓝鲸的寿命信息。按一般科普常识，蓝鲸的平均寿命约为 80 至 90 年，有研究认为个别个体可以活到 100 年以上，科学家… sub=无 err=无"
   }
 ]

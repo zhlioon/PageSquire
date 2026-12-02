@@ -37,6 +37,7 @@
 | 同源页自然语言修改继承手改元信息 | `R14-nl-edit-inherits-meta` | mock LLM 抓包 `system` 含最新 `元信息：` 行；返回不带元信息参数的 `present_note_draft` 后，新卡片完整继承 `sourceUrl`/`sourceType: "bilibili"`/`date: "2026-12-01 23:45"`/`tags: ["AI","工具","效率"]` | PASS |
 | 草稿旧文案清零（卡片/离线报错/设置页） | `N1`、`N8a`、`N8a2`、`R15` | 未存入状态行=`"未存入"`；离线报错（卡片内 + 快速通道）均含 `"笔记内容已保留，可重试"`、`"已保留"` 出现次数=`1`、`"草稿"` 出现次数=`0`、`Failed to fetch` 出现次数=`0`；设置页含 `"提醒笔记就绪、写入完成或失败"` 且不含 `"草稿"` 与 `"等待连接"` | PASS |
 | `DESIGN.md` 样式定量核验（Shadow DOM） | `R15-design-styles-and-notify-copy` | `.note-card-status.is-draft` `color`=`rgb(128, 90, 22)`；`.note-card-status.is-saved` `color`=`rgb(33, 99, 75)`；`.note-card-badge` 含 `.tag` 类且 `color=rgb(141, 107, 92)`、`backgroundColor=rgb(247, 240, 233)` 与共享 `.tag` 完全一致；`.note-card-actions svg` 实测 `16×16px` | PASS |
+| **更正注记（R3，2026-12-02）**：上一行「`.note-card-actions svg` 实测 `16×16px`」的「偏差」系 R2 误判——该改动之前实际渲染一直是全局 `18×18px`，R2 把 16px 当作实测值记录并判为「14px→16px 修复」是错误结论。该局部覆盖规则已于 R3 撤回（删除 `.note-card-actions svg` 覆盖与 `size={16}`），恢复规范默认 18×18px，R3 实测 18×18 且注入样式文本已不含该规则（见 `qa/UNIFIED_NOTE_CARD_R3_QA_REPORT.md` 2.1 / R15 条目）。原文保留不改。 | | | |
 | 390×844 窄视口（含超长 URL + 多标签） | `N11-narrow-viewport-card-layout` | 预览态 `scrollDiff=0`、`viewportOverflow=-31`；编辑态 `scrollDiff=0`、`viewportOverflow=-31` | PASS |
 | 多余卡片修复专项（核心） | `R16-no-redundant-task-card` | `review` 落卡后聊天流 `note-card=1`、`task-card=0`；收起态悬浮球红点 `ball-dot=true`；「更多 → 笔记与任务」列表内 `task-card` 存在且点击跳转高亮 `is-highlighted=true`；构造 `failed` 任务在聊天流出现失败卡（含 `btn-card-retry`），转为 `review` 后自动从聊天流消失 | PASS |
 

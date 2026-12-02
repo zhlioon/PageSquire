@@ -2,7 +2,7 @@
   {
     "id": "N1-chat-generate-note-card",
     "pass": true,
-    "detail": "llm=glm-5.3-flash cards=1 saveBtn=true editBtn=true status=\"未存入\" msgContentLen=0 outerText=false title=\"架构演进实践：统一笔记卡片指南\""
+    "detail": "llm=glm-5.3-flash cards=1 saveBtn=true editBtn=true status=\"未存入\" msgContentLen=0 textBlock=0字 bodyExcerptInText=false title=\"架构演进实践：统一笔记卡片指南\""
   },
   {
     "id": "N2a-inline-edit-cancel-toast",
@@ -12,17 +12,17 @@
   {
     "id": "N2b-inline-edit-save-and-persist",
     "pass": true,
-    "detail": "title=\"QA原位编辑后标题\" hasH2=true editedAt=1796139529609 persisted=true"
+    "detail": "title=\"QA原位编辑后标题\" hasH2=true editedAt=1796177335845 persisted=true"
   },
   {
     "id": "N3a-save-note-compose-format",
     "pass": true,
-    "detail": "rel=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" formatOk=true status=\"已存入·11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-01 23:38\""
+    "detail": "rel=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" formatOk=true status=\"已存入·11_Generate/.ps-qa-notecard/QA原位编辑后标题.md·12-02 10:08\""
   },
   {
     "id": "N3b-resave-never-overwrite",
     "pass": true,
-    "detail": "first=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" second=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261201-233851.md\" firstUntouched=true"
+    "detail": "first=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题.md\" second=\"11_Generate/.ps-qa-notecard/QA原位编辑后标题-20261202-100859.md\" firstUntouched=true"
   },
   {
     "id": "N4a-quick-save-zero-llm-hits-latest-card3",
@@ -62,12 +62,12 @@
   {
     "id": "N8a-obsidian-disconnected-friendly-error",
     "pass": true,
-    "detail": "status=draft bodyKept=true keepCount=1 draftCount=0 fetchCount=0 err=\"存入失败：无法连接 Obsidian（http://127.0.0.1:11752）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试\""
+    "detail": "status=draft bodyKept=true keepCount=1 draftCount=0 fetchCount=0 err=\"存入失败：无法连接 Obsidian（http://127.0.0.1:3454）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试\""
   },
   {
     "id": "N8a2-quick-save-offline-no-dup-hint",
     "pass": true,
-    "detail": "keepCount=1 draftCount=0 fetchCount=0 reply=\"书童写入失败：无法连接 Obsidian（http://127.0.0.1:11752）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试架构演进实践：统\""
+    "detail": "keepCount=1 draftCount=0 fetchCount=0 reply=\"书童写入失败：无法连接 Obsidian（http://127.0.0.1:3454）：请确认 Obsidian 与 Local REST API 插件已启动；笔记内容已保留，可重试架构演进实践：统一\""
   },
   {
     "id": "N8b-obsidian-reconnect-retry-succeeds",
@@ -77,7 +77,7 @@
   {
     "id": "N7a-bili-transcribe-offline-lands-card",
     "pass": true,
-    "detail": "taskStatus=review err=无 cardMid=m_mx4v47gsoccuzptv bodyLen=1127"
+    "detail": "taskStatus=review err=无 cardMid=m_mx5hmmrrs39sw56g bodyLen=701"
   },
   {
     "id": "N7b-task-click-and-locate-highlight",
@@ -122,16 +122,81 @@
   {
     "id": "R14-nl-edit-inherits-meta",
     "pass": true,
-    "detail": "sysHasMeta=true newCardMeta={\"sourceUrl\":\"http://127.0.0.1:11753/article\",\"sourceType\":\"bilibili\",\"date\":\"2026-12-01 23:45\",\"tags\":[\"AI\",\"工具\",\"效率\"]}"
+    "detail": "sysHasMeta=true newCardMeta={\"sourceUrl\":\"http://127.0.0.1:3455/article\",\"sourceType\":\"bilibili\",\"date\":\"2026-12-01 23:45\",\"tags\":[\"AI\",\"工具\",\"效率\"]}"
   },
   {
     "id": "R15-design-styles-and-notify-copy",
     "pass": true,
-    "detail": "styles={\"draftColor\":\"rgb(128, 90, 22)\",\"savedColor\":\"rgb(33, 99, 75)\",\"badgeHasTagClass\":true,\"badgeColor\":\"rgb(141, 107, 92)\",\"badgeBg\":\"rgb(247, 240, 233)\",\"tagColor\":\"rgb(141, 107, 92)\",\"tagBg\":\"rgb(247, 240, 233)\",\"svgWidth\":16,\"svgHeight\":16} notifyCopyOk=true"
+    "detail": "styles={\"draftColor\":\"rgb(128, 90, 22)\",\"savedColor\":\"rgb(33, 99, 75)\",\"badgeHasTagClass\":true,\"badgeColor\":\"rgb(141, 107, 92)\",\"badgeBg\":\"rgb(247, 240, 233)\",\"tagColor\":\"rgb(141, 107, 92)\",\"tagBg\":\"rgb(247, 240, 233)\",\"svgWidth\":18,\"svgHeight\":18,\"hasActionSvgRule\":false} notifyCopyOk=true"
   },
   {
     "id": "R16-no-redundant-task-card",
     "pass": true,
     "detail": "chat={\"noteCards\":1,\"taskCards\":0,\"moreDot\":false} ballHasDot=true listTask=true highlighted=true failCard={\"exists\":true,\"hasRetry\":true} goneAfterReview=true"
+  },
+  {
+    "id": "A1-same-bubble-text-above-card",
+    "pass": true,
+    "detail": "done=true state={\"textContent\":\"依据页面「核心原则」与「离线韧性」两节整理，共三条原则；未联网核对，请以页面原文为准。\",\"textBottom\":264.46875,\"cardTop\":301.765625,\"textScrollDiff\":0} persisted={\"contentEq\":true,\"title\":\"A1同气泡卡片\"}"
+  },
+  {
+    "id": "A3-stream-sampling-text-first",
+    "pass": true,
+    "detail": "mid={\"cardCountDuring\":0,\"textDuring\":\"依据页面「核心原则」与「离线韧性」两节整理\"} final={\"textCount\":1,\"streamGone\":true,\"lastText\":\"依据页面「核心原则」与「离线韧性」两节整理，共三条原则；未联网核对，请以页面原文为准。\"} noDup=true"
+  },
+  {
+    "id": "A1b-reload-keeps-text-and-card",
+    "pass": true,
+    "detail": "text=true cardAfterText=true"
+  },
+  {
+    "id": "A1c-card-still-editable-and-savable",
+    "pass": true,
+    "detail": "toast=\"已放弃未保存的修改\" titleKept=true write=\"11_Generate/.ps-qa-notecard/A1同气泡卡片.md\""
+  },
+  {
+    "id": "A2-same-bubble-card-only",
+    "pass": true,
+    "detail": "done=true textBlocks=0 cards=1 content=\"\" title=\"A2无文字卡片\""
+  },
+  {
+    "id": "A6a-copy-with-text-content-plus-note-md",
+    "pass": true,
+    "detail": "got=\"卡片同轮文字X：已按页面要点整理。\\r\\n\\r\\n# A6复制卡标题\\r\\n\\r\\nA6卡片正文第一行\" want=\"卡片同轮文字X：已按页面要点整理。\\n\\n# A6复制卡标题\\n\\nA6卡片正文第一行\""
+  },
+  {
+    "id": "A6b-copy-card-only-note-md",
+    "pass": true,
+    "detail": "got=\"# A6无文字卡标题\\r\\n\\r\\nA6无文字卡正文\" want=\"# A6无文字卡标题\\n\\nA6无文字卡正文\""
+  },
+  {
+    "id": "A5-deepseek-shape-render-text-sources-card",
+    "pass": true,
+    "detail": "state={\"fullText\":\"本次天气搜索回答：今天晴，微风，适合户外活动。\\n已按搜索来源整理完成，如需改写或补充请告诉我。\",\"paraCount\":2,\"innerLen\":47,\"textBottom\":278.46875,\"cardTop\":336.15625,\"hasSources\":true,\"sourcesTop\":290.46875,\"sourcesBottom\":310.859375,\"hasCitation\":true,\"textScrollDiff\":0} bothParas=true sourcesBetween=true"
+  },
+  {
+    "id": "A7-search-sources-between-text-and-card",
+    "pass": true,
+    "detail": "textBottom=278.46875 sources=[290.46875,310.859375] cardTop=336.15625"
+  },
+  {
+    "id": "A8a-no-args-still-inherits-old-meta",
+    "pass": true,
+    "detail": "newMeta={\"sourceUrl\":\"http://127.0.0.1:3455/article\",\"date\":\"2026-12-01 09:00\"}"
+  },
+  {
+    "id": "A8b-empty-string-clears-source-and-date",
+    "pass": true,
+    "detail": "note={\"sourceUrl\":\"\",\"date\":\"\"} preview={\"source\":\"未填写\",\"date\":\"2026-12-02 10:09\"} dateFmtOk=true"
+  },
+  {
+    "id": "A9-narrow-viewport-text-card-same-bubble",
+    "pass": true,
+    "detail": "metrics={\"textScrollDiff\":0,\"cardScrollDiff\":0,\"textBottom\":227.078125,\"cardTop\":239.078125,\"rightOverflow\":-23,\"viewportOverflow\":-31}"
+  },
+  {
+    "id": "A4-tabclose-detached-persists-text-and-card",
+    "pass": true,
+    "detail": "render={\"text\":\"关页续答同轮文字：卡片已按页面内容整理完毕。\",\"cardAfterText\":true} persisted={\"contentEq\":true,\"title\":\"A4关页续答卡片\"}"
   }
 ]
