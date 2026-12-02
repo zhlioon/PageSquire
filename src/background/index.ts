@@ -31,6 +31,8 @@ import {
   appendMessage,
   cleanSessionEmptyPlaceholders,
   deleteSession,
+  deleteSessionIfEmpty,
+  deleteSessionIfExpired,
   editUserMessageAndRegenerate,
   markMessageArchived,
   mutateNoteCard,
@@ -426,6 +428,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               const { id } = msg as { id: string };
               await deleteSession(id);
               result = undefined;
+              break;
+            }
+            case 'deleteSessionIfEmpty': {
+              const { sessionId } = msg as { sessionId: string };
+              result = await deleteSessionIfEmpty(sessionId);
+              break;
+            }
+            case 'deleteSessionIfExpired': {
+              const { sessionId, cutoff } = msg as { sessionId: string; cutoff: number };
+              result = await deleteSessionIfExpired(sessionId, cutoff);
               break;
             }
             case 'renameSession': {

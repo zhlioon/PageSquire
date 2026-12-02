@@ -95,7 +95,9 @@ export async function listSessions(): Promise<Session[]> {
 export async function createSession(stamp: PageStamp): Promise<Session> {
   const map = await getSessions();
   for (const s of Object.values(map)) {
-    if (s.messages.length === 0 && !s.subtitleSource) await deleteSessionRecord(s.id);
+    if (s.messages.length === 0 && !s.subtitleSource) {
+      await deleteSessionIfEmpty(s.id);
+    }
   }
   const now = Date.now();
   const s: Session = {
@@ -161,6 +163,34 @@ export async function deleteSession(id: string): Promise<void> {
       const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
       await setActiveSessionId(rest[0]?.id);
     }
+  });
+}
+
+/** 原子条件删除空会话：进会话锁后复检仍无消息且无字幕源才删除，避免误删并发写入 */
+export async function deleteSessionIfEmpty(sessionId: string): Promise<boolean> {
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<boolean>('deleteSessionIfEmpty', { sessionId });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return false;
+    if (s.messages.length > 0 || s.subtitleSource) return false;
+    await deleteSessionRecord(sessionId);
+    return true;
+  });
+}
+
+/** 原子条件删除过期会话：进会话锁后复检 updatedAt 仍早于 cutoff 才删除，避免误删并发编辑 */
+export async function deleteSessionIfExpired(sessionId: string, cutoff: number): Promise<boolean> {
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<boolean>('deleteSessionIfExpired', { sessionId, cutoff });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return false;
+    if (s.updatedAt >= cutoff) return false;
+    await deleteSessionRecord(sessionId);
+    return true;
   });
 }
 
@@ -344,8 +374,8 @@ export async function pruneExpiredSessions(retentionDays: number): Promise<strin
   const removed: string[] = [];
   for (const s of all) {
     if (s.updatedAt < cutoff) {
-      await deleteSessionRecord(s.id);
-      removed.push(s.id);
+      const deleted = await deleteSessionIfExpired(s.id, cutoff);
+      if (deleted) removed.push(s.id);
     }
   }
   if (removed.length > 0) {
