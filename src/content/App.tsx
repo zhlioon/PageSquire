@@ -3635,7 +3635,7 @@ function makeNoteEditDraft(note: NoteCardData, msgTs: number): NoteEditDraft {
     body: note.body,
     sourceUrl: note.sourceUrl ?? '',
     sourceType: note.sourceType === 'bilibili' ? 'bilibili' : 'web',
-    date: note.date?.trim() || localDateTime(msgTs),
+    date: note.date !== undefined ? note.date.trim() : localDateTime(msgTs),
     tags: cleanTags.join(', '),
   };
 }
@@ -3839,7 +3839,7 @@ function NoteCard({
 
   const trimmedSource = note.sourceUrl?.trim() ?? '';
   const sourceTypeLabel = note.sourceType === 'bilibili' ? 'B站视频' : '网页';
-  const displayDate = note.date?.trim() || localDateTime(msgTs);
+  const displayDate = note.date !== undefined ? note.date.trim() : localDateTime(msgTs);
   const displayTags = Array.from(new Set((note.tags ?? []).map((t) => t.trim()).filter(Boolean)));
 
   return (
@@ -4024,9 +4024,15 @@ function NoteCard({
               </div>
               <div class="note-meta-item">
                 <span class="note-meta-label">日期</span>
-                <span class="note-meta-value note-meta-date" data-testid="note-meta-date">
-                  {displayDate}
-                </span>
+                {displayDate ? (
+                  <span class="note-meta-value note-meta-date" data-testid="note-meta-date">
+                    {displayDate}
+                  </span>
+                ) : (
+                  <span class="note-meta-value note-meta-empty" data-testid="note-meta-date">
+                    未填写
+                  </span>
+                )}
               </div>
             </div>
             <div class="note-meta-row">

@@ -58,7 +58,7 @@ export function normalizeNoteTags(raw: unknown): string[] {
  *  清理不合法控制字符，并转义反斜杠、双引号、换行与制表符。 */
 export function yamlQuote(s: string): string {
   return s
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ' ')
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"')
     .replace(/\r\n/g, '\n')
@@ -70,7 +70,7 @@ export function yamlQuote(s: string): string {
 /** yaml 转义（不限长）：链接等需要保留完整文件名的场景 */
 function yamlEscape(s: string): string {
   return s
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ' ')
     .replace(/["'\\\n\r]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -704,7 +704,12 @@ export async function saveNoteCard(
         : card.sourceType === 'bilibili' || card.sourceType === 'web'
           ? card.sourceType
           : 'web';
-    const date = (edits?.date !== undefined ? edits.date : card.date ?? '').trim() || localDateTime();
+    const date =
+      edits?.date !== undefined
+        ? edits.date.trim()
+        : card.date !== undefined
+          ? card.date.trim()
+          : localDateTime();
     const tags = normalizeNoteTags(edits?.tags !== undefined ? edits.tags : card.tags ?? []);
 
     const settings = await getSettings();
