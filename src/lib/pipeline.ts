@@ -642,34 +642,43 @@ export async function saveNoteCard(
     tags?: string[];
   },
 ): Promise<{ notePath: string; stalePreserved?: boolean }> {
-  // 无自定义 edits 时，在首个 await 前即同步占坑，消除同毫秒双发绕过在途合并锁的缝隙
-  const preKey = !edits ? `${sessionId}::${mid ?? '__default__'}` : '';
-  if (preKey && inFlightNoteSaves.has(preKey)) {
-    return inFlightNoteSaves.get(preKey)!;
+  // 显式指定卡片且无自定义 edits：在首个 await 前即按精确卡片键同步占坑，
+  // 零缝隙拦截同一卡片的双发/同毫秒连点
+  let lockKey = mid && !edits ? `${sessionId}::${mid}` : '';
+  if (lockKey && inFlightNoteSaves.has(lockKey)) {
+    return inFlightNoteSaves.get(lockKey)!;
   }
 
-  let resolvedKey = '';
+  // 缺省 mid（自然语言默认目标）且无自定义 edits：禁用会话级 '__default__' 合并键。
+  // 先解析“此刻”真实的默认卡片：同一张卡在途 → 复用其在途 Promise；
+  // 默认目标已切到另一张卡 → 以新卡的精确键独立注册并写入，绝不并入前一张卡的在途写入
+  // （否则会出现新卡片根本未写入却收到成功回执的缺陷）。
+  let lockedMid: string | undefined;
+  if (!edits && !mid) {
+    const session = await getSession(sessionId);
+    if (!session) throw new Error('会话不存在，无法存入笔记');
+    const target = findDefaultNoteCard(session.messages);
+    if (!target?.note) throw new Error('当前会话没有可存入的笔记卡片');
+    lockedMid = target.mid;
+    // 无 mid 的异常卡片无法构造精确键，退化为不占坑（与带 edits 路径一致）
+    lockKey = lockedMid !== undefined ? `${sessionId}::${lockedMid}` : '';
+    const existing = lockKey ? inFlightNoteSaves.get(lockKey) : undefined;
+    if (existing) return existing;
+  }
+
   const runSave = async (): Promise<{ notePath: string; stalePreserved?: boolean }> => {
     const session = await getSession(sessionId);
     if (!session) throw new Error('会话不存在，无法存入笔记');
 
-    const targetMsg = mid
-      ? session.messages.find((m) => m.mid === mid && !!m.note) ?? null
+    const targetMid = mid ?? lockedMid;
+    const targetMsg = targetMid
+      ? session.messages.find((m) => m.mid === targetMid && !!m.note) ?? null
       : findDefaultNoteCard(session.messages);
     if (!targetMsg?.note) {
-      throw new Error(mid ? '未找到对应的笔记卡片' : '当前会话没有可存入的笔记卡片');
+      throw new Error(targetMid ? '未找到对应的笔记卡片' : '当前会话没有可存入的笔记卡片');
     }
 
     const resolvedMid = targetMsg.mid;
-    if (!edits && resolvedMid) {
-      const exactKey = `${sessionId}::${resolvedMid}`;
-      if (exactKey !== preKey) {
-        const existing = inFlightNoteSaves.get(exactKey);
-        if (existing) return existing;
-        resolvedKey = exactKey;
-        inFlightNoteSaves.set(exactKey, taskPromise);
-      }
-    }
 
     const card = targetMsg.note;
     const startEditedAt = card.editedAt;
@@ -790,18 +799,15 @@ export async function saveNoteCard(
     return stalePreserved ? { notePath, stalePreserved: true } : { notePath };
   };
 
-  if (!preKey) return runSave();
+  if (!lockKey) return runSave();
 
   const taskPromise = runSave();
-  inFlightNoteSaves.set(preKey, taskPromise);
+  inFlightNoteSaves.set(lockKey, taskPromise);
   try {
     return await taskPromise;
   } finally {
-    if (inFlightNoteSaves.get(preKey) === taskPromise) {
-      inFlightNoteSaves.delete(preKey);
-    }
-    if (resolvedKey && inFlightNoteSaves.get(resolvedKey) === taskPromise) {
-      inFlightNoteSaves.delete(resolvedKey);
+    if (inFlightNoteSaves.get(lockKey) === taskPromise) {
+      inFlightNoteSaves.delete(lockKey);
     }
   }
 }
