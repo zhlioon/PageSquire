@@ -733,6 +733,10 @@ const SHELL_CSS = `
 .inline-failure { font-size: var(--ps-font-label); color: var(--ps-status-error-text); margin-top: 12px; }
 
 /* ===== 内嵌笔记卡片（统一笔记卡片，遵循 DESIGN.md 6.1 卡片基础规格与 3.2 阅读排版） ===== */
+/* 卡片上方同轮模型文字块（文字在上、卡片在下）：文字与卡片的间距按共享尺度取 --ps-space-3 */
+.note-card-text {
+  margin-bottom: var(--ps-space-3);
+}
 .note-card {
   min-width: 0;
   background: var(--ps-surface-panel);
@@ -900,10 +904,6 @@ const SHELL_CSS = `
   gap: var(--ps-space-3);
   margin-top: var(--ps-space-3);
   flex-wrap: wrap;
-}
-.note-card-actions svg {
-  width: 16px;
-  height: 16px;
 }
 .note-card-actions .note-card-open {
   margin-left: auto;

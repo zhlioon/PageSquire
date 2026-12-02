@@ -1353,9 +1353,9 @@ export function App({ setHostPos, drainPending }: Props) {
         // 工具执行期间头部标签与正文占位显示对应动作；执行完成（含抛错后的 finally）即恢复
         setToolStatus(m.state === 'running' ? (TOOL_STATUS_LABELS[m.name] ?? TOOL_STATUS_FALLBACK) : null);
       } else if (m.type === 'done') {
-        // C3：note 存在时本轮回复为内嵌笔记卡片（content 为空串，渲染只看 note）；
+        // 带笔记卡片的消息同样落盘模型本轮文字（同一 assistant 消息内 content 与 note 并存，渲染文字在上、卡片在下）；
         // 模型输出截断（finish_reason=length）：正文保留 + incomplete 徽标，不算错误（R3）
-        finishAssistant(mid, sessionId, m.note ? '' : (m.full ?? acc), undefined, m.incomplete, m.note);
+        finishAssistant(mid, sessionId, m.full ?? acc, undefined, m.incomplete, m.note);
       } else if (m.type === 'stopped') {
         // 流被中止（非错误）：保留已生成部分 + 已停止标记
         finishAssistant(mid, sessionId, m.partial ?? acc, undefined, 'stopped');
@@ -1426,7 +1426,7 @@ export function App({ setHostPos, drainPending }: Props) {
     abortStream();
     const aiMsg: ChatMessage = {
       role: 'assistant',
-      content: note ? '' : (content || ''),
+      content: content || '',
       ts: Date.now(),
       mid,
       ...(note ? { note } : {}),
@@ -2101,6 +2101,12 @@ export function App({ setHostPos, drainPending }: Props) {
           const m = msgs[i];
           if (m.role === 'assistant' && !m.error) {
             if (m.content) {
+              // 带笔记卡片且有文字：文字在前、笔记 Markdown 在后（与浮窗「文字在上、卡片在下」一致）
+              if (m.note) {
+                const noteMd = m.note.title ? `# ${m.note.title}\n\n${m.note.body}` : m.note.body;
+                void onCopy(`${m.content}\n\n${noteMd}`);
+                return;
+              }
               void onCopy(appendSearchSources(m.content, m.search));
               return;
             }
@@ -2435,7 +2441,35 @@ export function App({ setHostPos, drainPending }: Props) {
       </div>
     ) : null;
 
-  /** 渲染单条消息（用户=question 气泡+复制/编辑；AI=内嵌笔记卡片 或 answer 文档排版+复制+citation+徽标）。 */
+  /** 回复来源区（网络来源列表 + 页面引用 citation 徽标）：普通回复与带文字的笔记卡片消息共用同一片段。 */
+  const renderReplySources = (m: ChatMessage, cite: PageStamp | null) => {
+    const webSources = safeSearchSources(m.search);
+    return (
+      <>
+        {webSources.length > 0 && (
+          <details class="answer-web-sources" data-testid="answer-search-sources">
+            <summary>网络来源（{webSources.length}）</summary>
+            <ul>
+              {webSources.map((source) => (
+                <li key={source.url}>
+                  <a href={source.url} target="_blank" rel="noopener noreferrer" data-testid="search-source-link">{source.title || source.url}</a>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {/* 来源 citation 徽标：该轮问题引用的页面（点击开 sources layer） */}
+        {!m.error && m.content && (cite?.title || active?.subtitleSource) && (
+          <button class="citation" onClick={() => openLayer('sources')} data-testid="btn-citation">
+            <Icon name="source" size={13} />
+            {cite?.title || '视频字幕'}
+          </button>
+        )}
+      </>
+    );
+  };
+
+  /** 渲染单条消息（用户=question 气泡+复制/编辑；AI=内嵌笔记卡片（可含同轮文字） 或 answer 文档排版+复制+citation+徽标）。 */
   const renderMsg = (m: ChatMessage, i: number) => {
     if (m.role === 'user') {
       return (
@@ -2513,15 +2547,22 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       );
     }
-    // C1：统一笔记卡片消息（content 为空串，渲染只看 note）
+    // C1：笔记卡片消息；模型同轮文字（content 去空白后非空）在卡片上方渲染，来源区与普通回复共用同一片段
     if (m.note && active) {
       const nKey = noteKeyOf(m, i);
+      const hasText = !!m.content.trim();
       return (
         <article class="answer" data-mid={m.mid}>
           <div class="answer-head">
             <span class="answer-dot" />
             <span>书童</span>
           </div>
+          {hasText && (
+            <>
+              <div class="answer-content note-card-text" data-testid="note-card-text" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+              {renderReplySources(m, replyCitations[i])}
+            </>
+          )}
           <NoteCard
             key={nKey}
             noteKey={nKey}
@@ -2552,7 +2593,6 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     if (!m.content && !m.error && !m.incomplete && !safeSearchSources(m.search).length) return null;
     const cite = replyCitations[i];
-    const webSources = safeSearchSources(m.search);
     return (
       <article class="answer">
         <div class="answer-head">
@@ -2567,25 +2607,7 @@ export function App({ setHostPos, drainPending }: Props) {
           </div>
         ) : null}
         {m.error && <div class="answer-error" data-testid="answer-error">{m.error}</div>}
-        {webSources.length > 0 && (
-          <details class="answer-web-sources" data-testid="answer-search-sources">
-            <summary>网络来源（{webSources.length}）</summary>
-            <ul>
-              {webSources.map((source) => (
-                <li key={source.url}>
-                  <a href={source.url} target="_blank" rel="noopener noreferrer" data-testid="search-source-link">{source.title || source.url}</a>
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-        {/* 来源 citation 徽标：该轮问题引用的页面（点击开 sources layer） */}
-        {!m.error && m.content && (cite?.title || active?.subtitleSource) && (
-          <button class="citation" onClick={() => openLayer('sources')} data-testid="btn-citation">
-            <Icon name="source" size={13} />
-            {cite?.title || '视频字幕'}
-          </button>
-        )}
+        {renderReplySources(m, cite)}
         {m.incomplete && !m.error && (
           <div class={`incomplete-badge ${m.incomplete}`} data-testid={`badge-incomplete-${m.incomplete}`}>
             {m.incomplete === 'stopped' ? '已停止 · 内容可能不完整' : '内容已截断'}
@@ -4092,7 +4114,7 @@ function NoteCard({
               onClick={onStartEdit}
               data-testid="note-edit"
             >
-              <Icon name="edit" size={16} />
+              <Icon name="edit" />
               编辑
             </button>
             <button
@@ -4103,7 +4125,7 @@ function NoteCard({
               onClick={() => void handleSaveNote()}
               data-testid="note-save"
             >
-              <Icon name="save" size={16} />
+              <Icon name="save" />
               {saving ? '存入中…' : '存笔记'}
             </button>
             {note.status === 'saved' && note.notePath && (

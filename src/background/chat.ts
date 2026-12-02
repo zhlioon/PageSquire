@@ -25,7 +25,7 @@ const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览�
 回答使用简体中文（除非用户使用其他语言提问），条理清晰，适度使用 Markdown。
 输出使用纯文字，不使用任何 emoji/图标符号（如 📋🎉 等）。
 用户想执行动作（视频转笔记、整理/修改笔记、把笔记卡片存入 Obsidian、引入字幕）时调用对应工具而非文字回答；普通问答与闲聊正常文字回复；拿不准是动作还是提问时，按提问回答。
-关于笔记卡片：当用户要求整理、生成、撰写或修改笔记时，必须调用 present_note_draft 工具将笔记输出为内嵌笔记卡片，禁止把笔记正文当普通聊天文字直接输出；用户要求修改已有笔记时，应基于系统提示末尾【笔记卡片清单】中的默认目标卡片全文，重新输出完整的新卡片（旧卡片会保留）；当用户说存入/保存/写入笔记时，调用 save_note 工具。
+关于笔记卡片：当用户要求整理、生成、撰写或修改笔记时，必须调用 present_note_draft 工具将笔记输出为内嵌笔记卡片，禁止把笔记正文当普通聊天文字直接输出；用户要求修改已有笔记时，应基于系统提示末尾【笔记卡片清单】中的默认目标卡片全文，重新输出完整的新卡片（旧卡片会保留）；当用户说存入/保存/写入笔记时，调用 save_note 工具。调用 present_note_draft 时，如需向用户说明依据、局限或修改要点，可在同一回复中用简短文字说明，这些文字会与卡片一并显示；不必客套，也不要在文字里重复卡片内容。
 当前页面是B站视频（见页面状态块）且用户提问需要视频实际内容时，若上下文中尚无该视频字幕，先调用 import_subtitle 引入字幕，再基于字幕作答；字幕引入失败或该视频没有字幕时，基于已获得的页面信息（如标题、UP主、简介）回答其中有依据的部分，并对因缺少字幕而无法确认的内容如实说明，不要编造视频里的内容。
 仅当用户明确要求重新查看页面（如「再看看这个页面」「重新看一下」）或当前页面快照提取失败/明显缺失时，才调用 refresh_page 重扫；一般追问不调用——每条用户消息自带提问时刻的页面快照。`;
 
@@ -155,7 +155,8 @@ interface ToolOutcome {
   receipt: string;
   continue?: boolean;
   session?: ChatStartSession;
-  /** present_note_draft 成功：产出内嵌笔记卡片，done 与 detached persist 携带 note，content 置 '' */
+  /** present_note_draft 成功：产出内嵌笔记卡片，done 与 detached persist 携带 note；
+   *  content/full 为同轮模型文字（可为 ''，前端按文字在上、卡片在下渲染） */
   noteDraft?: NoteCardData;
   /** refresh_page 成功：现场重抓的页面快照——回喂轮追加为标注「刚重新扫描」的新引用块 */
   freshStamp?: { title: string; url: string; text: string };
@@ -265,9 +266,10 @@ async function executeChatTool(
       };
       if (typeof a.title === 'string') title = a.title.trim();
       if (typeof a.body === 'string') body = a.body.trim();
-      if (typeof a.sourceUrl === 'string' && a.sourceUrl.trim()) argSourceUrl = a.sourceUrl.trim();
+      // sourceUrl/date 显式传空串 = 清空（覆盖继承值）：只要是字符串就取 trim 结果，空串也算显式传入
+      if (typeof a.sourceUrl === 'string') argSourceUrl = a.sourceUrl.trim();
       if (a.sourceType === 'bilibili' || a.sourceType === 'web') argSourceType = a.sourceType;
-      if (typeof a.date === 'string' && a.date.trim()) argDate = a.date.trim();
+      if (typeof a.date === 'string') argDate = a.date.trim();
       if (a.tags !== undefined && a.tags !== null) argTags = normalizeNoteTags(a.tags);
     } catch {
       /* 非法 JSON 按缺参处理 */
@@ -655,6 +657,28 @@ async function ensureLlmPermission(baseUrl: string): Promise<void> {
   }
 }
 
+/** 搜索不可用时的回答前缀（文字路径收尾与笔记卡片轮共用，模块级导出便于白盒单测） */
+export const SEARCH_UNAVAILABLE_NOTICE = '当前模型不支持联网搜索，以下回答未联网核实。\n\n';
+
+/** 笔记卡片轮的最终文字（与文字路径收尾口径一致）：
+ *  DeepSeek action 阶段先拼搜索答复（searchAnswer）再接本轮文字；trim 后为空则返回 ''，
+ *  此时不追加任何前缀；搜索不可用（searchUnavailable）且未带前缀时补 SEARCH_UNAVAILABLE_NOTICE。 */
+export function composeNoteTurnText(input: {
+  turnText: string;
+  searchAnswer: string;
+  actionStage: boolean;
+  searchUnavailable: boolean;
+}): string {
+  const text = input.actionStage
+    ? `${input.searchAnswer}\n\n${input.turnText}`.trim()
+    : input.turnText.trim();
+  if (!text) return '';
+  if (input.searchUnavailable && !text.startsWith(SEARCH_UNAVAILABLE_NOTICE)) {
+    return SEARCH_UNAVAILABLE_NOTICE + text;
+  }
+  return text;
+}
+
 export function registerChatPort(): void {
   chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'ps-chat') return;
@@ -712,7 +736,7 @@ export function registerChatPort(): void {
       acc = '';
       let search: SearchTrace | undefined;
       let searchUnavailable = false;
-      const unavailableNotice = '当前模型不支持联网搜索，以下回答未联网核实。\n\n';
+      const unavailableNotice = SEARCH_UNAVAILABLE_NOTICE;
       let priorOutput: Array<Record<string, unknown>> = [];
       const mergeSearch = (next: SearchTrace): SearchTrace => {
         const old = search;
@@ -725,6 +749,9 @@ export function registerChatPort(): void {
       };
       // 模型通道：流中累积出的完整工具调用（非空则丢弃文字增量、执行工具、回执落盘）
       let toolCalls: LlmToolCall[] | null = null;
+      // 工具轮的模型文字完整累积（onDone 工具路径记录）：present_note_draft 同轮说明文字取此值，
+      // 每轮循环开头重置——回喂类工具（import_subtitle 等）之后出卡片时只含最后一轮文字
+      let toolTurnFull: string | null = null;
 
       abort?.abort(); // 同端口重复 start：先中止旧流
       const gen = ++generation;
@@ -741,17 +768,19 @@ export function registerChatPort(): void {
         if (!sid || !streamMid) return;
         void replaceMessageByMid(sid, streamMid, aiMsg).catch(() => undefined);
       };
-      /** 工具路径收尾：回执或笔记卡片即最终回复（页面在世→经端口 done；断开→SW 回写会话记录） */
-      const finishWithReceipt = (receipt: string, noteDraft?: NoteCardData): void => {
+      /** 工具路径收尾：回执或笔记卡片即最终回复（页面在世→经端口 done；断开→SW 回写会话记录）。
+       *  卡片轮的 text 为同轮模型文字（与文字路径收尾同口径）；无 noteDraft 时该参数不生效。 */
+      const finishWithReceipt = (receipt: string, noteDraft?: NoteCardData, text?: string): void => {
         finalized = true;
         stop();
         // 终态工具没有下一次模型回喂，原始 function_call 尚无配对结果，不用于历史协议回放。
         if (search) search = {...search, output: []};
         if (noteDraft) {
+          // 卡片与同轮模型文字并存（文字在上、卡片在下由前端渲染）；无文字则 content/full 为 ''
           if (detached) {
-            persist({ role: 'assistant', content: '', ts: Date.now(), mid: streamMid ?? undefined, note: noteDraft, ...(search ? {search} : {}) });
+            persist({ role: 'assistant', content: text ?? '', ts: Date.now(), mid: streamMid ?? undefined, note: noteDraft, ...(search ? {search} : {}) });
           } else {
-            send({ type: 'done', full: '', note: noteDraft, ...(search ? {search} : {}) });
+            send({ type: 'done', full: text ?? '', note: noteDraft, ...(search ? {search} : {}) });
           }
           return;
         }
@@ -786,6 +815,7 @@ export function registerChatPort(): void {
           const inspectBlocks: string[] = [];
           for (let round = 0; ; round++) {
             toolCalls = null; // 重置本轮累积（onDone 据此区分文字/工具路径）
+            toolTurnFull = null; // 重置本轮工具轮文字
             let doneMeta: { full: string; meta: StreamDoneMeta } | null = null; // 文字路径完成信息（收尾判定挪到流返回后，空返守卫需要）
             const messages = [
               ...appendFreshStamps(buildLlmMessages(base ?? { messages: [] }, settings), base, freshStamps, inspectBlocks),
@@ -817,7 +847,10 @@ export function registerChatPort(): void {
                     search = {...search, output:JSON.stringify(output).length <= 120000 ? output : []};
                   }
                   if (search && !detached) send({type:'search.meta',search});
-                  if (toolCalls && toolCalls.length > 0) return; // 工具路径：外层执行完再收尾
+                  if (toolCalls && toolCalls.length > 0) {
+                    toolTurnFull = full; // 记录工具轮模型文字完整累积（卡片同轮说明文字用）
+                    return; // 工具路径：外层执行完再收尾
+                  }
                   doneMeta = { full, meta };
                 },
                 onError: (m) => {
@@ -950,8 +983,16 @@ export function registerChatPort(): void {
             }
             const noteOutcome = outcomes.find((o) => !!o.noteDraft);
             if (noteOutcome?.noteDraft) {
-              // 笔记卡片终态：full/content 置 ''，携带 noteDraft
-              finishWithReceipt('', noteOutcome.noteDraft);
+              // 笔记卡片终态：卡片与同轮模型文字并存，文字与文字路径收尾同口径
+              // （DeepSeek action 阶段拼搜索答复、搜索不可用补前缀）；toolTurnFull 优先取本轮
+              // onDone 的完整累积——回喂类工具后 acc 已重置，只含最后一轮文字
+              const text = composeNoteTurnText({
+                turnText: toolTurnFull ?? acc,
+                searchAnswer,
+                actionStage: deepSeekRoute && deepSeekStage === 'action',
+                searchUnavailable,
+              });
+              finishWithReceipt(text, noteOutcome.noteDraft, text); // receipt 形参在卡片分支不被使用
               return;
             }
             const cont = outcomes.find((o) => o.continue);
