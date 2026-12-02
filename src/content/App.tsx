@@ -64,12 +64,14 @@ import {
   sidForPage,
   bindSidToPage,
   migrateMirrorSid,
+  initialPanelVisible,
   PANEL_MIN_W,
   PANEL_DEFAULT_W,
   type Pos,
   type BallAnchor,
   type ScrollMemo,
 } from './ui-layout';
+import { isAtBottom, canClearUnread, finishAction } from './unread-rules';
 import {
   PANEL_SHORTCUT_META,
   resolvePanelShortcuts,
@@ -421,7 +423,7 @@ export function App({ setHostPos, drainPending }: Props) {
         // 初始展开判定：仅当 autoExpand 开启时默认展开；否则有本标签页镜像则沿用 m.v === 1
         // （同标签页刷新保持展开/收起态），无镜像（新标签页）一律默认为收起（悬浮球），不再沿用全局 floatingVisible。
         // 读回后回写完整快照：autoExpand 用户从未点过球/收起，不回写则每次加载都要"球→面板"纠偏一次
-        const showInitial = settings.autoExpand ? true : (m ? m.v === 1 : false);
+        const showInitial = initialPanelVisible(settings.autoExpand, m);
         setVisible(showInitial);
         // 挂载回写镜像（布局快照）：ballA 写的是「全局球位的本地缓存」初值——镜像/全局记忆
         // 解析出的最终锚点（无则默认位），刷新首帧同步直达；此后本页拖拽与 storage.onChanged
@@ -713,8 +715,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
   /** 判断消息区是否已滚动到底部（内容不满一屏自然满足；容器未挂载时视为未在底部） */
   function isAtMessagesBottom(el: HTMLElement | null = scrollRef.current): boolean {
-    if (!el) return false;
-    return el.scrollHeight - el.clientHeight - el.scrollTop <= 48;
+    return isAtBottom(el);
   }
 
   /** D6：置位未读红点（ref + state + 镜像三写） */
@@ -734,8 +735,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
   /** D6：仅当面板展开、位于主对话视图且消息区已滚到底部（含不满一屏）时清除未读红点 */
   function clearUnreadIfRead(): void {
-    if (!visibleRef.current || layerStateRef.current !== null) return;
-    if (!isAtMessagesBottom(scrollRef.current)) return;
+    if (!canClearUnread({ visible: visibleRef.current, layerOpen: layerStateRef.current !== null, atBottom: isAtMessagesBottom(scrollRef.current) })) return;
     clearUnread();
   }
 
@@ -1492,13 +1492,16 @@ export function App({ setHostPos, drainPending }: Props) {
     // D6：收尾那一刻面板处于收起态，或面板虽展开但未处于主对话视图底部（在覆盖层或上滚看历史）
     // → 置未读红点（完成/错误/断连/停止同口径；仅在真正读到底部时清除）。
     // 必须读实时 ref：上面 await 期间用户可能已展开/收起/切层/滚动，state 闭包可能滞后一帧。
-    const readingBottomNow =
-      visibleRef.current &&
-      layerStateRef.current === null &&
-      (pinnedRef.current || isAtMessagesBottom(scrollRef.current));
-    if (!readingBottomNow) {
+    // 判定规则收在 unread-rules.ts 的 finishAction（纯函数，可单测）。
+    const action = finishAction({
+      visible: visibleRef.current,
+      layerOpen: layerStateRef.current !== null,
+      pinned: pinnedRef.current,
+      atBottom: isAtMessagesBottom(scrollRef.current),
+    });
+    if (action === 'mark') {
       markUnread();
-    } else if (!pinnedRef.current) {
+    } else if (action === 'recheck') {
       // 未钉底但渲染前刚好距底≤48（例如原本不满一屏时上拨过滚轮）：待本帧最终内容/卡片渲染
       // 完成后复检一次，若内容撑出视口导致实际未在底部，补置未读红点。
       const sid = sessionId;

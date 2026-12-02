@@ -175,6 +175,12 @@ export function updateUiMirror(patch: Partial<UiMirror>): void {
   writeUiMirror({ ...(readUiMirror() ?? { v: 0 }), ...patch });
 }
 
+/** 初始展开判定：仅当 autoExpand 开启时默认展开；否则有本标签页镜像则沿用 m.v === 1
+ *  （同标签页刷新保持展开/收起态），无镜像（新标签页）一律默认为收起（悬浮球） */
+export function initialPanelVisible(autoExpand: boolean, mirror: { v: 0 | 1 } | null): boolean {
+  return autoExpand ? true : (mirror ? mirror.v === 1 : false);
+}
+
 // ===================== 会话按页面绑定（镜像 sids） =====================
 
 /** 按页面绑定条目上限（bindSidToPage 超出删最旧）：一个标签页的浏览过程里通常远达不到，

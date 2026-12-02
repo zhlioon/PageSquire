@@ -3,30 +3,9 @@ import { render } from 'preact';
 import { App } from './App';
 import { FLOAT_CSS } from './styles';
 import { hostPosFromMirror } from './ui-layout';
+import { decideWheel } from './wheel-guard';
 
 const HOST_ID = '__pagesquire_host__';
-const SCROLLABLE_OVERFLOW = /^(auto|scroll|overlay)$/;
-
-/** 判定元素在指定轴与滚轮方向上是否实际可滚动且未到边界（1px 容差兼容高 DPI / 缩放子像素取整） */
-function canScrollAxis(el: Element, axis: 'y' | 'x', delta: number): boolean {
-  if (delta === 0) return false;
-  const scrollPos = axis === 'y' ? el.scrollTop : el.scrollLeft;
-  const clientSize = axis === 'y' ? el.clientHeight : el.clientWidth;
-  const scrollSize = axis === 'y' ? el.scrollHeight : el.scrollWidth;
-  if (clientSize <= 0 || scrollSize - clientSize <= 1) return false;
-  const canMove = delta < 0 ? scrollPos > 0 : scrollPos + clientSize < scrollSize - 1;
-  if (!canMove) return false;
-  const st = getComputedStyle(el);
-  return SCROLLABLE_OVERFLOW.test(axis === 'y' ? st.overflowY : st.overflowX);
-}
-
-/** 判定元素在当前滚轮主方向上是否可继续原生滚动 */
-function canScrollInWheelDirection(el: Element, deltaX: number, deltaY: number): boolean {
-  if (Math.abs(deltaY) >= Math.abs(deltaX)) {
-    return canScrollAxis(el, 'y', deltaY);
-  }
-  return canScrollAxis(el, 'x', deltaX);
-}
 
 // 模块级消息监听：脚本一执行即可收消息。
 // 若放在组件 useEffect 里，动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态。
@@ -71,36 +50,29 @@ function mount() {
   };
   const drainPending = () => pendingCommands.splice(0);
 
-  // 滚动跟着鼠标走，且书童面板内滚动不穿透到宿主页（不修改宿主页 html/body 样式）：
+  // 滚动跟着鼠标走，且书童面板内滚动不穿透到宿主页（不修改宿主页 html/body 样式）。
+  // 三态判定收在 wheel-guard.ts 的 decideWheel（纯函数，可单测），本监听器只整理路径并执行：
   // - 鼠标在宿主页上：事件不进 ShadowRoot，宿主页原生正常滚动（焦点在输入框内也不受影响）；
-  // - 鼠标在收起态悬浮球上：路径不经过 .panel，直接放行，避免在网页上留下滚轮死区；
+  // - 鼠标在收起态悬浮球上：路径不经过 .panel → 'pass' 直接放行，避免在网页上留下滚轮死区；
   // - 鼠标在展开面板上：
-  //   1) Ctrl+滚轮（页面缩放 / 触控板捏合）放行；
-  //   2) 沿 composedPath() 在 .panel 内查找最近的、当前方向上可滚动且未到边界的元素，
-  //      找到则放行原生滚动（并 stopPropagation 避免触发宿主页自定义 wheel 监听）；
-  //   3) 找不到（停在顶栏/工具栏/面板空白处，或聊天区/输入框已滚到顶/底）则 preventDefault 拦截。
+  //   1) Ctrl+滚轮（页面缩放 / 触控板捏合）与零位移 → 'pass' 放行；
+  //   2) 沿路径在 .panel 内（到 .panel 为止）存在当前方向上可滚动且未到边界的元素 → 'scroll'
+  //      放行原生滚动（stopPropagation 避免触发宿主页自定义 wheel 监听）；
+  //   3) 否则（停在顶栏/工具栏/面板空白处，或聊天区/输入框已滚到顶/底）→ 'block' preventDefault 拦截。
   root.addEventListener(
     'wheel',
     (evt: Event) => {
       const e = evt as WheelEvent;
-      if (e.ctrlKey || (e.deltaX === 0 && e.deltaY === 0)) return;
-      const path = e.composedPath();
-      let inPanel = false;
-      let canScroll = false;
-      for (const node of path) {
+      // 整理路径：遇 ShadowRoot(root)/宿主(host)即停止，仅保留 Element 节点，顺序不变
+      const path: Element[] = [];
+      for (const node of e.composedPath()) {
         if (node === root || node === host) break;
-        if (!(node instanceof Element)) continue;
-        if (!canScroll && canScrollInWheelDirection(node, e.deltaX, e.deltaY)) {
-          canScroll = true;
-        }
-        if (node.classList.contains('panel')) {
-          inPanel = true;
-          break;
-        }
+        if (node instanceof Element) path.push(node);
       }
-      if (!inPanel) return;
+      const action = decideWheel({ path, deltaX: e.deltaX, deltaY: e.deltaY, ctrlKey: e.ctrlKey });
+      if (action === 'pass') return;
       e.stopPropagation();
-      if (!canScroll) e.preventDefault();
+      if (action === 'block') e.preventDefault();
     },
     { passive: false },
   );
