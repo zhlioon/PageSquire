@@ -1291,34 +1291,6 @@ export function App({ setHostPos, drainPending }: Props) {
     setInput('');
     try {
       const session = await ensureSession();
-      // D4 正则快速通道（仅剩写入/放弃短口令）：
-      // · 写入短口令：当前会话存在笔记卡片（含 SW 刚落盘的 B 站卡片）时命中 → 零延迟发 note.save；
-      // · 放弃短口令：存在可放弃任务（review/failed）时命中 → 维持旧 task.cancel 语义；
-      // 其余输入一律走模型通道。
-      const latestList = await listSessions().catch(() => null);
-      const latestSession = latestList?.find((s) => s.id === session.id) ?? session;
-      const hasCards = latestSession.messages.some((m) => !!m.note);
-      const hasDiscardTasks = await hasDiscardableTasks();
-      const intent = matchQuickIntent(q, hasCards, hasDiscardTasks);
-      if (intent) {
-        const stamp = captureStamp();
-        let updated = await appendMessage(session.id, { role: 'user', content: q, ts: Date.now(), stamp });
-        if (!updated) {
-          setInput(q);
-          await refreshSessions(true);
-          return;
-        }
-        const receipt = await execQuickIntent(intent, q, session.id);
-        updated = await appendMessage(session.id, {
-          role: 'assistant',
-          content: receipt,
-          ts: Date.now(),
-          mid: uid('m_'),
-        });
-        if (updated) setActive({ ...updated });
-        else await refreshSessions(false);
-        return;
-      }
       const stamp = captureStamp();
       const userMsg: ChatMessage = { role: 'user', content: q, ts: Date.now(), stamp };
       const mid = uid('m_');
@@ -1883,75 +1855,6 @@ export function App({ setHostPos, drainPending }: Props) {
   /** B 站当前页 → 干净视频标题（去掉站点后缀；与 SW 快捷键命令/入队净化同口径） */
   function biliPageTitle(): string {
     return cleanBiliTitle(document.title || biliRef?.bvid || '');
-  }
-
-  // ---- 正则快速通道（D4 大幅收缩）：动作识别改由模型通道（SW 流式 tools）承担，
-  //      正则只保留「当前会话存在笔记卡片时的写入短口令」与「存在可放弃任务时的放弃短口令」 ----
-
-  type QuickIntentKind = 'write' | 'discard';
-
-  /** R6 写入放宽版：整条消息 ≤14 字、以存入类口吻开头（可带请/帮我类前缀）、不带疑问词
-   *  （疑问句不是确认指令——"怎么保存网页"这类无问号短问句不得误触发）。
-   *  仅在当前会话存在笔记卡片时优先匹配——把「存入笔记」这类短口吻判给存入默认目标卡片。 */
-  function isRelaxedWrite(q: string): boolean {
-    return (
-      q.length <= 14 &&
-      /^(?:请|麻烦|麻烦你|帮(?:我)?|给我)?(?:可以了|好了|搞定|存吧|存进去|存入|存进|存到|保存|写入)/.test(q) &&
-      !/[?？吗呢]/.test(q) &&
-      !/(怎么|如何|什么|哪些|为啥|为什么|几)/.test(q)
-    );
-  }
-
-  /** 纯正则匹配（无副作用）：
-   *  - write：要求当前会话存在笔记卡片（hasCards）
-   *  - discard：维持旧任务语义，要求存在可放弃任务（hasDiscardTasks） */
-  function matchQuickIntent(q: string, hasCards: boolean, hasDiscardTasks: boolean): { kind: QuickIntentKind } | null {
-    if (hasCards && isRelaxedWrite(q)) return { kind: 'write' };
-    if (hasDiscardTasks && /^(不要了?|放弃|算了吧)(《[^》]+》)?[。！!?？，,\s]*$/.test(q)) return { kind: 'discard' };
-    return null;
-  }
-
-  /** 放弃短口令的拦截门槛（维持旧任务语义：存在 review/failed 任务） */
-  async function hasDiscardableTasks(): Promise<boolean> {
-    const map = await getTasks();
-    return Object.values(map).some((t) => t.status === 'review' || t.status === 'failed');
-  }
-
-  /** 执行命中的意图，返回回执文字（结果语言）。 */
-  async function execQuickIntent(intent: { kind: QuickIntentKind }, q: string, sessionId: string): Promise<string> {
-    if (intent.kind === 'write') {
-      try {
-        // C2：不带 mid = 后端按默认目标卡片（editedAt ?? savedAt ?? ts 最大者）写入 Obsidian
-        const r = (await chrome.runtime.sendMessage({ type: 'note.save', sessionId })) as {
-          ok: boolean;
-          notePath?: string;
-          message?: string;
-        };
-        if (r?.ok) {
-          void refreshTasks();
-          return `已存入 Obsidian：${r.notePath ?? ''}`;
-        }
-        return `写入失败：${withRetainedHint(r?.message ?? '未知错误')}`;
-      } catch (e) {
-        return `写入失败：${withRetainedHint(e instanceof Error ? e.message : String(e))}`;
-      }
-    }
-    if (intent.kind === 'discard') {
-      // 维持旧任务语义：消息含《标题》子串可选中该任务，否则选 createdAt 最新
-      const map = await getTasks();
-      const cand = Object.values(map).filter((t) => t.status === 'review' || t.status === 'failed');
-      if (cand.length === 0) return '当前没有待处理的笔记任务';
-      const m = /《([^》]+)》/.exec(q);
-      const picked = (m && cand.find((t) => t.title.includes(m[1]!))) ?? cand.sort((a, b) => b.createdAt - a.createdAt)[0]!;
-      if (!picked) return '当前没有待处理的笔记任务';
-      try {
-        const r = (await chrome.runtime.sendMessage({ type: 'task.cancel', taskId: picked.id })) as { ok: boolean };
-        return r?.ok ? '已放弃，未写入 Obsidian' : '未能放弃该任务（可能已被处理）';
-      } catch (e) {
-        return `未能放弃该任务：${e instanceof Error ? e.message : String(e)}`;
-      }
-    }
-    return '（未识别的操作）';
   }
 
   // ---- 字幕 transcript 层（预览/复制/即时存盘三件套，行为原样） ----
