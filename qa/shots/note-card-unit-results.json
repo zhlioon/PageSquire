@@ -1,8 +1,8 @@
 {
   "suite": "note-card-unit",
-  "timestamp": "2026-12-02T01:46:21.635Z",
-  "total": 59,
-  "pass": 59,
+  "timestamp": "2026-12-02T11:25:13.900Z",
+  "total": 80,
+  "pass": 80,
   "fail": 0,
   "byGroup": {
     "normalizeNoteTags": {
@@ -38,6 +38,31 @@
     "composeNoteTurnText": {
       "total": 13,
       "pass": 13,
+      "fail": 0
+    },
+    "0.3.3#1-sessionLock": {
+      "total": 3,
+      "pass": 3,
+      "fail": 0
+    },
+    "0.3.3#2-staleEditPreserved": {
+      "total": 4,
+      "pass": 4,
+      "fail": 0
+    },
+    "0.3.3#3-yamlEscape": {
+      "total": 7,
+      "pass": 7,
+      "fail": 0
+    },
+    "0.3.3#4-atomicIfNoneMatch": {
+      "total": 4,
+      "pass": 4,
+      "fail": 0
+    },
+    "0.3.3#5-inFlightMergeLock": {
+      "total": 3,
+      "pass": 3,
       "fail": 0
     }
   },
@@ -393,6 +418,132 @@
     {
       "group": "composeNoteTurnText",
       "name": "searchUnavailable + actionStage 且两者皆空 → 返回 \"\"（不加前缀）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#1-sessionLock",
+      "name": "同会话并发 appendMessage + updateNoteCard 均成功且双双保留",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#1-sessionLock",
+      "name": "同会话 7 路混合并发写零丢失（全部消息/卡片编辑/替换/改名/固定来源均保留）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#1-sessionLock",
+      "name": "不同会话 ID 并发互不串行阻塞（B 在 A 完成前已结束）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#2-staleEditPreserved",
+      "name": "落盘 Markdown 内容为写入开始前的旧版",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#2-staleEditPreserved",
+      "name": "saveNoteCard 返回 stalePreserved === true 且带有效 notePath",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#2-staleEditPreserved",
+      "name": "会话卡片完整保留写入期间的新版正文/标题/元信息",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#2-staleEditPreserved",
+      "name": "会话卡片保持 status === \"draft\" 且已记录 notePath 与 savedAt",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "yamlQuote 保留 >100 字符正常 URL 不截断（composeNote + composeRawSubtitleArchive）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "composeNote frontmatter 含正确双引号转义的 source 与 date",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "composeRawSubtitleArchive frontmatter 含正确双引号转义的 source",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "本机 PyYAML 可用（严格 YAML 往返解析前提）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "PyYAML(6.0.2) 解析 composeNote frontmatter 精确还原 source 与 date",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "PyYAML(6.0.2) 解析 composeRawSubtitleArchive frontmatter 精确还原 source",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "PyYAML(6.0.2) 解析超长 URL（194 字符）无截断无失真",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#4-atomicIfNoneMatch",
+      "name": "412 冲突：PUT 携带 If-None-Match: * 并自动换带时间戳/序号的新文件名重试成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#4-atomicIfNoneMatch",
+      "name": "500 file exists 冲突：同样识别为 RestConflictError 并换名重试成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#4-atomicIfNoneMatch",
+      "name": "非冲突 401 错误立即停止重试（PUT=1）并抛出翻译后中文认证提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#4-atomicIfNoneMatch",
+      "name": "非冲突网络错误立即停止重试（PUT=1）并抛出翻译后中文离线提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#5-inFlightMergeLock",
+      "name": "同卡 3 路并发（含缺省 mid）仅触发 1 次 PUT 且三者拿到完全相同 notePath",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#5-inFlightMergeLock",
+      "name": "反序并发（先缺省 mid 后显式 mid）同样合并为 1 次 PUT 且返回相同 notePath",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#5-inFlightMergeLock",
+      "name": "写完后锁已释放：再次调用 saveNoteCard(sid) 不拦截，正常发出新 PUT 并生成带时间戳新文件",
       "ok": true,
       "detail": ""
     }

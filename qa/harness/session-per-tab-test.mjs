@@ -452,7 +452,7 @@ try {
       birthO === undefined && birthN === null && birthS === undefined,
       `孤儿①=${JSON.stringify(birthO)} null出生②=${JSON.stringify(birthN)} 带会话③=${JSON.stringify(birthS)}（①保持缺省未写null；②原null不变；③未写null）`);
 
-    // ---------- T9c：正向防过度修复——出生会话明确的卡照常渲染、锚点不变 ----------
+    // ---------- T9c：正向防过度修复——出生会话明确的 failed 卡照常渲染，review 卡按统一笔记卡片设计不重复入聊天流 ----------
     await p9.getByTestId('continue-chip-0').click(); // 空白首屏 chips 接续 → 本标签页绑定 SEED
     await p9.waitForTimeout(500);
     await p9.reload({ waitUntil: 'load' }); // 同标签页 F5 → 会话延续 + 挂载帧重播出生卡
@@ -464,12 +464,11 @@ try {
     const hasC = titles9c.some((t) => t.includes('T9带会话卡'));
     const hasD = titles9c.some((t) => t.includes('T9出生登记卡'));
     const noOrphanNull = !titles9c.some((t) => t.includes('T9孤儿卡') || t.includes('T9空出生卡'));
-    // ④ 持久化锚点1（2条消息的时间线中段）→ 其卡片组后仍随消息节点；③（无锚点）落尾部组
-    const dPinnedMid = await p9.locator('.task-cards', { hasText: 'T9出生登记卡' }).evaluate((el) => !!el.nextElementSibling).catch(() => false);
+    // 统一笔记卡片设计：聊天流只渲染 failed 态任务卡（③ 落尾部组），不再重复渲染多余 review 态任务卡（④ 不入流）
     const cTail = await p9.locator('.task-cards', { hasText: 'T9带会话卡' }).evaluate((el) => !el.nextElementSibling).catch(() => false);
     rec.record('T9c-birth-session-cards-render',
-      keptSeed && hasC && hasD && noOrphanNull && dPinnedMid && cTail,
-      `F5会话延续=${keptSeed} ③入流=${hasC}(尾部组=${cTail}) ④入流=${hasD}(中段锚点=${dPinnedMid}) 孤儿/null出生混入=${!noOrphanNull}`);
+      keptSeed && hasC && !hasD && noOrphanNull && cTail,
+      `F5会话延续=${keptSeed} ③failed入流=${hasC}(尾部组=${cTail}) ④review不重复入流=${!hasD} 孤儿/null出生混入=${!noOrphanNull}`);
     await shot(p9, 'session-per-tab-09-T9c-birth-session.png');
     // ③ 在出生会话被合法盖章出生=SEED（非 null）；④ 出生与锚点原样未被改写
     let m9c = {};

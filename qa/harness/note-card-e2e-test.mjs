@@ -60,7 +60,18 @@ const {
   readLlmModel,
 } = L;
 
-const rec = makeRecorder('note-card-e2e');
+const rawRec = makeRecorder('note-card-e2e');
+let recordedCount = 0;
+let fatal = false;
+const rec = {
+  record(id, pass, detail = '') {
+    recordedCount++;
+    rawRec.record(id, pass, detail);
+  },
+  finish() {
+    return rawRec.finish();
+  },
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const NOTE_DIR = '11_Generate/.ps-qa-notecard/';
 const MOCK_REST_KEY = 'qa-isolated-notecard-key';
@@ -128,10 +139,20 @@ const restMock = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      if (fs.existsSync(abs)) return reply(500, 'file exists'); // 与真实插件一致：防覆盖
+      if (fs.existsSync(abs)) {
+        if (req.headers['if-none-match'] === '*') {
+          return reply(412, 'Precondition Failed: file exists');
+        }
+        return reply(500, 'file exists'); // 与真实插件一致：防覆盖
+      }
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, body, 'utf8');
-      vaultWrites.push({ rel, body, at: Date.now() });
+      vaultWrites.push({
+        rel,
+        body,
+        ifNoneMatch: req.headers['if-none-match'] ?? null,
+        at: Date.now(),
+      });
       return reply(204);
     });
     return;
@@ -466,11 +487,12 @@ try {
     await shot(page, 'note-card-02b-edited.png');
   }
 
-  // ==================== N3: 存笔记 + 永不覆盖（再存生成时间戳新文件） ====================
+  // ==================== N3: 存笔记 + 防狂点/已存入置灰/编辑重亮/自然语言不锁/If-None-Match:* ====================
   {
     const card = page.getByTestId('note-card').first();
+    const saveBtn = card.getByTestId('note-save');
     const writes0 = vaultWrites.length;
-    await card.getByTestId('note-save').click();
+    await saveBtn.click();
     await page.waitForFunction(
       () => {
         const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
@@ -482,14 +504,17 @@ try {
     );
     await page.waitForTimeout(300);
     const statusText1 = ((await card.getByTestId('note-card-status').textContent()) ?? '').trim();
+    const saveBtnDisabled1 = await saveBtn.isDisabled();
+    const saveBtnText1 = ((await saveBtn.textContent()) ?? '').trim();
     const firstWrite = vaultWrites[writes0];
     const firstAbs = firstWrite ? path.join(ISOLATED_VAULT, firstWrite.rel) : '';
     const firstContent = firstAbs && fs.existsSync(firstAbs) ? fs.readFileSync(firstAbs, 'utf8') : '';
     const formatOk =
       firstWrite?.rel === `${NOTE_DIR}QA原位编辑后标题.md` &&
+      firstWrite?.ifNoneMatch === '*' &&
       firstContent.startsWith('---\n') &&
       firstContent.includes('title: "QA原位编辑后标题"') &&
-      firstContent.includes(`source: ${ARTICLE_URL}`) &&
+      firstContent.includes(`source: "${ARTICLE_URL}"`) &&
       firstContent.includes('source_type: web') &&
       firstContent.includes('date: "') &&
       !firstContent.includes('\ntags:') &&
@@ -500,31 +525,115 @@ try {
     const statusOk1 =
       statusText1.includes('已存入') &&
       statusText1.includes('QA原位编辑后标题.md') &&
-      /\d{2}-\d{2}\s+\d{2}:\d{2}/.test(statusText1);
+      /\d{2}-\d{2}\s+\d{2}:\d{2}/.test(statusText1) &&
+      saveBtnDisabled1 === true &&
+      saveBtnText1 === '已存入';
     rec.record(
-      'N3a-save-note-compose-format',
+      'N3a-save-note-compose-format-and-button-locked',
       formatOk && statusOk1,
-      `rel="${firstWrite?.rel ?? '无'}" formatOk=${formatOk} status="${statusText1}"`,
+      `rel="${firstWrite?.rel ?? '无'}" inm=${firstWrite?.ifNoneMatch} formatOk=${formatOk} status="${statusText1}" btnDisabled=${saveBtnDisabled1} btnText="${saveBtnText1}"`,
     );
     await shot(page, 'note-card-03-saved.png');
 
-    // 3b. 再次点存笔记 → 永不覆盖，生成带时间戳新文件，旧文件纹丝不动
+    // 3b. 已存入置灰态连点按钮不产生额外文件
+    const writesBeforeSpam = vaultWrites.length;
+    await saveBtn.click({ force: true });
+    await saveBtn.click({ force: true });
+    await saveBtn.click({ force: true });
+    await page.waitForTimeout(500);
+    rec.record(
+      'N3b-saved-button-disabled-ignores-clicks',
+      vaultWrites.length === writesBeforeSpam && (await saveBtn.isDisabled()),
+      `writes=${writesBeforeSpam}→${vaultWrites.length} disabled=${await saveBtn.isDisabled()}`,
+    );
+
+    // 3c. 点「编辑」一字不改直接点「保存」→ toast「内容未修改」，按钮依然保持 disabled「已存入」
+    await card.getByTestId('note-edit').click();
+    await card.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+    await card.getByTestId('note-edit-save').click();
+    await card.getByTestId('note-card-body').waitFor({ timeout: 5000 });
+    await page.getByTestId('ps-toast').waitFor({ timeout: 4000 });
+    const noopToast = ((await page.getByTestId('ps-toast').textContent()) ?? '').trim();
+    const noopStillDisabled = await saveBtn.isDisabled();
+    const noopBtnText = ((await saveBtn.textContent()) ?? '').trim();
+    const noopCardStatus = await card.getAttribute('data-status');
+    rec.record(
+      'N3c-noop-edit-keeps-saved-locked',
+      noopToast.includes('内容未修改') && noopStillDisabled && noopBtnText === '已存入' && noopCardStatus === 'saved',
+      `toast="${noopToast}" disabled=${noopStillDisabled} btn="${noopBtnText}" status=${noopCardStatus}`,
+    );
+
+    // 3d. 点「编辑」修改正文并点「保存」→ 状态行「未存入（有新修改）」且保留上次路径与「打开笔记」，
+    //     note-save 重新启用并恢复「存笔记」；再次点击存入第 2 份带时间戳副本、旧文件字节不变、按钮再次置灰「已存入」
+    await card.getByTestId('note-edit').click();
+    await card.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+    const curBodyVal = await card.getByTestId('note-edit-body').inputValue();
+    await card.getByTestId('note-edit-body').fill(`${curBodyVal}\n- 0.3.3二次修改条目`);
+    await card.getByTestId('note-edit-save').click();
+    await card.getByTestId('note-card-body').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300);
+    const dirtyStatusText = ((await card.getByTestId('note-card-status').textContent()) ?? '').trim();
+    const dirtyOpenBtnVisible = await card.getByTestId('note-open').isVisible();
+    const dirtySaveEnabled = !(await saveBtn.isDisabled());
+    const dirtySaveText = ((await saveBtn.textContent()) ?? '').trim();
+    const dirtyStateOk =
+      dirtyStatusText.includes('未存入（有新修改）') &&
+      dirtyStatusText.includes('QA原位编辑后标题.md') &&
+      dirtyOpenBtnVisible &&
+      dirtySaveEnabled &&
+      dirtySaveText === '存笔记';
+
     const writesBefore2 = vaultWrites.length;
-    await card.getByTestId('note-save').click();
-    const t0 = Date.now();
-    while (vaultWrites.length <= writesBefore2 && Date.now() - t0 < 15000) await sleep(150);
+    await saveBtn.click();
+    await page.waitForFunction(
+      () => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        const c = root?.querySelector('[data-testid="note-card"]');
+        return c?.getAttribute('data-status') === 'saved';
+      },
+      null,
+      { timeout: 15000 },
+    );
     await page.waitForTimeout(300);
     const secondWrite = vaultWrites[writesBefore2];
-    const firstStillSame = firstAbs && fs.readFileSync(firstAbs, 'utf8') === firstContent;
-    const secondExists = secondWrite && fs.existsSync(path.join(ISOLATED_VAULT, secondWrite.rel));
-    const distinctWithTs =
+    const secondAbs = secondWrite ? path.join(ISOLATED_VAULT, secondWrite.rel) : '';
+    const secondContent = secondAbs && fs.existsSync(secondAbs) ? fs.readFileSync(secondAbs, 'utf8') : '';
+    const firstStillSameAfter2 = firstAbs && fs.readFileSync(firstAbs, 'utf8') === firstContent;
+    const distinctWithTs2 =
       !!secondWrite &&
+      secondWrite.ifNoneMatch === '*' &&
       secondWrite.rel !== firstWrite?.rel &&
-      /QA原位编辑后标题-\d{8}-\d{6}\.md$/.test(secondWrite.rel);
+      /QA原位编辑后标题-\d{8}-\d{6}(-\d+)?\.md$/.test(secondWrite.rel) &&
+      secondContent.includes('0.3.3二次修改条目');
+    const relockedAfter2 = (await saveBtn.isDisabled()) && ((await saveBtn.textContent()) ?? '').trim() === '已存入';
     rec.record(
-      'N3b-resave-never-overwrite',
-      !!secondExists && firstStillSame && distinctWithTs,
-      `first="${firstWrite?.rel}" second="${secondWrite?.rel ?? '无'}" firstUntouched=${firstStillSame}`,
+      'N3d-edit-reenables-save-and-creates-second-copy',
+      dirtyStateOk && distinctWithTs2 && firstStillSameAfter2 && relockedAfter2,
+      `dirtyOk=${dirtyStateOk} dirtyStatus="${dirtyStatusText}" openVis=${dirtyOpenBtnVisible} second="${secondWrite?.rel ?? '无'}" inm=${secondWrite?.ifNoneMatch} firstUntouched=${firstStillSameAfter2} relocked=${relockedAfter2}`,
+    );
+
+    // 3e. 按钮置灰「已存入」状态下，自然语言「存入笔记」不拦截 → 另存第 3 份带时间戳副本，前两份文件保持原样
+    const writesBefore3 = vaultWrites.length;
+    const lockedBeforeNl = await saveBtn.isDisabled();
+    await sendPrompt('存入笔记');
+    const t3 = Date.now();
+    while (vaultWrites.length <= writesBefore3 && Date.now() - t3 < 15000) await sleep(150);
+    await page.waitForTimeout(400);
+    const thirdWrite = vaultWrites[writesBefore3];
+    const thirdAbs = thirdWrite ? path.join(ISOLATED_VAULT, thirdWrite.rel) : '';
+    const thirdExists = thirdAbs && fs.existsSync(thirdAbs);
+    const firstStillSameAfter3 = firstAbs && fs.readFileSync(firstAbs, 'utf8') === firstContent;
+    const secondStillSameAfter3 = secondAbs && fs.readFileSync(secondAbs, 'utf8') === secondContent;
+    const distinctThird =
+      !!thirdWrite &&
+      thirdWrite.ifNoneMatch === '*' &&
+      thirdWrite.rel !== firstWrite?.rel &&
+      thirdWrite.rel !== secondWrite?.rel &&
+      /QA原位编辑后标题-\d{8}-\d{6}(-\d+)?\.md$/.test(thirdWrite.rel);
+    rec.record(
+      'N3e-nl-save-unblocked-when-button-locked-creates-third-copy',
+      lockedBeforeNl && !!thirdExists && distinctThird && firstStillSameAfter3 && secondStillSameAfter3,
+      `lockedBefore=${lockedBeforeNl} third="${thirdWrite?.rel ?? '无'}" inm=${thirdWrite?.ifNoneMatch} f1Untouched=${firstStillSameAfter3} f2Untouched=${secondStillSameAfter3}`,
     );
   }
 
@@ -671,11 +780,16 @@ try {
     const done5b = await waitStreamDone(90000);
     await page.waitForTimeout(500);
     const cardsAfter5b = await page.getByTestId('note-card').count();
-    // 校验旧卡（卡1）仍在 DOM 中且能独立触发存入
+    // 校验旧卡（卡1，已在 N4c 存入并置灰）仍在 DOM 中，编辑后重新解锁并可独立存入
     const card1 = page.locator('[data-testid="note-card"][data-mid="m_n4_c1"]');
     const card1StillThere = (await card1.count()) === 1;
     const writesBeforeCard1 = vaultWrites.length;
     if (card1StillThere) {
+      await card1.getByTestId('note-edit').click();
+      await card1.getByTestId('note-edit-form').waitFor({ timeout: 5000 });
+      await card1.getByTestId('note-edit-body').fill('正文标记_CARD_ONE_N5B编辑');
+      await card1.getByTestId('note-edit-save').click();
+      await card1.getByTestId('note-card-body').waitFor({ timeout: 5000 });
       await card1.getByTestId('note-save').click();
       const t0 = Date.now();
       while (vaultWrites.length <= writesBeforeCard1 && Date.now() - t0 < 12000) await sleep(150);
@@ -1257,7 +1371,7 @@ try {
     const r12Md = r12Write ? fs.readFileSync(path.join(ISOLATED_VAULT, r12Write.rel), 'utf8') : '';
     const yamlOk =
       r12Md.includes('title: "R12手改六字段标题"') &&
-      r12Md.includes(`source: ${editedUrl}`) &&
+      r12Md.includes(`source: "${editedUrl}"`) &&
       r12Md.includes('source_type: bilibili') &&
       r12Md.includes('date: "2026-12-01 23:45"') &&
       r12Md.includes('tags:\n  - "AI"\n  - "工具"\n  - "效率"');
@@ -2074,11 +2188,17 @@ try {
     await page.getByTestId('stream-answer').waitFor({ timeout: 8000 });
     await page.waitForTimeout(900); // 文字增量已到达，工具调用未到
     await page.close(); // 关页 → 端口断开 → SW detached 续跑
-    // 页 B：跨站打开（floatingVisible=true → 自动展开同会话）
+    // 页 B：新标签默认收起，先点击悬浮球展开浮窗，再检查气泡内文字与卡片
     const pB = await ctx.newPage();
     await pB.bringToFront();
     await pB.goto('https://example.org/', { waitUntil: 'load', timeout: 45000 });
-    await pB.waitForTimeout(1500);
+    await pB.waitForTimeout(1000);
+    if ((await pB.getByTestId('ps-panel').count()) === 0) {
+      await pB.getByTestId('ps-ball').waitFor({ timeout: 10000 });
+      await pB.getByTestId('ps-ball').click();
+      await pB.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
+    await pB.waitForTimeout(500);
     let a4State = null;
     for (let i = 0; i < 100 && !a4State; i++) {
       await sleep(400);
@@ -2119,8 +2239,8 @@ try {
   await page.close().catch(() => {}); // A4 关页续答后 page 可能已关闭
   await ctrl.close();
 } catch (e) {
+  fatal = true;
   console.error('NOTE-CARD E2E FATAL:', e);
-  process.exitCode = 2;
 } finally {
   await ctx.close().catch(() => {});
   restMock.close();
@@ -2129,4 +2249,8 @@ try {
 
 const ok = rec.finish();
 if (pageErrors.length) console.log('PAGE ERRORS:', pageErrors);
+if (fatal || recordedCount === 0) {
+  console.error(`NOTE-CARD E2E ABORTED: fatal=${fatal} recordedCount=${recordedCount}`);
+  process.exit(2);
+}
 process.exit(ok ? 0 : 1);

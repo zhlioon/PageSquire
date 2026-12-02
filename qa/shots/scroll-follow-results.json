@@ -27,7 +27,7 @@
   {
     "id": "F1-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/151 moCollapse=0/13 observerAttached=true"
+    "detail": "pollCollapse=0/150 moCollapse=0/13 observerAttached=true"
   },
   {
     "id": "F2-pre-unpinned-while-streaming",
@@ -37,7 +37,7 @@
   {
     "id": "F2-stream-growth-no-pull",
     "pass": true,
-    "detail": "samples=98 maxDrift=0 lastSeg=12"
+    "detail": "samples=99 maxDrift=0 lastSeg=12"
   },
   {
     "id": "F2-finish-keeps-reading-position",
@@ -57,7 +57,7 @@
   {
     "id": "F2-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/118 moCollapse=0/12 observerAttached=true"
+    "detail": "pollCollapse=0/119 moCollapse=0/12 observerAttached=true"
   },
   {
     "id": "F3-pre-unpinned-while-streaming",
@@ -82,7 +82,7 @@
   {
     "id": "F3-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/21 moCollapse=0/3 observerAttached=true"
+    "detail": "pollCollapse=0/20 moCollapse=0/3 observerAttached=true"
   },
   {
     "id": "F4-pre-unpinned-while-streaming",
@@ -117,12 +117,12 @@
   {
     "id": "F5-latest-answer-repins-bottom",
     "pass": true,
-    "detail": "repinned=true top=7913 max=7913 nb=1 btn=0"
+    "detail": "repinned=true top=7676 max=7676 nb=1 btn=0"
   },
   {
     "id": "F5-follow-after-repin",
     "pass": true,
-    "detail": "settledSamples=30 worstTopMinusMax=0 lastSeg=12"
+    "detail": "settledSamples=68 worstTopMinusMax=0 lastSeg=12"
   },
   {
     "id": "F5-finish-still-bottom",
@@ -132,7 +132,7 @@
   {
     "id": "F5-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/70 moCollapse=0/13 observerAttached=true"
+    "detail": "pollCollapse=0/119 moCollapse=0/12 observerAttached=true"
   },
   {
     "id": "F6-pre-round1-unpinned-while-streaming",
@@ -142,31 +142,31 @@
   {
     "id": "F6a-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/67 moCollapse=0/12 observerAttached=true"
+    "detail": "pollCollapse=0/124 moCollapse=0/13 observerAttached=true"
   },
   {
     "id": "F6-new-question-enters-view",
     "pass": true,
-    "detail": "rescrolled=false nbAtSend=0 gapAtSend=450 repinned=true top=13353 max=13353 nb=1 btn=0 settledAtBottom=5/0"
+    "detail": "rescrolled=false nbAtSend=0 gapAtSend=450 repinned=true top=13353 max=13353 nb=1 btn=0 settledAtBottom=19/0"
   },
   {
     "id": "F6-pre-rescroll-unpinned-while-streaming",
     "pass": true,
-    "detail": "streamStarted=true via=mouse.wheel scrollOk=true stream=true nb=0 top=13851 max=14301 gap=450 seg=5"
+    "detail": "streamStarted=true via=mouse.wheel scrollOk=true stream=true nb=0 top=13377 max=13827 gap=450 seg=3"
   },
   {
     "id": "F6-later-deltas-no-pull",
     "pass": true,
-    "detail": "samples=15 laterSegs=3 maxDrift=0 topAtScroll=13851 topAfterFinish=13851"
+    "detail": "samples=23 laterSegs=3 maxDrift=0 topAtScroll=13377 topAfterFinish=13377"
   },
   {
     "id": "F6b-no-collapse-frame",
     "pass": true,
-    "detail": "pollCollapse=0/40 moCollapse=0/12 observerAttached=true"
+    "detail": "pollCollapse=0/98 moCollapse=0/12 observerAttached=true"
   },
   {
     "id": "G-poll-interval-le-80ms",
     "pass": true,
-    "detail": "finish窗口 p95=76ms avg=41.3ms max=253ms >80ms:24/549"
+    "detail": "finish窗口 p95=37ms avg=32.8ms max=49ms >80ms:0/712"
   }
 ]

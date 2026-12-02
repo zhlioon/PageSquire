@@ -399,7 +399,7 @@ try {
     if (exists) content = fs.readFileSync(abs, 'utf8');
     const fmOk = exists &&
       content.includes(`title: "${SUB_TITLE}"`) &&
-      content.includes(`source: ${SUB_URL}`) &&
+      content.includes(`source: "${SUB_URL}"`) &&
       content.includes('source_type: bilibili') &&
       /\ndate: "\d{4}-\d{2}-\d{2} \d{2}:\d{2}"/.test(content) &&
       content.includes('tags:') && content.includes('- "字幕"') &&

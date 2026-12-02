@@ -17,12 +17,12 @@
   {
     "id": "F4-write-command",
     "pass": true,
-    "detail": "SKIP(在线核验)：REST 离线，按降级断言 reply=书童写入失败：无法连接 Obsidian（http://127.0.0.1:27"
+    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层写入测 status=saved notePath=11_Generate/.ps-qa/意图层写入测试-20261202-194542.md file=true"
   },
   {
     "id": "F7-relaxed-write-no-archive",
     "pass": true,
-    "detail": "count=0→0 cardStatus=draft rest=offline降级"
+    "detail": "count=0→0 cardStatus=saved rest=online"
   },
   {
     "id": "F8-write-guard-no-misfire",
@@ -32,7 +32,7 @@
   {
     "id": "F11-save-note-tool",
     "pass": true,
-    "detail": "reply=书童无法连接 Obsidian（http://127.0.0.1:27224）： cardStatus=draft rest=offline降级"
+    "detail": "reply=书童已存入 Obsidian：11_Generate/.ps-qa/意图层模型存 cardStatus=saved rest=online"
   },
   {
     "id": "F12-question-no-tool",
@@ -52,12 +52,12 @@
   {
     "id": "F15-strip-dup-h1",
     "pass": true,
-    "detail": "SKIP：测试库 REST 离线"
+    "detail": "status=saved h1Count=1 bodyKept=true"
   },
   {
     "id": "F16-hyphen-suffix-strip",
     "pass": true,
-    "detail": "SKIP：测试库 REST 离线"
+    "detail": "status=saved h1=1 fmClean=true noDup=true pathClean=true"
   },
   {
     "id": "F2b-empty-draft-guard",
@@ -87,7 +87,7 @@
   {
     "id": "F5-model-tool-call",
     "pass": true,
-    "detail": "task=t_mx5humn3k7yp6s0k reply=ok tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
+    "detail": "task=t_mx62845vt5bfsby5 reply=ok tools=[\"convert_video_to_note\",\"present_note_draft\",\"import_subtitle\",\"refresh_page\",\"inspect_page\"] emojiRule=true"
   },
   {
     "id": "F6-stop-running",

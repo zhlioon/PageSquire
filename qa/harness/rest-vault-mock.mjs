@@ -65,7 +65,13 @@ const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      if (fs.existsSync(abs)) return reply(500, 'file exists'); // 与真实插件一致：已存在拒写
+      if (fs.existsSync(abs)) {
+        // Obsidian Local REST API 5.5.0+：条件写入 If-None-Match: * 命中已存在文件 → 412
+        if (req.headers['if-none-match'] === '*') {
+          return reply(412, 'Precondition Failed: file exists');
+        }
+        return reply(500, 'file exists'); // 与真实插件一致：已存在拒写
+      }
       try {
         fs.mkdirSync(path.dirname(abs), { recursive: true });
         fs.writeFileSync(abs, body);

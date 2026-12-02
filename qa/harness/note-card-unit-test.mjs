@@ -1,8 +1,9 @@
-// 统一笔记卡片 R2 白盒单元测试（独立 QA 编写，不改产品代码）
-// 使用项目内置 esbuild 将目标 TS 模块打包到 qa/tmp/note-card-unit/ 后由 Node 直接执行
+// 统一笔记卡片 R2 + 0.3.3 数据保护与防重加固 白盒单元测试（独立 QA 编写，不改产品代码）
+// 使用项目内置 esbuild 将目标 TS 模块合并打包到 qa/tmp/note-card-unit/ 后由 Node 直接执行
 // 运行：node qa/harness/note-card-unit-test.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -16,11 +17,22 @@ fs.mkdirSync(path.dirname(RESULT_PATH), { recursive: true });
 const require = createRequire(path.join(ROOT, 'package.json'));
 const esbuild = require('esbuild');
 
-// 打包 4 个目标 TS 模块（ESM + browser 平台，跳过 chrome 全局依赖）
-async function bundleModule(relEntry, outName) {
-  const outfile = path.join(OUT_DIR, outName);
+// 合并打包目标 TS 模块，确保 pipeline.ts / sessions.ts / localRest.ts 共享同一模块图与锁表（与真实 SW 一致）
+async function bundleCombined() {
+  const outfile = path.join(OUT_DIR, 'combined.bundle.mjs');
+  const contents = [
+    `export * as pipelineMod from './src/lib/pipeline.ts';`,
+    `export * as sessionsMod from './src/lib/sessions.ts';`,
+    `export * as localRestMod from './src/lib/localRest.ts';`,
+    `export * as chatMod from './src/background/chat.ts';`,
+  ].join('\n');
   await esbuild.build({
-    entryPoints: [path.join(ROOT, relEntry)],
+    stdin: {
+      contents,
+      resolveDir: ROOT,
+      sourcefile: 'unit-entry.ts',
+      loader: 'ts',
+    },
     outfile,
     bundle: true,
     format: 'esm',
@@ -31,14 +43,29 @@ async function bundleModule(relEntry, outName) {
   return import(pathToFileURL(outfile).href + `?t=${Date.now()}`);
 }
 
-const pipelineMod = await bundleModule('src/lib/pipeline.ts', 'pipeline.bundle.mjs');
-const sessionsMod = await bundleModule('src/lib/sessions.ts', 'sessions.bundle.mjs');
-const localRestMod = await bundleModule('src/lib/localRest.ts', 'localRest.bundle.mjs');
-const chatMod = await bundleModule('src/background/chat.ts', 'chat.bundle.mjs');
+const { pipelineMod, sessionsMod, localRestMod, chatMod } = await bundleCombined();
 
-const { normalizeNoteTags, stripDuplicateH1, composeNote } = pipelineMod;
-const { findDefaultNoteCard } = sessionsMod;
-const { translateRestError } = localRestMod;
+const {
+  normalizeNoteTags,
+  stripDuplicateH1,
+  composeNote,
+  composeRawSubtitleArchive,
+  yamlQuote,
+  saveNoteCard,
+  writeUniqueNote,
+} = pipelineMod;
+const {
+  findDefaultNoteCard,
+  createSession,
+  getSession,
+  appendMessage,
+  replaceMessageByMid,
+  updateNoteCard,
+  renameSession,
+  setSourcePinned,
+  withSessionLock,
+} = sessionsMod;
+const { translateRestError, RestConflictError } = localRestMod;
 const { buildLlmMessages, composeNoteTurnText, SEARCH_UNAVAILABLE_NOTICE } = chatMod;
 
 const results = [];
@@ -233,7 +260,7 @@ function deepEq(a, b) {
     g,
     '完整元信息输出精确 YAML frontmatter 与唯一 H1',
     full.includes('title: "完整笔记"') &&
-      full.includes('source: https://example.com/post') &&
+      full.includes('source: "https://example.com/post"') &&
       full.includes('source_type: web') &&
       full.includes('date: "2026-12-01 23:45"') &&
       full.includes('tags:\n  - "AI"\n  - "工具"') &&
@@ -513,6 +540,716 @@ function deepEq(a, b) {
     'searchUnavailable + actionStage 且两者皆空 → 返回 ""（不加前缀）',
     composeNoteTurnText({ turnText: '  ', searchAnswer: '', actionStage: true, searchUnavailable: true }) === '',
   );
+}
+
+// ============================================================
+// 公共测试替身（仅用于 0.3.3 白盒专项 #1 ~ #5）
+// ============================================================
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+function makeDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** 带可控异步延迟的内存 chrome.storage.local/sync 替身（不注入 runtime.sendMessage，走本地 withSessionLock） */
+function installMockChrome({ getDelayMs = 15, setDelayMs = 15 } = {}) {
+  const localStore = new Map();
+  const syncStore = new Map();
+
+  const makeArea = (store, delayGet, delaySet) => ({
+    async get(keys) {
+      if (delayGet > 0) await sleep(delayGet);
+      const out = {};
+      if (keys == null) {
+        for (const [k, v] of store.entries()) out[k] = clone(v);
+        return out;
+      }
+      if (typeof keys === 'string') {
+        if (store.has(keys)) out[keys] = clone(store.get(keys));
+        return out;
+      }
+      if (Array.isArray(keys)) {
+        for (const k of keys) {
+          if (store.has(k)) out[k] = clone(store.get(k));
+        }
+        return out;
+      }
+      for (const [k, defVal] of Object.entries(keys)) {
+        out[k] = store.has(k) ? clone(store.get(k)) : clone(defVal);
+      }
+      return out;
+    },
+    async set(obj) {
+      if (delaySet > 0) await sleep(delaySet);
+      for (const [k, v] of Object.entries(obj)) {
+        store.set(k, clone(v));
+      }
+    },
+    async remove(keys) {
+      if (delaySet > 0) await sleep(delaySet);
+      const arr = Array.isArray(keys) ? keys : [keys];
+      for (const k of arr) store.delete(k);
+    },
+    async clear() {
+      store.clear();
+    },
+  });
+
+  globalThis.chrome = {
+    storage: {
+      local: makeArea(localStore, getDelayMs, setDelayMs),
+      sync: makeArea(syncStore, 0, 0),
+    },
+  };
+  return { localStore, syncStore };
+}
+
+function findPythonWithPyYaml() {
+  const candidates = [
+    'python3',
+    'python',
+    'C:\\Users\\Z\\AppData\\Local\\Programs\\Python\\Python311\\python.exe',
+    'C:\\Python311\\python.exe',
+  ];
+  for (const bin of candidates) {
+    try {
+      const out = execFileSync(bin, ['-c', 'import yaml; print(yaml.__version__)'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 5000,
+      }).trim();
+      if (out) return { bin, version: out };
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+function parseYamlWithPyYaml(pyBin, yamlText) {
+  const script = [
+    'import sys, json, yaml',
+    'raw = sys.stdin.read()',
+    'data = yaml.safe_load(raw)',
+    'print(json.dumps(data, ensure_ascii=False))',
+  ].join('\n');
+  const out = execFileSync(pyBin, ['-c', script], {
+    input: yamlText,
+    encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'pipe'],
+    timeout: 5000,
+  });
+  return JSON.parse(out);
+}
+
+// ============================================================
+// 8. #1 同会话并发不丢消息 + 跨会话不互相阻塞 (src/lib/sessions.ts)
+// ============================================================
+{
+  const g = '0.3.3#1-sessionLock';
+  installMockChrome({ getDelayMs: 20, setDelayMs: 20 });
+
+  const s = await createSession({ title: '并发初始会话', url: 'https://example.com/c1' });
+  await appendMessage(s.id, {
+    role: 'assistant',
+    content: '',
+    ts: 1000,
+    mid: 'card_1',
+    note: {
+      title: '原卡片标题',
+      body: '原卡片正文',
+      status: 'draft',
+      sourceUrl: 'https://example.com/c1',
+      sourceType: 'web',
+      date: '2026-12-02 10:00',
+      tags: ['初始'],
+    },
+  });
+  await appendMessage(s.id, { role: 'assistant', content: '待替换占位', ts: 1050, mid: 'm_rep' });
+
+  // 1a: 同会话并发 appendMessage + updateNoteCard
+  const [rAppend, rUpdate] = await Promise.all([
+    appendMessage(s.id, { role: 'user', content: '并发新消息1', ts: 1100, mid: 'm_u1' }),
+    updateNoteCard(s.id, 'card_1', {
+      title: '并发更新标题1',
+      body: '并发更新正文1',
+      tags: ['标签A', '标签B'],
+      editedAt: 1150,
+    }),
+  ]);
+  const afterPair = await getSession(s.id);
+  const cardAfterPair = afterPair?.messages.find((m) => m.mid === 'card_1')?.note;
+  check(
+    g,
+    '同会话并发 appendMessage + updateNoteCard 均成功且双双保留',
+    Boolean(rAppend) &&
+      Boolean(rUpdate) &&
+      afterPair?.messages.some((m) => m.mid === 'm_u1' && m.content === '并发新消息1') &&
+      cardAfterPair?.title === '并发更新标题1' &&
+      cardAfterPair?.body === '并发更新正文1' &&
+      deepEq(cardAfterPair?.tags, ['标签A', '标签B']),
+    JSON.stringify({ msgCount: afterPair?.messages.length, cardAfterPair }),
+  );
+
+  // 1b: 多组混合并发写入（append x3 + updateNoteCard + replaceMessageByMid + renameSession + setSourcePinned）
+  await Promise.all([
+    appendMessage(s.id, { role: 'user', content: '混合并发A', ts: 1201, mid: 'm_mix_a' }),
+    updateNoteCard(s.id, 'card_1', { body: '混合并发最终正文', editedAt: 1202 }),
+    appendMessage(s.id, { role: 'assistant', content: '混合并发B', ts: 1203, mid: 'm_mix_b' }),
+    replaceMessageByMid(s.id, 'm_rep', { role: 'assistant', content: '已被并发替换', ts: 1204, mid: 'm_rep' }),
+    renameSession(s.id, '并发重命名标题'),
+    setSourcePinned(s.id, 'https://example.com/c1', true),
+    appendMessage(s.id, { role: 'user', content: '混合并发C', ts: 1205, mid: 'm_mix_c' }),
+  ]);
+  const afterMix = await getSession(s.id);
+  const cardAfterMix = afterMix?.messages.find((m) => m.mid === 'card_1')?.note;
+  const repMsg = afterMix?.messages.find((m) => m.mid === 'm_rep');
+  check(
+    g,
+    '同会话 7 路混合并发写零丢失（全部消息/卡片编辑/替换/改名/固定来源均保留）',
+    afterMix?.title === '并发重命名标题' &&
+      deepEq(afterMix?.pinnedSources, ['https://example.com/c1']) &&
+      cardAfterMix?.title === '并发更新标题1' &&
+      cardAfterMix?.body === '混合并发最终正文' &&
+      repMsg?.content === '已被并发替换' &&
+      afterMix?.messages.some((m) => m.mid === 'm_mix_a') &&
+      afterMix?.messages.some((m) => m.mid === 'm_mix_b') &&
+      afterMix?.messages.some((m) => m.mid === 'm_mix_c'),
+    JSON.stringify({
+      title: afterMix?.title,
+      pinned: afterMix?.pinnedSources,
+      mids: afterMix?.messages.map((m) => m.mid),
+      cardBody: cardAfterMix?.body,
+    }),
+  );
+
+  // 1c: 不同会话 ID 并发不互相串行阻塞
+  const sA = await createSession({ title: '会话A' });
+  const sB = await createSession({ title: '会话B' });
+  const order = [];
+  const slowDone = makeDeferred();
+  const pA = withSessionLock(sA.id, async () => {
+    order.push('A-start');
+    await sleep(140);
+    order.push('A-end');
+    slowDone.resolve();
+  });
+  await sleep(10); // 确保 A 已占住自己的会话锁
+  const tB0 = Date.now();
+  const pB = appendMessage(sB.id, { role: 'user', content: 'B快速写入', ts: 1300, mid: 'm_b1' }).then(() => {
+    order.push('B-end');
+    return Date.now() - tB0;
+  });
+  const [bElapsed] = await Promise.all([pB, pA]);
+  check(
+    g,
+    '不同会话 ID 并发互不串行阻塞（B 在 A 完成前已结束）',
+    order.indexOf('B-end') < order.indexOf('A-end') && order[0] === 'A-start',
+    `order=${JSON.stringify(order)} bElapsed=${bElapsed}ms`,
+  );
+}
+
+// ============================================================
+// 9. #2 写入 Obsidian 期间的新编辑不被回退 (src/lib/pipeline.ts)
+// ============================================================
+{
+  const g = '0.3.3#2-staleEditPreserved';
+  installMockChrome({ getDelayMs: 5, setDelayMs: 5 });
+  await chrome.storage.local.set({
+    'ps.settings': {
+      restPort: 27199,
+      restApiKey: 'unit-key',
+      noteDir: '11_Generate/',
+      taskNotifications: false,
+      archiveRawSubtitle: false,
+    },
+  });
+
+  const s = await createSession({ title: '写入并发编辑会话' });
+  await appendMessage(s.id, {
+    role: 'assistant',
+    content: '',
+    ts: 2000,
+    mid: 'card_stale',
+    note: {
+      title: '旧版笔记标题',
+      body: '旧版正文第一段',
+      status: 'draft',
+      sourceUrl: 'https://example.com/old',
+      sourceType: 'web',
+      date: '2026-12-01 09:00',
+      tags: ['旧标签'],
+      editedAt: 2010,
+    },
+  });
+
+  const putStarted = makeDeferred();
+  const releasePut = makeDeferred();
+  let capturedPutBody = '';
+  let capturedPutUrl = '';
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'GET') {
+      return new Response('', { status: 404 });
+    }
+    if (method === 'PUT') {
+      capturedPutUrl = String(url);
+      capturedPutBody = String(init.body ?? '');
+      putStarted.resolve();
+      await releasePut.promise;
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  };
+
+  try {
+    const saveP = saveNoteCard(s.id, 'card_stale');
+    await putStarted.promise;
+
+    // 在 PUT 挂起期间，修改卡片正文/标题/元信息并更新 editedAt
+    await updateNoteCard(s.id, 'card_stale', {
+      title: '新版笔记标题',
+      body: '新版正文内容（写入期间手改）',
+      sourceUrl: 'https://example.com/new',
+      sourceType: 'bilibili',
+      date: '2026-12-02 18:30',
+      tags: ['新标签1', '新标签2'],
+      editedAt: 3000,
+    });
+
+    releasePut.resolve();
+    const saveRes = await saveP;
+    const latestSession = await getSession(s.id);
+    const latestCard = latestSession?.messages.find((m) => m.mid === 'card_stale')?.note;
+
+    check(
+      g,
+      '落盘 Markdown 内容为写入开始前的旧版',
+      capturedPutBody.includes('title: "旧版笔记标题"') &&
+        capturedPutBody.includes('source: "https://example.com/old"') &&
+        capturedPutBody.includes('旧版正文第一段') &&
+        !capturedPutBody.includes('新版笔记标题') &&
+        !capturedPutBody.includes('新版正文内容'),
+      `url=${capturedPutUrl} body=${capturedPutBody.slice(0, 220)}`,
+    );
+    check(
+      g,
+      'saveNoteCard 返回 stalePreserved === true 且带有效 notePath',
+      saveRes.stalePreserved === true && typeof saveRes.notePath === 'string' && saveRes.notePath.endsWith('.md'),
+      JSON.stringify(saveRes),
+    );
+    check(
+      g,
+      '会话卡片完整保留写入期间的新版正文/标题/元信息',
+      latestCard?.title === '新版笔记标题' &&
+        latestCard?.body === '新版正文内容（写入期间手改）' &&
+        latestCard?.sourceUrl === 'https://example.com/new' &&
+        latestCard?.sourceType === 'bilibili' &&
+        latestCard?.date === '2026-12-02 18:30' &&
+        deepEq(latestCard?.tags, ['新标签1', '新标签2']) &&
+        latestCard?.editedAt === 3000,
+      JSON.stringify(latestCard),
+    );
+    check(
+      g,
+      '会话卡片保持 status === "draft" 且已记录 notePath 与 savedAt',
+      latestCard?.status === 'draft' &&
+        latestCard?.notePath === saveRes.notePath &&
+        typeof latestCard?.savedAt === 'number' &&
+        latestCard.savedAt > 0,
+      JSON.stringify({ status: latestCard?.status, notePath: latestCard?.notePath, savedAt: latestCard?.savedAt }),
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+// ============================================================
+// 10. #3 YAML 特殊字符安全转义 + PyYAML 往返还原 (src/lib/pipeline.ts)
+// ============================================================
+{
+  const g = '0.3.3#3-yamlEscape';
+  const specialSource = '资料来源: 网页 #锚点 "引号" \\反斜杠\n换行';
+  const specialDate = '2026-12-02 "上午"\t测试';
+  const longUrl =
+    'https://example.com/articles/very-long-path/' +
+    'segment-0123456789/'.repeat(6) +
+    '?query=a:b&tag=%23anchor#section-end';
+
+  const noteMd = composeNote({
+    title: '特殊字符测试',
+    url: specialSource,
+    sourceType: 'web',
+    date: specialDate,
+    body: '测试正文',
+    tags: ['YAML'],
+    links: [],
+  });
+  const rawMd = composeRawSubtitleArchive({
+    title: '字幕归档测试',
+    url: specialSource,
+    lang: 'zh-CN',
+    text: '00:01 测试字幕',
+  });
+  const longUrlMd = composeNote({
+    title: '超长链接测试',
+    url: longUrl,
+    sourceType: 'web',
+    date: '2026-12-02 19:00',
+    body: '正文',
+    tags: [],
+    links: [],
+  });
+  const longUrlRawMd = composeRawSubtitleArchive({
+    title: '超长链接字幕',
+    url: longUrl,
+    lang: 'zh-CN',
+    text: '字幕',
+  });
+
+  const extractFrontmatter = (md) => {
+    const m = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    return m ? m[1] : '';
+  };
+
+  check(
+    g,
+    'yamlQuote 保留 >100 字符正常 URL 不截断（composeNote + composeRawSubtitleArchive）',
+    longUrl.length > 120 &&
+      yamlQuote(longUrl) === longUrl &&
+      longUrlMd.includes(`source: "${longUrl}"`) &&
+      longUrlRawMd.includes(`source: "${longUrl}"`),
+    `len=${longUrl.length}`,
+  );
+
+  const noteFm = extractFrontmatter(noteMd);
+  const rawFm = extractFrontmatter(rawMd);
+  const longFm = extractFrontmatter(longUrlMd);
+
+  check(
+    g,
+    'composeNote frontmatter 含正确双引号转义的 source 与 date',
+    noteFm.includes(`source: "${yamlQuote(specialSource)}"`) &&
+      noteFm.includes(`date: "${yamlQuote(specialDate)}"`),
+    noteFm,
+  );
+  check(
+    g,
+    'composeRawSubtitleArchive frontmatter 含正确双引号转义的 source',
+    rawFm.includes(`source: "${yamlQuote(specialSource)}"`),
+    rawFm,
+  );
+
+  const py = findPythonWithPyYaml();
+  check(g, '本机 PyYAML 可用（严格 YAML 往返解析前提）', Boolean(py), '未检测到 Python + PyYAML');
+  if (py) {
+    const parsedNote = parseYamlWithPyYaml(py.bin, noteFm);
+    const parsedRaw = parseYamlWithPyYaml(py.bin, rawFm);
+    const parsedLong = parseYamlWithPyYaml(py.bin, longFm);
+    check(
+      g,
+      `PyYAML(${py.version}) 解析 composeNote frontmatter 精确还原 source 与 date`,
+      parsedNote.source === specialSource && parsedNote.date === specialDate,
+      JSON.stringify({ parsedNote, expectedSource: specialSource, expectedDate: specialDate }),
+    );
+    check(
+      g,
+      `PyYAML(${py.version}) 解析 composeRawSubtitleArchive frontmatter 精确还原 source`,
+      parsedRaw.source === specialSource,
+      JSON.stringify({ parsedRaw, expectedSource: specialSource }),
+    );
+    check(
+      g,
+      `PyYAML(${py.version}) 解析超长 URL（${longUrl.length} 字符）无截断无失真`,
+      parsedLong.source === longUrl,
+      JSON.stringify({ actualLen: parsedLong.source?.length, expectedLen: longUrl.length }),
+    );
+  }
+}
+
+// ============================================================
+// 11. #4 If-None-Match: * 原子防同名覆盖 (src/lib/pipeline.ts + localRest.ts)
+// ============================================================
+{
+  const g = '0.3.3#4-atomicIfNoneMatch';
+  const conn = { baseUrl: 'http://127.0.0.1:27199', apiKey: 'unit-key' };
+  const origFetch = globalThis.fetch;
+
+  // 4a: GET 404 但首次 PUT 返回 412（外部抢先创建同名文件）→ 自动换名重试成功，不覆盖原路径
+  try {
+    const puts = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase();
+      if (method === 'GET') return new Response('', { status: 404 });
+      if (method === 'PUT') {
+        const hdrs = init.headers || {};
+        const inm = hdrs['If-None-Match'] ?? hdrs['if-none-match'];
+        puts.push({ url: String(url), inm, body: String(init.body ?? '') });
+        if (puts.length === 1) {
+          return new Response('Precondition Failed: file exists', { status: 412 });
+        }
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${method}`);
+    };
+    const basePath = '11_Generate/冲突测试.md';
+    const finalPath = await writeUniqueNote(conn, basePath, '# 测试内容\n');
+    check(
+      g,
+      '412 冲突：PUT 携带 If-None-Match: * 并自动换带时间戳/序号的新文件名重试成功',
+      puts.length === 2 &&
+        puts[0].inm === '*' &&
+        puts[1].inm === '*' &&
+        finalPath !== basePath &&
+        finalPath.startsWith('11_Generate/冲突测试-') &&
+        finalPath.endsWith('.md') &&
+        puts[0].url !== puts[1].url,
+      JSON.stringify({ putsCount: puts.length, finalPath, inm0: puts[0]?.inm, inm1: puts[1]?.inm }),
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 4b: 兼容旧版插件 500 file exists 同样触发换名重试
+  try {
+    const puts = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase();
+      if (method === 'GET') return new Response('', { status: 404 });
+      if (method === 'PUT') {
+        const hdrs = init.headers || {};
+        puts.push({ url: String(url), inm: hdrs['If-None-Match'] ?? hdrs['if-none-match'] });
+        if (puts.length === 1) {
+          return new Response('file exists', { status: 500 });
+        }
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${method}`);
+    };
+    const basePath = '11_Generate/旧插件冲突.md';
+    const finalPath = await writeUniqueNote(conn, basePath, '# 旧插件测试\n');
+    check(
+      g,
+      '500 file exists 冲突：同样识别为 RestConflictError 并换名重试成功',
+      puts.length === 2 &&
+        puts[0].inm === '*' &&
+        finalPath !== basePath &&
+        finalPath.startsWith('11_Generate/旧插件冲突-'),
+      JSON.stringify({ putsCount: puts.length, finalPath }),
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 4c: 非冲突错误（401 与网络错误）立即停止重试并抛出翻译后的中文提示
+  installMockChrome({ getDelayMs: 2, setDelayMs: 2 });
+  await chrome.storage.local.set({
+    'ps.settings': {
+      restPort: 27199,
+      restApiKey: 'bad-key',
+      noteDir: '11_Generate/',
+      taskNotifications: false,
+      archiveRawSubtitle: false,
+    },
+  });
+  const sErr = await createSession({ title: '非冲突错误会话' });
+  await appendMessage(sErr.id, {
+    role: 'assistant',
+    content: '',
+    ts: 4000,
+    mid: 'card_err',
+    note: { title: '错误测试', body: '正文内容', status: 'draft' },
+  });
+
+  // 401
+  try {
+    let putCount = 0;
+    globalThis.fetch = async (_url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase();
+      if (method === 'GET') return new Response('', { status: 404 });
+      putCount++;
+      return new Response('unauthorized', { status: 401 });
+    };
+    let caught401 = '';
+    try {
+      await saveNoteCard(sErr.id, 'card_err');
+    } catch (e) {
+      caught401 = e instanceof Error ? e.message : String(e);
+    }
+    check(
+      g,
+      '非冲突 401 错误立即停止重试（PUT=1）并抛出翻译后中文认证提示',
+      putCount === 1 &&
+        caught401.includes('认证失败（401）') &&
+        caught401.includes('笔记内容已保留，可重试'),
+      `putCount=${putCount} err=${caught401}`,
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 网络错误
+  try {
+    let putCount = 0;
+    globalThis.fetch = async (_url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase();
+      if (method === 'GET') return new Response('', { status: 404 });
+      putCount++;
+      throw new TypeError('Failed to fetch');
+    };
+    let caughtNet = '';
+    try {
+      await saveNoteCard(sErr.id, 'card_err');
+    } catch (e) {
+      caughtNet = e instanceof Error ? e.message : String(e);
+    }
+    check(
+      g,
+      '非冲突网络错误立即停止重试（PUT=1）并抛出翻译后中文离线提示',
+      putCount === 1 &&
+        caughtNet.includes('无法连接 Obsidian') &&
+        caughtNet.includes('笔记内容已保留，可重试') &&
+        !caughtNet.includes('Failed to fetch'),
+      `putCount=${putCount} err=${caughtNet}`,
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+// ============================================================
+// 12. #5 同卡在途合并锁 & 写完后自然语言再次存入不拦截 (src/lib/pipeline.ts)
+// ============================================================
+{
+  const g = '0.3.3#5-inFlightMergeLock';
+  installMockChrome({ getDelayMs: 5, setDelayMs: 5 });
+  await chrome.storage.local.set({
+    'ps.settings': {
+      restPort: 27199,
+      restApiKey: 'unit-key',
+      noteDir: '11_Generate/',
+      taskNotifications: false,
+      archiveRawSubtitle: false,
+    },
+  });
+
+  const s = await createSession({ title: '合并锁测试会话' });
+  await appendMessage(s.id, {
+    role: 'assistant',
+    content: '',
+    ts: 5000,
+    mid: 'card_lock',
+    note: {
+      title: '合并锁测试卡片',
+      body: '卡片正文内容',
+      status: 'draft',
+      sourceUrl: 'https://example.com/lock',
+      sourceType: 'web',
+      date: '2026-12-02 19:10',
+      tags: ['防重'],
+    },
+  });
+
+  const vault = new Map();
+  let putCalls = 0;
+  let putGate = makeDeferred();
+  let firstPutHit = makeDeferred();
+  let shouldPausePut = true;
+  const origFetch = globalThis.fetch;
+
+  const extractRel = (urlStr) => {
+    const u = new URL(urlStr);
+    return decodeURIComponent(u.pathname.replace(/^\/vault\//, ''));
+  };
+
+  globalThis.fetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const rel = extractRel(String(url));
+    if (method === 'GET') {
+      if (vault.has(rel)) return new Response(vault.get(rel), { status: 200 });
+      return new Response('', { status: 404 });
+    }
+    if (method === 'PUT') {
+      putCalls++;
+      if (shouldPausePut) {
+        firstPutHit.resolve();
+        await putGate.promise;
+      }
+      const hdrs = init.headers || {};
+      const inm = hdrs['If-None-Match'] ?? hdrs['if-none-match'];
+      if (inm === '*' && vault.has(rel)) {
+        return new Response('Precondition Failed: file exists', { status: 412 });
+      }
+      vault.set(rel, String(init.body ?? ''));
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+
+  try {
+    // 5a: 并发 2 次 saveNoteCard(sid, mid) + 1 次 saveNoteCard(sid)（解析到同一默认卡）
+    const p1 = saveNoteCard(s.id, 'card_lock');
+    const p2 = saveNoteCard(s.id, 'card_lock');
+    const p3 = saveNoteCard(s.id);
+    await firstPutHit.promise;
+    await sleep(30); // 给 p2/p3 充分时间走完 getSession 并进入合并判断
+    putGate.resolve();
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    check(
+      g,
+      '同卡 3 路并发（含缺省 mid）仅触发 1 次 PUT 且三者拿到完全相同 notePath',
+      putCalls === 1 &&
+        r1.notePath === r2.notePath &&
+        r2.notePath === r3.notePath &&
+        vault.size === 1,
+      JSON.stringify({ putCalls, r1, r2, r3, vaultKeys: [...vault.keys()] }),
+    );
+
+    // 5b: 反序并发（缺省 mid 先发，显式 mid 后发）同样合并为 1 次 PUT
+    putGate = makeDeferred();
+    firstPutHit = makeDeferred();
+    shouldPausePut = true;
+    const putBeforeRev = putCalls;
+    const q1 = saveNoteCard(s.id);
+    const q2 = saveNoteCard(s.id, 'card_lock');
+    await firstPutHit.promise;
+    await sleep(30);
+    putGate.resolve();
+    const [qr1, qr2] = await Promise.all([q1, q2]);
+    check(
+      g,
+      '反序并发（先缺省 mid 后显式 mid）同样合并为 1 次 PUT 且返回相同 notePath',
+      putCalls === putBeforeRev + 1 && qr1.notePath === qr2.notePath && qr1.notePath !== r1.notePath,
+      JSON.stringify({ putDelta: putCalls - putBeforeRev, qr1, qr2 }),
+    );
+
+    // 5c: 上述写入完成后，再次调用 saveNoteCard(sid)（模拟自然语言再次存入）→ 不拦截，生成新副本
+    shouldPausePut = false;
+    const putBeforeNext = putCalls;
+    const rNext = await saveNoteCard(s.id);
+    check(
+      g,
+      '写完后锁已释放：再次调用 saveNoteCard(sid) 不拦截，正常发出新 PUT 并生成带时间戳新文件',
+      putCalls === putBeforeNext + 1 &&
+        rNext.notePath !== r1.notePath &&
+        rNext.notePath !== qr1.notePath &&
+        vault.size === 3 &&
+        vault.has(r1.notePath) &&
+        vault.has(rNext.notePath),
+      JSON.stringify({ putDelta: putCalls - putBeforeNext, rNext, vaultKeys: [...vault.keys()] }),
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 }
 
 // ============================================================
