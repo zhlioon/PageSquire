@@ -135,6 +135,23 @@ export interface FetchedSubtitle {
   lang: string;
 }
 
+/** 每次取字幕前独立检查登录状态，失败时返回未知，不影响字幕获取。 */
+async function checkBiliLogin(): Promise<boolean | null> {
+  try {
+    const response = await fetch(`${API}/x/web-interface/nav`, {
+      credentials: 'include',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return null;
+    const result = (await response.json()) as { code?: number; data?: { isLogin?: unknown } };
+    if (result.data?.isLogin === true && result.code === 0) return true;
+    if (result.data?.isLogin === false || result.code === -101) return false;
+  } catch {
+    // 登录状态未知时保留字幕获取和其原始错误。
+  }
+  return null;
+}
+
 /** 字幕时长体检容差（秒）：字幕最晚时间允许略微超过视频末尾（时间轴取整/片尾静音），
  *  但明显超出（如 109 秒的视频配 7 分钟字幕）即判定为其他视频的字幕，拒绝使用。 */
 const SUBTITLE_DURATION_TOLERANCE_SEC = 10;
@@ -153,6 +170,22 @@ const SUBTITLE_MIN_COVERAGE_RATIO = 0.3;
  *  ③ 体检取全部字幕行的最晚时间（行可能乱序，末行未必最晚）；
  *  ④ 某轨下载失败或体检不过 → 换下一轨；全轨失败 → 重取列表（新列表带新的带签名临时地址）再试一轮。 */
 export async function fetchSubtitle(
+  bvid: string,
+  cid: number,
+  epId?: number,
+  durationSec?: number,
+): Promise<FetchedSubtitle> {
+  const loggedIn = await checkBiliLogin();
+  try {
+    return await fetchSubtitleTracks(bvid, cid, epId, durationSec);
+  } catch (error) {
+    if (loggedIn !== false) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`${reason}。当前浏览器未登录 B 站，请登录后重试`);
+  }
+}
+
+async function fetchSubtitleTracks(
   bvid: string,
   cid: number,
   epId?: number,
@@ -206,7 +239,7 @@ export async function fetchSubtitle(
   };
   const subs = await fetchSubtitleList(bvid, cid, epId);
   if (subs.length === 0) {
-    throw new Error('未取到字幕：该视频没有可用的字幕（CC 或 AI 字幕）');
+    throw new Error('未取到字幕：B 站未返回可用的字幕（CC 或 AI 字幕）');
   }
   let firstErr: unknown;
   try {
