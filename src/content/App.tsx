@@ -207,6 +207,8 @@ export function App({ setHostPos, drainPending }: Props) {
     text: string;
     /** partial=true：完整版未能取回（任务缓存与重拉都失败），展示的是进上下文的截断版 */
     partial: boolean;
+    /** 取回完整字幕失败时的具体原因（含未登录 B 站提示），用于向用户说明 */
+    reason?: string;
     loading: boolean;
   } | null>(null);
   /** 「存入 Obsidian」请求在途（防重复点击） */
@@ -389,6 +391,10 @@ export function App({ setHostPos, drainPending }: Props) {
   visibleRef.current = visible;
   /** 最近一次因页面/窗口失焦触发的收起时刻（避免点击工具栏图标时先 blur 收起再被 action.onClicked 反手重开） */
   const lastBlurCollapseAtRef = useRef(0);
+  /** 页面卸载/刷新保护：F5 或导航刷新时会依次派发 beforeunload/pagehide/visibilitychange(hidden)，
+   *  不能把卸载当成切换标签页去覆写 sessionStorage 展开镜像（否则违反 DESIGN.md 7.1 刷新保持展开态）。 */
+  const unloadingRef = useRef(false);
+  const beforeUnloadAtRef = useRef(0);
   const collapsePanelRef = useRef<(byBlur?: boolean) => void>(() => {});
   /** 发送锁：在任何 await 之前同步置位，杜绝双发竞态 */
   const sendingRef = useRef(false);
@@ -2277,34 +2283,37 @@ export function App({ setHostPos, drainPending }: Props) {
       const full = await fetchFullSubtitleText(sub);
       // 同源校验：期间用户可能重开层换了一份字幕，旧结果不得覆盖新层
       setSubPreview((cur) =>
-        cur && cur.src === sub ? { ...cur, text: full ?? sub.text, partial: full === null, loading: false } : cur,
+        cur && cur.src === sub
+          ? { ...cur, text: full.text ?? sub.text, partial: full.text === null, reason: full.text === null ? full.reason : undefined, loading: false }
+          : cur,
       );
     })();
   }
 
   /** 取完整字幕文本（截断会话专用）：① 优先不重拉——转笔记任务记录里暂存的完整字幕行
    *  （管线 fetching 阶段落盘，同 bvid 同分 P 才可信）；② 无缓存则按 bvid 重拉
-   *  （与「引入字幕」同链路，分 P 号从来源 URL 解析）。两路都失败返回 null（兜底截断版）。 */
-  async function fetchFullSubtitleText(sub: SessionSubtitleSource): Promise<string | null> {
+   *  （与「引入字幕」同链路，分 P 号从来源 URL 解析）。失败保留具体错误原因以便前端提示。 */
+  async function fetchFullSubtitleText(sub: SessionSubtitleSource): Promise<{ text: string | null; reason?: string }> {
     const page = parseBiliUrl(sub.url)?.page ?? 1;
     try {
       const map = await getTasks();
       const hit = Object.values(map).find(
         (t) => t.kind !== 'chat' && t.bvid === sub.bvid && t.page === page && !!t.subtitle?.length,
       );
-      if (hit?.subtitle?.length) return formatSubtitleText(hit.subtitle);
+      if (hit?.subtitle?.length) return { text: formatSubtitleText(hit.subtitle) };
     } catch { /* 读任务缓存失败：落到重拉 */ }
     const ref = parseBiliUrl(sub.url) ?? (sub.bvid ? { bvid: sub.bvid } : null);
-    if (!ref) return null;
+    if (!ref) return { text: null };
     try {
       const r = (await chrome.runtime.sendMessage({ type: 'bili.subtitleForChat', ref, page })) as {
         ok: boolean;
         lines?: SubtitleLine[];
+        message?: string;
       };
-      if (r?.ok && r.lines && r.lines.length > 0) return formatSubtitleText(r.lines);
-      return null;
-    } catch {
-      return null;
+      if (r?.ok && r.lines && r.lines.length > 0) return { text: formatSubtitleText(r.lines) };
+      return { text: null, ...(r?.message ? { reason: r.message } : {}) };
+    } catch (e) {
+      return { text: null, reason: e instanceof Error ? e.message : String(e) };
     }
   }
 
@@ -2365,8 +2374,35 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      beforeUnloadAtRef.current = Date.now();
+      void flushCurrentDrafts();
+    };
+    const onPageHide = () => {
+      unloadingRef.current = true;
+      void flushCurrentDrafts();
+    };
+    const onPageShow = () => {
+      unloadingRef.current = false;
+      beforeUnloadAtRef.current = 0;
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
+
   const collapsePanel = (byBlur = false) => {
     if (!visibleRef.current) return;
+    if (byBlur && (unloadingRef.current || Date.now() - beforeUnloadAtRef.current < 800)) {
+      void flushCurrentDrafts();
+      return;
+    }
     if (byBlur) lastBlurCollapseAtRef.current = Date.now();
     void flushCurrentDrafts();
     captureScrollNow();
@@ -2530,7 +2566,7 @@ export function App({ setHostPos, drainPending }: Props) {
     const host = document.getElementById('__pagesquire_host__');
     if (!host) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return; // IME 输入组合中不拦截
+      if (e.isComposing || e.keyCode === 229) return; // IME 输入组合中不拦截
       if (typeof e.composedPath === 'function' && !e.composedPath().includes(host)) return;
       const combo = formatKeyCombo(e);
       if (combo) {
@@ -2551,7 +2587,7 @@ export function App({ setHostPos, drainPending }: Props) {
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [visible, layer, menuOpen, modelMenuOpen, plusOpen, cmdForm, askConfirm, editConfirm, editingNoteKey]);
+  }, [visible, layer, menuOpen, modelMenuOpen, plusOpen, cmdForm, askConfirm, editConfirm, editingNoteKey, quoteEditor]);
 
   // 更多菜单键盘导航（a3.js）：ArrowUp/Down/Home/End 移动、Esc 关闭并回焦更多按钮、Tab 收起
   useEffect(() => {
@@ -2880,6 +2916,7 @@ export function App({ setHostPos, drainPending }: Props) {
                   id={`message-edit-${i}`}
                   data-testid="msg-edit-input"
                   rows={4}
+                  placeholder={hasSentQuoteQuestion ? '可补充整体问题（留空则保留上方逐段引用问题）' : undefined}
                   value={editingMsg.draft}
                   onInput={(e) =>
                     setEditingMsg({ index: i, draft: (e.target as HTMLTextAreaElement).value })
@@ -2889,7 +2926,7 @@ export function App({ setHostPos, drainPending }: Props) {
                     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
                       e.preventDefault();
                       if (editingMsg.draft.trim() || hasSentQuoteQuestion) void onEditSave(i);
-                    } else if (e.key === 'Escape') {
+                    } else if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
                       e.preventDefault();
                       setEditingMsg(null);
                       setTimeout(() => inputRef.current?.focus(), 0);
@@ -3916,7 +3953,9 @@ export function App({ setHostPos, drainPending }: Props) {
               <p class="layer-caption">带时间戳的字幕，供核对、复制或保存。</p>
               {subPreview.partial && (
                 <div class="sub-warn" data-testid="subtitle-partial-warn">
-                  未能取回完整字幕，以下为已进入上下文的截断版（复制/保存按此内容进行）
+                  {subPreview.reason
+                    ? `未能取回完整字幕（${subPreview.reason}），以下为已进入上下文的截断版（复制/保存按此内容进行）`
+                    : '未能取回完整字幕，以下为已进入上下文的截断版（复制/保存按此内容进行）'}
                 </div>
               )}
               <div data-testid="subtitle-lines">

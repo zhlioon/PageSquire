@@ -290,14 +290,23 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
         requestAnimationFrame(() => { suppressFocusOpenRef.current = false; });
       }
     };
+    const messagesEl = panel.querySelector('.messages');
+    let armed = false;
+    let openScrollTop = messagesEl?.scrollTop ?? 0;
+    const armRaf = requestAnimationFrame(() => {
+      armed = true;
+      openScrollTop = messagesEl?.scrollTop ?? 0;
+    });
     const closeOnMessagesScroll = (event: Event) => {
-      if (sent && event.target instanceof Element && event.target.classList.contains('messages')) {
-        setOpen(false);
+      if (!sent || !armed) return;
+      if (event.target instanceof Element && event.target.classList.contains('messages')) {
+        if (Math.abs(event.target.scrollTop - openScrollTop) > 2) setOpen(false);
       }
     };
     window.addEventListener('keydown', closeOnEsc, true);
     panel.addEventListener('scroll', closeOnMessagesScroll, true);
     return () => {
+      cancelAnimationFrame(armRaf);
       window.removeEventListener('keydown', closeOnEsc, true);
       panel.removeEventListener('scroll', closeOnMessagesScroll, true);
     };
