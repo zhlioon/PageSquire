@@ -344,17 +344,17 @@ customElements.define('bwp-video', BwpVideo);
   const t1AfterShot = await snapshot();
   rec.record(
     'T1-tool-status-visible',
-    !!t1 && t1.tool === '正在提取字幕…' && t1.placeholder === '正在提取字幕…' && t1.search === null && t1.label === null && t1.composer === null,
+    !!t1 && t1.tool === '正在提取字幕...' && t1.placeholder === null && t1.search === null && t1.label === null && t1.composer === null,
     `首次可见用时=${t1 ? `${t1.elapsedMs}ms` : '15s 内未出现'} 快照=[${fmt(t1)}] 截图后=[${fmt(t1AfterShot)}]（label/composer 须为 '-'：头部无状态文字、composer-status 已删）`,
   );
 
-  // ---------- T2b 工具完成后、回喂轮首字前：占位回「思考中…」、工具标签卸下、头部/输入区无状态文字 ----------
+  // ---------- T2b 工具完成后、回喂轮首字前：占位回「思考中...」、工具标签卸下、头部/输入区无状态文字 ----------
   let t2bSnap = null;
   let t2bLast = null;
   const t2bSeen = await waitUntil(async () => {
     const s = await snapshot();
     t2bLast = s;
-    if (s.streaming && s.tool === null && s.placeholder === '思考中…' && s.label === null && s.composer === null) {
+    if (s.streaming && s.tool === null && s.placeholder === '思考中...' && s.label === null && s.composer === null) {
       t2bSnap = s; // 记下满足条件的这一帧：断言与等待用同一快照
       return true;
     }
@@ -405,11 +405,11 @@ customElements.define('bwp-video', BwpVideo);
   }
   const { ai: t3Ai } = await waitAnswer(Q3b, 15000);
   const t3Live = t3Samples.filter((s) => s.streaming);
-  const t3Thinking = t3Live.filter((s) => s.placeholder === '思考中…');
+  const t3Thinking = t3Live.filter((s) => s.placeholder === '思考中...');
   rec.record(
     'T3-stop-no-residue',
     !!t3Seen &&
-      t3Seen.tool === '正在提取字幕…' &&
+      t3Seen.tool === '正在提取字幕...' &&
       t3Gone &&
       !t3AfterStop.streaming &&
       t3StoppedMsg?.role === 'assistant' &&
@@ -493,7 +493,7 @@ customElements.define('bwp-video', BwpVideo);
   const t6ResetSeen = t6BodySeen
     ? await waitUntil(async () => {
         const s = await snapshot();
-        if (s.streaming && s.tool === null && s.placeholder === '思考中…') {
+        if (s.streaming && s.tool === null && s.placeholder === '思考中...') {
           t6Reset = s;
           return true;
         }

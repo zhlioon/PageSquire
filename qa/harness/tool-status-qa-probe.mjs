@@ -35,8 +35,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PARAS_SMALL = Number(process.env.PS_QA_PROBE_PARAS_SMALL ?? 40);
 const PARAS_HEAVY = Number(process.env.PS_QA_PROBE_PARAS ?? 60000);
 const CPU_RATE = Number(process.env.PS_QA_PROBE_CPU ?? 1);
-// A 收敛后状态行统一渲染「{动作}…」：tool 与 placeholder 文本同形（带省略号）
-const EXPECT = { tool: '正在重新读取网页…', placeholder: '正在重新读取网页…' };
+// 0.4.2 统一状态行渲染「{动作}...」（循环变化省略号），工具期间挂载 stream-tool-status（placeholder 为 null）
+const EXPECT = { tool: '正在重新读取网页...', placeholder: null };
 
 // ---------- 本地 mock LLM（OpenAI 兼容 SSE；照搬 tool-status-test 的两幕剧，首轮工具名改为 refresh_page） ----------
 const captured = [];
@@ -302,7 +302,7 @@ try {
     const allMatch = toolSamples.length > 0 && toolSamples.every((s) => s.tool === EXPECT.tool && s.placeholder === EXPECT.placeholder && s.composer === null && s.label === null && s.search === null);
     const lastToolAt = toolSamples.at(-1)?.at ?? -1;
     const firstToolPn = toolSamples[0]?.pn ?? -1;
-    const thinkingAfterTool = live.filter((s) => s.at > lastToolAt && s.tool === null && s.placeholder === '思考中…' && s.label === null && s.composer === null);
+    const thinkingAfterTool = live.filter((s) => s.at > lastToolAt && s.tool === null && s.placeholder === '思考中...' && s.label === null && s.composer === null);
     const textAfterTool = live.filter((s) => s.at > lastToolAt && s.placeholder === null && s.tool === null);
     // 工具耗时量级：a) mock 时间差（首轮响应写出 → 回喂请求到达，含 SW 开销，为上界）；
     // b) 结束时刻最接近首个工具态采样 pn 的长任务（即 captureStamp 同步阻塞）；c) 采样里 evaluate 的最大往返耗时

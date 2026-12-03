@@ -10,7 +10,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const scratch = path.join(root, '.scratch');
 const dist = path.resolve(root, process.env.PS_DIST ?? 'dist-0.4.1');
 const smoke = process.argv.includes('--smoke');
-const expectedVersion = smoke ? '0.4.0' : '0.4.1';
+const expectedVersion = process.env.PS_EXPECT_VERSION ?? (smoke ? '0.4.0' : '0.4.2');
 const results = [];
 const requests = [];
 const vault = new Map();
@@ -221,7 +221,9 @@ async function saveCard(card) {
 async function verifyQuotes(tab) {
   const composer = T(tab, 'ps-composer');
   const composerQuotes = T(tab, 'composer-quotes');
-  const rows = T(composerQuotes, 'composer-quote-row');
+  const summary = T(composerQuotes, 'quote-summary');
+  const popover = T(tab, 'quote-popover');
+  const rows = T(popover, 'composer-quote-row');
   const rowFor = text => rows.filter({ hasText: text.slice(0, 7) });
   const shared = 'Q-QUOTED 两段结论如何一起理解？';
   const firstQuestion = '缓存的期限能按资源类型配置吗？';
@@ -248,37 +250,52 @@ async function verifyQuotes(tab) {
     return { next, later };
   });
 
-  const attached = await check('Q1 真实鼠标划选 → 引用进入输入框上方，保留已输入的草稿', async () => {
+  const attached = await check('Q1 真实鼠标划选 → 原文旁弹出追问浮层，底部显示引用标识并保留已输入草稿', async () => {
     await composer.fill(shared);
     const count = requests.length;
     const action = await selectQuote(tab, quotes[0]);
     await tab.screenshot({ path: path.join(evidence, 'quote-selection-action.png') });
     await action.click();
-    await rowFor(quotes[0]).waitFor();
+    const editor = T(tab, 'quote-editor');
+    await editor.waitFor();
+    await T(editor, 'quote-question').fill(firstQuestion);
+    await editor.getByRole('button', { name: '完成' }).click();
+    await editor.waitFor({ state: 'hidden' });
+    await summary.waitFor();
+    assert.equal((await summary.textContent()).trim(), '1 处引用');
     assert.equal(await composer.inputValue(), shared);
     assert.equal(requests.length, count, '加入引用不读取模型');
     const bounds = await composerQuotes.boundingBox();
     const input = await composer.boundingBox();
-    assert.ok(bounds.y + bounds.height <= input.y + 1, '引用组应处于输入框上方');
+    assert.ok(bounds.y + bounds.height <= input.y + 1, '引用标识应处于输入框上方');
     return { draftPreserved: true, position: 'above-composer' };
   });
   if (!attached) return;
 
-  const allAdded = await check('Q2 连续引用三段，默认两条，键盘展开全文、逐条输入与删除', async () => {
+  const allAdded = await check('Q2 连续引用三段，底部收成一个标识，浮层查看全部、编辑与移除', async () => {
     await (await selectQuote(tab, quotes[1])).click();
+    const editor = T(tab, 'quote-editor');
+    await editor.waitFor();
+    await editor.getByRole('button', { name: '完成' }).click();
+    await editor.waitFor({ state: 'hidden' });
+
     await (await selectQuote(tab, quotes[2])).click();
-    assert.equal(await rows.count(), 2);
-    const all = T(composerQuotes, 'btn-quote-show-all');
-    await all.press('Enter');
+    await editor.waitFor();
+    await T(editor, 'quote-question').fill(thirdQuestion);
+    await editor.getByRole('button', { name: '完成' }).click();
+    await editor.waitFor({ state: 'hidden' });
+
+    assert.equal((await summary.textContent()).trim(), '3 处引用');
+    await summary.focus();
+    await popover.waitFor();
     assert.equal(await rows.count(), 3);
-    assert.deepEqual(await T(rows, 'btn-quote-expand').allTextContents(), quotes);
-    await T(rowFor(quotes[0]), 'btn-quote-expand').press('Enter');
-    await T(rowFor(quotes[0]), 'quote-question').fill(firstQuestion);
-    await T(rowFor(quotes[2]), 'btn-quote-expand').press('Enter');
-    await T(rowFor(quotes[2]), 'quote-question').fill(thirdQuestion);
+    assert.deepEqual(await popover.locator('blockquote').allTextContents(), quotes);
     await T(rowFor(quotes[1]), 'btn-quote-remove').press('Enter');
     await waitFor(async () => (await rows.count()) === 2, '第二段引用已移除');
     assert.equal(await rowFor(quotes[1]).count(), 0);
+    assert.equal((await summary.textContent()).trim(), '2 处引用');
+    await tab.keyboard.press('Escape');
+    await popover.waitFor({ state: 'hidden' });
     assert.equal(await composer.inputValue(), shared);
     return { selected: 3, remaining: 2, keyboardOperable: true };
   });
@@ -292,28 +309,27 @@ async function verifyQuotes(tab) {
       return bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391;
     }, '视口调整后的浮窗边界未收进 390px', 1700);
     assert.ok(await panel.evaluate(node => node.scrollWidth - node.clientWidth <= 1));
-    const summaries = await T(rows, 'btn-quote-expand').locator('span').evaluateAll(elements => elements.map(element => {
-      const style = getComputedStyle(element);
-      return [style.whiteSpace, style.textOverflow];
-    }));
-    assert.deepEqual(summaries, [['nowrap', 'ellipsis'], ['nowrap', 'ellipsis']]);
+    await summary.hover();
+    await popover.waitFor();
+    const pBox = await panel.boundingBox();
+    const popBox = await popover.boundingBox();
+    assert.ok(popBox.x >= pBox.x - 1 && popBox.x + popBox.width <= pBox.x + pBox.width + 1, '390px 窗口下浮层不应超出面板');
     await tab.screenshot({ path: path.join(evidence, 'narrow-quote-composer.png') });
     await delay(400);
     await tab.reload();
     await openPanel(tab);
-    await rows.first().waitFor();
-    assert.equal(await rows.count(), 2);
+    await summary.waitFor();
+    assert.equal((await summary.textContent()).trim(), '2 处引用');
     assert.equal(await composer.inputValue(), shared);
-    for (const [text, question] of [[quotes[0], firstQuestion], [quotes[2], thirdQuestion]]) {
-      const row = rowFor(text);
-      const field = T(row, 'quote-question');
-      if (!await field.isVisible()) await T(row, 'btn-quote-expand').press('Enter');
-      assert.equal(await field.inputValue(), question);
-    }
+    await summary.hover();
+    await popover.waitFor();
+    assert.equal(await rows.count(), 2);
+    assert.ok(await rowFor(quotes[0]).getByText(firstQuestion, { exact: true }).isVisible());
+    assert.ok(await rowFor(quotes[2]).getByText(thirdQuestion, { exact: true }).isVisible());
     return { viewport: 390, draftRestored: true };
   });
 
-  const sent = await check('Q4 一次发送保留总问题和逐段对应关系，已删除摘录不入本轮请求', async () => {
+  const sent = await check('Q4 一次发送保留总问题和逐段对应关系，已发送气泡单行摘要悬浮查看', async () => {
     const captured = await send(tab);
     assert.equal(captured.length, 1);
     const user = captured[0].user;
@@ -326,24 +342,37 @@ async function verifyQuotes(tab) {
     assert.ok(!user.includes(quotes[1]), '已移除段落仍包含在本轮用户消息中');
     const history = T(tab, 'sent-quotes');
     await history.waitFor();
-    await history.locator('summary').press('Enter');
-    assert.ok(await history.getByText(quotes[0], { exact: true }).isVisible());
-    assert.ok(await history.getByText(quotes[2], { exact: true }).isVisible());
-    assert.ok(await history.getByText(firstQuestion, { exact: true }).isVisible());
-    assert.equal(await rows.count(), 0);
+    const bubble = history.locator('..');
+    const beforeH = (await bubble.boundingBox()).height;
+    const sumBtn = T(history, 'quote-summary');
+    assert.ok((await sumBtn.textContent()).includes('引用 2 处 ·'));
+    await sumBtn.hover();
+    await popover.waitFor();
+    const afterH = (await bubble.boundingBox()).height;
+    assert.ok(Math.abs(afterH - beforeH) <= 1, '悬浮查看引用详情不应撑高已发送气泡');
+    assert.ok(await popover.getByText(quotes[0], { exact: true }).isVisible());
+    assert.ok(await popover.getByText(quotes[2], { exact: true }).isVisible());
+    assert.ok(await popover.getByText(firstQuestion, { exact: true }).isVisible());
+    assert.equal(await composerQuotes.count(), 0);
+    await tab.keyboard.press('Escape');
+    await popover.waitFor({ state: 'hidden' });
     return { outgoingRequests: 1, historicalQuotes: 2 };
   });
   if (!sent) return;
 
-  await check('Q5 单段具体问题可在总输入为空时发送，并保留模型错误时的上下文', async () => {
+  await check('Q5 单段具体问题可在总输入为空时发送，气泡正文直接展示问题并保留重试上下文', async () => {
     await (await selectQuote(tab, quotes[0])).click();
-    const onlyRow = rowFor(quotes[0]);
-    await T(onlyRow, 'btn-quote-expand').press('Enter');
-    await T(onlyRow, 'quote-question').fill('Q-NETWORK-FAIL 这段摘录能重试吗？');
+    const editor = T(tab, 'quote-editor');
+    await editor.waitFor();
+    await T(editor, 'quote-question').fill('Q-NETWORK-FAIL 这段摘录能重试吗？');
+    await editor.getByRole('button', { name: '完成' }).click();
+    await editor.waitFor({ state: 'hidden' });
     assert.equal(await composer.inputValue(), '');
     const captured = await send(tab);
     assert.ok(captured[0].user.includes(quotes[0]));
     await T(tab, 'answer-error').waitFor();
+    const latestBubble = tab.locator('.question-wrap .question').last();
+    assert.ok((await latestBubble.locator('.question-body').textContent()).includes('Q-NETWORK-FAIL 这段摘录能重试吗？'));
     const sid = await read('ps.activeSessionId');
     const session = await read('ps.s.' + sid);
     const latestUser = session.messages.findLast(message => message.role === 'user');
