@@ -20,6 +20,9 @@ export const KEYS = {
   verifyState: 'ps.verifyState',
   /** F1：用户已完成首次配置向导（避免无 LLM key 用户被反复拉回向导） */
   wizardDone: 'ps.wizardDone',
+  /** F1：向导表单自动暂存草稿（AI 字段 + REST 字段 + 当前步骤号；含 API Key，
+   *  只存本机 chrome.storage.local，不进 storage.sync）。向导完成或对应步骤测试通过后清除 */
+  wizardDraft: 'ps.wizardDraft',
 } as const;
 
 /** 单会话记录键 */

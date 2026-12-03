@@ -51,6 +51,53 @@ export async function setWizardDone(): Promise<void> {
   await chrome.storage.local.set({ [KEYS.wizardDone]: true });
 }
 
+// ===================== F1：向导表单自动暂存草稿 =====================
+// 草稿含 API Key：只写本机 chrome.storage.local（与 ps.settings 的 key 同级存储），不进 storage.sync。
+
+/** 向导第①步（AI 字段 + 厂家／套餐联动 UI 态，恢复后下拉与字段值一致） */
+export interface WizardDraftLlm {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  protocol: Settings['llmProtocol'];
+  planSel?: { provider: string; label: string } | null;
+  planSource?: 'none' | 'user' | 'detected';
+  urlSource?: 'empty' | 'manual' | 'preset';
+}
+
+/** 向导草稿：step 为用户离开时所在步骤（1/2/3）；llm / rest 各自独立清除 */
+export interface WizardDraft {
+  step: number;
+  llm?: WizardDraftLlm;
+  rest?: { port: number; apiKey: string };
+}
+
+export async function getWizardDraft(): Promise<WizardDraft | null> {
+  const v = (await chrome.storage.local.get(KEYS.wizardDraft))[KEYS.wizardDraft] as WizardDraft | undefined;
+  return v && typeof v.step === 'number' ? v : null;
+}
+
+/** 部分合并写入（读-改-写单键）：步骤推进与字段输入共用，不覆盖另一部分 */
+export async function patchWizardDraft(patch: Partial<WizardDraft>): Promise<void> {
+  const cur = await getWizardDraft();
+  await chrome.storage.local.set({ [KEYS.wizardDraft]: { ...(cur ?? { step: 1 }), ...patch } });
+}
+
+/** 清除某一步的草稿（llm / rest）；两部分都不在了就整键移除 */
+export async function clearWizardDraftPart(part: 'llm' | 'rest'): Promise<void> {
+  const cur = await getWizardDraft();
+  if (!cur || !cur[part]) return;
+  const next = { ...cur };
+  delete next[part];
+  if (!next.llm && !next.rest) await chrome.storage.local.remove(KEYS.wizardDraft);
+  else await chrome.storage.local.set({ [KEYS.wizardDraft]: next });
+}
+
+/** 向导完成：整键清除 */
+export async function clearWizardDraft(): Promise<void> {
+  await chrome.storage.local.remove(KEYS.wizardDraft);
+}
+
 export async function getSettings(): Promise<Settings> {
   const v = (await chrome.storage.local.get(KEYS.settings))[KEYS.settings] as
     | Partial<Settings>

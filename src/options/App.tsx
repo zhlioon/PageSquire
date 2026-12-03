@@ -25,6 +25,10 @@ import {
   setVerifyState,
   isWizardDone,
   setWizardDone,
+  getWizardDraft,
+  patchWizardDraft,
+  clearWizardDraftPart,
+  clearWizardDraft,
   type VerifyState,
 } from '../shared/storage';
 import { probeRest, restConnFromSettings } from '../lib/localRest';
@@ -39,6 +43,7 @@ import {
 } from '../shared/shortcuts';
 import { Logo, Icon } from '../shared/ui/Icon';
 import { ModelNameCombobox } from '../shared/ui/ModelNameCombobox';
+import { entersWizard, wizardStepFromDraft } from './wizard-rule';
 import '../shared/design/tokens.css';
 import '../shared/design/base.css';
 import '../shared/design/components.css';
@@ -81,15 +86,17 @@ const CATEGORIES: ReadonlyArray<readonly [CategoryId, string]> = [
   ['shortcuts', '快捷键'],
 ];
 
-/** 保存时就地校验的字段 → 所属分类（无效值定位到字段与分类） */
-type ErrorField = 'llmBaseUrl' | 'llmModel' | 'restPort' | 'sessionRetentionDays';
+/** 保存时就地校验的字段 → 所属分类（无效值定位到字段与分类）。
+ *  llmApiKey 仅由向导「下一步」的必填校验产生（常规保存对空 Key 豁免，不拦此字段） */
+type ErrorField = 'llmBaseUrl' | 'llmApiKey' | 'llmModel' | 'restPort' | 'sessionRetentionDays';
 const FIELD_CATEGORY: Record<ErrorField, CategoryId> = {
   llmBaseUrl: 'model',
+  llmApiKey: 'model',
   llmModel: 'model',
   restPort: 'obsidian',
   sessionRetentionDays: 'conversation',
 };
-const ERROR_ORDER: ErrorField[] = ['llmBaseUrl', 'llmModel', 'restPort', 'sessionRetentionDays'];
+const ERROR_ORDER: ErrorField[] = ['llmBaseUrl', 'llmApiKey', 'llmModel', 'restPort', 'sessionRetentionDays'];
 
 const REST_PLUGIN_MARKET = 'https://obsidian.md/plugins?search=local%20rest%20api';
 const REST_PLUGIN_GITHUB = 'https://github.com/coddingtonbear/obsidian-local-rest-api';
@@ -310,6 +317,8 @@ export function App() {
   const [verify, setVerify] = useState<VerifyState>({});
   const [wizardStep, setWizardStep] = useState(0); // 0=常规页 1/2/3=向导步骤
   const [wizardError, setWizardError] = useState(''); // 向导完成失败的就地反馈（不再静默）
+  // 向导「下一步」自动测试进行中（防重复点击；按钮转「正在测试连接…」）
+  const [wizardBusy, setWizardBusy] = useState<'llm' | 'rest' | null>(null);
   const [test, setTest] = useState<TestState>({ phase: 'idle' });
   const [llmTest, setLlmTest] = useState<{ phase: 'idle' | 'testing' } | { phase: 'ok' | 'fail'; message: string }>({ phase: 'idle' });
   const [save, setSave] = useState<SaveState>({ phase: 'idle' });
@@ -363,16 +372,40 @@ export function App() {
       ]);
       setLlmKeyFp({ key: v.llmApiKey, fp: llmFp });
       setRestKeyFp({ key: v.restApiKey, fp: restFp });
-      // 表单：非 AI 字段取存储值；AI 字段为空 + 协议默认 = 新建态。快照同帧对齐，
-      // 保证「打开页面即干净」（无未保存修改标记），丢弃修改也回到这个空态
-      const form: Settings = { ...v, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions' };
-      setS(form);
-      setSnapshot(JSON.stringify(form));
-      loadPresetState('', 'chat-completions');
-      setVerify(await getVerifyState());
       const done = await isWizardDone();
-      // F1 判定用存储值（而非空表单），已配置但未走完向导的老用户不会被误带回向导
-      if (!v.llmApiKey.trim() && !done) setWizardStep(1);
+      // F1 判定用存储值（而非空表单），已配置但未走完向导的老用户不会被误带回向导。
+      // 向导草稿（ps.wizardDraft）含 API Key，仅存本机 chrome.storage.local，不进 sync。
+      // 未完成向导且存在草稿时同样回向导：第①步通过后已有模型配置，重开页面应回到离开时的步骤继续
+      const draft = await getWizardDraft();
+      const enteringWizard = entersWizard(done, !!v.llmApiKey.trim(), draft);
+      const dLlm = enteringWizard ? draft?.llm : undefined;
+      // 常规页遗留草稿：跳过第①步完成向导时未测试通过的 AI 字段（见 finishWizard）——
+      // 回填到「AI 模型」表单作为未保存修改，不必重填；保存或丢弃修改时清除
+      const leftoverLlm = !enteringWizard ? draft?.llm : undefined;
+      const leftoverFilled =
+        !!leftoverLlm && !!(leftoverLlm.baseUrl.trim() || leftoverLlm.apiKey.trim() || leftoverLlm.model.trim());
+      const restoredLlm = dLlm || (leftoverFilled ? leftoverLlm : undefined);
+      // 表单：非 AI 字段取存储值；AI 字段为空 + 协议默认 = 新建态（有草稿时回填草稿值）。
+      // 快照同帧对齐，保证「打开页面即干净」（无未保存修改标记），丢弃修改也回到这个空态；
+      // 例外：常规页回填的遗留草稿是「未保存修改」——快照对齐到 AI 字段为空的已落盘态
+      const form: Settings = restoredLlm
+        ? { ...v, llmBaseUrl: restoredLlm.baseUrl, llmApiKey: restoredLlm.apiKey, llmModel: restoredLlm.model, llmProtocol: restoredLlm.protocol ?? 'chat-completions' }
+        : { ...v, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions' };
+      if (draft?.rest && enteringWizard) {
+        form.restPort = draft.rest.port;
+        form.restApiKey = draft.rest.apiKey;
+      }
+      setS(form);
+      setSnapshot(JSON.stringify(leftoverFilled ? { ...form, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions' } : form));
+      if (restoredLlm?.planSel && restoredLlm.planSource === 'user') {
+        // 用户显式选择的套餐原样恢复（下拉当前值与字段一致）；识别态经 loadPresetState 重推
+        setPlanSel(restoredLlm.planSel); setPlanSource('user'); setUrlSource(restoredLlm.urlSource ?? 'preset'); setKeyNotice('');
+      } else {
+        loadPresetState(form.llmBaseUrl, form.llmProtocol ?? 'chat-completions');
+      }
+      setVerify(await getVerifyState());
+      // 恢复到草稿记录的步骤（无草稿或异常值回第①步；第②③步通过时各留一条步骤记录）
+      if (enteringWizard) setWizardStep(wizardStepFromDraft(draft));
     })();
   }, []);
 
@@ -399,7 +432,9 @@ export function App() {
     };
   }, [s?.restApiKey]);
 
-  const dirty = !!s && (JSON.stringify(s) !== snapshot || (profileId !== '' && profileName !== (profileOriginal?.name ?? '')) || syncModels !== storedSyncModels || syncPendingConsent);
+  // 向导态（步骤①②）草稿已自动暂存，关闭页面不存在「未保存」丢失风险：dirty 恒 false，
+  // 不触发 beforeunload 警示（本轮）；常规页（wizardStep=0）的脏判定语义不变
+  const dirty = wizardStep === 0 && !!s && (JSON.stringify(s) !== snapshot || (profileId !== '' && profileName !== (profileOriginal?.name ?? '')) || syncModels !== storedSyncModels || syncPendingConsent);
   /** 显式编辑（本轮）：表单处于「新建且未填任何 AI 字段」状态。
    *  用于：空表单点测试的守卫、保存时保留 ps.settings 既有 AI 字段（空表单语义是
    *  “未在编辑 AI 配置”，不是“清除 AI 配置”）、验证 chip 的空态展示 */
@@ -431,6 +466,31 @@ export function App() {
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
+
+  // 向导草稿自动暂存（本轮）：步骤①存 AI 字段 + 厂家／套餐联动态，步骤②存端口与 Key，
+  // 300ms 防抖写 chrome.storage.local（含 API Key，仅本机键 ps.wizardDraft，不进 sync）。
+  // 第③步无字段不写；离开向导（完成/常规页）不写。测试通过后的清稿在对应流程显式执行
+  useEffect(() => {
+    if (!s || wizardStep === 0 || wizardStep === 3) return;
+    const t = setTimeout(() => {
+      const patch: Parameters<typeof patchWizardDraft>[0] = { step: wizardStep };
+      if (wizardStep === 1) {
+        patch.llm = {
+          baseUrl: s.llmBaseUrl,
+          apiKey: s.llmApiKey,
+          model: s.llmModel,
+          protocol: s.llmProtocol ?? 'chat-completions',
+          planSel,
+          planSource,
+          urlSource,
+        };
+      } else {
+        patch.rest = { port: s.restPort, apiKey: s.restApiKey };
+      }
+      void patchWizardDraft(patch);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [wizardStep, s?.llmBaseUrl, s?.llmApiKey, s?.llmModel, s?.llmProtocol, s?.restPort, s?.restApiKey, planSel, planSource, urlSource]);
 
   // 向导反馈随步骤清理：离开第③步（含失败后返回修正步骤）即清除上次错误
   useEffect(() => {
@@ -519,6 +579,8 @@ export function App() {
     setSave({ phase: 'idle' });
     setKeyNotice('');
     loadPresetState(base.llmBaseUrl, base.llmProtocol ?? 'chat-completions', profileOriginal?.provider);
+    // 常规页遗留的向导第①步草稿一并清除，避免丢弃后刷新又回填回来
+    void clearWizardDraftPart('llm');
   }
 
   /** 交互微调（r6 引入，r7 修正落点）：编辑/新建落地后把视口滚到表单区并聚焦首个字段
@@ -731,6 +793,51 @@ export function App() {
     setLlmTest({ phase: 'idle' });
   }
 
+  /** LLM 连接测试核心（表单当前值）：结果写 llmTest + verifyState，返回是否通过。
+   *  「测试模型连接」按钮（onTestLlm）与向导「下一步」自动测试共用。
+   *  自定义域名权限申请限时等待——无头或无人应答的权限气泡 Promise 可能永不 settle，
+   *  10s 超时按未授予继续并给出明确失败提示（处理方式与 persistSettings 一致，不挂死）。
+   *  sendMessage 失败（SW 未就绪等）同样落失败提示，不抛未处理异常。 */
+  async function runLlmTest(): Promise<boolean> {
+    if (!s) return false;
+    setLlmTest({ phase: 'testing' });
+    const origin = llmOrigin(s.llmBaseUrl);
+    if (origin && origin !== 'http://127.0.0.1') {
+      try {
+        const allowed = await chrome.permissions.contains({ origins: [origin + '/*'] }) || await Promise.race([
+          chrome.permissions.request({ origins: [origin + '/*'] }),
+          new Promise<boolean>((res) => setTimeout(() => res(false), 10000)),
+        ]);
+        if (!allowed) { setLlmTest({ phase: 'fail', message: '未授予模型服务访问权限' }); return false; }
+      } catch { setLlmTest({ phase: 'fail', message: '无法申请模型服务访问权限' }); return false; }
+    }
+    try {
+      const r = (await chrome.runtime.sendMessage({ type: 'llm.test', settings: s })) as {
+        ok: boolean;
+        message: string;
+      };
+      setLlmTest({ phase: r?.ok ? 'ok' : 'fail', message: r?.message ?? '测试失败' });
+      // F3：验证结果持久化（记录当时的 baseUrl/model/key 指纹）。
+      // 失败同样记录——旧的成功状态不能代表刚刚失败测试后的连接状况。
+      const next = {
+        llm: {
+          at: Date.now(),
+          ok: !!r?.ok,
+          baseUrl: s.llmBaseUrl.trim(),
+          model: s.llmModel.trim(),
+          protocol: s.llmProtocol ?? 'chat-completions',
+          apiKeyFp: await keyFingerprint(s.llmApiKey),
+        },
+      };
+      await setVerifyState(next);
+      setVerify((v) => ({ ...v, ...next }));
+      return !!r?.ok;
+    } catch (e) {
+      setLlmTest({ phase: 'fail', message: e instanceof Error ? e.message : String(e) });
+      return false;
+    }
+  }
+
   async function onTestLlm() {
     if (!s || llmTest.phase === 'testing') return;
     // 显式编辑（本轮）：空表单（新建且未填）点测试不发请求，如实提示——
@@ -739,33 +846,7 @@ export function App() {
       setLlmTest({ phase: 'fail', message: '请先填写接口信息，或在卡片上点「编辑」载入一份已有配置' });
       return;
     }
-    setLlmTest({ phase: 'testing' });
-    const origin = llmOrigin(s.llmBaseUrl);
-    if (origin && origin !== 'http://127.0.0.1') {
-      try {
-        const allowed = await chrome.permissions.contains({ origins: [origin + '/*'] }) || await chrome.permissions.request({ origins: [origin + '/*'] });
-        if (!allowed) { setLlmTest({ phase: 'fail', message: '未授予模型服务访问权限' }); return; }
-      } catch { setLlmTest({ phase: 'fail', message: '无法申请模型服务访问权限' }); return; }
-    }
-    const r = (await chrome.runtime.sendMessage({ type: 'llm.test', settings: s })) as {
-      ok: boolean;
-      message: string;
-    };
-    setLlmTest({ phase: r?.ok ? 'ok' : 'fail', message: r?.message ?? '测试失败' });
-    // F3：验证结果持久化（记录当时的 baseUrl/model/key 指纹）。
-    // 失败同样记录——旧的成功状态不能代表刚刚失败测试后的连接状况。
-    const next = {
-      llm: {
-        at: Date.now(),
-        ok: !!r?.ok,
-        baseUrl: s.llmBaseUrl.trim(),
-        model: s.llmModel.trim(),
-        protocol: s.llmProtocol ?? 'chat-completions',
-        apiKeyFp: await keyFingerprint(s.llmApiKey),
-      },
-    };
-    await setVerifyState(next);
-    setVerify((v) => ({ ...v, ...next }));
+    await runLlmTest();
   }
 
   /** 本轮：卡片级连接测试——对该份已保存配置直接发起测试。
@@ -810,8 +891,10 @@ export function App() {
     });
   }
 
-  async function onTestConnection() {
-    if (!s || test.phase === 'testing') return;
+  /** REST 连接测试核心（表单当前值）：结果写 test + verifyState，返回是否通过。
+   *  「测试知识库连接」按钮（onTestConnection）与向导第②步「下一步」自动测试共用 */
+  async function runRestTest(): Promise<boolean> {
+    if (!s) return false;
     setTest({ phase: 'testing' });
     const conn = { baseUrl: `http://127.0.0.1:${s.restPort || 27123}`, apiKey: s.restApiKey };
     const r = await probeRest(conn);
@@ -826,14 +909,22 @@ export function App() {
     };
     await setVerifyState(next);
     setVerify((v) => ({ ...v, ...next }));
+    return r.ok;
+  }
+
+  async function onTestConnection() {
+    if (!s || test.phase === 'testing') return;
+    await runRestTest();
   }
 
   /** 保存（A3：先就地校验并定位；被拒/异常不阻断其余保存）。
    *  opts.allowEmptyLlm：向导跳过路径豁免空 AI 字段（语义见 validateSettings）。
+   *  opts.skipLlmProfile：向导跳过第①步但表单留有未测试 AI 字段时，不建模型配置卡片，
+   *  也不申请该域权限（由 finishWizard 将其作为常规页未保存修改保留）。
    *  显式编辑（本轮）：打开页默认空表单（新建未填）时常规保存同样豁免空 AI 字段——
    *  否则只想保存 Obsidian/笔记等分类的用户会被「地址/模型为空」拦下；表单一旦
    *  填写了 AI 字段（非 pristine）仍按完整校验（非空值必须有效）。 */
-  async function persistSettings(opts?: { allowEmptyLlm?: boolean }): Promise<SaveState> {
+  async function persistSettings(opts?: { allowEmptyLlm?: boolean; skipLlmProfile?: boolean }): Promise<SaveState> {
     if (!s) return { phase: 'idle' };
     // A3：无效值就地反馈并定位到字段与所属分类，不落盘
     const errors = validateSettings(s, { allowEmptyLlm: opts?.allowEmptyLlm || formIsPristineNew });
@@ -853,9 +944,9 @@ export function App() {
     try {
       let warn: string | null = null;
       const origin = llmOrigin(s.llmBaseUrl);
-      if (s.llmBaseUrl.trim() && !origin) {
+      if (!opts?.skipLlmProfile && s.llmBaseUrl.trim() && !origin) {
         warn = `Base URL「${s.llmBaseUrl}」不是合法的 http(s) 地址，AI 功能将不可用`;
-      } else if (s.llmApiKey.trim() && origin && origin !== 'http://127.0.0.1') {
+      } else if (!opts?.skipLlmProfile && s.llmApiKey.trim() && origin && origin !== 'http://127.0.0.1') {
         // 预设域名已在 manifest 安装时授权（contains 即真）；自定义地址运行时申请。
         // 拒绝/异常/无人应答都不阻断其余设置保存。已授权时跳过申请（同源重复保存
         // 不再弹气泡）；未授权时限时等待——无头或无人应答的权限气泡 Promise 可能
@@ -879,12 +970,14 @@ export function App() {
       // 新建即启用（本轮）：新建保存成功后切换为使用该配置（无论此前是否有使用中配置）；
       // 编辑已有配置保存不动使用状态。权限警告分支同样是保存成功，一并启用（回执如实说明两件事）。
       let newActiveName: string | null = null;
-      if (s.llmApiKey.trim() || profileId) {
+      if (!opts?.skipLlmProfile && (s.llmApiKey.trim() || profileId)) {
         const isNewProfile = !profileId; // 本次保存走新建路径（profileId 为空）
         const providerName = planSel?.provider ?? detectedProvider ?? (profileProvider.trim() || '自定义');
         // 名称回退分支（名称留空时用模型名）截断到 30；用户输入的名称不在此截断
         const p: ModelProfile = { id: profileId || crypto.randomUUID(), name: profileName.trim() || s.llmModel.trim().slice(0, 30), provider: providerName, protocol: s.llmProtocol ?? 'chat-completions', baseUrl: s.llmBaseUrl.trim(), apiKey: s.llmApiKey, model: s.llmModel.trim() };
         await saveModelProfile(p, profileOriginal);
+        // 常规页把遗留的向导第①步草稿正式保存为配置后清掉草稿
+        void clearWizardDraftPart('llm');
         // saveModelProfile 抛错时不会执行到此处（保存失败不启用）
         if (isNewProfile) {
           await setActiveModelProfile(p.id);
@@ -913,23 +1006,150 @@ export function App() {
     }
   }
 
+  // ============================ 向导「下一步」自动测试（本轮） ============================
+  // 「下一步」始终可点：仅必填项明显为空/非法时就地提示并定位，不进入下一步；
+  // 点击后自动测试——通过按各自路径落地（①建卡激活并清稿，②保存设置并清稿），
+  // 不通过保留已填内容留在本步并展示失败原因（TestBanner / llm-test-result）。
+
+  /** 向导第①步必填校验（接口地址合法、Key 与模型名非空；常规保存对空 Key 豁免，不共用） */
+  function validateWizardLlmFields(): boolean {
+    if (!s) return false;
+    const errors: Partial<Record<ErrorField, string>> = {};
+    let u: URL | null = null;
+    try {
+      u = new URL(s.llmBaseUrl.trim());
+    } catch {
+      /* 非法地址 */
+    }
+    if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) {
+      errors.llmBaseUrl = '请输入有效的 http(s) 接口地址。';
+    }
+    if (!s.llmApiKey.trim()) errors.llmApiKey = '请填写模型 API Key。';
+    if (!s.llmModel.trim()) errors.llmModel = '请输入模型名。';
+    if (Object.keys(errors).length === 0) return true;
+    setFieldErrors(errors);
+    const first = ERROR_ORDER.find((k) => errors[k]);
+    if (first) setTimeout(() => document.getElementById(`setting-${first}`)?.focus(), 60);
+    return false;
+  }
+
+  /** 步骤①「下一步」：自动测试通过 → 新建模型配置并设为使用中（等同常规页「保存」的新建路径：
+   *  名称回退套餐标签或模型名）→ 清空配置填写区 → 清第①步草稿 → 进入第②步 */
+  async function wizardNextStep1() {
+    if (!s || wizardBusy) return;
+    if (!validateWizardLlmFields()) return;
+    setWizardBusy('llm');
+    const ok = await runLlmTest();
+    if (!ok) {
+      setWizardBusy(null);
+      return; // 失败：不建卡、保留全部已填内容、留在第①步（失败原因已由 TestBanner 展示）
+    }
+    try {
+      const providerName = planSel?.provider ?? detectedProvider ?? (profileProvider.trim() || '自定义');
+      // 名称回退：配置名称留空时用套餐标签，其次模型名（与常规页保存的回退规则一致）
+      const p: ModelProfile = {
+        id: crypto.randomUUID(),
+        name: profileName.trim() || planSel?.label?.slice(0, 30) || s.llmModel.trim().slice(0, 30),
+        provider: providerName,
+        protocol: s.llmProtocol ?? 'chat-completions',
+        baseUrl: s.llmBaseUrl.trim(),
+        apiKey: s.llmApiKey,
+        model: s.llmModel.trim(),
+      };
+      const currentModelState = await getModelProfiles();
+      if (!syncModels && (currentModelState.sync || currentModelState.pendingConsent)) await setModelSync(false);
+      await saveModelProfile(p);
+      // saveModelProfile 抛错时不激活（同 persistSettings 新建路径的失败语义）
+      await setActiveModelProfile(p.id);
+      setActiveProfileId(p.id);
+      if (syncModels && !(await getModelProfiles()).sync) await setModelSync(true);
+      await refreshProfiles();
+      // AI 字段回到新建空态（等同 resetFormToNew 的 AI 字段部分），快照同帧对齐
+      const form: Settings = { ...s, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions' };
+      setProfileId(''); setProfileName(''); setProfileProvider('自定义'); setProfileOriginal(undefined);
+      setFieldErrors({});
+      setLlmTest({ phase: 'idle' });
+      setPlanSel(null); setPlanSource('none'); setDetectedProvider(null); setUrlSource('empty');
+      setS(form); setSnapshot(JSON.stringify(form));
+      setWizardStep(2);
+      // 状态更新先行（避免清稿与自动暂存 effect 竞态），再清第①步草稿并记下步骤：
+      // 重开页面时凭草稿回到第②步继续（此时已有模型配置，不能被当作老用户跳过向导）
+      await clearWizardDraftPart('llm');
+      await patchWizardDraft({ step: 2 });
+    } catch (e) {
+      setLlmTest({ phase: 'fail', message: `保存模型配置失败：${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setWizardBusy(null);
+    }
+  }
+
+  /** 步骤②「下一步」：自动测试通过 → 保存端口与 Key（setSettings 路径）→ 清第②步草稿 → 进入第③步 */
+  async function wizardNextStep2() {
+    if (!s || wizardBusy) return;
+    if (!Number.isInteger(s.restPort) || s.restPort < 1 || s.restPort > 65535) {
+      setFieldErrors({ restPort: '端口范围为 1–65535。' });
+      setTimeout(() => document.getElementById('setting-restPort')?.focus(), 60);
+      return;
+    }
+    setFieldErrors({});
+    setWizardBusy('rest');
+    const ok = await runRestTest();
+    if (!ok) {
+      setWizardBusy(null);
+      return; // 失败：保留已填内容留在第②步，失败提示由 RestFields 展示
+    }
+    try {
+      await setSettings({ restPort: s.restPort, restApiKey: s.restApiKey });
+      setWizardStep(3);
+      // 清第②步草稿并记下步骤：重开页面时回到第③步「完成」继续（第③步无字段，自动暂存 effect 不写）
+      await clearWizardDraftPart('rest');
+      await patchWizardDraft({ step: 3 });
+    } finally {
+      setWizardBusy(null);
+    }
+  }
+
   /** F1：向导「开始使用」= 保存 + 标记向导完成。
-   *  两条路径：AI 测试通过（llmTest ok）→ 完整校验保存；跳过路径（用户明确声明暂不
-   *  配置 AI）→ 空地址/模型豁免校验，完成动作不被静默拦截。任何失败都就地反馈
-   *  （wizardError），不再静默停留第③步；字段级错误返回对应向导步骤并定位字段。 */
+   *  空地址/模型豁免校验（第①步跳过时用户明确声明暂不配置 AI，完成动作不被空值静默拦截）；
+   *  非空值仍须合法。任何失败都就地反馈（wizardError）；字段级错误返回对应向导步骤并定位字段。
+   *  0.4.3：步骤①「下一步」通过时已立即建卡并清空 AI 表单，所以走到第③步时表单里仍有 AI 内容
+   *  只可能来自跳过第①步——此时不建卡（测试通过才建卡），填写内容作为常规页「AI 模型」表单的
+   *  未保存修改保留（草稿同步保留，重开设置页仍可接着填；保存或丢弃修改时清除草稿）。 */
   async function finishWizard() {
     if (!s) return;
     setWizardError('');
-    const allowEmptyLlm = llmTest.phase !== 'ok';
-    const result = await persistSettings({ allowEmptyLlm });
+    const allowEmptyLlm = true;
+    const keepLlmUnsaved = !formIsPristineNew;
+    const result = await persistSettings({ allowEmptyLlm, skipLlmProfile: keepLlmUnsaved });
     if (result.phase === 'fail' && !result.message.startsWith('已保存')) {
       setWizardError(result.message); // 保存异常就地反馈
       return;
     }
     if (result.phase === 'ok' || result.phase === 'fail') {
       // ok = 已保存；fail 但以「已保存，但注意」开头 = 已保存且带权限等警示。
-      // 显式编辑（本轮）：向导完成落地与直接打开设置页一致——空表单 + 说明行
-      resetFormToNew();
+      if (keepLlmUnsaved) {
+        // AI 字段留在表单（未保存修改）：快照对齐到「AI 字段为空」的已落盘态；
+        // 第①步草稿随表单保留，仅清第②步草稿
+        setSnapshot(JSON.stringify({ ...s, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions' }));
+        await clearWizardDraftPart('rest');
+        await patchWizardDraft({
+          step: 1,
+          llm: {
+            baseUrl: s.llmBaseUrl,
+            apiKey: s.llmApiKey,
+            model: s.llmModel,
+            protocol: s.llmProtocol ?? 'chat-completions',
+            planSel,
+            planSource,
+            urlSource,
+          },
+        });
+      } else {
+        // 显式编辑（本轮）：向导完成落地与直接打开设置页一致——空表单 + 说明行
+        resetFormToNew();
+        // 完成即清全部向导草稿（步骤①②的暂存内容不再需要）
+        await clearWizardDraft();
+      }
       await setWizardDone();
       setWizardStep(0);
       return;
@@ -939,7 +1159,9 @@ export function App() {
     const first = ERROR_ORDER.find((k) => errors[k]);
     setWizardError(first ? errors[first]! : '存在无效的设置项，请修正后再完成。');
     if (first) {
-      setWizardStep(first === 'restPort' ? 2 : 1);
+      const back = first === 'restPort' ? 2 : 1;
+      setWizardStep(back);
+      void patchWizardDraft({ step: back }); // 草稿步骤号立即对齐（此时关闭页面重开回到出错的步骤）
       setTimeout(() => document.getElementById(`setting-${first}`)?.focus(), 150);
     }
   }
@@ -1063,7 +1285,7 @@ export function App() {
         {wizardStep === 1 && (
           <section class="wiz-card">
             <h2>1 · 连接 AI 模型（LLM）</h2>
-            <p class="wiz-desc">选择厂家／套餐或手动填写接口信息，填好后可测试模型连接。</p>
+            <p class="wiz-desc">选择厂家／套餐或手动填写接口信息；点击「下一步」将自动测试连接并通过后保存为当前使用的模型配置。</p>
             <LlmFields
               s={s}
               patchField={patchField}
@@ -1087,12 +1309,32 @@ export function App() {
               <button
                 class="primary"
                 data-testid="btn-wizard-next"
-                disabled={llmTest.phase !== 'ok'}
-                onClick={() => setWizardStep(2)}
+                disabled={wizardBusy !== null}
+                onClick={() => void wizardNextStep1()}
               >
-                下一步 →
+                {wizardBusy === 'llm' ? '正在测试连接…' : '下一步 →'}
               </button>
-              <button class="secondary" data-testid="btn-wizard-skip-llm" onClick={() => setWizardStep(2)}>
+              <button
+                class="secondary"
+                data-testid="btn-wizard-skip-llm"
+                disabled={wizardBusy !== null}
+                onClick={() => {
+                  // 立刻落盘当前第①步草稿与步骤号，避免 300ms 防抖未触发就被步骤切换取消
+                  void patchWizardDraft({
+                    step: 2,
+                    llm: {
+                      baseUrl: s.llmBaseUrl,
+                      apiKey: s.llmApiKey,
+                      model: s.llmModel,
+                      protocol: s.llmProtocol ?? 'chat-completions',
+                      planSel,
+                      planSource,
+                      urlSource,
+                    },
+                  });
+                  setWizardStep(2);
+                }}
+              >
                 暂时跳过，稍后配置
               </button>
             </div>
@@ -1102,18 +1344,27 @@ export function App() {
         {wizardStep === 2 && (
           <section class="wiz-card">
             <h2>2 · 连接 Obsidian · Local REST API</h2>
-            <p class="wiz-desc">笔记写入 Obsidian 需要本机 Local REST API 插件；可先跳过，仅使用 AI 问答。</p>
+            <p class="wiz-desc">笔记写入 Obsidian 需要本机 Local REST API 插件；点击「下一步」将自动测试连接，也可先跳过仅使用 AI 问答。</p>
             <RestFields s={s} patchField={patchField} errors={fieldErrors} test={test} onTestConnection={onTestConnection} setTest={setTest} />
             <div class="wiz-actions">
               <button
                 class="primary"
                 data-testid="btn-wizard-next"
-                disabled={test.phase !== 'ok'}
-                onClick={() => setWizardStep(3)}
+                disabled={wizardBusy !== null}
+                onClick={() => void wizardNextStep2()}
               >
-                下一步 →
+                {wizardBusy === 'rest' ? '正在测试连接…' : '下一步 →'}
               </button>
-              <button class="secondary" data-testid="btn-wizard-skip-rest" onClick={() => setWizardStep(3)}>
+              <button
+                class="secondary"
+                data-testid="btn-wizard-skip-rest"
+                disabled={wizardBusy !== null}
+                onClick={() => {
+                  // 立刻落盘当前第②步草稿与步骤号（第③步自动暂存 effect 不写）
+                  void patchWizardDraft({ step: 3, rest: { port: s.restPort, apiKey: s.restApiKey } });
+                  setWizardStep(3);
+                }}
+              >
                 跳过，仅使用 AI 问答
               </button>
             </div>
@@ -1123,9 +1374,14 @@ export function App() {
         {wizardStep === 3 && (
           <section class="wiz-card">
             <h2>3 · 完成</h2>
-            {llmTest.phase !== 'ok' && (
+            {!activeProfileId && (
               <p class="wiz-desc" data-testid="wizard-skip-note" style={{ color: 'var(--ps-text-secondary)' }}>
                 本轮跳过了 AI 连接：完成向导后可随时在「设置 → AI 模型」中配置厂家、地址与密钥。
+              </p>
+            )}
+            {!activeProfileId && !formIsPristineNew && (
+              <p class="wiz-desc" data-testid="wizard-draft-note" style={{ color: 'var(--ps-text-secondary)' }}>
+                你在第 1 步填写的模型信息尚未测试通过，本轮不生成模型配置卡片；完成后会原样保留在「设置 → AI 模型」表单中（未保存），可继续测试并保存。
               </p>
             )}
             <DataScope />
@@ -1790,13 +2046,14 @@ function LlmFields({
         )}
       </FieldGroup>
       <div class="fields-row">
-        <FieldGroup id="setting-llmApiKey" label="模型 API Key" hint="调用时发送给配置的模型服务；开启同步时由浏览器同步到其他设备。">
+        <FieldGroup id="setting-llmApiKey" label="模型 API Key" hint="调用时发送给配置的模型服务；开启同步时由浏览器同步到其他设备。" error={errors.llmApiKey}>
           <div class="input-with-action">
             <input
               class="field"
               type={showKey ? 'text' : 'password'}
               id="setting-llmApiKey"
               data-testid="llm-api-key"
+              aria-invalid={errors.llmApiKey ? 'true' : undefined}
               value={s.llmApiKey}
               placeholder="在此填入你的 API Key"
               autocomplete="off"
