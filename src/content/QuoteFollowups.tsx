@@ -390,10 +390,9 @@ export function SentQuoteFollowups({ quotes }: { quotes?: QuoteFollowup[] }) {
   return <QuotePopover quotes={quotes} sent />;
 }
 
-export function QuoteEditor({ quote, anchor, panel, onQuestion, onClose, onDismiss, onSubmit }: {
+export function QuoteEditor({ quote, anchor, panel, onQuestion, onClose, onDismiss }: {
   quote: QuoteFollowup; anchor: QuoteAnchor; panel: HTMLElement;
   onQuestion: (question: string) => void; onClose: () => void; onDismiss: () => void;
-  onSubmit: () => void;
 }) {
   const editorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -466,12 +465,12 @@ export function QuoteEditor({ quote, anchor, panel, onQuestion, onClose, onDismi
     style={{ left: `${adjusted.left}px`, top: `${adjusted.top}px` }}>
     <div class="quote-editor-head"><span>所选文字</span><button type="button" class="icon-button" aria-label="关闭引用追问" onClick={onClose}><Icon name="close" size={14}/></button></div>
     <blockquote>{quote.text}</blockquote>
-    <textarea ref={inputRef} class="field quote-question" data-testid="quote-question" aria-label="针对这段的追问" placeholder="针对这段的追问（可选）" title="Enter 发送 · Shift + Enter 换行" rows={2} value={quote.question} onInput={(event) => onQuestion(event.currentTarget.value)}
+    <textarea ref={inputRef} class="field quote-question" data-testid="quote-question" aria-label="针对这段的追问" placeholder="针对这段的追问（可选）" title="Enter 保存到输入框 · Shift + Enter 换行" rows={2} value={quote.question} onInput={(event) => onQuestion(event.currentTarget.value)}
       onKeyDown={(event) => {
-        // 与底部聊天输入框同一套按键语义：Enter 直接发送、Shift+Enter 换行、IME 组合态不拦截（由 onSubmit 走统一发送路径）。
+        // 逐条录入、汇总后统一提交：Enter 确认本条（等同「完成」，仅保存回底部输入框）不发送；Shift+Enter 换行；IME 组合态不拦截。
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
           event.preventDefault();
-          onSubmit();
+          onClose();
         }
       }} />
     <div class="quote-editor-actions"><button type="button" class="primary" onClick={onClose}>完成</button></div>

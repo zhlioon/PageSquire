@@ -3317,11 +3317,6 @@ export function App({ setHostPos, drainPending }: Props) {
           onQuestion={(question) => onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === quoteEditor.id ? { ...quote, question } : quote))}
           onClose={() => { setQuoteEditor(null); inputRef.current?.focus({ preventScroll: true }); }}
           onDismiss={() => setQuoteEditor(null)}
-          onSubmit={() => {
-            // Enter 发送与底部输入框同路径：追问已由 onQuestion 同步写入草稿 ref；与底部一致，正文与全部追问均为空时不发送、浮层保持打开。
-            if (!inputRefValue.current.trim() && !hasQuoteQuestion(quoteDraftRef.current)) return;
-            void send(inputRefValue.current, true).then(() => inputRef.current?.focus({ preventScroll: true }));
-          }}
         />
       )}
 
