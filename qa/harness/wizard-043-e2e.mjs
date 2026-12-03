@@ -561,6 +561,78 @@ try {
     await ctrl.close();
   }
 
+  // ==================== W10 遗留未保存修改在常规页被手动清空 ====================
+  // 共用前置：跳过第①步（已填写）→ 跳过第②步 → 开始使用 → 常规页出现未保存修改
+  const toLeftover = async (ctrl) => {
+    await fillLlmStep(ctrl);
+    await sleep(700);
+    await ctrl.getByTestId('btn-wizard-skip-llm').click();
+    await waitStep(ctrl, 2);
+    await ctrl.getByTestId('btn-wizard-skip-rest').click();
+    await waitStep(ctrl, 3);
+    await ctrl.getByTestId('btn-wizard-finish').click();
+    await ctrl.getByTestId('btn-save').waitFor({ timeout: 15000 });
+    await ctrl.getByTestId('dirty-mark').waitFor({ timeout: 5000 });
+  };
+  {
+    const ctrl = await fresh();
+    await toLeftover(ctrl);
+    // 只清一部分（模型名）不算丢弃：草稿原样保留
+    await ctrl.locator('[data-testid=llm-model]').fill('');
+    await sleep(500);
+    const draftPartial = await readDraft(ctrl);
+    const partialKept = !!draftPartial?.hasLlm && draftPartial.llm.model === LLM_MODEL;
+    // 三个 AI 字段全部手动清空 = 丢弃：草稿清除、未保存标记消失
+    await ctrl.locator('[data-testid=llm-base-url]').fill('');
+    await ctrl.locator('[data-testid=llm-api-key]').fill('');
+    await sleep(500);
+    const formCleared = await readAiForm(ctrl);
+    const dirtyCleared = await ctrl.getByTestId('dirty-mark').count();
+    const draftCleared = await readDraft(ctrl);
+    rec.record(
+      'W10-manual-clear-all-leftover-fields-clears-draft',
+      partialKept && formCleared.url === '' && formCleared.key === '' && formCleared.model === '' && dirtyCleared === 0 && draftCleared === null,
+      `partialKept=${partialKept} form=${JSON.stringify({ ...formCleared, key: mask(formCleared.key) })} dirty=${dirtyCleared} draft=${JSON.stringify(draftCleared)}`,
+    );
+    // 重开：不回填、不回向导
+    await ctrl.reload();
+    await ctrl.getByTestId('btn-save').waitFor({ timeout: 8000 });
+    const formR = await readAiForm(ctrl);
+    const dirtyR = await ctrl.getByTestId('dirty-mark').count();
+    const draftR = await readDraft(ctrl);
+    const wizardR = await ctrl.getByTestId('opt-wizard').count();
+    rec.record(
+      'W10b-after-manual-clear-reopen-not-refilled',
+      wizardR === 0 && formR.url === '' && formR.key === '' && formR.model === '' && dirtyR === 0 && draftR === null,
+      `wizard=${wizardR}, form=${JSON.stringify({ ...formR, key: mask(formR.key) })}, dirty=${dirtyR}, draft=${JSON.stringify(draftR)}`,
+    );
+    await ctrl.close();
+  }
+  // 重开回填的遗留草稿（done=true 路径）手动清空，同样清草稿
+  {
+    const ctrl = await fresh();
+    await toLeftover(ctrl);
+    await ctrl.reload();
+    await ctrl.getByTestId('btn-save').waitFor({ timeout: 8000 });
+    await ctrl.getByTestId('dirty-mark').waitFor({ timeout: 5000 });
+    await ctrl.locator('[data-testid=llm-base-url]').fill('');
+    await ctrl.locator('[data-testid=llm-api-key]').fill('');
+    await ctrl.locator('[data-testid=llm-model]').fill('');
+    await sleep(500);
+    const dirty = await ctrl.getByTestId('dirty-mark').count();
+    const draft = await readDraft(ctrl);
+    await ctrl.reload();
+    await ctrl.getByTestId('btn-save').waitFor({ timeout: 8000 });
+    const formR = await readAiForm(ctrl);
+    const draftR = await readDraft(ctrl);
+    rec.record(
+      'W10c-manual-clear-after-reopen-clears-draft',
+      dirty === 0 && draft === null && formR.url === '' && formR.model === '' && draftR === null,
+      `dirty=${dirty}, draft=${JSON.stringify(draft)}, reopenUrl="${formR.url}", reopenModel="${formR.model}", reopenDraft=${JSON.stringify(draftR)}`,
+    );
+    await ctrl.close();
+  }
+
   // ==================== W7 填完立刻点「跳过」：草稿立即落盘（不等 300ms 防抖） ====================
   {
     const ctrl = await fresh();

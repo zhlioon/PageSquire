@@ -13,6 +13,9 @@
 // 9c) 旧版 verifyState（无 apiKeyFp 指纹）：设置页打开不报错，LLM/REST 均显示待重新验证
 // 10) 任务台预览切换：Markdown 表格在预览态渲染、编辑态内容保留
 // 全程 mock LLM / mock REST，不碰真实 key 与 127.0.0.1:27123。
+// 状态说明（2026-12-03）：本套件自 A3 面板迁移起在第 1 项即中断（`.ps-input`、`.msg.ai .bubble` 等旧选择器已不存在），
+// 被测构建与基线构建同样 EXIT 2，属历史基线差异；第 6/7 项的向导断言已按 0.4.3 语义改写（直接点「下一步」自动测试、
+// 断言模型配置卡片而非 ps.settings 的 AI 字段），但在整套选择器迁移之前不会被执行到。向导的现行验收以 wizard-043-e2e 为准。
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import net from 'node:net';
