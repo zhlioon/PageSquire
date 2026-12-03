@@ -6,6 +6,9 @@
 // 4. 底部引用标识与浮层（悬浮保持输入焦点、移入操作、Esc 仅关浮层、键盘可访问、编辑回原文/旧引用条目附近、长内容滚动）
 // 5. 已发送气泡单行引用摘要（固定高度、悬浮快照、仅填逐段问题时气泡正文直接展示）
 // 6. 网页外失焦收起（空白处、iframe、扩展 popup、工具栏去抖、面板内不误关；切标签/切窗口不收起）
+// 0.4.3 追加：
+// 14. 原位追问浮窗与白色主面板分层（强边界 + 轻分区底 + 弹出阴影；内输入框纯白；摘录左竖线）
+// 15~17. 原位追问输入框按键与底部聊天框一致（Enter 直接发送、Shift+Enter 换行、IME 组合态不触发；全空不发送；连同底部内容一起发）
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -774,6 +777,143 @@ try {
     'I12-narrow-viewport-layout',
     narrowEditor.inside && narrowEditor.noXOverflow && narrowPopover,
     `editor=${JSON.stringify(narrowEditor)} popoverInside=${narrowPopover}`,
+  );
+
+  // ==================== I14 ~ I17：原位追问浮窗视觉层次 + Enter 发送（0.4.3） ====================
+  // 新会话重新种一段回答，保证引用草稿从空开始
+  await pageA.getByTestId('btn-new-chat').click();
+  await sleep(400);
+  llmReplyText = `${TOP_SNIPPET}\n\n${MID_SNIPPET}`;
+  await pageA.getByTestId('ps-composer').fill('I14 请输出一段说明');
+  await pageA.getByTestId('btn-send').click();
+  await pageA.locator('[data-quote-source]').first().waitFor({ state: 'visible', timeout: 10000 });
+  const waitStreamDone = (p) =>
+    p.waitForFunction(
+      () => !document.querySelector('#__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=stream-answer]'),
+      undefined,
+      { timeout: 15000 },
+    );
+  await waitStreamDone(pageA);
+  const lastUserText = () => {
+    const body = capturedBodies.at(-1);
+    return Array.isArray(body?.messages) ? (body.messages.findLast((m) => m.role === 'user')?.content ?? '') : '';
+  };
+  const activeTestid = (p) =>
+    p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.activeElement?.getAttribute('data-testid') ?? null);
+  const styleInShadow = (p, selector, props) =>
+    p.evaluate(
+      ({ selector: sel, props: list }) => {
+        const el = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector(sel);
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return Object.fromEntries(list.map((k) => [k, cs[k]]));
+      },
+      { selector, props },
+    );
+  const quoteInput = pageA.getByTestId('quote-question');
+  const scrollToTop = async () => {
+    await pageA.evaluate(() => {
+      document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('.messages').scrollTop = 0;
+    });
+    await sleep(120);
+  };
+
+  // I14：浮窗与白色主面板分层——强边界 + 轻分区底 + 弹出阴影；内输入框纯白（共享 .field 规格）；摘录左竖线
+  await scrollToTop();
+  await (await selectTextInSource(pageA, TOP_SNIPPET)).click();
+  await editor.waitFor({ state: 'visible' });
+  const edStyle = await styleInShadow(pageA, '.quote-editor', ['borderTopWidth', 'borderTopColor', 'backgroundColor', 'boxShadow']);
+  const qStyle = await styleInShadow(pageA, '.quote-editor .quote-question', ['backgroundColor', 'borderTopColor', 'paddingTop', 'paddingLeft', 'borderRadius', 'fontSize']);
+  const bqStyle = await styleInShadow(pageA, '.quote-editor blockquote', ['borderLeftWidth', 'borderLeftColor']);
+  const panelBg = await styleInShadow(pageA, '[data-testid=ps-panel]', ['backgroundColor']);
+  rec.record(
+    'I14-quote-editor-visual-layers',
+    !!edStyle &&
+      !!qStyle &&
+      !!bqStyle &&
+      edStyle.borderTopWidth === '1px' &&
+      edStyle.borderTopColor === 'rgb(196, 191, 180)' && // --ps-border-strong
+      edStyle.backgroundColor === 'rgb(248, 247, 245)' && // --ps-surface-inset
+      (edStyle.boxShadow ?? '').includes('rgba(48, 36, 26, 0.125)') && // --ps-shadow-pop 第一层
+      edStyle.backgroundColor !== panelBg?.backgroundColor && // 与主面板底色可区分
+      qStyle.backgroundColor === 'rgb(255, 255, 255)' && // 输入框纯白
+      qStyle.borderTopColor === 'rgb(221, 213, 203)' && // --ps-border-warm（共享 .field 暖边界）
+      qStyle.paddingTop === '10px' &&
+      qStyle.paddingLeft === '11px' &&
+      qStyle.borderRadius === '8px' &&
+      qStyle.fontSize === '13px' &&
+      bqStyle.borderLeftWidth === '2px' &&
+      bqStyle.borderLeftColor === 'rgb(221, 213, 203)',
+    `editor=${JSON.stringify(edStyle)} input=${JSON.stringify(qStyle)} quote=${JSON.stringify(bqStyle)} panelBg=${panelBg?.backgroundColor}`,
+  );
+
+  // I15：按键与底部聊天框一致——Shift+Enter 换行不发送、IME 组合态（isComposing / keyCode 229）Enter 不发送、Enter 直接发送
+  const reqBeforeKeys = capturedBodies.length;
+  await quoteInput.fill('I15 第一行');
+  await quoteInput.press('Shift+Enter');
+  await quoteInput.pressSequentially('第二行');
+  const taValue = await quoteInput.inputValue();
+  await quoteInput.evaluate((q) => {
+    q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true, composed: true }));
+    q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true, composed: true }));
+  });
+  await sleep(250);
+  const noSendBeforeEnter = capturedBodies.length === reqBeforeKeys && (await editor.isVisible());
+  await quoteInput.press('Enter');
+  await editor.waitFor({ state: 'hidden', timeout: 5000 });
+  await waitStreamDone(pageA);
+  const i15User = lastUserText();
+  rec.record(
+    'I15-quote-editor-enter-send-shift-newline-ime',
+    taValue === 'I15 第一行\n第二行' &&
+      noSendBeforeEnter &&
+      capturedBodies.length === reqBeforeKeys + 1 &&
+      i15User.startsWith('【本轮引用的书童回答选段】') &&
+      i15User.includes('针对该段的问题：I15 第一行\n第二行') &&
+      (await summary.count()) === 0 &&
+      (await composer.inputValue()) === '',
+    `value=${JSON.stringify(taValue)} noSendBeforeEnter=${noSendBeforeEnter} reqDelta=${capturedBodies.length - reqBeforeKeys} head=${i15User.slice(0, 40)} summaryLeft=${await summary.count()}`,
+  );
+
+  // I16：全空按 Enter 不发送、浮窗保持、焦点不丢
+  await scrollToTop();
+  await (await selectTextInSource(pageA, MID_SNIPPET)).click();
+  await editor.waitFor({ state: 'visible' });
+  const reqBeforeEmpty = capturedBodies.length;
+  await quoteInput.press('Enter');
+  await sleep(250);
+  const emptyKept = (await editor.isVisible()) && (await activeTestid(pageA)) === 'quote-question';
+  rec.record(
+    'I16-quote-editor-empty-enter-no-send',
+    capturedBodies.length === reqBeforeEmpty && emptyKept && (await summary.count()) === 1,
+    `reqDelta=${capturedBodies.length - reqBeforeEmpty} editorKept=${emptyKept} summary=${await summary.count()}`,
+  );
+  await editor.getByRole('button', { name: '完成' }).click();
+  await editor.waitFor({ state: 'hidden' });
+
+  // I17：连同底部输入与其他引用一起发出（首行为底部文字、追问各带序号），发送后焦点回底部输入框
+  await scrollToTop();
+  await (await selectTextInSource(pageA, TOP_SNIPPET)).click();
+  await editor.waitFor({ state: 'visible' });
+  await quoteInput.fill('  I17 追问  ');
+  await composer.fill('  I17 主问题  ');
+  const reqBeforeFull = capturedBodies.length;
+  await quoteInput.press('Enter');
+  await editor.waitFor({ state: 'hidden', timeout: 5000 });
+  await waitStreamDone(pageA);
+  const i17User = lastUserText();
+  const i17FirstLine = i17User.split('\n')[0] ?? '';
+  const i17Focus = await activeTestid(pageA);
+  rec.record(
+    'I17-quote-editor-enter-sends-composer-plus-quotes',
+    capturedBodies.length === reqBeforeFull + 1 &&
+      i17FirstLine === 'I17 主问题' &&
+      i17User.includes('【选段 1】') &&
+      i17User.includes('针对该段的问题：I17 追问') &&
+      (await summary.count()) === 0 &&
+      (await composer.inputValue()) === '' &&
+      i17Focus === 'ps-composer',
+    `reqDelta=${capturedBodies.length - reqBeforeFull} firstLine=${JSON.stringify(i17FirstLine)} focus=${i17Focus} summaryLeft=${await summary.count()}`,
   );
 
   // ==================== I09 ~ I11：网页外失焦收起 ====================
