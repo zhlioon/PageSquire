@@ -5,7 +5,7 @@
 // 3. 原文旁追问浮层（上下避让、自动聚焦、暂存、关闭保留、面板收起不残留）
 // 4. 底部引用标识与浮层（悬浮保持输入焦点、移入操作、Esc 仅关浮层、键盘可访问、编辑回原文/旧引用条目附近、长内容滚动）
 // 5. 已发送气泡单行引用摘要（固定高度、悬浮快照、仅填逐段问题时气泡正文直接展示）
-// 6. 网页外失焦收起（空白处、iframe、原生标签切换、窗口切换、扩展 popup、工具栏去抖、面板内不误关）
+// 6. 网页外失焦收起（空白处、iframe、扩展 popup、工具栏去抖、面板内不误关；切标签/切窗口不收起）
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -809,7 +809,7 @@ try {
   await pageA.getByTestId('btn-menu').click();
   rec.record('I09-blur-collapse-blank-and-iframe', blankOk && iframeOk && internalOk, `blank=${blankOk} iframe=${iframeOk} internal=${internalOk}`);
 
-  // I10：原生标签切换 + 原生窗口切换
+  // I10（0.4.3 规则）：原生标签切换 + 原生窗口切换均「不收起」——切走后草稿照常落盘，切回后面板仍展开、输入内容仍在
   const tabs = await ctrl.evaluate(() => chrome.tabs.query({}));
   const tabA = tabs.find((t) => t.url?.includes(`${webBase}/a`));
   const tabB = tabs.find((t) => t.url?.includes(`${webBase}/b`));
@@ -818,20 +818,33 @@ try {
   await openPanel(pageA);
   await pageA.getByTestId('ps-composer').fill('草稿-I10-切标签');
   await ctrl.evaluate((id) => chrome.tabs.update(id, { active: true }), tabB.id);
-  await sleep(300);
-  const tabSwitchOk = !(await panelOpen(pageA)) && (await hasDraftText('草稿-I10-切标签'));
-
+  await sleep(500);
+  const tabSwitchKept = await panelOpen(pageA);
+  const tabDraftSaved = await hasDraftText('草稿-I10-切标签');
   await ctrl.evaluate((id) => chrome.tabs.update(id, { active: true }), tabA.id);
-  await openPanel(pageA);
+  await sleep(300);
+  const tabBackKept = await panelOpen(pageA);
+  const tabBackComposer = tabBackKept ? await pageA.getByTestId('ps-composer').inputValue() : '';
+  const tabSwitchOk = tabSwitchKept && tabDraftSaved && tabBackKept && tabBackComposer === '草稿-I10-切标签';
+
   await pageA.getByTestId('ps-composer').fill('草稿-I10-切窗口');
   const win2 = await ctrl.evaluate(
     (url) => chrome.windows.create({ url, type: 'normal', focused: true, width: 700, height: 500 }),
     `${webBase}/win2`,
   );
-  await sleep(350);
-  const winSwitchOk = !(await panelOpen(pageA)) && (await hasDraftText('草稿-I10-切窗口'));
+  await sleep(500);
+  const winSwitchKept = await panelOpen(pageA);
+  const winDraftSaved = await hasDraftText('草稿-I10-切窗口');
   if (win2?.id) await ctrl.evaluate((id) => chrome.windows.remove(id), win2.id).catch(() => {});
-  rec.record('I10-blur-collapse-tab-and-window-switch', tabSwitchOk && winSwitchOk, `tab=${tabSwitchOk} win=${winSwitchOk}`);
+  await ctrl.evaluate((id) => chrome.tabs.update(id, { active: true }), tabA.id);
+  await sleep(300);
+  const winBackKept = await panelOpen(pageA);
+  const winSwitchOk = winSwitchKept && winDraftSaved && winBackKept;
+  rec.record(
+    'I10-tab-and-window-switch-keep-panel',
+    tabSwitchOk && winSwitchOk,
+    `tab: kept=${tabSwitchKept} draft=${tabDraftSaved} back=${tabBackKept} composer=${tabBackComposer} | win: kept=${winSwitchKept} draft=${winDraftSaved} back=${winBackKept}`,
+  );
 
   // I11：打开扩展顶部 popup 收起 + 工具栏点击去抖 + 快捷键重开
   await ctrl.evaluate((id) => chrome.tabs.update(id, { active: true }), tabA.id);

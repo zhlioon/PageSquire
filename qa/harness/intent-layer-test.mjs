@@ -714,7 +714,7 @@ try {
     await clearTaskStorage(ctrl);
     await p17.close();
     await p.waitForTimeout(400);
-    // 0.4.2 需求 6：切去 p17 时原页 p 自动收起为悬浮球；继续在 p 测 F18 前先重新展开
+    // 0.4.3 收起规则：切标签页不再自动收起，p 通常仍展开；防御性处理——仅未展开时点球再继续 F18
     if (!(await p.getByTestId('ps-panel').isVisible().catch(() => false))) {
       await p.getByTestId('ps-ball').click();
       await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });

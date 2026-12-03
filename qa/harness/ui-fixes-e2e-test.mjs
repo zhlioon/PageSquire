@@ -264,13 +264,16 @@ try {
     `tabA.expanded=${sAExpanded?.expanded}, ps.ui.floatingVisible=${uiAfterAExpand?.floatingVisible}, tabB.collapsed=${sB?.collapsed}, tabB.expanded=${sB?.expanded}`,
   );
 
-  // U1b：同标签页刷新（F5）保持当前展开/收起状态（0.4.2 切到 tabB 时 tabA 按需求 6 自动收起，故切回后先展开再测刷新保持）
+  // U1b：同标签页刷新（F5）保持当前展开/收起状态（0.4.3 起切到 tabB 不再收起 tabA；防御性兼容旧规则：未展开则先点球展开）
   await tabA.bringToFront();
-  await clickShadow(tabA, '[data-testid="ps-ball"]');
-  await waitUntil(async () => {
-    const s = await getUiSnapshot(tabA);
-    return s?.expanded ? s : null;
-  }, 5000);
+  const sABeforeReload = await getUiSnapshot(tabA);
+  if (!sABeforeReload?.expanded) {
+    await clickShadow(tabA, '[data-testid="ps-ball"]');
+    await waitUntil(async () => {
+      const s = await getUiSnapshot(tabA);
+      return s?.expanded ? s : null;
+    }, 5000);
+  }
   await tabA.reload({ waitUntil: 'domcontentloaded' });
   await waitHydrated(tabA);
   await sleep(600);

@@ -8,9 +8,9 @@ import { chromium } from 'playwright-core';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const scratch = path.join(root, '.scratch');
-const dist = path.resolve(root, process.env.PS_DIST ?? 'dist-0.4.1');
+const dist = path.resolve(root, process.env.PS_DIST ?? 'dist-migration'); // 与 lib.mjs / 构建默认同口径
 const smoke = process.argv.includes('--smoke');
-const expectedVersion = process.env.PS_EXPECT_VERSION ?? (smoke ? '0.4.0' : '0.4.2');
+const expectedVersion = process.env.PS_EXPECT_VERSION ?? (smoke ? '0.4.0' : '0.4.3');
 const results = [];
 const requests = [];
 const vault = new Map();
