@@ -3,7 +3,7 @@
 // 用法：node opt-f.mjs [--only=F1,F4]
 // 真链路说明：F1-F5 的连接测试按钮本身即真实探测（LLM=bigmodel 真请求、REST=测试库 27204 真探测）；
 //   F2 的问答用真实 LLM；F8-F13 为老套件回归调度占位（授权适配后另行执行 m1-m4/fix1-6）。
-// 冻结 testid：opt-wizard / btn-wizard-next(步骤①②，验证通过前 disabled) / btn-wizard-skip-llm /
+// 冻结 testid：opt-wizard / btn-wizard-next(步骤①②；0.4.3 起始终可点，点击即自动测试) / btn-wizard-skip-llm /
 //   btn-wizard-skip-rest / btn-wizard-finish / llm-* 与 rest-*（沿用） / verify-llm / verify-rest /
 //   dirty-mark / data-scope / advanced-section（details 折叠，内部 testid 不变）；
 //   验证状态持久化 storage 键 ps.verifyState = { llm:{at,ok,baseUrl,model}, rest:{at,ok,port} }
@@ -45,6 +45,26 @@ try {
       const all = await chrome.storage.local.get(null);
       const rm = Object.keys(all).filter((k) => k.startsWith('ps.'));
       await chrome.storage.local.remove(rm);
+      // 模型配置默认走 storage.sync：两区都清，否则残留配置会让页面不再进向导
+      try {
+        const syncAll = await chrome.storage.sync.get(null);
+        const srm = Object.keys(syncAll).filter((k) => k.startsWith('ps.'));
+        if (srm.length) await chrome.storage.sync.remove(srm);
+      } catch { /* sync 区不可用时忽略 */ }
+    });
+  /** 当前使用的模型配置（档案可能落 local 或 sync 区，两区都查；密钥不落输出） */
+  const readActiveProfile = () =>
+    ctrl.evaluate(async () => {
+      const local = await chrome.storage.local.get(['ps.modelProfiles.local', 'ps.modelProfiles.meta']);
+      const meta = local['ps.modelProfiles.meta'] ?? {};
+      const all = [
+        ...(local['ps.modelProfiles.local'] ?? []),
+        ...Object.entries(await chrome.storage.sync.get(null))
+          .filter(([k]) => k.startsWith('ps.modelProfile.'))
+          .map(([, p]) => p),
+      ];
+      const p = all.find((x) => x.id === meta.activeId) ?? null;
+      return p ? { model: p.model, baseUrl: p.baseUrl } : null;
     });
 
   // ============ F1 干净配置 → 分步向导走完（真 LLM 测试 + 测试库 REST 测试） ============
@@ -53,26 +73,21 @@ try {
     await ctrl.reload();
     await ctrl.waitForLoadState('domcontentloaded');
     await ctrl.getByTestId('opt-wizard').waitFor({ timeout: 8000 });
-    // 步骤①：LLM（真 key/模型）→ 测试通过 → next 解锁
+    // 步骤①：LLM（真 key/模型）→「下一步」直接可点并自动测试（0.4.3：不再要求先点「测试模型连接」）
     await ctrl.locator('[data-testid=llm-base-url]').fill(LLM.baseUrl);
     await ctrl.locator('[data-testid=llm-api-key]').fill(LLM.key);
     await ctrl.locator('[data-testid=llm-model]').fill(LLM.model);
     const nextDisabledBefore = await ctrl.getByTestId('btn-wizard-next').isDisabled();
-    await ctrl.locator('[data-testid=btn-llm-test]').click();
-    await ctrl.waitForTimeout(300);
-    await ctrl.getByText(/连接成功/).waitFor({ timeout: 30000 });
-    const nextDisabledAfter = await ctrl.getByTestId('btn-wizard-next').isDisabled();
     await ctrl.getByTestId('btn-wizard-next').click();
-    // 步骤②：Obsidian REST（测试库 27224 + key）→ 测试通过
-    await ctrl.waitForTimeout(500);
+    await ctrl.getByTestId('btn-wizard-skip-rest').waitFor({ timeout: 45000 }); // 自动测试通过 → 进入第②步
+    // 步骤②：Obsidian REST（测试库 + key）→「下一步」自动测试通过 → 第③步
     await ctrl.locator('[data-testid=rest-port]').fill(String(REST_PORT));
     await ctrl.locator('[data-testid=rest-api-key]').fill(REST_KEY);
-    await ctrl.locator('[data-testid=btn-test]').click();
-    await ctrl.getByText(/连接成功/).waitFor({ timeout: 20000 });
     await ctrl.getByTestId('btn-wizard-next').click();
+    await ctrl.getByTestId('data-scope').waitFor({ timeout: 25000 });
     // 步骤③：完成（DataScope 展示 + 开始使用）；保存可能触发 LLM 域名权限气泡 → UIA 点允许
-    await ctrl.waitForTimeout(500);
     const scopeInWizard = await ctrl.getByTestId('data-scope').count();
+    const skipNoteCount = await ctrl.getByTestId('wizard-skip-note').count(); // 第①步已通过 → 无「跳过了 AI 连接」提示
     await ctrl.getByTestId('btn-wizard-finish').click();
     await sleep(2500);
     await grantBubble(); // bigmodel 域可选权限气泡（若有）
@@ -83,11 +98,12 @@ try {
     }
     const wizardDone = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.wizardDone'))['ps.wizardDone'] ?? false);
     const settingsReadback = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.settings'))['ps.settings']);
+    const active = await readActiveProfile(); // 模型配置落档案（ps.settings 不再含 AI 字段）
     await L.shot(ctrl, 'opt-f1-wizard-done.png');
     rec.record('F1-wizard-3steps-live',
-      nextDisabledBefore === true && nextDisabledAfter === false && scopeInWizard === 1 && regularPage && wizardDone === true &&
-        settingsReadback?.llmModel === LLM.model && settingsReadback?.restPort === REST_PORT,
-      JSON.stringify({ nextDisabledBefore, nextDisabledAfter, scopeInWizard, regularPage, wizardDone, model: settingsReadback?.llmModel, restPort: settingsReadback?.restPort }));
+      nextDisabledBefore === false && scopeInWizard === 1 && skipNoteCount === 0 && regularPage && wizardDone === true &&
+        active?.model === LLM.model && settingsReadback?.restPort === REST_PORT,
+      JSON.stringify({ nextDisabledBefore, scopeInWizard, skipNoteCount, regularPage, wizardDone, model: active?.model, restPort: settingsReadback?.restPort }));
   }
 
   // ============ F2 仅连 AI 可问答；归档入口给出未配置 Obsidian 引导 ============

@@ -409,65 +409,96 @@ try {
   llmState.mode = 'ok';
 
   // ============ 6. 干净配置 → 向导三步走完 ============
-  await ctrl.evaluate(async () => {
-    await chrome.storage.local.remove(['ps.settings', 'ps.wizardDone', 'ps.verifyState']);
-  });
+  // 0.4.3：模型配置落模型档案（ps.settings 不再含 AI 字段）；进向导前清掉模型档案与向导态
+  const wipeModelProfiles = () =>
+    ctrl.evaluate(async () => {
+      const all = await chrome.storage.local.get(null);
+      await chrome.storage.local.remove(
+        Object.keys(all).filter(
+          (k) => k.startsWith('ps.modelProfile') || ['ps.settings', 'ps.wizardDone', 'ps.verifyState', 'ps.wizardDraft'].includes(k),
+        ),
+      );
+      const sync = await chrome.storage.sync.get(null);
+      await chrome.storage.sync.remove(Object.keys(sync).filter((k) => k.startsWith('ps.modelProfile')));
+    });
+  // 当前使用的模型配置（档案可能落 local 或 sync 区，两区都查；密钥不落输出）
+  const readActiveProfile = () =>
+    ctrl.evaluate(async () => {
+      const local = await chrome.storage.local.get(['ps.modelProfiles.local', 'ps.modelProfiles.meta']);
+      const meta = local['ps.modelProfiles.meta'] ?? {};
+      const all = [
+        ...(local['ps.modelProfiles.local'] ?? []),
+        ...Object.entries(await chrome.storage.sync.get(null))
+          .filter(([k]) => k.startsWith('ps.modelProfile.'))
+          .map(([, p]) => p),
+      ];
+      const p = all.find((x) => x.id === meta.activeId) ?? null;
+      return p ? { model: p.model, baseUrl: p.baseUrl, hasKey: !!p.apiKey } : null;
+    });
+  await wipeModelProfiles();
   const opt1 = await L.openExtPage(ctx, extId, 'options.html');
   await opt1.getByTestId('opt-wizard').waitFor({ timeout: 6000 });
+  // 0.4.3：步骤①「下一步」直接可点并自动测试——通过即建卡+设为使用中+清空 AI 表单+进入第②步
+  const nextEnabledStep1 = !(await opt1.getByTestId('btn-wizard-next').isDisabled());
   await opt1.getByTestId('llm-base-url').fill(`http://127.0.0.1:${llmPort}/v1`);
   await opt1.getByTestId('llm-api-key').fill('mock-key');
   await opt1.getByTestId('llm-model').fill('mock-model');
-  await opt1.getByTestId('btn-llm-test').click();
-  await opt1.getByTestId('llm-test-result').filter({ hasText: '✓' }).waitFor({ timeout: 15000 });
   await opt1.getByTestId('btn-wizard-next').click();
-  // 第②步 REST
+  await opt1.getByTestId('btn-wizard-skip-rest').waitFor({ timeout: 15000 });
+  // 第②步 REST（「下一步」自动测试通过进入第③步）
   await opt1.getByTestId('rest-port').fill(String(restPort));
   await opt1.getByTestId('rest-api-key').fill('mock-rest-key');
-  await opt1.getByTestId('btn-test').click();
-  await opt1.locator('.test-result.ok').waitFor({ timeout: 15000 });
   await opt1.getByTestId('btn-wizard-next').click();
   // 第③步 数据说明 + 完成
-  await opt1.getByTestId('data-scope').waitFor({ timeout: 5000 });
+  await opt1.getByTestId('data-scope').waitFor({ timeout: 15000 });
   const scopeText = await opt1.getByTestId('data-scope').textContent();
+  const skipNoteCount = await opt1.getByTestId('wizard-skip-note').count(); // 步骤①已通过 → 不显示「跳过了 AI 连接」
   await opt1.getByTestId('btn-wizard-finish').click();
   await opt1.getByTestId('btn-save').waitFor({ timeout: 6000 }); // 常规页
   const wizardGone = (await opt1.getByTestId('opt-wizard').count()) === 0;
   const st6 = await readAll();
-  const saved6 = st6['ps.settings'];
   const wizardDone6 = st6['ps.wizardDone'];
+  const active6 = await readActiveProfile();
+  const formCleared6 =
+    (await opt1.getByTestId('llm-base-url').inputValue()) === '' && (await opt1.getByTestId('llm-model').inputValue()) === '';
   rec.record(
     'wizard-full-flow',
-    wizardGone &&
+    nextEnabledStep1 &&
+      wizardGone &&
       wizardDone6 === true &&
-      saved6?.llmApiKey === 'mock-key' &&
-      saved6?.restPort === restPort &&
+      st6['ps.wizardDraft'] === undefined &&
+      !!active6 &&
+      active6.model === 'mock-model' &&
+      active6.baseUrl === `http://127.0.0.1:${llmPort}/v1` &&
+      active6.hasKey &&
+      formCleared6 &&
+      st6['ps.settings']?.restPort === restPort &&
+      skipNoteCount === 0 &&
       /数据发送范围/.test(scopeText ?? '') &&
       /127\.0\.0\.1/.test(scopeText ?? ''),
-    JSON.stringify({ wizardGone, wizardDone6, key: saved6?.llmApiKey, restPort: saved6?.restPort }),
+    JSON.stringify({ nextEnabledStep1, wizardGone, wizardDone6, activeModel: active6?.model ?? null, draftCleared: st6['ps.wizardDraft'] === undefined, formCleared: formCleared6, restPort: st6['ps.settings']?.restPort, skipNoteCount }),
   );
   await L.shot(opt1, 'rel3-06-wizard-done.png');
 
   // ============ 7. 仅填 AI → 允许跳过 Obsidian ============
-  await ctrl.evaluate(async () => {
-    await chrome.storage.local.remove(['ps.settings', 'ps.wizardDone', 'ps.verifyState']);
-  });
+  await wipeModelProfiles();
   const opt2 = await L.openExtPage(ctx, extId, 'options.html');
   await opt2.getByTestId('opt-wizard').waitFor({ timeout: 6000 });
   await opt2.getByTestId('llm-base-url').fill(`http://127.0.0.1:${llmPort}/v1`);
   await opt2.getByTestId('llm-api-key').fill('mock-key');
   await opt2.getByTestId('llm-model').fill('mock-model');
-  await opt2.getByTestId('btn-llm-test').click();
-  await opt2.getByTestId('llm-test-result').filter({ hasText: '✓' }).waitFor({ timeout: 15000 });
-  await opt2.getByTestId('btn-wizard-next').click();
+  await opt2.getByTestId('btn-wizard-next').click(); // 自动测试通过 → 建卡并进入第②步
+  await opt2.getByTestId('btn-wizard-skip-rest').waitFor({ timeout: 15000 });
   await opt2.getByTestId('btn-wizard-skip-rest').click(); // 跳过 Obsidian
   await opt2.getByTestId('data-scope').waitFor({ timeout: 5000 });
   await opt2.getByTestId('btn-wizard-finish').click();
   await opt2.getByTestId('btn-save').waitFor({ timeout: 6000 });
   const st7 = await readAll();
+  const active7 = await readActiveProfile();
   rec.record(
     'wizard-skip-rest',
-    st7['ps.wizardDone'] === true && st7['ps.settings']?.llmApiKey === 'mock-key' && st7['ps.settings']?.restApiKey === '',
-    JSON.stringify({ wizardDone: st7['ps.wizardDone'], key: !!st7['ps.settings']?.llmApiKey, restKey: st7['ps.settings']?.restApiKey }),
+    st7['ps.wizardDone'] === true && active7?.model === 'mock-model' && st7['ps.settings']?.restApiKey === '' && st7['ps.wizardDraft'] === undefined,
+    JSON.stringify({ wizardDone: st7['ps.wizardDone'], activeModel: active7?.model ?? null, restKey: st7['ps.settings']?.restApiKey, draftCleared: st7['ps.wizardDraft'] === undefined }),
   );
 
   // ============ 8. 高级折叠 + 保存回读 + 脏标记 ============

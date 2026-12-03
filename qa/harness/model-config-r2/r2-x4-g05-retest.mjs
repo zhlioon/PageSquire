@@ -152,7 +152,10 @@ try {
     await page.reload();
     await page.getByTestId('llm-base-url').waitFor({ timeout: 8000 });
     await sleep(400);
-    // 清空模型名后保存
+    // 显式编辑轮起常规页表单默认为空（空表单保存豁免 AI 字段）：先填入地址与密钥再留空模型名，
+    // 验证原始意图「非空表单仍完整校验、空模型名被阻止并定位」
+    await page.getByTestId('llm-base-url').fill('http://127.0.0.1:9/r');
+    await page.getByTestId('llm-api-key').fill('sk-r');
     await page.getByTestId('llm-model').fill('');
     await page.getByTestId('btn-save').click();
     await sleep(700);

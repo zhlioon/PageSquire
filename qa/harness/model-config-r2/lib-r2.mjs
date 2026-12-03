@@ -103,7 +103,8 @@ export async function clearModelStorage(ctrl) {
         k === 'ps.modelProfiles.meta' ||
         k === 'ps.settings' ||
         k === 'ps.verifyState' ||
-        k === 'ps.wizardDone',
+        k === 'ps.wizardDone' ||
+        k === 'ps.wizardDraft',
     );
     await chrome.storage.local.remove(rm);
   });

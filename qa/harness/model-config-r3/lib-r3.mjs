@@ -113,7 +113,8 @@ export async function clearModelStorage(ctrl) {
         k === 'ps.modelProfiles.meta' ||
         k === 'ps.settings' ||
         k === 'ps.verifyState' ||
-        k === 'ps.wizardDone',
+        k === 'ps.wizardDone' ||
+        k === 'ps.wizardDraft',
     );
     await chrome.storage.local.remove(rm);
     // sync 模式档案也要清（sync 域在 trusted context 可写）
