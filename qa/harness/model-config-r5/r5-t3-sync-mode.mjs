@@ -37,7 +37,7 @@ try {
     const r1 = await T.saveNewProfile(page, { name: 'R5同步N', model: 's-n1', url: mock.url, key: 'sk-qa-n' });
     await sleep(800); // sync 域写入余量
     let st = await T.readModelState(page);
-    const n = st.profiles.find((p) => p.name === 'R5同步N');
+    const n = st.profiles.find((p) => p.name === 's-n1');
     const ok1 = /已保存/.test(r1) && !/保存失败|已在其他设备修改/.test(r1)
       && !!n && st.syncEntries.some((p) => p.id === n.id) && st.meta.activeId === n.id;
     rec.record('C1-1 同步开启新建保存成功并启用（落 sync 域）', ok1,
@@ -47,7 +47,7 @@ try {
     const r2 = await T.clickSaveAndWait(page);
     await sleep(800);
     st = await T.readModelState(page);
-    const n2 = st.profiles.find((p) => p.name === 'R5同步N');
+    const n2 = st.profiles.find((p) => p.name === 's-n1');
     const ok2 = /已保存/.test(r2) && !/保存失败|已在其他设备修改/.test(r2) && n2?.model === 's-n2';
     rec.record('C1-2 同步开启不刷新改模型名再保存成功', ok2,
       `回执=${JSON.stringify(r2.slice(0, 160))} model=${n2?.model}`);
@@ -66,7 +66,7 @@ try {
     await sleep(800);
     const noteDir = (await T.readSettings(page)).noteDir;
     const st = await T.readModelState(page);
-    const n = st.profiles.find((p) => p.name === 'R5同步N');
+    const n = st.profiles.find((p) => p.name === 's-n1');
     const ok = /已保存/.test(r) && !/保存失败|已在其他设备修改/.test(r)
       && noteDir === '05_QA/sync/' && n?.model === 's-n2';
     rec.record('C2 切笔记改目录保存成功且 noteDir 落盘', ok,
@@ -92,7 +92,7 @@ try {
     const r4 = await T.clickSaveAndWait(page);
     await sleep(800);
     const st = await T.readModelState(page);
-    const n = st.profiles.find((p) => p.name === 'R5同步N');
+    const n = st.profiles.find((p) => p.name === 's-n1');
     const ok4 = /已保存/.test(r4) && !/保存失败|已在其他设备修改/.test(r4) && n?.model === 's-n3';
     rec.record('C3-2 第四次保存（模型名）成功落盘', ok4,
       `回执=${JSON.stringify(r4.slice(0, 120))} model=${n?.model}`);
@@ -113,7 +113,7 @@ try {
     await sleep(1000);
     const stOff = await T.readModelState(page);
     const offOk = stOff.meta.sync === false
-      && ['R5同步S1', 'R5同步N'].every((nm) => stOff.local.some((p) => p.name === nm))
+      && ['R5同步S1', 's-n1'].every((nm) => stOff.local.some((p) => p.name === nm))
       && stOff.profiles.length === countBefore
       && stOff.meta.activeId === activeBefore;
     rec.record('C4-1 开→关：配置复制到 local 不丢、activeId 保持', offOk,
@@ -127,7 +127,7 @@ try {
     const noDup = stOn.profiles.every((p) => !p.name.endsWith('（本机）'));
     const activeValid = stOn.profiles.some((p) => p.id === stOn.meta.activeId);
     const onOk = stOn.meta.sync === true
-      && ['R5同步S1', 'R5同步N'].every((nm) => stOn.syncEntries.some((p) => p.name === nm))
+      && ['R5同步S1', 's-n1'].every((nm) => stOn.syncEntries.some((p) => p.name === nm))
       && stOn.profiles.length === countBefore
       && noDup && activeValid;
     rec.record('C4-2 关→开：合并正常、无「（本机）」副本、activeId 有效', onOk,

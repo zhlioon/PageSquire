@@ -21,12 +21,13 @@ try {
     await T.sleep(400);
     const noteCnt = await T.formNote(page).count();
     const text = await T.bodyText(page);
-    const nameVisible = await T.nameInput(page).isVisible();
+    // 0.4.4：新建态不渲染「配置名称」，表单已渲染改探厂家／套餐下拉
+    const presetVisible = await page.locator('#model-preset').isVisible();
     const saveCnt = await T.saveBtn(page).count();
     const cardsCnt = await T.cards(page).count();
     rec.record(
-      `S3-01 使用中态无说明行（note=${noteCnt} 含文案=${text.includes(NOTE_SNIPPETS.active)} 名称框=${nameVisible} 保存钮=${saveCnt} 卡=${cardsCnt}）`,
-      noteCnt === 0 && !text.includes(NOTE_SNIPPETS.active) && nameVisible && saveCnt >= 1 && cardsCnt === 3,
+      `S3-01 使用中态无说明行（note=${noteCnt} 含文案=${text.includes(NOTE_SNIPPETS.active)} 表单在=${presetVisible} 保存钮=${saveCnt} 卡=${cardsCnt}）`,
+      noteCnt === 0 && !text.includes(NOTE_SNIPPETS.active) && presetVisible && saveCnt >= 1 && cardsCnt === 3,
     );
     await T.shot(page, 's3-01-active-state.png');
   } catch (e) {

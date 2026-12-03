@@ -87,10 +87,12 @@ export const bodyText = (page) => page.evaluate(() => document.body.innerText);
 
 // ===== 滚动/聚焦断言核心 =====
 
-/** 视口/滚动/焦点快照：#setting-modelName 的 rect + window.scrollY + activeElement */
-export function scrollProbe(page) {
-  return page.evaluate(() => {
-    const el = document.getElementById('setting-modelName');
+/** 视口/滚动/焦点快照：目标元素 rect + window.scrollY + activeElement。
+ *  0.4.4：新建态不渲染 #setting-modelName（首字段为 #model-preset），落点类用例传
+ *  targetId='model-preset'；缺省行为不变（编辑态配置名称） */
+export function scrollProbe(page, targetId = 'setting-modelName') {
+  return page.evaluate((tid) => {
+    const el = document.getElementById(tid);
     const r = el ? el.getBoundingClientRect() : null;
     const ae = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     return {
@@ -102,28 +104,28 @@ export function scrollProbe(page) {
       activeId: ae ? ae.id : '',
       activeTestid: ae ? ae.getAttribute('data-testid') : '',
     };
-  });
+  }, targetId);
 }
 
 export async function isReduced(page) {
   return page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
-/** 几何前置：#setting-modelName 应在视口外（否则几何前提不成立，前置失败如实暴露） */
-export async function expectFormOutside(page) {
-  const st = await scrollProbe(page);
+/** 几何前置：目标元素应在视口外（否则几何前提不成立，前置失败如实暴露） */
+export async function expectFormOutside(page, targetId = 'setting-modelName') {
+  const st = await scrollProbe(page, targetId);
   if (!st.rect) {
-    throw new Error(`前置失败：#setting-modelName 不在 DOM（y=${st.y} vh=${st.vh} docH=${st.docH}）`);
+    throw new Error(`前置失败：#${targetId} 不在 DOM（y=${st.y} vh=${st.vh} docH=${st.docH}）`);
   }
   if (!(st.rect.top >= st.vh || st.rect.bottom <= 0)) {
-    throw new Error(`前置失败：#setting-modelName 应在视口外（rect.top=${st.rect.top} vh=${st.vh} y=${st.y}）`);
+    throw new Error(`前置失败：#${targetId} 应在视口外（rect.top=${st.rect.top} vh=${st.vh} y=${st.y}）`);
   }
   return st;
 }
 
-/** 结果断言辅助：表单已滚入视口（-2px 容差吸收顶对齐亚像素误差） */
-export async function expectFormInViewport(page) {
-  const st = await scrollProbe(page);
+/** 结果断言辅助：目标元素已滚入视口（-2px 容差吸收顶对齐亚像素误差） */
+export async function expectFormInViewport(page, targetId = 'setting-modelName') {
+  const st = await scrollProbe(page, targetId);
   if (!st.rect || !(st.rect.top >= -2 && st.rect.top < st.vh)) {
     throw new Error(`表单未滚入视口（rect.top=${st.rect?.top} y=${st.y}）`);
   }
@@ -176,14 +178,15 @@ export async function setNativeValue(page, selector, value) {
   }, { sel: selector, v: value });
 }
 
-/** 手动滚动使 #setting-modelName 完全可见且不顶对齐（S1-08/S1-11~14 基线） */
-export async function scrollFormIntoViewOffset(page, offset = 150) {
-  await page.evaluate((off) => {
-    const el = document.getElementById('setting-modelName');
-    if (!el) throw new Error('scrollFormIntoViewOffset 未找到 #setting-modelName');
+/** 手动滚动使目标字段完全可见且不顶对齐（S1-08/S1-11~14 基线）。
+ *  0.4.4：新建态首字段为 #model-preset，落点类基线传 targetId='model-preset' */
+export async function scrollFormIntoViewOffset(page, offset = 150, targetId = 'setting-modelName') {
+  await page.evaluate(({ off, tid }) => {
+    const el = document.getElementById(tid);
+    if (!el) throw new Error('scrollFormIntoViewOffset 未找到 #' + tid);
     el.scrollIntoView({ block: 'start', behavior: 'auto' });
     window.scrollBy(0, -off);
-  }, offset);
+  }, { off: offset, tid: targetId });
   await sleep(300);
 }
 

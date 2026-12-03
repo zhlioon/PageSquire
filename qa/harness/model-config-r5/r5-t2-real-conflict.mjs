@@ -14,7 +14,7 @@ try {
   const page = await T.openOptionsPastWizard(ctx, extId);
 
   // ===== 前置：新建保存一份配置 X（第一次保存成功）=====
-  const X_NAME = 'R5冲突X';
+  const X_NAME = 'm-x'; // 0.4.4：自动命名=模型名
   let receipt = await T.saveNewProfile(page, {
     name: X_NAME, model: 'm-x', url: 'http://127.0.0.1:9/v1', key: 'sk-qa-x',
   });

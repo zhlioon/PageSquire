@@ -58,8 +58,8 @@ try {
   ({ ctx: ctx2, extId, page } = await T.setupSuite({ recorder: rec, suite: 't4-dirty', width: 1280, height: 900, n: 5, activeIdx: 0 }));
 
   try {
-    // 制造未保存修改（原生 setter，不滚动不聚焦）：名称 + URL（与 r3-t5/r6-s2 dirty 构造一致）
-    await T.setNativeValue(page, '#setting-modelName', '未保存草稿R7');
+    // 制造未保存修改（原生 setter，不滚动不聚焦）：注入 URL（0.4.4：新建态无名称框，
+    // 原「名称+URL」中的名称注入随字段移除删去，URL 注入已构成 dirty）
     await T.setNativeValue(page, '[data-testid="llm-base-url"]', 'https://dirty-r7.example/v1');
 
     // 第一层：删除确认弹层

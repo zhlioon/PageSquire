@@ -28,11 +28,10 @@ try {
   }
 
   // ===== S1-04：带修改点「编辑」正向 =====
-  // 注：与实现 dirty 语义对齐——新建态仅名称框修改不构成 dirty（HEAD 既有判定，r3/r4 既有口径），
-  // 制造未保存修改需注入 Settings 字段（URL）+ 名称，与 r3-t5 REG-06 构造方式一致
+  // 注：与实现 dirty 语义对齐——注入 Settings 字段（URL）构成真实 dirty。
+  // 0.4.4：新建态不渲染「配置名称」，不再注入名称（URL 注入已足够构成 dirty）
   try {
     const y0 = (await T.scrollProbe(page)).y;
-    await T.setNativeValue(page, '#setting-modelName', '未保存草稿A');
     await T.setNativeValue(page, '[data-testid="llm-base-url"]', 'https://dirty-a.example/v1');
     await T.cardBtn(T.cardByIndex(page, 13), 'profile-edit').dispatchEvent('click');
     await assertLayerIdle('S1-04a', y0);
@@ -77,20 +76,21 @@ try {
 
   // ===== S1-06：带修改点「添加模型配置」正向 =====
   try {
-    await T.setNativeValue(page, '#setting-modelName', '未保存草稿C');
+    await T.setNativeValue(page, '#setting-modelName', '未保存草稿C'); // 仍处编辑态（S1-05 取消后），名称框在 DOM
     const y0 = (await T.scrollProbe(page)).y;
     await T.addBtn(page).dispatchEvent('click');
     await assertLayerIdle('S1-06a', y0);
     await T.discardConfirmBtn(page).dispatchEvent('click');
     await T.sleep(2000);
-    const st = await T.expectFormInViewport(page);
-    const v = await T.nameInput(page).inputValue();
+    // 0.4.4 语义变更：确认后为新建空表单，落点/聚焦为厂家／套餐下拉，名称框不在 DOM
+    const st = await T.expectFormInViewport(page, 'model-preset');
+    const nameGone = await page.evaluate(() => document.querySelectorAll('#setting-modelName').length);
     const notice = await page.evaluate(() =>
       Array.from(document.querySelectorAll('[role="status"]')).map((e) => (e.textContent ?? '').trim()).join(' | '),
     );
-    const ok = st.y > 5 && st.activeId === 'setting-modelName' && v === '';
+    const ok = st.y > 5 && st.activeId === 'model-preset' && nameGone === 0;
     rec.record(
-      `S1-06b 确认后滚动+聚焦+空表单新建态（y=${st.y} active=${st.activeId} 名称框=${JSON.stringify(v)} 提示=${notice.slice(0, 60)}）`,
+      `S1-06b 确认后滚动+聚焦+空表单新建态（y=${st.y} active=${st.activeId} 名称框数=${nameGone} 提示=${notice.slice(0, 60)}）`,
       ok,
     );
   } catch (e) {
@@ -98,9 +98,8 @@ try {
   }
 
   // ===== S1-07：带修改点「添加模型配置」反向（取消） =====
-  // 同 S1-04：注入 URL+名称构成真实 dirty（新建态仅名称不构成 dirty 为既有语义）
+  // 0.4.4：新建态无名称框，注入 URL 构成真实 dirty（原「名称+URL」中的名称注入随字段移除删去）
   try {
-    await T.setNativeValue(page, '#setting-modelName', '未保存草稿D');
     await T.setNativeValue(page, '[data-testid="llm-base-url"]', 'https://dirty-d.example/v1');
     const y0 = (await T.scrollProbe(page)).y;
     await T.addBtn(page).dispatchEvent('click');
@@ -110,11 +109,10 @@ try {
     const st = await T.scrollProbe(page);
     const dy = Math.abs(st.y - y0);
     const layerGone = !(await T.discardLayer(page).isVisible().catch(() => false));
-    const v = await T.nameInput(page).inputValue();
     const url = await page.locator('[data-testid="llm-base-url"]').inputValue();
     rec.record(
-      `S1-07 取消→不滚不聚+草稿保留（layerGone=${layerGone} Δy=${dy.toFixed(0)} active=${st.activeId || st.activeTestid} 名称框=${v} URL=${url}）`,
-      layerGone && dy <= 2 && st.activeId !== 'setting-modelName' && v === '未保存草稿D' && url === 'https://dirty-d.example/v1',
+      `S1-07 取消→不滚不聚+草稿保留（layerGone=${layerGone} Δy=${dy.toFixed(0)} active=${st.activeId || st.activeTestid} URL=${url}）`,
+      layerGone && dy <= 2 && st.activeId !== 'setting-modelName' && url === 'https://dirty-d.example/v1',
     );
     await T.shot(page, 's1-07-cancel-kept.png');
   } catch (e) {

@@ -334,14 +334,14 @@ try {
     const input = T.modelInput(page);
     await input.fill('my-own-model-qa');
     await page.getByTestId('llm-api-key').fill('sk-qa-t1-key');
-    await page.locator('#setting-modelName').fill('T1自定义名配置');
+    // 0.4.4：新建态不渲染「配置名称」（自动命名=下拉所示套餐标签，此处为智谱（国内版）），按模型名定位卡片
     await page.getByTestId('btn-save').click();
     await sleep(900);
     const state = await T.readModelState(page);
     const hit = state.profiles.find((p) => p.model === 'my-own-model-qa');
     rec.record('REG-05a 自定义模型名保存', !!hit, `档案数=${state.profiles.length} 命中=${!!hit}`);
     if (hit) {
-      const card = T.profileCard(page, /T1自定义名配置/);
+      const card = T.profileCard(page, /my-own-model-qa/);
       await card.getByRole('button', { name: /^编辑$/ }).click();
       await sleep(400);
       const back = await T.modelInput(page).inputValue();

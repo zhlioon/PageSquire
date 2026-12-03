@@ -6,12 +6,13 @@ import * as T from './lib-r4.mjs';
 const rec = T.makeRecorder('r4-t2-default-active');
 const sleep = T.sleep;
 
-/** 空表单新建并保存一份配置（返回填写值） */
+/** 空表单新建并保存一份配置（返回填写值）。
+ *  0.4.4：新建态不渲染「配置名称」（自动命名=模型名），name 参数不再生效，
+ *  调用方以模型名定位档案（参数保留仅为兼容既有调用点签名） */
 async function saveNew(page, { name, model, url, key = 'sk-qa-t2' }) {
   await page.getByTestId('llm-base-url').fill(url);
   await T.modelInput(page).fill(model);
   await page.getByTestId('llm-api-key').fill(key);
-  if (name !== undefined) await T.nameInput(page).fill(name);
   await page.getByTestId('btn-save').click();
   await sleep(900);
 }
@@ -50,7 +51,7 @@ try {
   try {
     await saveNew(page, { name: 'T2配置C', model: 'm-c', url: mockB.url, key: 'sk-qa-c' });
     const st = await T.readModelState(page);
-    const c = st.profiles.find((p) => p.name === 'T2配置C');
+    const c = st.profiles.find((p) => p.name === 'm-c'); // 0.4.4：自动命名=模型名
     const switched = st.profiles.length === 3 && !!c && st.meta.activeId === c.id;
     // 卡片徽标移动：C 有「使用中」、A 无
     const badge = await page.evaluate(() => {
@@ -59,7 +60,7 @@ try {
         const card = cards.find((el) => nameRe.test(el.textContent ?? ''));
         return !!card && !!card.querySelector('[data-testid="profile-active"]');
       };
-      return { cBadge: findBadge(/T2配置C/), aBadge: findBadge(/T2配置A/) };
+      return { cBadge: findBadge(/m-c/), aBadge: findBadge(/T2配置A/) };
     });
     rec.record(
       'F2-01 已有使用中A + 新建C → 切到C（徽标移动）',
@@ -69,7 +70,7 @@ try {
     await T.shot(page, 'f2-01-switch-to-new.png');
     // F2-08a 新建回执明确体现已切换（读保存条回执本体 .settings-savebar .status）
     const receipt = await T.savebarReceipt(page);
-    const receiptOk = /已保存/.test(receipt) && /(使用中|切换)/.test(receipt) && /T2配置C/.test(receipt);
+    const receiptOk = /已保存/.test(receipt) && /(使用中|切换)/.test(receipt) && /m-c/.test(receipt);
     rec.record(
       'F2-08a 新建保存回执体现已切换',
       receiptOk,
@@ -157,7 +158,6 @@ try {
     await page.getByTestId('llm-base-url').fill(mockA.url);
     await page.getByTestId('llm-api-key').fill('sk-qa-t2-x');
     // 模型名留空
-    await T.nameInput(page).fill('T2不应存在的配置');
     await page.getByTestId('btn-save').click();
     await sleep(900);
     const errs = await page.evaluate(() =>
@@ -168,7 +168,7 @@ try {
     const blocked =
       errs.length >= 1 &&
       st.profiles.length === beforeSave.count &&
-      !st.profiles.some((p) => p.name === 'T2不应存在的配置') &&
+      !st.profiles.some((p) => p.model === '') && // 0.4.4：原按名称判不存在，改按空模型名（名称字段已移除）
       st.meta.activeId === beforeSave.activeId;
     rec.record(
       'F2-03 新建校验失败 → 不启用不新建',
@@ -187,12 +187,11 @@ try {
     await sleep(200);
     // 域名守卫会清空上一服务的 key——重新填，保证权限分支被触发
     await page.getByTestId('llm-api-key').fill('sk-qa-warn');
-    await T.nameInput(page).fill('T2警告分支配置');
     await page.getByTestId('btn-save').click();
     // 权限分支：无头下 request 立即拒绝或 10s 超时，最长等 16s
     const receipt = await T.waitSaveResult(page, /已保存|失败/, 16000);
     const st = await T.readModelState(page);
-    const hit = st.profiles.find((p) => p.name === 'T2警告分支配置');
+    const hit = st.profiles.find((p) => p.model === 'm-warn'); // 0.4.4：自动命名=模型名
     const enabled = !!hit && st.meta.activeId === hit.id;
     const receiptOk = /已保存/.test(receipt) && /(未授予|权限)/.test(receipt);
     rec.record(
@@ -214,7 +213,7 @@ try {
     if (st0.profiles.length !== 0) throw new Error('前置失败：应为 0 档案，实际 ' + st0.profiles.length);
     await saveNew(page, { name: 'T2首份配置', model: 'm-first', url: mockA.url, key: 'sk-qa-first' });
     const st = await T.readModelState(page);
-    const hit = st.profiles.find((p) => p.name === 'T2首份配置');
+    const hit = st.profiles.find((p) => p.name === 'm-first'); // 0.4.4
     rec.record(
       'F2-05 零配置新建 → 启用',
       st.profiles.length === 1 && !!hit && st.meta.activeId === hit.id,
@@ -239,8 +238,8 @@ try {
     if (syncChecked !== false) throw new Error('前置失败：同步开关应为关闭，实际 ' + syncChecked);
     await saveNew(page, { name: 'T2关同步新建', model: 'm-sync-off', url: mockB.url, key: 'sk-qa-off' });
     const st = await T.readModelState(page);
-    const hit = st.profiles.find((p) => p.name === 'T2关同步新建');
-    const inLocal = st.local.some((p) => p.name === 'T2关同步新建');
+    const hit = st.profiles.find((p) => p.name === 'm-sync-off'); // 0.4.4
+    const inLocal = st.local.some((p) => p.name === 'm-sync-off');
     rec.record(
       'F2-06 同步关闭态新建启用正常',
       !!hit && st.meta.activeId === hit.id && inLocal && st.meta.sync === false,
@@ -266,8 +265,8 @@ try {
     await saveNew(page, { name: 'T2开同步新建', model: 'm-sync-on', url: mockB.url, key: 'sk-qa-on' });
     await sleep(500); // sync 域写入限速余量
     const st = await T.readModelState(page);
-    const hit = st.profiles.find((p) => p.name === 'T2开同步新建');
-    const inSync = st.syncEntries.some((p) => p.name === 'T2开同步新建');
+    const hit = st.profiles.find((p) => p.name === 'm-sync-on'); // 0.4.4
+    const inSync = st.syncEntries.some((p) => p.name === 'm-sync-on');
     rec.record(
       'F2-07 同步开启态新建启用正常',
       !!hit && st.meta.activeId === hit.id && inSync && st.meta.sync === true,

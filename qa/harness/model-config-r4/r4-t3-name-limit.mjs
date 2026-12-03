@@ -1,6 +1,8 @@
 // R4 套件 t3：F3 配置名称上限 30 字符（F3-01~07）
 // 对应 CHECKLIST：F3-01（第 31 字拒入）、F3-02（套餐 22 字不截）、F3-03（留空回退 34 字模型截 30）、
 //                F3-04（留空回退短名完整）、F3-05（超长旧名不回写原名保留）、F3-06/07（卡片单行省略+徽标同行）
+// 0.4.4 适配：新建态不渲染「配置名称」（自动命名）——F3-01 移到编辑态验证 maxLength；
+//             F3-02 改为「保存后卡片名=套餐标签」；F3-03/04 经「添加」回到无套餐新建态（断言不变）
 import * as T from './lib-r4.mjs';
 
 const rec = T.makeRecorder('r4-t3-name-limit');
@@ -24,9 +26,16 @@ try {
   const mock = await T.startLlmMock({ mode: 'ok' });
 
   // ===== F3-01 名称框键入 36 字 → 第 31 字被拒（value 长度恰 30） =====
+  // 0.4.4：新建态不渲染「配置名称」，先保存一份再进编辑态验证 maxLength（断言不变）
   try {
+    await page.getByTestId('llm-base-url').fill(mock.url);
+    await page.getByTestId('llm-api-key').fill('sk-qa-t3');
+    await T.modelInput(page).fill('m-f31');
+    await page.getByTestId('btn-save').click();
+    await sleep(900);
     const typed = 'ab1' + '甲乙丙丁戊己庚辛壬癸'.repeat(3) + 'xyz'; // 36 字（ASCII+中文混合）
     const input = T.nameInput(page);
+    await input.fill('');
     await input.click();
     await input.pressSequentially(typed, { delay: 8 });
     await sleep(200);
@@ -38,41 +47,44 @@ try {
       `键入=${[...typed].length}字 实际=${len}字 值尾部=${JSON.stringify(value.slice(-6))}`,
     );
     await T.shotViewport(page, 'f3-01-maxlen.png');
-    await input.fill('');
+    // 保存消化本次输入（快照重对齐，后续「添加」不触发丢弃确认层）
+    await page.getByTestId('btn-save').click();
+    await sleep(900);
   } catch (e) {
     rec.record('F3-01 第 31 字被拒（value 长度恰 30）', false, String(e).slice(0, 200));
   }
 
-  // ===== F3-02 选套餐自动填充 22 字标签不误截断 =====
+  // ===== F3-02 选套餐 → 名称自动=22 字标签不截断 =====
+  // 0.4.4 语义变更：新建态无名称字段、选套餐不再自动填充输入框，改为保存后卡片名=套餐标签
   try {
-    // 名称框为空时选套餐才会自动填充（App 语义：已有值不覆盖）；fill 后等 preact 重渲染稳定再操作 select
-    const before = await T.nameInput(page).inputValue();
-    if (before.trim()) {
-      await T.nameInput(page).fill('');
-      await sleep(300);
-    }
+    await page.getByRole('button', { name: /添加模型配置/ }).click();
+    await sleep(600);
+    const nameCount = await page.locator('#setting-modelName').count();
     await page.locator('#model-preset').selectOption({ label: T.LONGEST_LABEL });
     await sleep(400);
-    const value = await T.nameInput(page).inputValue();
+    await page.getByTestId('llm-api-key').fill('sk-qa-t3');
+    await T.modelInput(page).fill('m-mini');
+    await page.getByTestId('btn-save').click();
+    await sleep(900);
+    const st = await T.readModelState(page);
+    const hit = st.profiles.find((p) => p.model === 'm-mini');
     rec.record(
-      'F3-02 套餐 22 字标签填充完整',
-      value === T.LONGEST_LABEL && [...value].length === 22,
-      `期望=${JSON.stringify(T.LONGEST_LABEL)}（22字） 实际=${JSON.stringify(value)}（${[...value].length}字）`,
+      'F3-02 套餐 22 字标签自动命名不截断',
+      nameCount === 0 && !!hit && hit.name === T.LONGEST_LABEL && [...hit.name].length === 22,
+      `新建态名称框=${nameCount} 期望=${JSON.stringify(T.LONGEST_LABEL)}（22字） 实际=${JSON.stringify(hit?.name)}`,
     );
-    // 不做「还原自定义」：F3-03 已显式清空名称并覆盖 URL，套餐残留状态不影响其断言
   } catch (e) {
-    rec.record('F3-02 套餐 22 字标签填充完整', false, String(e).slice(0, 200));
+    rec.record('F3-02 套餐 22 字标签自动命名不截断', false, String(e).slice(0, 200));
   }
 
-  // ===== F3-03 留空名称保存 → 回退模型名（34 字）截 30 =====
+  // ===== F3-03 无套餐（手填地址）保存 → 回退模型名（34 字）截 30 =====
+  // 0.4.4 语义变更：留空名称改为「无显式套餐」新建态（「添加」即回新建态且套餐重置），断言不变
   try {
-    // 显式从空名称开始（前序用例可能已自动填充套餐标签）
-    await T.nameInput(page).fill('');
-    await sleep(200);
+    await page.getByRole('button', { name: /添加模型配置/ }).click();
+    await sleep(600);
     await page.getByTestId('llm-base-url').fill(mock.url);
     await T.modelInput(page).fill(T.MODEL_34);
     await page.getByTestId('llm-api-key').fill('sk-qa-t3');
-    // 名称留空
     await page.getByTestId('btn-save').click();
     await sleep(900);
     const st = await T.readModelState(page);

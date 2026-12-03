@@ -157,12 +157,13 @@ export async function openOptionsPastWizard(ctx, extId) {
   return page;
 }
 
-/** 新建态填表并保存一份配置（返回保存后回执文本）；name 缺省时留空（走模型名回退） */
+/** 新建态填表并保存一份配置（返回保存后回执文本）。
+ *  0.4.4：新建态不渲染「配置名称」（自动命名=模型名），name 参数不再生效，
+ *  调用方以模型名定位档案（参数保留仅为兼容既有调用点签名） */
 export async function saveNewProfile(page, { name, model, url, key = 'sk-qa-r5', waitMs = 1200 }) {
   await page.getByTestId('llm-base-url').fill(url);
   await R4.modelInput(page).fill(model);
   await page.getByTestId('llm-api-key').fill(key);
-  if (name !== undefined) await R4.nameInput(page).fill(name);
   return clickSaveAndWait(page, { timeoutMs: 16000 }).then(async (t) => {
     await sleep(waitMs - 150 > 0 ? waitMs - 150 : 0);
     return t;

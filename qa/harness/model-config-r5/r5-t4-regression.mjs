@@ -35,10 +35,10 @@ try {
   try {
     const r = await T.saveNewProfile(page, { name: 'R5回归C', model: 'e-c1', url: mockA.url, key: 'sk-qa-c' });
     const st = await T.readModelState(page);
-    const c = st.profiles.find((p) => p.name === 'R5回归C');
+    const c = st.profiles.find((p) => p.name === 'e-c1');
     const badge = await page.evaluate(() => {
       const card = [...document.querySelectorAll('[data-testid="profile-card"]')]
-        .find((el) => /R5回归C/.test(el.textContent ?? ''));
+        .find((el) => /e-c1/.test(el.textContent ?? ''));
       return !!card && !!card.querySelector('[data-testid="profile-active"]');
     });
     const ok = /已保存/.test(r) && st.profiles.length === 3 && !!c
@@ -61,7 +61,7 @@ try {
     const st = await T.readModelState(page);
     const b = st.profiles.find((p) => p.id === 'r5-eb');
     const ok = /已保存/.test(r) && !/保存失败|已在其他设备修改/.test(r)
-      && st.meta.activeId === st.profiles.find((p) => p.name === 'R5回归C')?.id
+      && st.meta.activeId === st.profiles.find((p) => p.name === 'e-c1')?.id
       && b?.model === 'e-b1';
     rec.record('E2 编辑保存不改使用状态', ok,
       `回执=${JSON.stringify(r.slice(0, 120))} activeId=${st.meta.activeId} B模型=${b?.model}`);

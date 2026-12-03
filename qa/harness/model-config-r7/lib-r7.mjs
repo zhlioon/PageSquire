@@ -173,15 +173,16 @@ export async function setupSuite({ recorder, suite, width = 1280, height = 900, 
 /**
  * A 组落点快照（一次 evaluate）：
  *  - barBottom：吸顶顶栏（.opt-topbar）实际底边（规格基准 50px；窄窗若被撑高以实测为准）
- *  - label：label.form-label[for="setting-modelName"]（「配置名称」整行的标签）
- *  - input：#setting-modelName
- *  - notice：配置名称 field-group 前面最近的 p[role="status"]（modelNotice 渲染处，添加场景存在）
+ *  - label：目标 field-group 的标签（缺省 label.form-label[for="setting-modelName"]）
+ *  - input：目标字段（缺省 #setting-modelName）
+ *  - notice：目标 field-group 前面最近的 p[role="status"]（modelNotice 渲染处，添加场景存在）
  *  - y/vh/vw：scrollY、视口高宽；activeId/activeTestid：activeElement
+ *  0.4.4：新建态首字段为厂家／套餐下拉，添加落点用例传 targetId='model-preset'
  */
-export function landingProbe(page) {
-  return page.evaluate(() => {
-    const input = document.getElementById('setting-modelName');
-    const label = document.querySelector('label.form-label[for="setting-modelName"]');
+export function landingProbe(page, targetId = 'setting-modelName') {
+  return page.evaluate((tid) => {
+    const input = document.getElementById(tid);
+    const label = document.querySelector(`label.form-label[for="${tid}"]`);
     const bar = document.querySelector('.opt-topbar');
     const group = input ? input.closest('.field-group') : null;
     let notice = document.querySelector('[data-testid="model-notice"]');
@@ -209,23 +210,24 @@ export function landingProbe(page) {
       activeId: ae ? ae.id : '',
       activeTestid: ae ? ae.getAttribute('data-testid') : '',
     };
-  });
+  }, targetId);
 }
 
 /**
  * A 组落点判定：返回问题列表（空数组 = 通过）。
  * 口径：label 与 input 完整可见 = top ≥ max(50, barBottom)−1（不被顶栏遮挡）且 bottom ≤ vh；
- * withNotice 时 notice 同口径且文本非空；聚焦 = activeElement 是 #setting-modelName。
+ * withNotice 时 notice 同口径且文本非空；聚焦 = activeElement 是目标字段。
+ * 0.4.4：targetId 缺省 'setting-modelName'（编辑态）；添加落点传 'model-preset'。
  */
-export function assertLandingProblems(st, { withNotice = false } = {}) {
+export function assertLandingProblems(st, { withNotice = false, targetId = 'setting-modelName' } = {}) {
   const p = [];
   const floor = Math.max(50, st.barBottom) - 1;
-  if (!st.label) p.push('「配置名称」标签不在 DOM');
+  if (!st.label) p.push('目标字段标签不在 DOM');
   else {
     if (st.label.top < floor) p.push(`label.top=${st.label.top.toFixed(1)} < 顶栏底(${floor.toFixed(1)})——被顶栏遮挡`);
     if (st.label.bottom > st.vh) p.push(`label.bottom=${st.label.bottom.toFixed(1)} > vh=${st.vh}`);
   }
-  if (!st.input) p.push('#setting-modelName 不在 DOM');
+  if (!st.input) p.push(`#${targetId} 不在 DOM`);
   else {
     if (st.input.top < floor) p.push(`input.top=${st.input.top.toFixed(1)} < 顶栏底(${floor.toFixed(1)})`);
     if (st.input.bottom > st.vh) p.push(`input.bottom=${st.input.bottom.toFixed(1)} > vh=${st.vh}`);
@@ -238,14 +240,14 @@ export function assertLandingProblems(st, { withNotice = false } = {}) {
       if (!st.noticeText) p.push('提示行文本为空');
     }
   }
-  if (st.activeId !== 'setting-modelName') p.push(`activeElement=${st.activeId || st.activeTestid || '(none)'} ≠ setting-modelName`);
+  if (st.activeId !== targetId) p.push(`activeElement=${st.activeId || st.activeTestid || '(none)'} ≠ ${targetId}`);
   return p;
 }
 
 /** A 组断言 + 记录一体（返回 probe 快照） */
-export async function assertLanding(rec, id, page, { withNotice = false } = {}) {
-  const st = await landingProbe(page);
-  const problems = assertLandingProblems(st, { withNotice });
+export async function assertLanding(rec, id, page, { withNotice = false, targetId = 'setting-modelName' } = {}) {
+  const st = await landingProbe(page, targetId);
+  const problems = assertLandingProblems(st, { withNotice, targetId });
   const fmt = (r) => (r ? r.top.toFixed(0) : 'n/a');
   rec.record(
     `${id} 落点（label.top=${fmt(st.label)} input.top=${fmt(st.input)} notice.top=${fmt(st.notice)} 顶栏底=${st.barBottom.toFixed(0)} y=${st.y} active=${st.activeId || st.activeTestid}）`,

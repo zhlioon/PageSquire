@@ -37,7 +37,7 @@ try {
     );
     await T.reloadAndWait(page);
     const form = await page.evaluate(() => {
-      const val = (id) => document.querySelector(id)?.value ?? null;
+      const val = (id) => document.querySelector(id)?.value ?? ''; // 0.4.4：名称字段新建态缺席按空值口径
       return { name: val('#setting-modelName'), url: val('[data-testid="llm-base-url"]'), key: val('[data-testid="llm-api-key"]'), model: val('[data-testid="llm-model"], #setting-llmModel') };
     });
     const hint = await page.evaluate(() => {

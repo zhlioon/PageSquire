@@ -5,13 +5,15 @@ import * as T from './lib-r3.mjs';
 const rec = T.makeRecorder('r3-t2-empty-form');
 const sleep = T.sleep;
 
-/** 读取表单六字段当前值（空态断言用） */
+/** 读取表单六字段当前值（空态断言用）。
+ *  0.4.4：新建态不渲染「配置名称」（自动命名），name 字段缺席按空值口径；其余字段保持
+ *  null 兜底（?? 链依赖 null 才能穿透大小写兜底选择器），断言处用 (st.xxx ?? '') === '' */
 async function formState(page) {
   return page.evaluate(() => {
     const val = (id) => document.querySelector(id)?.value ?? null;
     const sel = document.querySelector('#model-preset, [data-testid="model-preset"]');
     return {
-      name: val('#setting-modelName'),
+      name: val('#setting-modelName') ?? '',
       provider: sel ? (sel.options[sel.selectedIndex]?.textContent ?? '') : null,
       protocol: val('#model-protocol, [data-testid="model-protocol"]'),
       url: val('#setting-llmBaseurl') ?? val('#setting-llmBaseUrl') ?? val('[data-testid="llm-base-url"]'),
@@ -79,7 +81,7 @@ try {
     await page.getByTestId('llm-base-url').fill(mock.url);
     await page.getByTestId('llm-model').fill('m-t2');
     await page.getByTestId('llm-api-key').fill('sk-qa-t2');
-    await page.locator('#setting-modelName').fill('T2主配置');
+    // 0.4.4：新建态不渲染「配置名称」（自动命名=模型名 m-t2），后续按模型名定位
     await page.getByTestId('btn-save').click();
     await sleep(900);
     const state = await page.evaluate(async () => {
@@ -105,7 +107,7 @@ try {
     const st = await formState(page);
     const empty =
       st.name === '' && st.url === '' && st.key === '' && st.model === '' && (st.protocol ?? 'chat-completions') === 'chat-completions';
-    const hint = await activeHint(page, /T2主配置/);
+    const hint = await activeHint(page, /m-t2/);
     const hasGuide = /编辑/.test(hint.text ?? '');
     rec.record(
       'N3-01 打开设置页表单为空 + 轻说明（配置名+编辑指引）',
@@ -131,7 +133,7 @@ try {
 
   // ===== N3-03 轻说明视觉轻量（截图复核）=====
   try {
-    const hint = await activeHint(page, /T2主配置/);
+    const hint = await activeHint(page, /m-t2/);
     await T.shot(page, 'n3-03-hint.png');
     rec.record('N3-03 轻说明呈现（截图复核）', hint.hit, `文本=${JSON.stringify(hint.text).slice(0, 160)}`);
   } catch (e) {
@@ -140,11 +142,11 @@ try {
 
   // ===== N3-04 卡片「编辑」显式载入 =====
   try {
-    const card = T.profileCard(page, /T2主配置/);
+    const card = T.profileCard(page, /m-t2/);
     await card.getByRole('button', { name: /^编辑$/ }).click();
     await sleep(400);
     const st = await formState(page);
-    const loaded = st.name === 'T2主配置' && st.url === mock.url && st.model === 'm-t2' && st.key === 'sk-qa-t2';
+    const loaded = st.name === 'm-t2' && st.url === mock.url && st.model === 'm-t2' && st.key === 'sk-qa-t2'; // 0.4.4：自动命名=模型名
     rec.record('N3-04 编辑载入全部字段', loaded, `表单=${JSON.stringify({ name: st.name, url: st.url, model: st.model, key: st.key ? '(有值)' : '' })}`);
   } catch (e) {
     rec.record('N3-04 编辑载入全部字段', false, String(e).slice(0, 160));
@@ -177,7 +179,7 @@ try {
     await page.getByTestId('llm-base-url').fill(mock.url);
     await page.getByTestId('llm-model').fill('m-t2b');
     await page.getByTestId('llm-api-key').fill('sk-qa-t2b');
-    await page.locator('#setting-modelName').fill('T2副配置');
+    // 0.4.4：新建态不渲染「配置名称」（自动命名=模型名 m-t2b），按模型名定位卡片
     await page.getByTestId('btn-save').click();
     await sleep(900);
     const state = await page.evaluate(async () => {
@@ -191,7 +193,7 @@ try {
     await page.reload();
     await page.getByTestId('llm-base-url').waitFor({ timeout: 8000 });
     await sleep(400);
-    const card = T.profileCard(page, /T2副配置/);
+    const card = T.profileCard(page, /m-t2b/);
     await card.getByRole('button', { name: /^切换$/ }).click();
     await sleep(900);
     const meta2 = await page.evaluate(async () => (await chrome.storage.local.get('ps.modelProfiles.meta'))['ps.modelProfiles.meta'] ?? {});

@@ -19,7 +19,7 @@ try {
   try {
     receipt = await T.saveNewProfile(page, { name: 'R5连续A', model: 'm1', url: mock.url, key: 'sk-qa-a1' });
     const st = await T.readModelState(page);
-    const hit = st.profiles.find((p) => p.name === 'R5连续A');
+    const hit = st.profiles.find((p) => p.name === 'm1');
     const ok1 = /已保存/.test(receipt) && !/保存失败|已在其他设备修改/.test(receipt)
       && st.profiles.length === 1 && !!hit && st.meta.activeId === hit.id;
     rec.record('A1-1 新建保存成功并启用（E1 顺带）', ok1,
@@ -35,7 +35,7 @@ try {
     receipt = await T.clickSaveAndWait(page);
     await sleep(600); // sync 域写入余量
     const st = await T.readModelState(page);
-    const hit = st.profiles.find((p) => p.name === 'R5连续A');
+    const hit = st.profiles.find((p) => p.name === 'm1');
     const ok2 = /已保存/.test(receipt) && !/保存失败|已在其他设备修改/.test(receipt)
       && !!hit && hit.model === 'm1b';
     rec.record('A1-2 不刷新改模型名再保存成功（缺陷主场景）', ok2,
@@ -59,7 +59,7 @@ try {
     await sleep(600);
     const noteDir = (await T.readSettings(page)).noteDir;
     const st = await T.readModelState(page);
-    const hit = st.profiles.find((p) => p.name === 'R5连续A');
+    const hit = st.profiles.find((p) => p.name === 'm1');
     const ok = /已保存/.test(receipt) && !/保存失败|已在其他设备修改/.test(receipt)
       && noteDir === '05_QA/r5/' && hit?.model === 'm1b';
     rec.record('A2 切笔记改目录保存成功且 noteDir 落盘', ok,
@@ -92,7 +92,7 @@ try {
     receipt = await T.clickSaveAndWait(page);
     await sleep(600);
     const st = await T.readModelState(page);
-    const hit = st.profiles.find((p) => p.name === 'R5连续A');
+    const hit = st.profiles.find((p) => p.name === 'm1');
     const ok = /已保存/.test(receipt) && !/保存失败|已在其他设备修改/.test(receipt) && hit?.model === 'm1c';
     rec.record('A3-2 第四次保存（模型名）成功落盘', ok,
       `回执=${JSON.stringify(receipt.slice(0, 120))} model=${hit?.model}`);
@@ -106,17 +106,17 @@ try {
     await sleep(400);
     await T.saveNewProfile(page, { name: 'R5连续B', model: 'm-b1', url: mock.url, key: 'sk-qa-b' });
     const st0 = await T.readModelState(page);
-    const b = st0.profiles.find((p) => p.name === 'R5连续B');
+    const b = st0.profiles.find((p) => p.name === 'm-b1');
     if (!b || st0.meta.activeId !== b.id) throw new Error(`前置失败：B=${!!b} activeId=${st0.meta.activeId} 期望 ${b?.id}`);
     // 卡片编辑非使用中的 A → 第 1 次保存
-    const cardA = T.profileCard(page, /R5连续A/);
+    const cardA = T.profileCard(page, /m1/);
     await cardA.getByRole('button', { name: /^编辑$/ }).click();
     await sleep(400);
     await T.modelInput(page).fill('m1d');
     receipt = await T.clickSaveAndWait(page);
     await sleep(600);
     const st1 = await T.readModelState(page);
-    const a1 = st1.profiles.find((p) => p.name === 'R5连续A');
+    const a1 = st1.profiles.find((p) => p.name === 'm1');
     const ok1 = /已保存/.test(receipt) && !/保存失败|已在其他设备修改/.test(receipt) && a1?.model === 'm1d';
     rec.record('A4-1 编辑已有配置第 1 次保存成功', ok1,
       `回执=${JSON.stringify(receipt.slice(0, 120))} model=${a1?.model}`);
@@ -125,7 +125,7 @@ try {
     receipt = await T.clickSaveAndWait(page);
     await sleep(600);
     const st2 = await T.readModelState(page);
-    const a2 = st2.profiles.find((p) => p.name === 'R5连续A');
+    const a2 = st2.profiles.find((p) => p.name === 'm1');
     const ok2 = /已保存/.test(receipt) && !/保存失败|已在其他设备修改/.test(receipt)
       && a2?.model === 'm1e' && st2.meta.activeId === b.id;
     rec.record('A4-2 编辑已有配置第 2 次保存成功（activeId 不变）', ok2,
@@ -139,14 +139,14 @@ try {
   // ===== A5：刷新页面后编辑保存正常（回归）=====
   try {
     await T.reloadAndWait(page);
-    const cardA = T.profileCard(page, /R5连续A/);
+    const cardA = T.profileCard(page, /m1/);
     await cardA.getByRole('button', { name: /^编辑$/ }).click();
     await sleep(400);
     await T.modelInput(page).fill('m1f');
     receipt = await T.clickSaveAndWait(page);
     await sleep(600);
     const st = await T.readModelState(page);
-    const a = st.profiles.find((p) => p.name === 'R5连续A');
+    const a = st.profiles.find((p) => p.name === 'm1');
     const ok = /已保存/.test(receipt) && !/保存失败|已在其他设备修改/.test(receipt) && a?.model === 'm1f';
     rec.record('A5 刷新后编辑保存正常（回归）', ok,
       `回执=${JSON.stringify(receipt.slice(0, 120))} model=${a?.model}`);

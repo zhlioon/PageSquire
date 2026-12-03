@@ -424,7 +424,7 @@ try {
     await page.getByTestId('llm-base-url').fill(mockG8.url);
     await T.modelInput(page).fill('m-g8');
     await page.getByTestId('llm-api-key').fill('sk-qa-g8');
-    await page.locator('#setting-modelName').fill('G8配置');
+    // 0.4.4：新建态不渲染「配置名称」（自动命名=模型名），断言本就按 model+key 命中档案
     // note-dir 在「笔记与归档」分类（hidden 时不可交互），先切换分类
     await page.getByTestId('settings-nav-notes').click();
     await sleep(300);

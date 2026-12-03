@@ -356,7 +356,7 @@ try {
     await input.fill('glm-custom-qa');
     // 选回 MiniMax 避免智谱 URL 与自定义模型组合保存歧义？——保持智谱 URL 也可（校验只要求合法地址）
     await page.getByTestId('llm-api-key').fill('sk-qa-t1-key');
-    await page.locator('#setting-modelName').fill('T1自定义模型');
+    // 0.4.4：新建态不渲染「配置名称」（自动命名=模型名），按模型名定位卡片
     await page.getByTestId('btn-save').click();
     await sleep(800);
     const state = await page.evaluate(async () => {
@@ -371,7 +371,7 @@ try {
     rec.record('N2-10 自定义模型名保存', !!hit, `档案数=${profiles.length} 命中=${!!hit}`);
     if (hit) {
       // 重新编辑回显
-      const card = T.profileCard(page, /T1自定义模型/);
+      const card = T.profileCard(page, /glm-custom-qa/);
       await card.getByRole('button', { name: /^编辑$/ }).click();
       await sleep(400);
       const back = await T.modelInput(page).inputValue();
@@ -412,13 +412,13 @@ try {
     await sleep(400);
     await T.modelInput(page).fill('deepseek-chat-qa');
     await page.getByTestId('llm-api-key').fill('sk-qa-deepseek');
-    await page.locator('#setting-modelName').fill('T1唯一入口');
+    // 0.4.4：新建态不渲染「配置名称」（自动命名），按模型名定位卡片
     await page.getByTestId('btn-save').click();
     await sleep(900);
     await page.reload();
     await page.getByTestId('llm-base-url').waitFor({ timeout: 8000 });
     await sleep(400);
-    const card = T.profileCard(page, /T1唯一入口/);
+    const card = T.profileCard(page, /deepseek-chat-qa/);
     await card.getByRole('button', { name: /^编辑$/ }).click();
     await sleep(400);
     const disp = await page.evaluate(() => {

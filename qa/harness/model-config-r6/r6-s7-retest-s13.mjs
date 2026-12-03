@@ -19,7 +19,7 @@ try {
     const card2 = T.profileCard(page, /R6配置02/);
     await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'auto' }));
     await T.sleep(300);
-    const before = await T.scrollProbe(page);
+    const before = await T.scrollProbe(page, 'model-preset');
     if (!(before.y > 100)) throw new Error(`前置失败：视口应离开顶部（y=${before.y}）`);
     const cardVisible = await card2.isVisible().catch(() => false);
     if (!cardVisible) throw new Error('前置失败：目标卡片应可见（用户看着卡片点删除的场景）');
@@ -27,7 +27,7 @@ try {
     // 点「删除」→ 确认组出现：scrollY 不变 + 焦点在取消（preventScroll）
     await T.cardBtn(card2, 'profile-delete').dispatchEvent('click');
     await T.sleep(400);
-    const afterOpen = await T.scrollProbe(page);
+    const afterOpen = await T.scrollProbe(page, 'model-preset');
     const dy = Math.abs(afterOpen.y - before.y);
     const dTop = Math.abs((afterOpen.rect?.top ?? 0) - (before.rect?.top ?? 0));
     const focusCancel = afterOpen.activeTestid === 'profile-delete-cancel';
@@ -40,7 +40,7 @@ try {
     // 键盘 Tab：取消 → 确认删除
     await page.keyboard.press('Tab');
     await T.sleep(200);
-    const afterTab = await T.scrollProbe(page);
+    const afterTab = await T.scrollProbe(page, 'model-preset');
     rec.record(
       `S1-13b Tab 可达「确认删除」（active=${afterTab.activeTestid} Δy=${Math.abs(afterTab.y - before.y).toFixed(0)}）`,
       afterTab.activeTestid === 'profile-delete-confirm' && Math.abs(afterTab.y - before.y) <= 8,
@@ -49,7 +49,7 @@ try {
     // Esc 路径：实现无 Esc 关闭语义（删除确认组非覆盖层），按 Esc 应无意外行为、状态保持
     await page.keyboard.press('Escape');
     await T.sleep(300);
-    const afterEsc = await T.scrollProbe(page);
+    const afterEsc = await T.scrollProbe(page, 'model-preset');
     const escStable =
       (await card2.locator('[data-testid="profile-delete-cancel"]').isVisible().catch(() => false)) &&
       (await T.readModelState(page)).profiles.length === 5;
@@ -63,7 +63,7 @@ try {
     await T.sleep(400);
     const cancelGone = !(await card2.locator('[data-testid="profile-delete-cancel"]').isVisible().catch(() => false));
     const stAfterCancel = await T.readModelState(page);
-    const afterCancel = await T.scrollProbe(page);
+    const afterCancel = await T.scrollProbe(page, 'model-preset');
     rec.record(
       `S1-13d 取消路径（确认组关闭=${cancelGone} 档案=${stAfterCancel.profiles.length} Δy=${Math.abs(afterCancel.y - before.y).toFixed(0)}）`,
       cancelGone && stAfterCancel.profiles.length === 5 && Math.abs(afterCancel.y - before.y) <= 8,
@@ -81,7 +81,7 @@ try {
     const cardsCnt = await T.cards(page).count();
     const firstCardText = (await T.cardByIndex(page, 0).textContent()) ?? '';
     const collapseOk = cardsCnt === 3 && firstCardText.includes('R6配置01');
-    const afterDel = await T.scrollProbe(page);
+    const afterDel = await T.scrollProbe(page, 'model-preset');
     const dyDel = Math.abs(afterDel.y - before.y);
     const dTopDel = Math.abs((afterDel.rect?.top ?? 0) - (before.rect?.top ?? 0));
     // 视觉稳定双判据：anchoring 补偿（Δy≈105）或 rect 稳定（Δform.top≈0）任一成立

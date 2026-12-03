@@ -14,7 +14,8 @@ async function runProbe(suite, extraArgs, emulateReduce) {
     if (emulateReduce) await page.emulateMedia({ reducedMotion: 'reduce' }); // 启动参数在 persistent context 下不生效，用 CDP 媒体模拟
     const reduced = await T.isReduced(page);
     await T.expandAll(page);
-    const yBefore = (await T.expectFormOutside(page)).y;
+    // 0.4.4：点击前新建态无名称框，几何前置改探 #model-preset；点击后编辑态断言不变
+    const yBefore = (await T.expectFormOutside(page, 'model-preset')).y;
     await T.startScrollSampler(page, 2000, 50);
     await T.cardBtn(T.cardByIndex(page, 13), 'profile-edit').dispatchEvent('click');
     await T.sleep(2400);

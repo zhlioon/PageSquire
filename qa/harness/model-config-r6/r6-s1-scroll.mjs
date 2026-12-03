@@ -20,7 +20,9 @@ async function assertAlignFocus(rec, id, page, { y0 }) {
   return { st, moved, aligned, focused };
 }
 
-/** 口径 b：视口外→进入视口 + 聚焦（前置 expectFormOutside 已验） */
+/** 口径 b：视口外→进入视口 + 聚焦（前置 expectFormOutside 已验）。
+ *  0.4.4：点击前页面处于新建态（无名称框），前置改探 #model-preset；点击后为编辑态，
+ *  落点/聚焦仍是「配置名称」，断言不变 */
 async function assertScrollFocus(rec, id, page) {
   const st = await T.expectFormInViewport(page);
   const focused = st.activeId === 'setting-modelName';
@@ -61,28 +63,38 @@ try {
     rec.record('S1-01c 聚焦后键盘输入生效', false, String(e).slice(0, 220));
   }
 
-  // ===== S1-03：点「添加模型配置」→ 滚动对齐+聚焦空表单 =====
+  // ===== S1-03：点「添加模型配置」→ 滚动对齐+聚焦 =====
+  // 0.4.4 语义变更：新建态不渲染「配置名称」，落点/聚焦为厂家／套餐下拉（#model-preset）
   try {
     await T.reloadAndWait(page);
     const y0 = await prep(page);
     await T.addBtn(page).dispatchEvent('click');
     await T.sleep(2000);
-    const { st } = await assertAlignFocus(rec, 'S1-03', page, { y0 });
-    const v = await T.nameInput(page).inputValue();
-    rec.record('S1-03b 新建空表单（名称框为空）', v === '', `名称框=${JSON.stringify(v)}`);
-    void st;
+    const st = await T.expectFormInViewport(page, 'model-preset');
+    const moved = st.y - y0 > 100;
+    // 0.4.4：落点锚=引导行（top≈74），厂家／套餐 label+select 在其下一行（select.top 实测 ≈140），
+    // 对齐窗口上限较旧名称框口径（120）放宽到 160；「完整可见、不被顶栏遮挡」口径不变
+    const aligned = st.rect.top >= -60 && st.rect.top <= 160;
+    const focused = st.activeId === 'model-preset';
+    rec.record(
+      `S1-03 滚动对齐+聚焦（y=${y0}→${st.y} preset.top=${st.rect?.top} active=${st.activeId || st.activeTestid}）`,
+      moved && aligned && focused,
+    );
+    const nameGone = await page.evaluate(() => document.querySelectorAll('#setting-modelName').length);
+    rec.record('S1-03b 新建空表单（名称框不在 DOM）', nameGone === 0, `名称框数=${nameGone}`);
   } catch (e) {
     rec.record('S1-03 添加模型配置→滚动对齐+聚焦（1280×900 口径 a）', false, String(e).slice(0, 220));
-    rec.record('S1-03b 新建空表单（名称框为空）', false, String(e).slice(0, 220));
+    rec.record('S1-03b 新建空表单（名称框不在 DOM）', false, String(e).slice(0, 220));
   }
 
   // ===== S1-08：裁决口径两形态（表单空态无修改） =====
+  // 0.4.4：点击前新建态无名称框，几何前置/基线改探 #model-preset；点击后编辑态断言不变
   try {
     await T.reloadAndWait(page);
     await T.expandAll(page);
     // 形态 a：部分可见不顶对齐（rect.top ≈195）→ 点击 → 滚动对齐+聚焦（合规，scrollY 变化不判异常）
-    await T.scrollFormIntoViewOffset(page, 150);
-    const baseA = await T.scrollProbe(page);
+    await T.scrollFormIntoViewOffset(page, 150, 'model-preset');
+    const baseA = await T.scrollProbe(page, 'model-preset');
     if (!(baseA.rect && baseA.rect.top >= 60)) throw new Error(`前置失败：形态 a 应部分可见不顶对齐（rect.top=${baseA.rect?.top}）`);
     await T.cardBtn(T.cardByIndex(page, 1), 'profile-edit').dispatchEvent('click');
     await T.sleep(900);
@@ -97,12 +109,14 @@ try {
     await T.reloadAndWait(page);
     await T.expandAll(page);
     await page.evaluate(() => {
-      const el = document.getElementById('setting-modelName');
+      const el = document.getElementById('model-preset');
       el.scrollIntoView({ block: 'start', behavior: 'auto' });
     });
     await T.sleep(300);
-    const baseB = await T.scrollProbe(page);
-    if (!(baseB.rect && baseB.rect.top <= 60 && baseB.rect.top >= -60)) {
+    const baseB = await T.scrollProbe(page, 'model-preset');
+    // 0.4.4：preset 是表单首字段且上方新增引导行，顶对齐受文档底部钳制（实测 ≈138），
+    // 「已在对齐极限」口径按 ≤200 判定（无法再向上滚），点击后仍应不滚动仅聚焦
+    if (!(baseB.rect && baseB.rect.top <= 200 && baseB.rect.top >= -60)) {
       throw new Error(`前置失败：形态 b 应顶对齐（rect.top=${baseB.rect?.top}）`);
     }
     await T.cardBtn(T.cardByIndex(page, 1), 'profile-edit').dispatchEvent('click');
@@ -131,7 +145,7 @@ try {
   const extId = await T.getExtId(ctxA2);
   const page = await T.openOptions(ctxA2, extId);
   await T.expandAll(page);
-  await T.expectFormOutside(page);
+  await T.expectFormOutside(page, 'model-preset');
   await T.cardBtn(T.cardByIndex(page, 13), 'profile-edit').dispatchEvent('click');
   await T.sleep(2000);
   await assertScrollFocus(rec, 'S1-01b', page);
@@ -149,7 +163,7 @@ try {
   const extId = await T.getExtId(ctxB);
   const page = await T.openOptions(ctxB, extId);
   await T.expandAll(page);
-  await T.expectFormOutside(page);
+  await T.expectFormOutside(page, 'model-preset');
   await T.startScrollSampler(page);
   await T.cardBtn(T.cardByIndex(page, 13), 'profile-edit').dispatchEvent('click');
   await T.sleep(2200);

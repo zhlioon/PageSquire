@@ -68,11 +68,10 @@ try {
     await page.getByTestId('llm-base-url').fill(mockB.url);
     await T.modelInput(page).fill('m-pb');
     await page.getByTestId('llm-api-key').fill('sk-qa-pb');
-    await T.nameInput(page).fill('T4配置B');
     await page.getByTestId('btn-save').click();
     await sleep(900);
     const st = await T.readModelState(page);
-    const newB = st.profiles.find((p) => p.name === 'T4配置B');
+    const newB = st.profiles.find((p) => p.model === 'm-pb'); // 0.4.4：新建态自动命名=模型名
     if (!newB || st.meta.activeId !== newB.id) throw new Error(`前置失败：B 未启用（activeId=${st.meta.activeId}）`);
     rec.record(
       'F2-09b 前置：设置页新建 B 已启用',
@@ -142,7 +141,7 @@ try {
     await sleep(400);
     const menu = hostPage.locator('[data-testid="ps-model-menu"]');
     const items = await menu.locator('[data-testid="model-menu-item"]').allTextContents();
-    const listOk = items.length === 2 && items.some((t) => t.includes('T4配置A')) && items.some((t) => t.includes('T4配置B'));
+    const listOk = items.length === 2 && items.some((t) => t.includes('T4配置A')) && items.some((t) => t.includes('m-pb'));
     const checkedBefore = await menu.locator('[data-testid="model-menu-item"][aria-checked="true"]').getAttribute('data-mid');
     // 键盘抽验：↓ 移动后 Enter 采纳（切换到另一份）
     await hostPage.keyboard.press('ArrowDown');

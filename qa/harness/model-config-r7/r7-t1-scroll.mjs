@@ -1,6 +1,8 @@
 // R7 套件 t1：A1 编辑落点三窗口 + A2 添加落点三窗口 + A4 目标在视口内（CHECKLIST：A 组）
 // 新口径：点击后「配置名称」标签完整可见（top ≥ 顶栏底、不被 50px 吸顶顶栏遮挡、label 与 input 都在视口内）
 // + activeElement=#setting-modelName；添加场景追加表单上方提示行（modelNotice）完整可见。
+// 0.4.4 适配：新建态不渲染「配置名称」——A2 添加落点改为厂家／套餐下拉（#model-preset）同口径；
+// A1/A4 编辑落点不变。
 import * as T from './lib-r7.mjs';
 
 const rec = T.makeRecorder('r7-t1-scroll');
@@ -34,16 +36,17 @@ try {
   }
 
   // A2-1：添加落点（含 modelNotice 提示行）
+  // 0.4.4 语义变更：新建态不渲染「配置名称」，落点/聚焦为厂家／套餐下拉（#model-preset）
   try {
     await T.reloadAndWait(page);
     await prep(page);
     await T.addBtn(page).dispatchEvent('click');
     await T.sleep(2000);
-    const st = await T.assertLanding(rec, 'A2-1 添加落点(1280×900, 含提示行)', page, { withNotice: true });
-    const v = await T.nameInput(page).inputValue();
+    const st = await T.assertLanding(rec, 'A2-1 添加落点(1280×900, 含提示行)', page, { withNotice: true, targetId: 'model-preset' });
+    const nameGone = await page.evaluate(() => document.querySelectorAll('#setting-modelName').length);
     rec.record(
-      `A2-1b 新建空表单（名称框=${JSON.stringify(v)} 提示=${JSON.stringify(st.noticeText.slice(0, 30))}）`,
-      v === '' && st.noticeText.length > 0,
+      `A2-1b 新建空表单（名称框数=${nameGone} 提示=${JSON.stringify(st.noticeText.slice(0, 30))}）`,
+      nameGone === 0 && st.noticeText.length > 0,
     );
     await T.shotViewport(page, 't1-a2-1-900-add.png');
   } catch (e) {
@@ -52,11 +55,12 @@ try {
   }
 
   // A4：目标已在视口内 → 无异常滚动、仅聚焦
+  // 0.4.4：点击前新建态无名称框，几何前置改探 #model-preset；点击后编辑态落点断言不变
   try {
     await T.reloadAndWait(page);
     await T.expandAll(page);
-    await T.scrollFormIntoViewOffset(page, 150);
-    const base = await T.landingProbe(page);
+    await T.scrollFormIntoViewOffset(page, 150, 'model-preset');
+    const base = await T.landingProbe(page, 'model-preset');
     if (!(base.label && base.label.top >= 80 && base.label.bottom <= base.vh && base.input.bottom <= base.vh)) {
       throw new Error(`前置失败：表单应完整可见且距顶 ≥80px（label.top=${base.label?.top?.toFixed(0)}）`);
     }
@@ -100,7 +104,7 @@ try {
     await prep(page);
     await T.addBtn(page).dispatchEvent('click');
     await T.sleep(2200);
-    await T.assertLanding(rec, 'A2-2 添加落点(1280×620, 含提示行)', page, { withNotice: true });
+    await T.assertLanding(rec, 'A2-2 添加落点(1280×620, 含提示行)', page, { withNotice: true, targetId: 'model-preset' });
     await T.shotViewport(page, 't1-a2-2-620-add.png');
   } catch (e) {
     rec.record('A2-2 添加落点(1280×620, 含提示行)', false, String(e).slice(0, 220));
@@ -131,7 +135,7 @@ try {
     await prep(page);
     await T.addBtn(page).dispatchEvent('click');
     await T.sleep(2400);
-    await T.assertLanding(rec, 'A2-3 添加落点(390×844, 含提示行)', page, { withNotice: true });
+    await T.assertLanding(rec, 'A2-3 添加落点(390×844, 含提示行)', page, { withNotice: true, targetId: 'model-preset' });
     await T.shotViewport(page, 't1-a2-3-390-add.png');
   } catch (e) {
     rec.record('A2-3 添加落点(390×844, 含提示行)', false, String(e).slice(0, 220));

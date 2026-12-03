@@ -59,7 +59,8 @@ try {
     const model = await val('llm-model');
     const key = await val('llm-api-key');
     const name = await page.locator('#setting-modelName').inputValue().catch(() => null);
-    rec.record('R1-02 新建配置初始为空', url === '' && model === '' && key === '' && name === '',
+    // 0.4.4：新建态不渲染「配置名称」（自动命名），字段缺席（null）同属「初始为空」口径
+    rec.record('R1-02 新建配置初始为空', url === '' && model === '' && key === '' && (name ?? '') === '',
       `url=${JSON.stringify(url)} model=${JSON.stringify(model)} key=${JSON.stringify(key)} name=${JSON.stringify(name)}`);
     await shot(page, 'r1-02-new-profile.png');
   } catch (e) { rec.record('R1-02 新建配置初始为空', false, String(e).slice(0, 160)); }
