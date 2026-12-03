@@ -626,9 +626,10 @@ const SHELL_CSS = `
   overflow: auto;
   overscroll-behavior: contain;
   padding: var(--ps-space-3);
-  border: 1px solid var(--ps-border-default);
+  /* 与白底主面板分层：强边界 + 轻分区底 + 弹出阴影，浮层在浅/深网页上均一眼可辨 */
+  border: 1px solid var(--ps-border-strong);
   border-radius: var(--ps-radius-control);
-  background: var(--ps-surface-raised);
+  background: var(--ps-surface-inset);
   box-shadow: var(--ps-shadow-pop);
   color: var(--ps-text-primary);
   font-size: var(--ps-font-caption);
@@ -641,6 +642,9 @@ const SHELL_CSS = `
 .quote-popover-content { flex: 1; min-width: 0; }
 .quote-popover-content blockquote, .quote-editor blockquote {
   margin: 0;
+  /* 复用引用块左竖线风格（与 .quote-row-detail blockquote 一致）标记摘录 */
+  border-inline-start: 2px solid var(--ps-border-warm);
+  padding-inline-start: var(--ps-space-2);
   max-height: 100px;
   overflow: auto;
   overscroll-behavior: contain;
