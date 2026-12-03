@@ -8,7 +8,9 @@
 // 6. 网页外失焦收起（空白处、iframe、扩展 popup、工具栏去抖、面板内不误关；切标签/切窗口不收起）
 // 0.4.3 追加：
 // 14. 原位追问浮窗与白色主面板分层（强边界 + 轻分区底 + 弹出阴影；内输入框纯白；摘录左竖线）
-// 15~17. 原位追问输入框按键与底部聊天框一致（Enter 直接发送、Shift+Enter 换行、IME 组合态不触发；全空不发送；连同底部内容一起发）
+// 0.4.4 修订（15~17）：原位追问浮窗改为「逐条录入、汇总后统一提交」——Enter 确认本条保存到底部输入框（不发送）、
+//       Shift+Enter 换行、IME 组合态（isComposing / keyCode 229）不触发；空内容按 Enter 等同「完成」（引用保留）；
+//       多处逐条录入后在底部汇总一次发送，正文按序包含每处摘录与问题，发送后草稿清空。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -779,11 +781,11 @@ try {
     `editor=${JSON.stringify(narrowEditor)} popoverInside=${narrowPopover}`,
   );
 
-  // ==================== I14 ~ I17：原位追问浮窗视觉层次 + Enter 发送（0.4.3） ====================
-  // 新会话重新种一段回答，保证引用草稿从空开始
+  // ==================== I14 ~ I17：原位追问浮窗视觉层次 + 逐条录入汇总发送（0.4.4） ====================
+  // 新会话重新种一段回答，保证引用草稿从空开始；三段摘录分别供 I14 / I16 / I17 划选（I17 需第三处独立的底部选段）
   await pageA.getByTestId('btn-new-chat').click();
   await sleep(400);
-  llmReplyText = `${TOP_SNIPPET}\n\n${MID_SNIPPET}`;
+  llmReplyText = `${TOP_SNIPPET}\n\n${MID_SNIPPET}\n\n${BOT_SNIPPET}`;
   await pageA.getByTestId('ps-composer').fill('I14 请输出一段说明');
   await pageA.getByTestId('btn-send').click();
   await pageA.locator('[data-quote-source]').first().waitFor({ state: 'visible', timeout: 10000 });
@@ -847,7 +849,8 @@ try {
     `editor=${JSON.stringify(edStyle)} input=${JSON.stringify(qStyle)} quote=${JSON.stringify(bqStyle)} panelBg=${panelBg?.backgroundColor}`,
   );
 
-  // I15：按键与底部聊天框一致——Shift+Enter 换行不发送、IME 组合态（isComposing / keyCode 229）Enter 不发送、Enter 直接发送
+  // I15：逐条录入——Shift+Enter 换行不保存、IME 组合态（isComposing / keyCode 229）Enter 不触发、Enter 确认本条：
+  // 浮窗关闭、全程不发送、本处引用连同追问保存到底部（1 处引用）、焦点回底部输入框
   const reqBeforeKeys = capturedBodies.length;
   await quoteInput.fill('I15 第一行');
   await quoteInput.press('Shift+Enter');
@@ -858,62 +861,79 @@ try {
     q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true, composed: true }));
   });
   await sleep(250);
-  const noSendBeforeEnter = capturedBodies.length === reqBeforeKeys && (await editor.isVisible());
+  const noSaveBeforeEnter = capturedBodies.length === reqBeforeKeys && (await editor.isVisible()) && (await activeTestid(pageA)) === 'quote-question';
   await quoteInput.press('Enter');
   await editor.waitFor({ state: 'hidden', timeout: 5000 });
-  await waitStreamDone(pageA);
-  const i15User = lastUserText();
+  await sleep(300); // 留出意外请求的窗口，确认 Enter 保存全程不发送
+  const i15Focus = await activeTestid(pageA);
   rec.record(
-    'I15-quote-editor-enter-send-shift-newline-ime',
+    'I15-quote-editor-enter-save-to-composer',
     taValue === 'I15 第一行\n第二行' &&
-      noSendBeforeEnter &&
-      capturedBodies.length === reqBeforeKeys + 1 &&
-      i15User.startsWith('【本轮引用的书童回答选段】') &&
-      i15User.includes('针对该段的问题：I15 第一行\n第二行') &&
-      (await summary.count()) === 0 &&
+      noSaveBeforeEnter &&
+      capturedBodies.length === reqBeforeKeys &&
+      (await summary.count()) === 1 &&
+      ((await summary.textContent()) ?? '').trim() === '1 处引用' &&
+      i15Focus === 'ps-composer' &&
       (await composer.inputValue()) === '',
-    `value=${JSON.stringify(taValue)} noSendBeforeEnter=${noSendBeforeEnter} reqDelta=${capturedBodies.length - reqBeforeKeys} head=${i15User.slice(0, 40)} summaryLeft=${await summary.count()}`,
+    `value=${JSON.stringify(taValue)} noSaveBeforeEnter=${noSaveBeforeEnter} reqDelta=${capturedBodies.length - reqBeforeKeys} summary=${await summary.count()} focus=${i15Focus}`,
   );
 
-  // I16：全空按 Enter 不发送、浮窗保持、焦点不丢
+  // I16：空内容按 Enter 等同「完成」——浮窗关闭、本处引用保留（不带问题）、不发送、焦点回底部输入框
   await scrollToTop();
   await (await selectTextInSource(pageA, MID_SNIPPET)).click();
   await editor.waitFor({ state: 'visible' });
   const reqBeforeEmpty = capturedBodies.length;
   await quoteInput.press('Enter');
-  await sleep(250);
-  const emptyKept = (await editor.isVisible()) && (await activeTestid(pageA)) === 'quote-question';
+  await editor.waitFor({ state: 'hidden', timeout: 5000 });
+  await sleep(300);
+  const i16Focus = await activeTestid(pageA);
   rec.record(
-    'I16-quote-editor-empty-enter-no-send',
-    capturedBodies.length === reqBeforeEmpty && emptyKept && (await summary.count()) === 1,
-    `reqDelta=${capturedBodies.length - reqBeforeEmpty} editorKept=${emptyKept} summary=${await summary.count()}`,
+    'I16-quote-editor-empty-enter-saves-quote',
+    capturedBodies.length === reqBeforeEmpty &&
+      ((await summary.textContent()) ?? '').trim() === '2 处引用' &&
+      i16Focus === 'ps-composer',
+    `reqDelta=${capturedBodies.length - reqBeforeEmpty} summary=${(await summary.textContent())?.trim()} focus=${i16Focus}`,
   );
-  await editor.getByRole('button', { name: '完成' }).click();
-  await editor.waitFor({ state: 'hidden' });
 
-  // I17：连同底部输入与其他引用一起发出（首行为底部文字、追问各带序号），发送后焦点回底部输入框
-  await scrollToTop();
-  await (await selectTextInSource(pageA, TOP_SNIPPET)).click();
+  // I17：多处逐条录入后汇总一次发送——第三处录入按 Enter 保存为「3 处引用」，底部填总问题后 Enter 恰好发出一次请求：
+  // 用户消息首行为底部文字，其后按序包含每处摘录与「针对该段的问题」（无追问的选段不带该行）；发送后草稿清空、焦点留在底部输入框
+  await pageA.evaluate(() => {
+    const msgs = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('.messages');
+    msgs.scrollTop = msgs.scrollHeight;
+  });
+  await sleep(150);
+  await (await selectTextInSource(pageA, BOT_SNIPPET)).click();
   await editor.waitFor({ state: 'visible' });
-  await quoteInput.fill('  I17 追问  ');
-  await composer.fill('  I17 主问题  ');
-  const reqBeforeFull = capturedBodies.length;
+  await quoteInput.fill('I17 第三处追问');
   await quoteInput.press('Enter');
   await editor.waitFor({ state: 'hidden', timeout: 5000 });
+  const i17Summary3 = ((await summary.textContent()) ?? '').trim();
+  llmReplyText = '汇总回答已生成。';
+  await composer.fill('  I17 总问题  ');
+  const reqBeforeSend = capturedBodies.length;
+  await composer.press('Enter');
+  // 发送是异步链（落盘 → 建流 → 后台请求）：先等请求体真的到达 mock，再等流结束，避免 waitStreamDone 在流未开始时抢跑
+  const reqDeadline = Date.now() + 10000;
+  while (capturedBodies.length <= reqBeforeSend && Date.now() < reqDeadline) await sleep(100);
   await waitStreamDone(pageA);
   const i17User = lastUserText();
-  const i17FirstLine = i17User.split('\n')[0] ?? '';
   const i17Focus = await activeTestid(pageA);
+  const pos = (needle) => i17User.indexOf(needle);
   rec.record(
-    'I17-quote-editor-enter-sends-composer-plus-quotes',
-    capturedBodies.length === reqBeforeFull + 1 &&
-      i17FirstLine === 'I17 主问题' &&
-      i17User.includes('【选段 1】') &&
-      i17User.includes('针对该段的问题：I17 追问') &&
+    'I17-quote-entries-aggregate-single-send',
+    i17Summary3 === '3 处引用' &&
+      capturedBodies.length === reqBeforeSend + 1 &&
+      i17User.startsWith('I17 总问题') &&
+      pos('【选段 1】') >= 0 && pos('【选段 1】') < pos('【选段 2】') && pos('【选段 2】') < pos('【选段 3】') &&
+      pos(TOP_SNIPPET.slice(2)) >= 0 && pos(TOP_SNIPPET.slice(2)) < pos(MID_SNIPPET.slice(2)) && pos(MID_SNIPPET.slice(2)) < pos(BOT_SNIPPET.slice(2)) &&
+      i17User.includes('针对该段的问题：I15 第一行\n第二行') &&
+      i17User.includes('针对该段的问题：I17 第三处追问') &&
+      i17User.split('针对该段的问题：').length === 3 && // 仅两处带追问；中间空追问的选段不生成问题行
+      pos('针对该段的问题：I15 第一行\n第二行') < pos('针对该段的问题：I17 第三处追问') &&
       (await summary.count()) === 0 &&
       (await composer.inputValue()) === '' &&
       i17Focus === 'ps-composer',
-    `reqDelta=${capturedBodies.length - reqBeforeFull} firstLine=${JSON.stringify(i17FirstLine)} focus=${i17Focus} summaryLeft=${await summary.count()}`,
+    `summary3=${i17Summary3} reqDelta=${capturedBodies.length - reqBeforeSend} head=${i17User.slice(0, 30)} qCount=${i17User.split('针对该段的问题：').length - 1} summaryLeft=${await summary.count()} composer=${JSON.stringify(await composer.inputValue())} focus=${i17Focus}`,
   );
 
   // ==================== I09 ~ I11：网页外失焦收起 ====================
