@@ -265,7 +265,7 @@ chrome.commands.onCommand.addListener(async (command) => {
 /** 点击工具栏图标：普通页面直接呼出/收起浮窗（B 站视频页为 popup 控制台，见动态 setPopup） */
 chrome.action.onClicked.addListener(async (tab) => {
   if (!tab.id) return;
-  const r = await summonFloating(tab.id, 'ui.toggle');
+  const r = await summonFloating(tab.id, 'ui.toggle', 'action');
   if (!r.ok) await notify('书童', r.message ?? '当前页面不支持浮窗');
 });
 
@@ -277,9 +277,11 @@ chrome.action.onClicked.addListener(async (tab) => {
 async function summonFloating(
   tabId: number,
   command: 'ui.show' | 'ui.toggle',
+  source?: 'action',
 ): Promise<{ ok: boolean; message?: string }> {
+  const payload = source ? { type: command, source } : { type: command };
   try {
-    await chrome.tabs.sendMessage(tabId, { type: command });
+    await chrome.tabs.sendMessage(tabId, payload);
     return { ok: true };
   } catch {
     try {
@@ -292,7 +294,7 @@ async function summonFloating(
     }
     for (let i = 0; i < 3; i++) {
       try {
-        await chrome.tabs.sendMessage(tabId, { type: command });
+        await chrome.tabs.sendMessage(tabId, payload);
         return { ok: true };
       } catch {
         await new Promise((r) => setTimeout(r, 350));
@@ -315,11 +317,27 @@ async function refreshActionPopup(tabId: number, url?: string): Promise<void> {
   } catch { /* tab 可能已关闭 */ }
 }
 
-chrome.tabs.onActivated.addListener(({ tabId }) => {
+/** 追踪各窗口当前活跃标签与上一个聚焦窗口，用于标签/窗口切换时通知失焦页收起浮窗。 */
+const activeTabByWindow = new Map<number, number>();
+let lastFocusedWindowId: number | null = null;
+
+function notifyCollapseTab(tabId: number | undefined): void {
+  if (!tabId) return;
+  void chrome.tabs.sendMessage(tabId, { type: 'ui.collapse' }).catch(() => undefined);
+}
+
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  const prevTabId = activeTabByWindow.get(windowId);
+  activeTabByWindow.set(windowId, tabId);
+  if (prevTabId && prevTabId !== tabId) notifyCollapseTab(prevTabId);
   void chrome.tabs
     .get(tabId)
     .then((t) => refreshActionPopup(tabId, t.url))
     .catch(() => undefined);
+});
+
+chrome.tabs.onRemoved.addListener((tabId, { windowId }) => {
+  if (activeTabByWindow.get(windowId) === tabId) activeTabByWindow.delete(windowId);
 });
 
 chrome.tabs.onCreated.addListener((tab) => {
@@ -333,21 +351,52 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
-  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  const prevWindowId = lastFocusedWindowId;
+  if (prevWindowId !== null && prevWindowId !== windowId) {
+    const prevTabId = activeTabByWindow.get(prevWindowId);
+    if (prevTabId) {
+      notifyCollapseTab(prevTabId);
+    } else {
+      void chrome.tabs
+        .query({ active: true, windowId: prevWindowId })
+        .then(([prevTab]) => notifyCollapseTab(prevTab?.id))
+        .catch(() => undefined);
+    }
+  }
+  if (windowId === chrome.windows.WINDOW_ID_NONE) {
+    lastFocusedWindowId = null;
+    return;
+  }
+  lastFocusedWindowId = windowId;
   void (async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, windowId });
-      if (tab?.id) await refreshActionPopup(tab.id, tab.url);
+      if (tab?.id) {
+        activeTabByWindow.set(windowId, tab.id);
+        await refreshActionPopup(tab.id, tab.url);
+      }
     } catch { /* ignore */ }
   })();
+});
+
+chrome.windows.onRemoved.addListener((windowId) => {
+  activeTabByWindow.delete(windowId);
+  if (lastFocusedWindowId === windowId) lastFocusedWindowId = null;
 });
 
 /** 启动全量补配：扩展安装/重载时已存在的标签页收不到 onActivated/onCreated */
 async function sweepActionPopups(): Promise<void> {
   const tabs = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
   for (const t of tabs) {
-    if (t.id) await refreshActionPopup(t.id, t.url);
+    if (t.id) {
+      if (t.active && typeof t.windowId === 'number') activeTabByWindow.set(t.windowId, t.id);
+      await refreshActionPopup(t.id, t.url);
+    }
   }
+  try {
+    const focused = await chrome.windows.getLastFocused();
+    if (focused.focused && typeof focused.id === 'number') lastFocusedWindowId = focused.id;
+  } catch { /* ignore */ }
 }
 
 // ---- offscreen 生命周期 ----

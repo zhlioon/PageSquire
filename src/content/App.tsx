@@ -387,6 +387,9 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 面板可见性实时镜像（finishAssistant 收尾与已读判定时读取，避免异步闭包滞后一帧） */
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  /** 最近一次因页面/窗口失焦触发的收起时刻（避免点击工具栏图标时先 blur 收起再被 action.onClicked 反手重开） */
+  const lastBlurCollapseAtRef = useRef(0);
+  const collapsePanelRef = useRef<(byBlur?: boolean) => void>(() => {});
   /** 发送锁：在任何 await 之前同步置位，杜绝双发竞态 */
   const sendingRef = useRef(false);
   /** 当前流式占位 mid 与完成标志 */
@@ -721,8 +724,15 @@ export function App({ setHostPos, drainPending }: Props) {
       _sender: unknown,
       sendResponse: (response?: unknown) => void,
     ) => {
-      const m = msg as { type?: string; taskId?: string; target?: string };
-      if (m?.type === 'ui.toggle') toggle();
+      const m = msg as { type?: string; taskId?: string; target?: string; source?: string };
+      if (m?.type === 'ui.toggle') {
+        if (m.source === 'action' && !visibleRef.current && Date.now() - lastBlurCollapseAtRef.current < 300) {
+          lastBlurCollapseAtRef.current = 0;
+          return false;
+        }
+        toggle();
+      }
+      if (m?.type === 'ui.collapse') collapsePanelRef.current(true);
       if (m?.type === 'ui.show') show();
       if (m?.type === 'ui.newChat') void onSummonNewChat();
       if (m?.type === 'task.locate' || m?.type === 'ui.openReview') void locateTaskCard(m.taskId);
@@ -2355,24 +2365,52 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  // 按下浮窗外网页区域（主键）→ 立即收起面板（pointerdown 阶段响应，不等 click 合成，
-  // 重页面主线程阻塞时 click 派发明显滞后；对话不中断，流式继续后台落盘）
+  const collapsePanel = (byBlur = false) => {
+    if (!visibleRef.current) return;
+    if (byBlur) lastBlurCollapseAtRef.current = Date.now();
+    void flushCurrentDrafts();
+    captureScrollNow();
+    resetTaskCards();
+    setQuoteEditor(null);
+    visibleRef.current = false;
+    setVisible(false);
+    updateUiMirror({ v: 0 });
+    void setUiState({ floatingVisible: false });
+  };
+  collapsePanelRef.current = collapsePanel;
+
+  // 按下浮窗外网页区域（主键）或焦点离开当前网页（地址栏/菜单/iframe/切换标签页/切换窗口）→ 收起面板
+  // （pointerdown 阶段响应，不等 click 合成；对话不中断，流式继续后台落盘，收起前先落盘当前草稿）
   useEffect(() => {
     if (!visible) return;
     const host = document.getElementById('__pagesquire_host__');
     if (!host) return;
+    let blurTimer: ReturnType<typeof setTimeout> | undefined;
     const onDown = (e: PointerEvent) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return; // 右键/中键不收起
       if (host.contains(e.target as Node)) return; // 浮窗内（含胶囊）按下不收起
-      captureScrollNow(); // U5b：收起前记录阅读位置
-      resetTaskCards(); // B2：收起面板 → 任务卡片消失
-      visibleRef.current = false;
-      setVisible(false);
-      updateUiMirror({ v: 0 });
-      void setUiState({ floatingVisible: false });
+      collapsePanel(false);
+    };
+    const onBlur = () => {
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        const active = document.activeElement;
+        const inPageIframe = active instanceof HTMLIFrameElement && !host.contains(active);
+        if (!document.hasFocus() || inPageIframe) collapsePanel(true);
+      }, 0);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') collapsePanel(true);
     };
     document.addEventListener('pointerdown', onDown, true);
-    return () => document.removeEventListener('pointerdown', onDown, true);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearTimeout(blurTimer);
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [visible]);
 
   /** A3 Esc 逐层关闭（a3.js 顺序）：确认弹层 → transcript/pagefull（先回 sources）→ 其他 layer →
