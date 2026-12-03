@@ -261,6 +261,11 @@ const SHELL_CSS = `
 .answer-head .answer-dot { width: 4px; height: 4px; background: var(--ps-action-primary); border-radius: 50%; flex: none; }
 .generating { color: var(--ps-action-text); font-size: var(--ps-font-caption); display: flex; align-items: center; gap: 6px; }
 .breathing { width: 5px; height: 5px; border-radius: 50%; background: var(--ps-action-primary); animation: ps-breathe 1s ease-in-out infinite; }
+.stream-status { display: block; color: var(--ps-text-secondary); font-size: var(--ps-font-body-lg); line-height: var(--ps-line-height-reading); }
+.stream-status-dots { display: inline-flex; }
+.stream-status-dots span { animation: ps-status-dot 1.2s ease-in-out infinite; }
+.stream-status-dots span:nth-child(2) { animation-delay: 0.2s; }
+.stream-status-dots span:nth-child(3) { animation-delay: 0.4s; }
 .stream-cursor::after {
   content: "";
   display: inline-block;
@@ -278,7 +283,7 @@ const SHELL_CSS = `
   overflow-wrap: anywhere;
 }
 .answer-content p { margin: 0 0 15px; white-space: pre-wrap; }
-.answer-content > :last-child { margin-bottom: 0; }
+.answer-content > :last-child, .answer-content > div > :last-child { margin-bottom: 0; }
 .answer-content strong { font-weight: 600; }
 .answer-content h1, .answer-content h2 { font-size: var(--ps-font-section); font-weight: 500; line-height: 1.65; margin: 18px 0 12px; }
 .answer-content h3, .answer-content h4 { font-size: var(--ps-font-body-lg); font-weight: 600; margin: 18px 0 10px; }
@@ -1132,6 +1137,7 @@ const SHELL_CSS = `
 .launcher.is-generating { animation: ps-arrive 0.2s ease, ps-ball-glow 2.4s ease-in-out infinite; }
 
 @keyframes ps-breathe { 50% { opacity: 0.3; } }
+@keyframes ps-status-dot { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
 @keyframes ps-ball-glow {
   0%, 100% {
     border-color: var(--ps-border-warm);
@@ -1161,6 +1167,7 @@ const SHELL_CSS = `
 @media (prefers-reduced-motion: reduce) {
   .launcher, .launcher.is-generating { animation: none; } /* is-generating 降级为常态无光晕 */
   .breathing, .stream-cursor::after { animation: none; }
+  .stream-status-dots span { animation: none; opacity: 1; }
   .note-card { transition: none; }
 }
 

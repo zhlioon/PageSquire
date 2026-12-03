@@ -2649,18 +2649,14 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 流式状态文字的单一来源：工具动作优先于搜索阶段（两者正常不会同时出现）；null = 无进行中动作。
    *  A（状态收敛）：正文区是状态的唯一载体——头部只留「书童」标识、输入区不再有状态提示 */
   const statusLabel = toolStatus ?? (searchStage ? (searchStage === 'search' ? '正在搜索' : '正在读取网页') : null);
-  /** 状态行（呼吸圆点 + 状态文字 + testid）：占位形态（无正文）与正文下方形态（有正文）复用同一渲染。
-   *  testid 约定保持不变（stream-tool-status/stream-search-status，QA 按「可见」等待），两种形态同挂；
-   *  颜色次要文字色、字号沿用 .generating 的 caption，间距走共享尺度 token */
   const renderStatusRow = (label: string, extraStyle?: string) => (
     <span
-      class="generating"
+      class="stream-status"
       role="status"
-      data-testid={toolStatus ? 'stream-tool-status' : searchStage ? 'stream-search-status' : undefined}
-      style={`color:var(--ps-text-secondary)${extraStyle ? `;${extraStyle}` : ''}`}
+      data-testid={toolStatus ? 'stream-tool-status' : searchStage ? 'stream-search-status' : 'stream-placeholder'}
+      style={extraStyle}
     >
-      <span class="breathing" />
-      {`${label}…`}
+      {label}<span class="stream-status-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
     </span>
   );
   const streamingView = streaming ? (
@@ -2676,12 +2672,10 @@ export function App({ setHostPos, drainPending }: Props) {
         {streamText ? (
           <>
             <div dangerouslySetInnerHTML={{ __html: renderMarkdown(streamText) }} />
-            {statusLabel ? renderStatusRow(statusLabel, 'margin-top:var(--ps-space-2)') : null}
+            {statusLabel ? renderStatusRow(statusLabel, 'margin-top:var(--ps-space-3)') : null}
           </>
         ) : (
-          <span style="color:var(--ps-text-secondary)" data-testid="stream-placeholder">
-            {statusLabel ? renderStatusRow(statusLabel) : '思考中…'}
-          </span>
+          renderStatusRow(statusLabel ?? '思考中')
         )}
       </div>
     </article>
