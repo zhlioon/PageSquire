@@ -12,6 +12,10 @@
 // 本轮（模型微调轮）：
 // - 新建配置保存成功后默认切换为使用该配置（编辑保存不改使用状态）；回执区分两场景
 // - 配置名称上限 30 字符：输入框 maxLength、套餐标签/模型名回退防御性截断、卡片名称单行省略
+// 0.4.4（添加模型自动命名）：
+// - 新建态不再渲染「配置名称」输入框（编辑态照旧），名称按 profile-name.ts 自动生成：
+//   「厂家／套餐」下拉所示套餐 → 套餐标签，否则 → 模型名（截断 30）；向导第①步与常规页同一规则
+// - 「添加模型配置」落点与聚焦改为厂家／套餐下拉（新建态首字段）；编辑态落点仍是配置名称
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChild } from 'preact';
 import type { Settings } from '../shared/types';
@@ -44,6 +48,7 @@ import {
 import { Logo, Icon } from '../shared/ui/Icon';
 import { ModelNameCombobox } from '../shared/ui/ModelNameCombobox';
 import { entersWizard, wizardStepFromDraft } from './wizard-rule';
+import { autoProfileName } from './profile-name';
 import '../shared/design/tokens.css';
 import '../shared/design/base.css';
 import '../shared/design/components.css';
@@ -597,18 +602,23 @@ export function App() {
     void clearWizardDraftPart('llm');
   }
 
-  /** 交互微调（r6 引入，r7 修正落点）：编辑/新建落地后把视口滚到表单区并聚焦首个字段
-   *  （配置名称），消除点击卡片「编辑」/「添加模型配置」后表单状态变化在视口外的问题。
+  /** 交互微调（r6 引入，r7 修正落点；0.4.4 支持新建态首字段）：编辑/新建落地后把视口滚到
+   *  表单区并聚焦首个字段，消除点击卡片「编辑」/「添加模型配置」后表单状态变化在视口外的问题。
+   *  0.4.4：新建态不渲染「配置名称」，首字段是厂家／套餐下拉（target='preset'）；
+   *  编辑态首字段仍是配置名称（target='name'）。
    *  r7：吸顶顶栏（.opt-topbar，高 50px）会盖住 scrollIntoView block:'start' 的落点
    *  （输入框顶到视口 0 被横条整个遮挡），改为手动 scrollTo——
    *  锚点优先取表单正上方的引导行（「添加」场景 modelNotice「请选择厂家…」紧邻
-   *  配置名称 field-group 上方，用户要求引导行一并完整可见；该行不渲染时回退
-   *  「配置名称」field-group 整行 = 标签+输入框）；偏移 = 顶栏 50px + 呼吸间距
+   *  首字段 field-group 上方，用户要求引导行一并完整可见；该行不渲染时回退
+   *  首字段 field-group 整行 = 标签+输入框）；偏移 = 顶栏 50px + 呼吸间距
    *  24px（--ps-space-6）= 74px，保证「标签/提示行 top ≥ 顶栏底 50px」不被遮挡。
    *  光标仍聚焦输入框（preventScroll）；prefers-reduced-motion 时瞬时跳转。
+   *  0.4.4：两条路径都延迟到渲染提交后执行（setTimeout 0）——新建态会移除「配置名称」行、
+   *  追加引导行；从新建态进入编辑态时「配置名称」行此时才插入 DOM。同步执行读到的是
+   *  旧布局（目标行尚未出现/尚未移除），落点错位或直接找不到目标。
    *  调用点均在 withDirtyGuard 的实际执行路径内（丢弃确认层「确认」之后才发生，取消不滚动） */
-  function focusModelForm() {
-    const input = document.getElementById('setting-modelName');
+  function focusModelForm(target: 'name' | 'preset' = 'name') {
+    const input = document.getElementById(target === 'preset' ? 'model-preset' : 'setting-modelName');
     if (!input) return;
     const group = input.closest('.field-group');
     const notice = document.querySelector('[data-testid=model-notice]');
@@ -632,7 +642,7 @@ export function App() {
     setProfileProvider(p.provider); setProfileOriginal(p); setLlmTest({ phase: 'idle' });
     setKeyNotice('');
     loadPresetState(p.baseUrl, p.protocol, p.provider);
-    focusModelForm();
+    setTimeout(() => focusModelForm('name'), 0);
   }
 
   /** 显式编辑（本轮）：「切换」仅改使用状态——不载入表单、不清空用户可能正在进行的输入。
@@ -680,13 +690,14 @@ export function App() {
     setPlanSel(null); setPlanSource('none'); setDetectedProvider(null); setUrlSource('empty');
   }
 
-  /** 新建配置（需求 1）：URL 与模型名初始为空，不默认填入任何厂家或模型 */
+  /** 新建配置（需求 1）：URL 与模型名初始为空，不默认填入任何厂家或模型。
+   *  0.4.4：新建态不渲染「配置名称」，落点与聚焦为厂家／套餐下拉 */
   function startNewProfile() {
     if (profiles.length >= 20) { setModelNotice('最多保存 20 份配置，请先删除一份。'); return; }
     resetFormToNew();
     setSave({ phase: 'idle' });
     setModelNotice('请选择厂家或手动填写，完成后点击保存设置。');
-    focusModelForm();
+    setTimeout(() => focusModelForm('preset'), 0);
   }
 
   /** 需求 7/8：厂家／套餐下拉。选择后填协议与预设 URL；用户已手填 URL 时保留手填值并提供「使用预设地址」 */
@@ -726,8 +737,9 @@ export function App() {
     setS(next);
     setPlanSel({ provider, label }); setPlanSource('user'); setDetectedProvider(null);
     setUrlSource(keepManual ? 'manual' : 'preset');
-    // 名称留空时自动填套餐标签；防御性截断到 30（现最长标签 22 字，正常不触发）
-    if (!profileName.trim()) setProfileName(label.slice(0, 30));
+    // 0.4.4：不再把套餐标签自动填进「配置名称」——新建态该字段已不渲染，名称由保存时的
+    // autoProfileName 按下拉当前所示套餐生成（换套餐即跟最新选择，不会停留在旧套餐）；
+    // 编辑态名称框总有值（载入档案名），原「仅留空时填充」分支实际不会触发
     setLlmTest({ phase: 'idle' });
   }
 
@@ -987,8 +999,9 @@ export function App() {
       if (!opts?.skipLlmProfile && (s.llmApiKey.trim() || profileId)) {
         const isNewProfile = !profileId; // 本次保存走新建路径（profileId 为空）
         const providerName = planSel?.provider ?? detectedProvider ?? (profileProvider.trim() || '自定义');
-        // 名称回退分支（名称留空时用模型名）截断到 30；用户输入的名称不在此截断
-        const p: ModelProfile = { id: profileId || crypto.randomUUID(), name: profileName.trim() || s.llmModel.trim().slice(0, 30), provider: providerName, protocol: s.llmProtocol ?? 'chat-completions', baseUrl: s.llmBaseUrl.trim(), apiKey: s.llmApiKey, model: s.llmModel.trim() };
+        // 名称：编辑态用户输入优先；留空/新建态按自动规则（下拉所示套餐 → 套餐标签，否则 →
+        // 模型名，截断 30）——与向导第①步同一规则（profile-name.ts）
+        const p: ModelProfile = { id: profileId || crypto.randomUUID(), name: profileName.trim() || autoProfileName({ planSel, model: s.llmModel }), provider: providerName, protocol: s.llmProtocol ?? 'chat-completions', baseUrl: s.llmBaseUrl.trim(), apiKey: s.llmApiKey, model: s.llmModel.trim() };
         await saveModelProfile(p, profileOriginal);
         // 常规页把遗留的向导第①步草稿正式保存为配置后清掉草稿
         leftoverDraftRef.current = false;
@@ -1049,7 +1062,7 @@ export function App() {
   }
 
   /** 步骤①「下一步」：自动测试通过 → 新建模型配置并设为使用中（等同常规页「保存」的新建路径：
-   *  名称回退套餐标签或模型名）→ 清空配置填写区 → 清第①步草稿 → 进入第②步 */
+   *  名称按自动规则生成，见 profile-name.ts）→ 清空配置填写区 → 清第①步草稿 → 进入第②步 */
   async function wizardNextStep1() {
     if (!s || wizardBusy) return;
     if (!validateWizardLlmFields()) return;
@@ -1061,10 +1074,11 @@ export function App() {
     }
     try {
       const providerName = planSel?.provider ?? detectedProvider ?? (profileProvider.trim() || '自定义');
-      // 名称回退：配置名称留空时用套餐标签，其次模型名（与常规页保存的回退规则一致）
+      // 名称：自动命名（下拉所示套餐 → 套餐标签，否则 → 模型名，截断 30）——与常规页保存
+      // 同一规则（profile-name.ts）；向导第①步无名称输入框、profileName 恒空
       const p: ModelProfile = {
         id: crypto.randomUUID(),
-        name: profileName.trim() || planSel?.label?.slice(0, 30) || s.llmModel.trim().slice(0, 30),
+        name: autoProfileName({ planSel, model: s.llmModel }),
         provider: providerName,
         protocol: s.llmProtocol ?? 'chat-completions',
         baseUrl: s.llmBaseUrl.trim(),
@@ -1515,7 +1529,11 @@ export function App() {
             <label><input type="checkbox" checked={syncModels} onChange={e => changeModelSync((e.currentTarget as HTMLInputElement).checked)} /> 通过浏览器同步模型配置（含 API Key）</label>
             <p class="hint">同步由浏览器服务完成，书童不在自己的服务器保存配置。关闭后此设备保留本地副本，其他设备的配置不受影响。</p>
             {modelNotice && <p role="status" data-testid="model-notice">{modelNotice}</p>}
-            <FieldGroup id="setting-modelName" label="配置名称"><input id="setting-modelName" class="field" maxLength={30} value={profileName} onInput={e => setProfileName((e.currentTarget as HTMLInputElement).value)} placeholder="例如：工作用 DeepSeek" /></FieldGroup>
+            {/* 0.4.4：新建态（profileId 为空）不渲染「配置名称」——名称由 autoProfileName 自动生成
+                （下拉所示套餐 → 套餐标签，否则 → 模型名）；改名走卡片「编辑」，与向导第①步口径一致 */}
+            {!!profileId && (
+              <FieldGroup id="setting-modelName" label="配置名称"><input id="setting-modelName" class="field" maxLength={30} value={profileName} onInput={e => setProfileName((e.currentTarget as HTMLInputElement).value)} placeholder="例如：工作用 DeepSeek" /></FieldGroup>
+            )}
             <LlmFields
               s={s}
               patchField={patchField}
