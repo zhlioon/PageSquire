@@ -144,8 +144,8 @@ async function checkBiliLogin(): Promise<boolean | null> {
     });
     if (!response.ok) return null;
     const result = (await response.json()) as { code?: number; data?: { isLogin?: unknown } };
-    if (result.data?.isLogin === true && result.code === 0) return true;
-    if (result.data?.isLogin === false || result.code === -101) return false;
+    if (result.code === 0 && typeof result.data?.isLogin === 'boolean') return result.data.isLogin;
+    if (result.code === -101) return false;
   } catch {
     // 登录状态未知时保留字幕获取和其原始错误。
   }
@@ -181,7 +181,7 @@ export async function fetchSubtitle(
   } catch (error) {
     if (loggedIn !== false) throw error;
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`${reason}。当前浏览器未登录 B 站，请登录后重试`);
+    throw new Error(`${reason}。请在当前浏览器登录 B 站后重试`);
   }
 }
 

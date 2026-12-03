@@ -475,7 +475,7 @@ async function executeChatTool(
       // 由模型按「依据获得的信息」原则作答（有依据的照答+说明依据，无依据的如实说无法确认）
       const reason = e instanceof Error ? e.message : String(e);
       return {
-        receipt: `字幕引入失败：${reason}。请基于当前已获得的页面信息回答用户的问题，并说明依据；页面信息不足以回答的部分，如实说明无法确认，不要推测。`,
+        receipt: `字幕引入失败：${reason}。请向用户说明上述失败原因及其中的操作建议。请基于当前已获得的页面信息回答用户的问题，并说明依据；页面信息不足以回答的部分，如实说明无法确认，不要推测。`,
         continue: true,
       };
     }

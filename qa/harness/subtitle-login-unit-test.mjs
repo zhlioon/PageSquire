@@ -65,7 +65,7 @@ async function check(name, spec) {
     assert.equal(outcome.lines[0].content, '字幕内容', name);
   } else {
     assert.equal(typeof outcome, 'string', name);
-    assert.equal(outcome.includes('当前浏览器未登录 B 站，请登录后重试'), spec.login === false && !spec.probeFails, name);
+    assert.equal(outcome.includes('请在当前浏览器登录 B 站后重试'), spec.login === false && !spec.probeFails, name);
     assert.ok(outcome.includes(spec.playerError ? 'code=-403' : spec.brokenTrack ? 'HTTP 503' : '未取到字幕'), name);
   }
   console.log('PASS ' + name);
