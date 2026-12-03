@@ -714,6 +714,11 @@ try {
     await clearTaskStorage(ctrl);
     await p17.close();
     await p.waitForTimeout(400);
+    // 0.4.2 需求 6：切去 p17 时原页 p 自动收起为悬浮球；继续在 p 测 F18 前先重新展开
+    if (!(await p.getByTestId('ps-panel').isVisible().catch(() => false))) {
+      await p.getByTestId('ps-ball').click();
+      await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
   }
 
   // ---------- F18. 空返守卫（零正文+异常掐断 → 自动重试一次；仍空 → 明确报错） ----------

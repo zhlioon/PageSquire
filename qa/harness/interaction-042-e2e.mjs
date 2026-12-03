@@ -863,6 +863,111 @@ try {
   const shortcutOk = await panelOpen(pageA);
   rec.record('I11-blur-collapse-popup-and-action-debounce', popupOk && debounceOk && shortcutOk, `popup=${popupOk} debounce=${debounceOk} shortcut=${shortcutOk}`);
 
+  // I13：QA 回归防线（QA-042-01 同标签页刷新保持展开 + QA-042-02 字幕预览重拉未登录提示 + QA-042-03/04 自定义快捷键与 IME 保护）
+  await openPanel(pageA);
+  await sleep(150);
+  await pageA.reload({ waitUntil: 'domcontentloaded' });
+  await sleep(500);
+  const reloadKeptExpanded = await pageA.evaluate(() => {
+    const r = document.querySelector('#__pagesquire_host__')?.shadowRoot;
+    const raw = sessionStorage.getItem('__pagesquire_ui__');
+    const mirror = raw ? JSON.parse(raw) : null;
+    return { panel: !!r?.querySelector('[data-testid=ps-panel]'), v: mirror?.v };
+  });
+
+  // QA-042-03：自定义 stopOrCollapse = Alt+X 在 QuoteEditor 打开时只关编辑框不关面板 + keyCode=229 IME Esc 放行
+  await ctrl.evaluate(async () => {
+    const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+    await chrome.storage.local.set({ 'ps.settings': { ...cur, panelShortcuts: { stopOrCollapse: 'Alt+X' } } });
+  });
+  await sleep(250);
+  await pageA.evaluate(() => {
+    const msgs = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('.messages');
+    msgs.scrollTop = 0;
+  });
+  await sleep(100);
+  await (await selectTextInSource(pageA, TOP_SNIPPET)).click();
+  await editor.waitFor({ state: 'visible' });
+  // 模拟 Windows IME keyCode=229 兼容态 Escape（通过原生 KeyboardEventInit 传 keyCode 以穿透 Isolated World）
+  await pageA.evaluate(() => {
+    const r = document.querySelector('#__pagesquire_host__').shadowRoot;
+    const q = r.querySelector('[data-testid=quote-question]');
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true, composed: true });
+    q.dispatchEvent(ev);
+  });
+  await sleep(100);
+  const afterIme = { ed: await editor.isVisible(), panel: await panelOpen(pageA) };
+  const imeKeptEditor = afterIme.ed && afterIme.panel;
+  // 按自定义快捷键 Alt+X → 仅关闭 QuoteEditor，主面板保持展开
+  await pageA.keyboard.press('Alt+x');
+  await editor.waitFor({ state: 'hidden', timeout: 3000 });
+  const altXKeptPanel = await panelOpen(pageA);
+  // 还原默认快捷键
+  await ctrl.evaluate(async () => {
+    const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+    delete cur.panelShortcuts;
+    await chrome.storage.local.set({ 'ps.settings': cur });
+  });
+
+  // QA-042-04：消息原位编辑框 IME Esc 保护
+  if (!(await panelOpen(pageA))) await openPanel(pageA);
+  await pageA.getByTestId('btn-edit-user-0').click();
+  const editInput = pageA.getByTestId('msg-edit-input');
+  await editInput.waitFor({ state: 'visible' });
+  await pageA.evaluate(() => {
+    const r = document.querySelector('#__pagesquire_host__').shadowRoot;
+    const ta = r.querySelector('[data-testid=msg-edit-input]');
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true, isComposing: true });
+    ta.dispatchEvent(ev);
+  });
+  await sleep(100);
+  const msgEditImeKept = await editInput.isVisible();
+  await pageA.getByTestId('msg-edit-cancel').click();
+
+  // QA-042-02：字幕预览层截断重拉失败透出失败原因与「请在当前浏览器登录 B 站后重试」
+  biliSubtitleDelayMs = 0;
+  await ctrl.evaluate(async () => {
+    const sid = 's_qa042_subpreview';
+    const now = Date.now();
+    await chrome.storage.local.set({
+      [`ps.s.${sid}`]: {
+        id: sid,
+        title: '字幕预览登录提示测试',
+        createdAt: now,
+        updatedAt: now,
+        subtitleSource: {
+          bvid: 'BV1042TEST01',
+          title: '0.4.2 字幕测试视频',
+          url: 'https://www.bilibili.com/video/BV1042TEST01',
+          lang: '中文',
+          lines: 120,
+          text: '[00:01] 截断测试行',
+          truncated: true,
+        },
+        messages: [
+          { role: 'user', content: '看字幕', ts: now - 1000 },
+          { role: 'assistant', mid: 'm_sp_1', content: '好的', ts: now },
+        ],
+      },
+      'ps.sessions': [sid],
+      'ps.activeSessionId': sid,
+    });
+  });
+  await pageA.reload({ waitUntil: 'domcontentloaded' });
+  await openPanel(pageA);
+  await pageA.getByTestId('btn-source-trigger').click();
+  await pageA.getByTestId('btn-open-subtitle').click();
+  const warnEl = pageA.getByTestId('subtitle-partial-warn');
+  await warnEl.waitFor({ state: 'visible', timeout: 8000 });
+  const warnText = (await warnEl.textContent()) ?? '';
+  const subPreviewLoginOk = warnText.includes('未取到字幕') && warnText.includes('请在当前浏览器登录 B 站后重试');
+
+  rec.record(
+    'I13-reload-preserves-panel-and-subpreview-login-and-ime',
+    reloadKeptExpanded.panel && reloadKeptExpanded.v === 1 && imeKeptEditor && altXKeptPanel && msgEditImeKept && subPreviewLoginOk,
+    `reload=${JSON.stringify(reloadKeptExpanded)} imeEd=${imeKeptEditor} altXPanel=${altXKeptPanel} msgEditIme=${msgEditImeKept} subWarn=${warnText.slice(0, 60)}`,
+  );
+
   await pageA.close();
   await pageB.close();
   await ctrl.close();
