@@ -2,6 +2,7 @@
 // R5 起会话为记录级键（ps.s.<id> + ps.sessions 索引）：写操作只碰目标会话自己的键，
 // 不同标签页并发操作不同会话互不覆盖；消息追加/回写不再整表读改写。
 import type { ChatMessage, NoteCardData, PageStamp, Session, SessionSubtitleSource } from '../shared/types';
+import type { VideoFeedbackSnapshot } from '../shared/video-feedback';
 import {
   getSessions,
   getSessionRecord,
@@ -75,7 +76,28 @@ export async function cleanSessionEmptyPlaceholders(sessionId: string): Promise<
   });
 }
 
-/** 按更新时间倒序列出；顺带清扫残留的空占位消息（页面中途关闭等场景遗留） */
+function hasNoteCardWithoutId(session: Session): boolean {
+  return session.messages.some((message) => message.note && !message.mid);
+}
+
+/** 旧卡片按会话锁补齐永久 ID，保留原有消息顺序和会话更新时间。 */
+export async function ensureNoteCardMessageIds(sessionId: string): Promise<Session | null> {
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('ensureNoteCardMessageIds', { sessionId });
+  }
+  return withSessionLock(sessionId, async () => {
+    const session = await getSessionRecord(sessionId);
+    if (!session || !hasNoteCardWithoutId(session)) return session;
+    const messages = session.messages.map((message) =>
+      message.note && !message.mid ? { ...message, mid: uid('m_') } : message,
+    );
+    const updated = { ...session, messages };
+    await putSessionRecord(updated);
+    return updated;
+  });
+}
+
+/** 按更新时间倒序列出，并清扫空占位、补齐旧笔记卡片 ID。 */
 export async function listSessions(): Promise<Session[]> {
   const map = await getSessions();
   const list = Object.values(map);
@@ -88,6 +110,10 @@ export async function listSessions(): Promise<Session[]> {
       const updated = await cleanSessionEmptyPlaceholders(s.id);
       if (updated) list[i] = updated;
     }
+    if (hasNoteCardWithoutId(list[i]!)) {
+      const updated = await ensureNoteCardMessageIds(s.id);
+      if (updated) list[i] = updated;
+    }
   }
   return list.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -96,7 +122,7 @@ export async function listSessions(): Promise<Session[]> {
 export async function createSession(stamp: PageStamp): Promise<Session> {
   const map = await getSessions();
   for (const s of Object.values(map)) {
-    if (s.messages.length === 0 && !s.subtitleSource) {
+    if (s.messages.length === 0 && !s.subtitleSource && !s.videoFeedback?.length) {
       await deleteSessionIfEmpty(s.id);
     }
   }
@@ -113,8 +139,10 @@ export async function createSession(stamp: PageStamp): Promise<Session> {
   return s;
 }
 
+/** 读取会话并补齐旧卡片 ID。已经持有会话锁的调用方直接使用 getSessionRecord。 */
 export async function getSession(id: string): Promise<Session | null> {
-  return getSessionRecord(id);
+  const session = await getSessionRecord(id);
+  return session && hasNoteCardWithoutId(session) ? ensureNoteCardMessageIds(id) : session;
 }
 
 /** 追加消息并落盘（只写该会话记录键） */
@@ -176,7 +204,7 @@ export async function deleteSessionIfEmpty(sessionId: string): Promise<boolean> 
   return withSessionLock(sessionId, async () => {
     const s = await getSessionRecord(sessionId);
     if (!s) return false;
-    if (s.messages.length > 0 || s.subtitleSource) return false;
+    if (s.messages.length > 0 || s.subtitleSource || s.videoFeedback?.length) return false;
     await deleteSessionRecord(sessionId);
     await deleteSessionDraft(sessionId);
     return true;
@@ -243,6 +271,21 @@ export async function setSessionSubtitle(
     const s = await getSessionRecord(sessionId);
     if (!s) return null;
     const next = { ...s, subtitleSource: source, updatedAt: Date.now() };
+    await putSessionRecord(next);
+    return next;
+  });
+}
+
+/** 仅由后台取数工具调用，和消息写入共用会话锁，避免取数完成时覆盖期间的新消息。 */
+export async function setSessionVideoFeedback(
+  sessionId: string,
+  source: VideoFeedbackSnapshot,
+): Promise<Session | null> {
+  return withSessionLock(sessionId, async () => {
+    const session = await getSessionRecord(sessionId);
+    if (!session) return null;
+    const videoFeedback = [...(session.videoFeedback ?? []).filter((item) => item.key !== source.key), source].slice(-4);
+    const next = { ...session, videoFeedback, updatedAt: Date.now() };
     await putSessionRecord(next);
     return next;
   });

@@ -300,8 +300,8 @@ function deepEq(a, b) {
   const tagLine = fmBlock.split('\n').find((l) => l.startsWith('  - ')) ?? '';
   check(
     g,
-    'title 与 tags 含引号/换行/超长截断的 YAML 安全转义（限长 40）',
-    titleLine === `title: "${'A'.repeat(40)}"` && tagLine === `  - "${'T'.repeat(40)}"`,
+    'title 沿用 40 字限制，tags 安全转义并完整保留长值',
+    titleLine === `title: "${'A'.repeat(40)}"` && tagLine === `  - ${JSON.stringify(longTag)}`,
     `titleLine=${titleLine} | tagLine=${tagLine}`,
   );
 }
@@ -644,6 +644,7 @@ function parseYamlWithPyYaml(pyBin, yamlText) {
   const out = execFileSync(pyBin, ['-c', script], {
     input: yamlText,
     encoding: 'utf8',
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
     stdio: ['pipe', 'pipe', 'pipe'],
     timeout: 5000,
   });

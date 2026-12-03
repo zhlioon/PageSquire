@@ -206,6 +206,24 @@ const SHELL_CSS = `
 .user-message-actions svg { width: 13px; height: 13px; }
 .question-wrap:has(.edit-message) { align-items: stretch; }
 
+.sent-quotes {
+  max-width: 90%;
+  padding: var(--ps-space-1) var(--ps-space-2);
+  border: 1px solid var(--ps-border-default);
+  border-radius: var(--ps-radius-control);
+  color: var(--ps-text-secondary);
+  font-size: var(--ps-font-caption);
+}
+.sent-quotes summary { cursor: pointer; }
+.sent-quotes li { padding-block: var(--ps-space-1); }
+.sent-quotes li + li { border-top: 1px solid var(--ps-border-default); }
+.sent-quotes li p {
+  margin: var(--ps-space-1) 0 0;
+  color: var(--ps-text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* 原位编辑框（textarea + 取消 / 保存并重新生成） */
 .edit-message {
   padding: 12px;
@@ -463,7 +481,7 @@ const SHELL_CSS = `
   padding: 16px 16px 16px;
   background: var(--ps-surface-panel);
 }
-.composer-wrap .composer-box textarea {
+.composer-wrap .composer-box > textarea {
   height: 32px;
   min-height: 32px;
   max-height: none;
@@ -482,7 +500,7 @@ const SHELL_CSS = `
   border-color: color-mix(in srgb, var(--ps-action-primary) 30%, var(--ps-surface-panel));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ps-action-primary) 6%, transparent);
 }
-.composer-box textarea {
+.composer-box > textarea {
   border: 0;
   outline: none !important;
   display: block;
@@ -493,7 +511,91 @@ const SHELL_CSS = `
   color: var(--ps-text-primary);
   background: transparent;
 }
-.composer-box textarea::placeholder { color: var(--ps-text-secondary); }
+.composer-box > textarea::placeholder { color: var(--ps-text-secondary); }
+
+.quote-selection-action {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ps-space-1);
+  width: 104px;
+  height: var(--ps-control-compact);
+  border: 1px solid var(--ps-border-warm);
+  border-radius: var(--ps-radius-control);
+  background: var(--ps-surface-raised);
+  box-shadow: var(--ps-shadow-pop);
+  color: var(--ps-action-text);
+  font-size: var(--ps-font-label);
+  font-weight: var(--ps-weight-medium);
+}
+.quote-selection-action:hover { background: var(--ps-action-soft); }
+.composer-quotes { margin-bottom: var(--ps-space-2); }
+.quote-list-label {
+  margin-bottom: var(--ps-space-1);
+  color: var(--ps-text-secondary);
+  font-size: var(--ps-font-caption);
+}
+.quote-list { margin: 0; padding: 0; list-style: none; }
+.composer-quotes > .quote-list {
+  display: grid;
+  gap: var(--ps-space-1);
+  max-height: min(32vh, 236px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.quote-row {
+  min-width: 0;
+  border: 1px solid var(--ps-border-default);
+  border-radius: var(--ps-radius-control);
+  background: var(--ps-surface-inset);
+}
+.quote-row-head { display: flex; align-items: center; }
+.quote-expand {
+  min-width: 0;
+  min-height: var(--ps-control-compact);
+  flex: 1;
+  display: flex;
+  gap: var(--ps-space-1);
+  align-items: center;
+  padding-inline: var(--ps-space-2) var(--ps-space-1);
+  text-align: start;
+  font-size: var(--ps-font-caption);
+  color: var(--ps-text-primary);
+}
+.quote-expand:hover { color: var(--ps-action-text); }
+.quote-expand svg { flex: none; color: var(--ps-icon-muted); }
+.quote-expand span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quote-expand:focus-visible, .quote-remove:focus-visible { outline-offset: -2px; }
+.quote-expand[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.quote-remove { flex: none; }
+.quote-row-detail { padding: 0 var(--ps-space-2) var(--ps-space-2); }
+.quote-row-detail blockquote, .sent-quotes blockquote {
+  margin: 0;
+  border-inline-start: 2px solid var(--ps-border-warm);
+  padding-inline-start: var(--ps-space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--ps-font-caption);
+  color: var(--ps-text-secondary);
+}
+.quote-row-detail blockquote { max-height: 105px; overflow: auto; overscroll-behavior: contain; }
+.quote-question { margin-top: var(--ps-space-2); resize: vertical; }
+.quote-question-summary {
+  margin: 0 var(--ps-space-2) var(--ps-space-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ps-font-caption);
+  color: var(--ps-text-secondary);
+}
+.quote-show-all { min-height: var(--ps-control-compact); }
 .composer-actions {
   display: flex;
   align-items: center;

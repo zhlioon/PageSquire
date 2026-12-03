@@ -1,0 +1,341 @@
+[
+  {
+    "name": "V1 版本清单为0.4.0",
+    "pass": true,
+    "detail": {
+      "version": "0.4.0",
+      "browser": "158.0.4370.45"
+    }
+  },
+  {
+    "name": "U1 已读长回答上滚不出现最新回答",
+    "pass": true,
+    "detail": {
+      "ball": false,
+      "dot": false,
+      "latest": false,
+      "streaming": false,
+      "top": 2749,
+      "gap": 700,
+      "pinned": "0",
+      "mirror": {
+        "v": 1,
+        "ballA": {
+          "ax": 63,
+          "axEdge": "r",
+          "ay": 65,
+          "ayEdge": "b"
+        },
+        "w": 430,
+        "unread": false,
+        "sids": [
+          {
+            "u": "https://example.com/qa040",
+            "sid": "s_mx6c8d8rfjdw00hg"
+          }
+        ],
+        "answerReads": [
+          {
+            "sid": "s_mx6c8d8rfjdw00hg",
+            "signature": "2916:3953161416",
+            "unread": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "U2 已读上滚后刷新仍无最新回答",
+    "pass": true,
+    "detail": {
+      "ball": false,
+      "dot": false,
+      "latest": false,
+      "streaming": false,
+      "top": 2749,
+      "gap": 700,
+      "pinned": "0",
+      "mirror": {
+        "v": 1,
+        "ballA": {
+          "ax": 63,
+          "axEdge": "r",
+          "ay": 65,
+          "ayEdge": "b"
+        },
+        "w": 430,
+        "unread": false,
+        "sids": [
+          {
+            "u": "https://example.com/qa040",
+            "sid": "s_mx6c8d8rfjdw00hg"
+          }
+        ],
+        "answerReads": [
+          {
+            "sid": "s_mx6c8d8rfjdw00hg",
+            "signature": "2916:3953161416",
+            "unread": false
+          }
+        ],
+        "scroll": {
+          "sid": "s_mx6c8d8rfjdw00hg",
+          "top": 2749,
+          "bottom": false
+        }
+      }
+    }
+  },
+  {
+    "name": "U3 已读收起无红点，失败任务也不触发红点",
+    "pass": true,
+    "detail": {
+      "dot": false
+    }
+  },
+  {
+    "name": "U4 流式上滚后新增内容显示按钮且不拉回，头部只一圆点",
+    "pass": true,
+    "detail": {
+      "before": {
+        "ball": false,
+        "dot": false,
+        "latest": true,
+        "streaming": true,
+        "top": 4034,
+        "gap": 1085,
+        "pinned": "0",
+        "streamLength": 1166,
+        "mirror": {
+          "v": 1,
+          "ballA": {
+            "ax": 63,
+            "axEdge": "r",
+            "ay": 65,
+            "ayEdge": "b"
+          },
+          "w": 430,
+          "unread": true,
+          "sids": [
+            {
+              "u": "https://example.com/qa040",
+              "sid": "s_mx6c8d8rfjdw00hg"
+            }
+          ],
+          "answerReads": [
+            {
+              "sid": "s_mx6c8d8rfjdw00hg",
+              "signature": "1216:4193845159",
+              "unread": true
+            }
+          ],
+          "scroll": {
+            "sid": "s_mx6c8d8rfjdw00hg",
+            "top": 2749,
+            "bottom": false
+          }
+        }
+      },
+      "after": {
+        "ball": false,
+        "dot": false,
+        "latest": true,
+        "streaming": true,
+        "top": 4034,
+        "gap": 2255,
+        "pinned": "0",
+        "streamLength": 2098,
+        "mirror": {
+          "v": 1,
+          "ballA": {
+            "ax": 63,
+            "axEdge": "r",
+            "ay": 65,
+            "ayEdge": "b"
+          },
+          "w": 430,
+          "unread": true,
+          "sids": [
+            {
+              "u": "https://example.com/qa040",
+              "sid": "s_mx6c8d8rfjdw00hg"
+            }
+          ],
+          "answerReads": [
+            {
+              "sid": "s_mx6c8d8rfjdw00hg",
+              "signature": "2160:2880380591",
+              "unread": true
+            }
+          ],
+          "scroll": {
+            "sid": "s_mx6c8d8rfjdw00hg",
+            "top": 4034,
+            "bottom": false
+          }
+        }
+      },
+      "stopped": {
+        "ball": false,
+        "dot": false,
+        "latest": true,
+        "streaming": false,
+        "top": 4034,
+        "gap": 2314,
+        "pinned": "0",
+        "mirror": {
+          "v": 1,
+          "ballA": {
+            "ax": 63,
+            "axEdge": "r",
+            "ay": 65,
+            "ayEdge": "b"
+          },
+          "w": 430,
+          "unread": true,
+          "sids": [
+            {
+              "u": "https://example.com/qa040",
+              "sid": "s_mx6c8d8rfjdw00hg"
+            }
+          ],
+          "answerReads": [
+            {
+              "sid": "s_mx6c8d8rfjdw00hg",
+              "signature": "2167:2162382774",
+              "unread": true
+            }
+          ],
+          "scroll": {
+            "sid": "s_mx6c8d8rfjdw00hg",
+            "top": 4034,
+            "bottom": false
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "U5 未读收起红点，打开未到底保留，读底后消失",
+    "pass": true,
+    "detail": {
+      "dotCleared": true
+    }
+  },
+  {
+    "name": "F1 自然提问→工具读取±30秒弹幕→上下文和参考资料",
+    "pass": true,
+    "detail": {
+      "range": {
+        "from": 320,
+        "to": 380
+      },
+      "records": 3
+    }
+  },
+  {
+    "name": "F2 评论100→续读后200，游标正确、去重与模型预算",
+    "pass": true,
+    "detail": {
+      "read": 300,
+      "unique": 300,
+      "provided": 20
+    }
+  },
+  {
+    "name": "F3 楼中楼保留所属主评论和回复对象",
+    "pass": true,
+    "detail": {
+      "root": "100001",
+      "parent": "300001"
+    }
+  },
+  {
+    "name": "F4 反馈接口失败事实回喂，可继续回答",
+    "pass": true,
+    "detail": {
+      "failureFedBack": true
+    }
+  },
+  {
+    "name": "F5 同轮读取评论→补读楼中楼→模型作答",
+    "pass": true,
+    "detail": {
+      "requests": 3,
+      "pairedToolResults": 2
+    }
+  },
+  {
+    "name": "F6 按颜色字号筛弹幕时模型收到样式",
+    "pass": true,
+    "detail": {
+      "styleIncluded": true
+    }
+  },
+  {
+    "name": "F7 读取弹幕过程中停止会中断网络",
+    "pass": true,
+    "detail": {
+      "aborted": true
+    }
+  },
+  {
+    "name": "F8 非B站页面收到明确工具失败事实",
+    "pass": true,
+    "detail": {
+      "failureFedBack": true
+    }
+  },
+  {
+    "name": "T1 旧review归已完成，卡片缺失可恢复且无待确认",
+    "pass": true,
+    "detail": {
+      "taskStatus": "ready",
+      "recovered": true
+    }
+  },
+  {
+    "name": "T2 生成完成卡片可不处理，显式存入后才已存入且单次写入",
+    "pass": true,
+    "detail": {
+      "writes": 1,
+      "status": "done"
+    }
+  },
+  {
+    "name": "T3 出生对话失败卡可重试，运行时可停止",
+    "pass": true,
+    "detail": {
+      "cancelled": true
+    }
+  },
+  {
+    "name": "T4 重新转写成功直接完成，聊天卡片与后台任务一致",
+    "pass": true,
+    "detail": {
+      "status": "ready",
+      "hasNotePath": false
+    }
+  },
+  {
+    "name": "T5 原网页关闭后能从后台任务重开定位卡片",
+    "pass": true,
+    "detail": {
+      "reopened": true,
+      "cardLocated": true
+    }
+  },
+  {
+    "name": "U6 窄屏参考资料与后台任务无横向溢出",
+    "pass": true,
+    "detail": {
+      "bounds": {
+        "x": 8,
+        "y": 51,
+        "width": 374,
+        "height": 764
+      },
+      "overflow": 0
+    }
+  }
+]

@@ -21,7 +21,7 @@
   margin-right: 14px;
 }
 
-/* ===== 头部：品牌 + 「N 进行中 · M 待确认」摘要 + 设置 ===== */
+/* ===== 头部：品牌、后台任务状态摘要与设置 ===== */
 .head {
   display: flex;
   align-items: center;
@@ -72,6 +72,12 @@
   color: var(--ps-text-secondary);
   font-size: var(--ps-font-caption);
   padding: 8px 0 2px;
+}
+.queue-label {
+  margin: var(--ps-space-2) 0 0;
+  color: var(--ps-text-secondary);
+  font-size: var(--ps-font-caption);
+  font-weight: var(--ps-weight-medium);
 }
 
 /* ===== 任务卡（A3：整卡可点开，操作同级不嵌套） ===== */
@@ -131,7 +137,7 @@
   text-overflow: ellipsis;
 }
 .ps-task .review-hint {
-  color: var(--ps-status-warning-strong);
+  color: var(--ps-text-secondary);
   font-size: var(--ps-font-caption);
   margin: 5px 0 0;
 }

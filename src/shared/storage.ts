@@ -266,6 +266,11 @@ export async function deleteSessionRecord(id: string): Promise<void> {
 
 // ===================== 任务（记录级键） =====================
 
+/** 旧版待确认记录已经完成转写，保留卡片与任务内容，按已生成的完成态读取。 */
+function normalizeTask(task: Task): Task {
+  return task.status === 'review' ? { ...task, status: 'ready' } : task;
+}
+
 /** 读取全部任务（索引 → 批量取记录） */
 export async function getTasks(): Promise<Record<string, Task>> {
   const idx = await readIndex(KEYS.tasks);
@@ -275,7 +280,7 @@ export async function getTasks(): Promise<Record<string, Task>> {
   const out: Record<string, Task> = {};
   for (const id of idx) {
     const t = recs[taskKey(id)];
-    if (t) out[id] = t;
+    if (t) out[id] = normalizeTask(t);
   }
   return out;
 }
@@ -287,12 +292,12 @@ export async function getTaskIndex(): Promise<string[]> {
 
 export async function getTaskRecord(id: string): Promise<Task | null> {
   const v = (await chrome.storage.local.get(taskKey(id)))[taskKey(id)] as Task | undefined;
-  return v ?? null;
+  return v ? normalizeTask(v) : null;
 }
 
 /** 写单个任务记录（新 id 自动并入索引） */
 export async function putTaskRecord(t: Task): Promise<void> {
-  await chrome.storage.local.set({ [taskKey(t.id)]: t });
+  await chrome.storage.local.set({ [taskKey(t.id)]: normalizeTask(t) });
   await mergeIndex(KEYS.tasks, [t.id]);
 }
 
@@ -300,7 +305,7 @@ export async function putTaskRecord(t: Task): Promise<void> {
 export async function updateTask(id: string, patch: Partial<Task>): Promise<Task | null> {
   const t = await getTaskRecord(id);
   if (!t) return null;
-  const next = { ...t, ...patch, updatedAt: Date.now() };
+  const next = normalizeTask({ ...t, ...patch, updatedAt: Date.now() });
   await chrome.storage.local.set({ [taskKey(id)]: next });
   return next;
 }

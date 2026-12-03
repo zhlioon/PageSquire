@@ -1,5 +1,6 @@
 // 全扩展共享类型定义
 import type { PanelShortcutAction } from './shortcuts';
+import type { VideoFeedbackSnapshot } from './video-feedback';
 
 /** 球位锚点：每轴存「距较近边的距离 + 靠哪条边」。滚动条出现/消失或窗口尺寸变化时，
  *  贴边距离不变 → 球贴边不动，根治旧视口坐标记忆被逐页 clamp 夹紧并回写的单向漂移。
@@ -105,6 +106,13 @@ export interface SearchTrace {
   searched: boolean;
 }
 
+export interface QuoteFollowup {
+  id: string;
+  text: string;
+  question: string;
+  sourceMid?: string;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -113,6 +121,8 @@ export interface ChatMessage {
   mid?: string;
   /** 用户消息发送时的页面邮戳 */
   stamp?: PageStamp;
+  /** 本轮用户主动加入的书童回答选段，依添加顺序保存。 */
+  quotes?: QuoteFollowup[];
   /** 该轮助手回复失败时的错误信息 */
   error?: string;
   /** 回复不完整标志：stopped=用户主动停止（保留已生成部分）；truncated=模型输出被 max_tokens 截断 */
@@ -165,6 +175,8 @@ export interface Session {
   pinnedSources?: string[];
   /** 引入的视频字幕源（C5）：用户在 B 站观看页点「引入字幕」拉取，随会话持久化 */
   subtitleSource?: SessionSubtitleSource;
+  /** 最近读取的弹幕与评论，含同视频续读游标，最多保留四份。 */
+  videoFeedback?: VideoFeedbackSnapshot[];
 }
 
 /** 会话的 B 站 CC 字幕源（C5）：text 为带时间戳全文（超长截断），始终进入上下文 */
@@ -191,7 +203,8 @@ export type TaskStatus =
   | 'fetching' // 抓字幕
   | 'transcribing' // 转写中
   | 'tagging' // 打标中（旧管线遗留状态，仅旧任务记录可能出现，新管线不再产生）
-  | 'review' // 转写完成，笔记卡片已落入会话待存入
+  | 'review' // 旧版已生成卡片，读取时归一为 ready
+  | 'ready' // 转写完成，笔记卡片已落入会话
   | 'writing' // 写入 Obsidian（旧管线遗留状态，仅旧任务记录可能出现）
   | 'waiting-rest' // Local REST 不可达（旧管线遗留状态，仅旧任务记录可能出现）
   | 'done'
@@ -272,10 +285,11 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   fetching: '抓字幕',
   transcribing: '转写中',
   tagging: '打标中',
-  review: '待确认',
+  review: '笔记卡片已生成',
+  ready: '笔记卡片已生成',
   writing: '写入中',
   'waiting-rest': '等待 Obsidian',
-  done: '完成',
+  done: '已存入',
   failed: '失败',
   cancelled: '已放弃',
 };

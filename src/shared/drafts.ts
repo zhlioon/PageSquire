@@ -2,6 +2,8 @@
 // 不同标签页/不同会话之间天然按独立键原子隔离；同一进程内按 sessionId 串行排队，
 // 避免 composer 与 noteEdit 快速交替写入相互覆盖。
 import { draftKey } from './constants';
+import { readQuoteFollowups } from './quote-followups';
+import type { QuoteFollowup } from './types';
 
 export interface NoteEditDraftData {
   title: string;
@@ -24,6 +26,8 @@ export interface NoteEditDraftEntry {
 export interface SessionDraft {
   /** 对话输入框未发送草稿 */
   composer?: string;
+  /** 与对话问题一起暂存的选段及逐段追问。 */
+  quotes?: QuoteFollowup[];
   /** 当前会话内正在编辑且有未提交改动的笔记卡片草稿 */
   noteEdit?: NoteEditDraftEntry;
   updatedAt: number;
@@ -93,11 +97,13 @@ function normalizeSessionDraft(value: unknown): SessionDraft | null {
   const composer =
     typeof raw.composer === 'string' && raw.composer.length > 0 ? raw.composer : undefined;
   const noteEdit = normalizeNoteEdit(raw.noteEdit);
-  if (composer === undefined && noteEdit === undefined) return null;
+  const quotes = readQuoteFollowups(raw.quotes);
+  if (composer === undefined && noteEdit === undefined && !quotes.length) return null;
   const draft: SessionDraft = {
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
   };
   if (composer !== undefined) draft.composer = composer;
+  if (quotes.length) draft.quotes = quotes;
   if (noteEdit !== undefined) draft.noteEdit = noteEdit;
   return draft;
 }
@@ -111,7 +117,7 @@ async function readDraftRaw(
   return normalizeSessionDraft(raw);
 }
 
-/** 读取单会话草稿；不存在或两项（composer / noteEdit）均为空时返回 null。 */
+/** 读取单会话草稿；全部为空时返回 null。 */
 export function getSessionDraft(sessionId: string): Promise<SessionDraft | null> {
   if (!sessionId) return Promise.resolve(null);
   return enqueue(sessionId, async () => {
@@ -125,31 +131,23 @@ export function getSessionDraft(sessionId: string): Promise<SessionDraft | null>
   });
 }
 
-/** 写入或清空单会话对话输入框草稿。清空且无 noteEdit 时直接移除存储键。 */
-export function setComposerDraft(sessionId: string, text: string): Promise<void> {
+/** 将输入框正文与选段一起写入。旧调用者省略选段时沿用已有选段。 */
+export function setComposerDraft(sessionId: string, text: string, quotes?: QuoteFollowup[]): Promise<void> {
   if (!sessionId) return Promise.resolve();
   return enqueue(sessionId, async () => {
     const storage = getLocalStorage();
     if (!storage) return;
     try {
       const key = draftKey(sessionId);
-      const cur = await readDraftRaw(storage, key);
-      if (text.length > 0) {
-        const next: SessionDraft = {
-          ...(cur ?? {}),
-          composer: text,
-          updatedAt: Date.now(),
-        };
-        await storage.set({ [key]: next });
-      } else if (!cur?.noteEdit) {
-        await storage.remove(key);
-      } else {
-        const next: SessionDraft = {
-          noteEdit: cur.noteEdit,
-          updatedAt: Date.now(),
-        };
-        await storage.set({ [key]: next });
+      const next: SessionDraft = { ...await readDraftRaw(storage, key), updatedAt: Date.now() };
+      if (text.length) next.composer = text;
+      else delete next.composer;
+      if (quotes !== undefined) {
+        if (quotes.length) next.quotes = quotes;
+        else delete next.quotes;
       }
+      if (next.composer || next.quotes?.length || next.noteEdit) await storage.set({ [key]: next });
+      else await storage.remove(key);
     } catch {
       // 存储不可用或异常时安全降级，不阻塞 UI
     }
@@ -182,13 +180,11 @@ export function setNoteEditDraft(
           updatedAt: now,
         };
         await storage.set({ [key]: next });
-      } else if (!cur?.composer) {
+      } else if (!cur?.composer && !cur?.quotes?.length) {
         await storage.remove(key);
       } else {
-        const next: SessionDraft = {
-          composer: cur.composer,
-          updatedAt: Date.now(),
-        };
+        const next: SessionDraft = { ...cur, updatedAt: Date.now() };
+        delete next.noteEdit;
         await storage.set({ [key]: next });
       }
     } catch {

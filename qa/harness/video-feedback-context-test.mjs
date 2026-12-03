@@ -1,0 +1,87 @@
+// 观众反馈进入真实上下文预算与会话写入路径，使用独立内存存储。
+import assert from 'node:assert/strict';
+import { build } from '../../node_modules/esbuild/lib/main.js';
+
+const bundle = await build({
+  stdin: {
+    contents: `export { buildLlmMessages } from './src/background/chat';
+export { collectSources } from './src/lib/context';
+export * as sessions from './src/lib/sessions';`,
+    resolveDir: process.cwd(), loader: 'ts',
+  },
+  bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
+});
+const { buildLlmMessages, collectSources, sessions } = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+);
+const records = new Map();
+globalThis.chrome = { storage: { local: {
+  async get(keys) {
+    const wanted = keys == null ? [...records.keys()] : typeof keys === 'string' ? [keys] : keys;
+    return Object.fromEntries(wanted.filter(key => records.has(key)).map(key => [key, structuredClone(records.get(key))]));
+  },
+  async set(values) { for (const [key, value] of Object.entries(values)) records.set(key, structuredClone(value)); },
+  async remove(keys) { for (const key of typeof keys === 'string' ? [keys] : keys) records.delete(key); },
+} } };
+
+const url = 'https://www.bilibili.com/video/BV040qa';
+const snapshot = (key = 'comments:40:mixed') => ({
+  key, kind: 'comments', title: '验证视频', url, bvid: 'BV040qa', aid: 40, cid: 41, page: 1,
+  fetchedAt: 2, requestedCount: 100, readCount: 100, scannedCount: 100, matchedCount: 100,
+  sampled: true, truncated: true, complete: false, coverage: '累计去重读取100条，样本上限20条',
+  records: Array.from({ length: 100 }, (_, index) => ({ id: String(index), text: `原文${index}`, author: '公开昵称', likes: index })),
+  warnings: [], comments: { order: 'mixed', hot: { offset: 'h1', done: false, buffer: [] }, time: { offset: 't1', done: false, buffer: [] }, seenIds: ['0'] },
+});
+let passed = 0;
+async function test(name, body) {
+  await body();
+  passed++;
+  console.log(`PASS ${name}`);
+}
+
+await test('参考资料和模型引用同源，最多20原文，默认作者不进模型', () => {
+  const data = snapshot();
+  const session = { messages: [{ role: 'user', content: '大家怎么看', ts: 1, stamp: { title: '视频', url, text: '网页正文' } }], videoFeedback: [data] };
+  const sources = collectSources(session.messages, [], undefined, undefined, session.videoFeedback);
+  const messages = buildLlmMessages(session);
+  const system = messages[0].content;
+  assert.equal(sources[0].feedback, data);
+  assert.equal(sources[0].mode, 'comments');
+  assert(system.includes(sources[0].text));
+  assert(!system.includes('公开昵称'));
+  assert.equal((sources[0].text.match(/\[评论 /g) ?? []).length, 20);
+  assert(messages[1].content.includes('本条提问时页面：引用2'));
+});
+
+await test('反馈摘要受预算限制，排除来源不会错误传入模型', () => {
+  const sources = collectSources([], [], undefined, 1, [snapshot()]);
+  assert.equal(sources[0].included, false);
+  assert.equal(sources[0].excludeReason, 'over-budget');
+  assert.equal(sources[0].feedback.readCount, 100);
+});
+
+await test('并发消息写入与反馈持久化均保留，替换同来源保留新游标', async () => {
+  records.set('ps.sessions', ['s']);
+  records.set('ps.s.s', { id: 's', title: '会话', messages: [], createdAt: 1, updatedAt: 1 });
+  await Promise.all([
+    sessions.appendMessage('s', { role: 'user', content: '并发新问题', ts: 2 }),
+    sessions.setSessionVideoFeedback('s', snapshot()),
+  ]);
+  const source = snapshot();
+  source.comments.hot.offset = 'h2';
+  await sessions.setSessionVideoFeedback('s', source);
+  const result = await sessions.getSession('s');
+  assert.equal(result.messages[0].content, '并发新问题');
+  assert.equal(result.videoFeedback.length, 1);
+  assert.equal(result.videoFeedback[0].comments.hot.offset, 'h2');
+});
+
+await test('最多四份来源且不复活已删除会话', async () => {
+  for (let i = 0; i < 6; i++) await sessions.setSessionVideoFeedback('s', snapshot(`comments:${i}:mixed`));
+  assert.equal((await sessions.getSession('s')).videoFeedback.length, 4);
+  records.delete('ps.s.s');
+  assert.equal(await sessions.setSessionVideoFeedback('s', snapshot()), null);
+  assert(!records.has('ps.s.s'));
+});
+
+console.log(`RESULT ${passed}/${passed} PASS`);

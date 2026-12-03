@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "书童 PageSquire",
-  "version": "0.3.4",
+  "version": "0.4.1",
   "description": "浏览器中的 AI 助手：答疑、把有价值的内容存入 Obsidian、按你的知识库习惯归档与双链。",
   "minimum_chrome_version": "116",
   "icons": {
@@ -88,7 +88,7 @@
     },
     "open-tasks": {
       "suggested_key": { "default": "Alt+Shift+T" },
-      "description": "打开任务中心"
+      "description": "打开后台任务"
     }
   }
 }

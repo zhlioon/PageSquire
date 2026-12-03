@@ -523,9 +523,14 @@ try {
 
   // ========== T7b. 写入失败（REST 死端口）：经 note.save 返回中文错误、不漏出 Failed to fetch、草稿保留 ==========
   await pop.close();
-  const t7bRes = await ctrl.evaluate(async () =>
-    chrome.runtime.sendMessage({ type: 'note.save', sessionId: 'retry-idle-s' }),
-  );
+  const t7bRes = await ctrl.evaluate(async () => {
+    const sessionId = 'retry-idle-s';
+    const key = `ps.s.${sessionId}`;
+    const session = (await chrome.storage.local.get(key))[key];
+    const mid = session?.messages.findLast((message) => message.note)?.mid;
+    if (!mid) throw new Error('缺少用于验证 REST 写入失败的笔记卡片');
+    return chrome.runtime.sendMessage({ type: 'note.save', sessionId, mid });
+  });
   const t7bMsg = String(t7bRes?.message ?? '');
   const t7bNoRaw = !/failed to fetch/i.test(t7bMsg);
   rec.record('T7b-write-fail-friendly-error',

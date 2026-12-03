@@ -1,0 +1,679 @@
+{
+  "suite": "note-card-unit",
+  "timestamp": "2026-12-02T16:22:58.609Z",
+  "total": 98,
+  "pass": 98,
+  "fail": 0,
+  "byGroup": {
+    "normalizeNoteTags": {
+      "total": 9,
+      "pass": 9,
+      "fail": 0
+    },
+    "findDefaultNoteCard": {
+      "total": 7,
+      "pass": 7,
+      "fail": 0
+    },
+    "translateRestError": {
+      "total": 9,
+      "pass": 9,
+      "fail": 0
+    },
+    "stripDuplicateH1": {
+      "total": 8,
+      "pass": 8,
+      "fail": 0
+    },
+    "composeNote": {
+      "total": 4,
+      "pass": 4,
+      "fail": 0
+    },
+    "buildLlmMessages": {
+      "total": 9,
+      "pass": 9,
+      "fail": 0
+    },
+    "composeNoteTurnText": {
+      "total": 13,
+      "pass": 13,
+      "fail": 0
+    },
+    "0.3.3#1-sessionLock": {
+      "total": 3,
+      "pass": 3,
+      "fail": 0
+    },
+    "0.3.3#2-staleEditPreserved": {
+      "total": 4,
+      "pass": 4,
+      "fail": 0
+    },
+    "0.3.3#3-yamlEscape": {
+      "total": 7,
+      "pass": 7,
+      "fail": 0
+    },
+    "0.3.3#4-atomicIfNoneMatch": {
+      "total": 4,
+      "pass": 4,
+      "fail": 0
+    },
+    "0.3.3#5-inFlightMergeLock": {
+      "total": 3,
+      "pass": 3,
+      "fail": 0
+    },
+    "0.3.4#P1-01-crossCardNoMerge": {
+      "total": 3,
+      "pass": 3,
+      "fail": 0
+    },
+    "0.3.4#P1-02-sessionCleanupLockRecheck": {
+      "total": 4,
+      "pass": 4,
+      "fail": 0
+    },
+    "0.3.4#yamlC1AndEmptyDate": {
+      "total": 5,
+      "pass": 5,
+      "fail": 0
+    },
+    "0.3.4#sessionDrafts": {
+      "total": 6,
+      "pass": 6,
+      "fail": 0
+    }
+  },
+  "cases": [
+    {
+      "group": "normalizeNoteTags",
+      "name": "数组输入常规去重保序",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "中英文逗号/顿号/换行字符串拆分",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "前导 # 与 ### 清理 + 首尾空白与纯空白项过滤",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "字符串混合前导 # 与重复去重保序",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "超过 20 项上限截断",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "null 容错返回空数组",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "undefined 容错返回空数组",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "数字容错返回空数组",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "normalizeNoteTags",
+      "name": "混合类型数组容错（忽略非字符串项）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "空数组返回 null",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "无 note 的普通消息返回 null",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "单卡返回该卡",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "多卡按 ts 取最新",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "savedAt 高于后卡 ts 时优先",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "editedAt 高于 savedAt 与后卡 ts（手改第2卡默认切换）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "findDefaultNoteCard",
+      "name": "同分值取后者",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "TypeError(Failed to fetch) 翻译为中文离线提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "AbortError 翻译为中文离线提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "ECONNREFUSED 翻译为中文离线提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "HTTP 401 翻译为认证失败提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "普通 HTTP 500 原样透传",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "非 Error 对象包装为 Error 透传",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "定量断言：网络/401 分支 100% 含「笔记内容已保留，可重试」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "定量断言：网络/401 分支「草稿」出现次数 === 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "translateRestError",
+      "name": "定量断言：网络/401 分支 Failed to fetch 出现次数 === 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "完全一致 H1 剥离",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "全半角标点与大小写归一化剥离",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "长度 >= 8 的双向前缀剥离（H1 更长）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "长度 >= 8 的双向前缀剥离（标题更长）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "短标题 < 8 字不误剥",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "前导空行后首行 H1 剥离",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "非 H1（如 ##）不剥离",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "stripDuplicateH1",
+      "name": "只剥一次（保留第二个 H1）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNote",
+      "name": "完整元信息输出精确 YAML frontmatter 与唯一 H1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNote",
+      "name": "空 tags 不输出 tags: 段",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNote",
+      "name": "sourceType=bilibili 正确输出",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNote",
+      "name": "title 与 tags 含引号/换行/超长截断的 YAML 安全转义（限长 40）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "无卡片会话 system 不追加【笔记卡片清单】块与默认目标全文",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "多卡会话 system 含【笔记卡片清单】及全部序号/字数/状态/默认目标标识",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "多卡会话 system 含默认目标元信息摘要行",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "多卡会话 system 含【默认目标笔记卡片全文】",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "卡片消息 content===\"\" 不作为空助手消息误入历史（上下文由 system 卡片清单承载）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "带文字卡片消息：同轮文字作为 assistant 消息进入上下文",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "带文字卡片消息：system 卡片清单块仍存在（含卡片标题与默认目标标识）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "带文字卡片消息：system 默认目标全文块仍存在",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "buildLlmMessages",
+      "name": "混合会话：无文字卡片不进历史、有文字卡片进历史（user 两条 + assistant 文字一条 = 3 条）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "SEARCH_UNAVAILABLE_NOTICE 常量值精确匹配",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "空文字 + searchUnavailable=true → 返回 \"\"（不加任何前缀）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "普通路由纯文字原样返回",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "普通路由首尾空白 trim",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 拼 searchAnswer + 本轮文字（\\n\\n 连接）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 且 turnText 为空 → 仅 searchAnswer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 且 turnText 全空白 → 仅 searchAnswer（trim 生效）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 且两者皆空 → 返回 \"\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "searchUnavailable 补 SEARCH_UNAVAILABLE_NOTICE 前缀",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "searchUnavailable + actionStage：前缀加在 searchAnswer 之前",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "文字已带前缀时不重复追加",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "actionStage 拼接结果首段已是 searchAnswer 带前缀形态时不重复（searchAnswer 已带前缀）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "composeNoteTurnText",
+      "name": "searchUnavailable + actionStage 且两者皆空 → 返回 \"\"（不加前缀）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#1-sessionLock",
+      "name": "同会话并发 appendMessage + updateNoteCard 均成功且双双保留",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#1-sessionLock",
+      "name": "同会话 7 路混合并发写零丢失（全部消息/卡片编辑/替换/改名/固定来源均保留）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#1-sessionLock",
+      "name": "不同会话 ID 并发互不串行阻塞（B 在 A 完成前已结束）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#2-staleEditPreserved",
+      "name": "落盘 Markdown 内容为写入开始前的旧版",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#2-staleEditPreserved",
+      "name": "saveNoteCard 返回 stalePreserved === true 且带有效 notePath",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#2-staleEditPreserved",
+      "name": "会话卡片完整保留写入期间的新版正文/标题/元信息",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#2-staleEditPreserved",
+      "name": "会话卡片保持 status === \"draft\" 且已记录 notePath 与 savedAt",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "yamlQuote 保留 >100 字符正常 URL 不截断（composeNote + composeRawSubtitleArchive）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "composeNote frontmatter 含正确双引号转义的 source 与 date",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "composeRawSubtitleArchive frontmatter 含正确双引号转义的 source",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "本机 PyYAML 可用（严格 YAML 往返解析前提）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "PyYAML(6.0.2) 解析 composeNote frontmatter 精确还原 source 与 date",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "PyYAML(6.0.2) 解析 composeRawSubtitleArchive frontmatter 精确还原 source",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#3-yamlEscape",
+      "name": "PyYAML(6.0.2) 解析超长 URL（194 字符）无截断无失真",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#4-atomicIfNoneMatch",
+      "name": "412 冲突：PUT 携带 If-None-Match: * 并自动换带时间戳/序号的新文件名重试成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#4-atomicIfNoneMatch",
+      "name": "500 file exists 冲突：同样识别为 RestConflictError 并换名重试成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#4-atomicIfNoneMatch",
+      "name": "非冲突 401 错误立即停止重试（PUT=1）并抛出翻译后中文认证提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#4-atomicIfNoneMatch",
+      "name": "非冲突网络错误立即停止重试（PUT=1）并抛出翻译后中文离线提示",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#5-inFlightMergeLock",
+      "name": "同卡 3 路并发（含缺省 mid）仅触发 1 次 PUT 且三者拿到完全相同 notePath",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#5-inFlightMergeLock",
+      "name": "反序并发（先缺省 mid 后显式 mid）同样合并为 1 次 PUT 且返回相同 notePath",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.3#5-inFlightMergeLock",
+      "name": "写完后锁已释放：再次调用 saveNoteCard(sid) 不拦截，正常发出新 PUT 并生成带时间戳新文件",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-01-crossCardNoMerge",
+      "name": "跨卡缺省 mid 并发触发 2 次独立 PUT（不把卡乙误并入卡甲在途锁）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-01-crossCardNoMerge",
+      "name": "两次 PUT 分别落盘卡甲内容与卡乙新版内容",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-01-crossCardNoMerge",
+      "name": "两次返回值拿到各自不同的 notePath 且均写入测试库",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-02-sessionCleanupLockRecheck",
+      "name": "createSession 屏障：竞态期间写入消息的旧会话完好保留（含刚追加消息与草稿）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-02-sessionCleanupLockRecheck",
+      "name": "createSession 屏障：确实仍为空的旧会话被正常清理且 ps.d.<id> 草稿同步删除",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-02-sessionCleanupLockRecheck",
+      "name": "pruneExpiredSessions(30) 屏障：竞态期间 updateNoteCard 的会话与新版卡片完好保留",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#P1-02-sessionCleanupLockRecheck",
+      "name": "pruneExpiredSessions(30) 屏障：确实仍过期的会话被正常删除且 ps.d.<id> 草稿同步删除",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "yamlQuote 清理全部 C1 控制字符（U+0081 / U+0085 / U+009F）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "PyYAML 可用（用于 C1 控制字符 YAML 解析校验）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "PyYAML(6.0.2) 解析含 C1 控制字符的 composeNote 与 composeRawSubtitleArchive 零报错",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "date: \"\" 卡片存入后落盘含 date: \"\" 且回写卡片 date === \"\"（不回填当天时间）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#yamlC1AndEmptyDate",
+      "name": "对照：date: undefined 老卡片存入时仍自动补全当天时间",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "同会话并发 setComposerDraft 与 setNoteEditDraft 互不覆盖",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "清空 composer 后 noteEdit 完好保留且键仍在",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "清空 noteEdit 后 composer 完好保留且键仍在",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "两项均空时自动删除 ps.d.<sid> 存储键并返回 null",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "deleteSession 顺手清理 ps.d.<sid> 孤儿草稿键",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "group": "0.3.4#sessionDrafts",
+      "name": "deleteSessionDraft 显式删除指定会话草稿键",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 // SW 组装 LLM messages 与浮窗「引用」面板同源调用本模块，杜绝两处逻辑漂移。
 import type { ChatMessage, SessionSubtitleSource } from '../shared/types';
 import { SOURCE_CONTEXT_BUDGET } from '../shared/constants';
+import { formatFeedbackContext, type VideoFeedbackSnapshot } from '../shared/video-feedback';
 
 /** 来源 URL 归一化（作为页面身份键）：去 hash、host 小写、去尾部斜杠；
  *  query 保留（B 站稍后再看等页面的 bvid 在 query 里）。 */
@@ -28,7 +29,7 @@ export interface SourceEntry {
   url: string;
   /** 最新一份正文（failed 为空字符串） */
   text: string;
-  mode: 'page' | 'selection' | 'failed' | 'subtitle';
+  mode: 'page' | 'selection' | 'failed' | 'subtitle' | 'danmaku' | 'comments';
   /** 实际提取字符数（截断前） */
   chars: number;
   truncated: boolean;
@@ -42,6 +43,7 @@ export interface SourceEntry {
   /** mode=subtitle：字幕语言显示名与行数（引用面板展示用） */
   subtitleLang?: string;
   subtitleLines?: number;
+  feedback?: VideoFeedbackSnapshot;
 }
 
 interface Collected {
@@ -87,6 +89,7 @@ export function collectSources(
   pinnedKeys: string[] = [],
   subtitle?: SessionSubtitleSource,
   budget: number = SOURCE_CONTEXT_BUDGET,
+  feedback: VideoFeedbackSnapshot[] = [],
 ): SourceEntry[] {
   const map = collectStampMap(messages);
   const pinned = new Set(pinnedKeys.map(normalizeSourceUrl));
@@ -129,6 +132,26 @@ export function collectSources(
   };
   // 占位顺序 = 上下文优先级：字幕与固定页先占预算，非固定页随后
   const entries: SourceEntry[] = [];
+  // 本次用户主动读取的观众反馈优先占预算，原文与游标留在会话中，模型只接收有界摘要。
+  for (const snapshot of [...feedback].reverse()) {
+    const text = formatFeedbackContext(snapshot);
+    const included = used + text.length <= budget;
+    entries.push({
+      key: snapshot.key,
+      title: `${snapshot.title}（${snapshot.kind === 'danmaku' ? '视频弹幕' : '视频评论'}）`,
+      url: snapshot.url,
+      text,
+      mode: snapshot.kind,
+      chars: text.length,
+      truncated: snapshot.truncated || snapshot.sampled,
+      lastUsedAt: snapshot.fetchedAt,
+      pinned: false,
+      included,
+      ...(!included ? { excludeReason: 'over-budget' as const } : {}),
+      feedback: snapshot,
+    });
+    if (included) used += text.length;
+  }
   if (subtitle?.text) {
     const pageKey = normalizeSourceUrl(subtitle.url);
     entries.push({

@@ -16,8 +16,8 @@ import {
   composeNote,
   enqueueTask,
   enqueueChatTask,
+  ensureTaskNoteCard,
   kickPipeline,
-  normalizeNoteTags,
   recoverStaleTasks,
   setPipelineOwner,
   uniquePath,
@@ -27,6 +27,7 @@ import {
   retryTask,
 } from '../lib/pipeline';
 import type { ChatMessage, NoteCardData, SessionSubtitleSource } from '../shared/types';
+import { normalizeNoteTags } from '../shared/note-tags';
 import {
   appendMessage,
   cleanSessionEmptyPlaceholders,
@@ -34,6 +35,7 @@ import {
   deleteSessionIfEmpty,
   deleteSessionIfExpired,
   editUserMessageAndRegenerate,
+  ensureNoteCardMessageIds,
   markMessageArchived,
   mutateNoteCard,
   pruneExpiredSessions,
@@ -139,13 +141,13 @@ export async function notify(title: string, message: string, id?: string): Promi
   else await chrome.notifications.create(options);
 }
 
-/** 点通知直达笔记确认：待确认→唤起当前页浮窗的审阅抽屉（页面承载不了时回落任务台深链）；
+/** 点通知直达笔记卡片：生成完成→唤起当前页浮窗（页面承载不了时回落任务台深链）；
  *  失败→任务台深链（失败详情/重试仍以任务台为准）。 */
 chrome.notifications.onClicked.addListener((notifId) => {
-  const m = /^ps-task-(review|fail)-(.+)$/.exec(notifId);
+  const m = /^ps-task-(ready|review|fail)-(.+)$/.exec(notifId);
   if (!m) return;
   const [, kind, taskId] = m;
-  if (kind === 'review') {
+  if (kind === 'ready' || kind === 'review') {
     void openTaskReview(taskId);
   } else {
     void chrome.tabs
@@ -169,6 +171,42 @@ async function openTaskReview(taskId: string): Promise<void> {
   await chrome.tabs
     .create({ url: chrome.runtime.getURL(`popup.html?task=${encodeURIComponent(taskId)}`) })
     .catch(() => undefined);
+}
+
+/** 独立后台任务页定位卡片：复用来源标签页，来源已关闭时重新打开后唤起对应会话。 */
+async function locateTaskFromConsole(taskId: string): Promise<boolean> {
+  const task = await ensureTaskNoteCard(taskId);
+  if (!task) return false;
+  const source = task.sourceUrl || task.pageUrl ||
+    (task.bvid ? `https://www.bilibili.com/video/${task.bvid}` : '');
+  if (!/^https?:\/\//i.test(source)) return false;
+  const tabs = await chrome.tabs.query({});
+  let tab = tabs.find((candidate) => candidate.url?.split('#')[0] === source.split('#')[0]);
+  if (!tab) {
+    tab = await chrome.tabs.create({ url: source, active: true });
+    if (tab.id && tab.status !== 'complete') {
+      const tabId = tab.id;
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          chrome.tabs.onUpdated.removeListener(listener);
+          resolve();
+        };
+        const listener = (id: number, change: chrome.tabs.OnUpdatedInfo) => {
+          if (id === tabId && change.status === 'complete') finish();
+        };
+        const timer = setTimeout(finish, 10_000);
+        chrome.tabs.onUpdated.addListener(listener);
+        void chrome.tabs.get(tabId).then((current) => {
+          if (current.status === 'complete') finish();
+        }).catch(finish);
+      });
+    }
+  }
+  if (!tab.id || !(await summonFloating(tab.id, 'ui.show')).ok) return false;
+  await chrome.tabs.sendMessage(tab.id, { type: 'task.locate', taskId });
+  await chrome.tabs.update(tab.id, { active: true });
+  return true;
 }
 
 /** 浏览器级快捷键（manifest commands；改键只能去浏览器"扩展快捷键"页，扩展无法代改） */
@@ -350,7 +388,7 @@ async function kickOffscreen(): Promise<void> {
 }
 
 // ---- 角标 ----
-/** 图标角标状态化：失败(红!) > 进行中(珊瑚色数字) > 待确认(绿数字) > 新完成(绿✓，以最近查看任务台时间为界) */
+/** 图标角标状态化：失败 > 进行中 > 新完成（以最近查看后台任务时间为界）。 */
 async function refreshBadge(): Promise<void> {
   const tasks = await getTasks();
   const all = Object.values(tasks);
@@ -358,9 +396,8 @@ async function refreshBadge(): Promise<void> {
     ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(t.status),
   );
   const failed = all.filter((t) => t.status === 'failed');
-  const review = all.filter((t) => t.status === 'review');
   const ackAt = ((await chrome.storage.local.get(KEYS.taskAckAt))[KEYS.taskAckAt] as number) ?? 0;
-  const newDone = all.filter((t) => t.status === 'done' && t.updatedAt > ackAt);
+  const newDone = all.filter((t) => (t.status === 'ready' || t.status === 'done') && t.updatedAt > ackAt);
   let text = '';
   let color = '#ae473a';
   if (failed.length > 0) {
@@ -369,9 +406,6 @@ async function refreshBadge(): Promise<void> {
   } else if (running.length > 0) {
     text = String(running.length);
     color = '#ae473a';
-  } else if (review.length > 0) {
-    text = String(review.length);
-    color = '#10b981';
   } else if (newDone.length > 0) {
     text = '✓';
     color = '#10b981';
@@ -493,6 +527,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             case 'cleanSessionEmptyPlaceholders': {
               const { sessionId } = msg as { sessionId: string };
               result = await cleanSessionEmptyPlaceholders(sessionId);
+              break;
+            }
+            case 'ensureNoteCardMessageIds': {
+              const { sessionId } = msg as { sessionId: string };
+              result = await ensureNoteCardMessageIds(sessionId);
               break;
             }
             default:
@@ -654,11 +693,35 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         return;
       }
+      case 'task.locate': {
+        const { taskId } = msg as { taskId?: string };
+        try {
+          const ok = !!taskId && await locateTaskFromConsole(taskId);
+          sendResponse({ ok, ...(ok ? {} : { message: '未能打开对应笔记卡片，可返回来源页面后查看' }) });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'task.ensureCard': {
+        const { taskId } = msg as { taskId?: string };
+        try {
+          const task = taskId ? await ensureTaskNoteCard(taskId) : null;
+          sendResponse({ ok: !!task });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
       case 'note.save': {
-        // 统一笔记卡片写入 Obsidian（mid 缺省按默认目标规则定位）
+        // 按用户点击的卡片定位；自然语言默认目标由对话工具单独解析。
         const { sessionId, mid } = msg as { sessionId?: string; mid?: string };
         if (!sessionId) {
           sendResponse({ ok: false, message: '缺少会话 ID' });
+          return;
+        }
+        if (typeof mid !== 'string' || !mid.trim()) {
+          sendResponse({ ok: false, message: '未找到对应的笔记卡片，请重新打开会话后重试' });
           return;
         }
         try {
@@ -770,7 +833,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case 'task.enqueueChat': {
-        // T3 网页回复归档：入队 kind='chat' 任务（预览确认流），并立即把消息标记为已入队（浮窗显示"任务台待确认"）
+        // 旧版网页回复归档入口兼容：入队 kind='chat' 任务，完成后在会话中查看笔记卡片。
         const { title, url, content, sessionId, mid } = msg as {
           title: string;
           url: string;

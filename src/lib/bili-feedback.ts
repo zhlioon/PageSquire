@@ -1,0 +1,407 @@
+import { wbiSign } from './wbi';
+import { decodeDanmaku } from './bili-feedback-proto';
+import type {
+  CommentLaneCursor, CommentOrder, VideoFeedbackRecord, VideoFeedbackRequest, VideoFeedbackSnapshot,
+} from '../shared/video-feedback';
+
+const API = 'https://api.bilibili.com';
+const SEGMENT_SECONDS = 360;
+const MAX_SEGMENTS = 12;
+const MAX_REQUESTS = 26;
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const MAX_COMMENT_ROWS = 800;
+const MAX_COMMENT_CHARS = 180000;
+const MAX_SEEN_COMMENTS = 5000;
+
+interface VideoIdentity {
+  aid: number;
+  bvid: string;
+  cid: number;
+  duration: number;
+  page: number;
+  title: string;
+}
+
+interface FetchBudget {
+  signal: AbortSignal;
+  requests: number;
+}
+
+async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  let abort: () => void = () => undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+async function signedUrl(path: string, params: Record<string, string | number>, budget: FetchBudget): Promise<string> {
+  return `${API}${path}?${await abortable(wbiSign(params), budget.signal)}`;
+}
+
+/** 从流读取并限制响应体，避免大页面或异常弹幕包无限占用内存。 */
+async function fetchBytes(url: string, budget: FetchBudget): Promise<Uint8Array> {
+  budget.signal.throwIfAborted();
+  if (++budget.requests > MAX_REQUESTS) throw new Error('本次读取达到请求上限，可继续读取下一批');
+  const response = await fetch(url, { credentials: 'include', signal: budget.signal });
+  if (!response.ok) throw new Error(`B站读取失败（HTTP ${response.status}），请稍后重试`);
+  if (Number(response.headers.get('content-length')) > MAX_RESPONSE_BYTES) throw new Error('B站响应过大，已停止读取');
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) throw new Error('B站响应过大，已停止读取');
+      chunks.push(part.value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function parseResponse<T>(bytes: Uint8Array): T {
+  let data: { code?: number; message?: string; data?: T };
+  try {
+    data = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new Error('B站返回了无法解析的内容，请在浏览器正常访问 B站后重试');
+  }
+  if (data.code !== 0 || data.data === undefined || data.data === null) {
+    if (data.code === -101) throw new Error('需要先在浏览器登录 B站后读取评论');
+    if (data.code === -352 || data.code === -412) throw new Error('B站暂时限制了读取，请稍后重试');
+    throw new Error(`B站未返回可读数据（${data.code ?? '未知'}）：${data.message ?? '请稍后重试'}`);
+  }
+  return data.data;
+}
+
+async function jsonGet<T>(url: string, budget: FetchBudget): Promise<T> {
+  return parseResponse<T>(await fetchBytes(url, budget));
+}
+
+async function resolveVideo(request: VideoFeedbackRequest, budget: FetchBudget): Promise<VideoIdentity> {
+  const ref = request.ref;
+  if (!ref.bvid && !ref.aid) throw new Error('弹幕和评论读取目前支持 B站普通视频页');
+  const query = ref.bvid ? `bvid=${encodeURIComponent(ref.bvid)}` : `aid=${ref.aid}`;
+  const data = await jsonGet<{
+    aid?: number; bvid?: string; title?: string; pages?: Array<{ page: number; cid: number; duration: number }>;
+  }>(`${API}/x/web-interface/view?${query}`, budget);
+  const page = Math.max(1, Math.floor(ref.page ?? 1));
+  const part = data.pages?.find((item) => item.page === page);
+  if (!data.aid || !data.bvid || !part?.cid || !Number.isFinite(part.duration) || part.duration <= 0) {
+    throw new Error('未能确认当前视频的分P与时长，已停止读取，避免混入其他视频的内容');
+  }
+  return { aid: data.aid, bvid: data.bvid, cid: part.cid, duration: part.duration, page, title: data.title ?? request.title };
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : '读取未完成';
+}
+
+function evenlySpaced<T>(items: T[], limit: number): T[] {
+  if (items.length <= limit) return items;
+  return Array.from({ length: limit }, (_, i) => items[Math.floor(i * (items.length - 1) / (limit - 1))]);
+}
+
+function repeatedTexts(records: VideoFeedbackRecord[]): Array<{ text: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const record of records) counts.set(record.text, (counts.get(record.text) ?? 0) + 1);
+  return [...counts].filter(([, count]) => count > 1).sort((a, b) => b[1] - a[1])
+    .slice(0, 8).map(([text, count]) => ({ text: text.slice(0, 200), count }));
+}
+
+function timeLabel(seconds: number): string {
+  const value = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+}
+
+function snapshotBase(request: VideoFeedbackRequest, video: VideoIdentity): Pick<VideoFeedbackSnapshot,
+  'kind' | 'title' | 'url' | 'bvid' | 'aid' | 'cid' | 'page' | 'fetchedAt' | 'keyword' | 'includeAuthor' | 'includeStyle'> {
+  return {
+    kind: request.kind,
+    title: video.title,
+    url: request.url,
+    bvid: video.bvid,
+    aid: video.aid,
+    cid: video.cid,
+    page: video.page,
+    fetchedAt: Date.now(),
+    keyword: request.keyword?.trim().slice(0, 100) || undefined,
+    includeAuthor: !!request.includeAuthor,
+    includeStyle: !!request.includeStyle || request.color !== undefined || request.fontSize !== undefined || request.mode !== undefined,
+  };
+}
+
+async function readDanmaku(request: VideoFeedbackRequest, video: VideoIdentity, budget: FetchBudget): Promise<VideoFeedbackSnapshot> {
+  const scope = request.scope ?? (Number.isFinite(request.position) ? 'window' : 'all');
+  if (scope === 'window' && !Number.isFinite(request.position)) throw new Error('未读到提问时的播放位置，请指定视频时间或读取当前分P');
+  const center = Math.max(0, Math.min(video.duration, request.position ?? 0));
+  const range = scope === 'window'
+    ? { from: Math.max(0, center - 30), to: Math.min(video.duration, center + 30) }
+    : { from: 0, to: video.duration };
+  const first = Math.floor(range.from / SEGMENT_SECONDS) + 1;
+  const last = Math.max(first, Math.min(Math.ceil(video.duration / SEGMENT_SECONDS), Math.floor(range.to / SEGMENT_SECONDS) + 1));
+  const needed = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  const segments = evenlySpaced(needed, MAX_SEGMENTS);
+  const found = new Map<string, VideoFeedbackRecord>();
+  const warnings: string[] = [];
+  const covered: Array<{ from: number; to: number }> = [];
+  let succeeded = 0;
+  for (const segment of segments) {
+    try {
+      const url = await signedUrl('/x/v2/dm/wbi/web/seg.so', { type: 1, oid: video.cid, pid: video.aid, segment_index: segment }, budget);
+      const bytes = await fetchBytes(url, budget);
+      if (bytes[0] === 123 || bytes[0] === 60) parseResponse(bytes);
+      for (const record of decodeDanmaku(bytes)) found.set(record.id, record);
+      succeeded++;
+      covered.push({ from: Math.max(range.from, (segment - 1) * SEGMENT_SECONDS), to: Math.min(range.to, segment * SEGMENT_SECONDS) });
+    } catch (error) {
+      if (budget.signal.aborted) throw error;
+      warnings.push(`第 ${segment} 个弹幕时间分段未读完：${messageOf(error)}`);
+    }
+  }
+  if (!succeeded) throw new Error(warnings[0] ?? '未能读取弹幕');
+  const base = snapshotBase(request, video);
+  const matching = [...found.values()].filter((record) =>
+    (record.position ?? 0) >= range.from && (record.position ?? 0) <= range.to &&
+    (!base.keyword || record.text.includes(base.keyword)) &&
+    (request.color === undefined || record.color === request.color) &&
+    (request.fontSize === undefined || record.fontSize === request.fontSize) &&
+    (request.mode === undefined || record.mode === request.mode),
+  ).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const limit = scope === 'window' ? 1000 : 3000;
+  const records = evenlySpaced(matching, limit);
+  const sampled = segments.length < needed.length || records.length < matching.length;
+  const complete = !sampled && succeeded === needed.length;
+  const binSize = Math.max(1, (range.to - range.from) / 6);
+  const timeBins = Array.from({ length: 6 }, (_, i) => ({
+    from: range.from + i * binSize, to: Math.min(range.to, range.from + (i + 1) * binSize), count: 0,
+  })).filter((bin) => bin.from < range.to);
+  for (const record of matching) {
+    const index = Math.min(timeBins.length - 1, Math.floor(((record.position ?? 0) - range.from) / binSize));
+    if (timeBins[index]) timeBins[index].count++;
+  }
+  const coverage = `第 ${video.page} 分P ${timeLabel(range.from)}–${timeLabel(range.to)}；` +
+    `扫描 ${succeeded}/${needed.length} 个时间分段、${found.size} 条弹幕，范围内匹配 ${matching.length} 条，保留 ${records.length} 条原文` +
+    `${sampled ? '（按时间均匀取样）' : ''}。已覆盖 ${covered.map((part) => `${timeLabel(part.from)}–${timeLabel(part.to)}`).join('、')}。统计仅针对实际扫描到的当前弹幕池。`;
+  return {
+    ...base, key: `danmaku:${video.cid}:${scope}:${range.from}:${range.to}:${base.keyword ?? ''}:${request.color ?? ''}:${request.fontSize ?? ''}:${request.mode ?? ''}`,
+    range, requestedCount: limit, readCount: records.length, scannedCount: found.size, matchedCount: matching.length,
+    sampled, truncated: !complete, complete, coverage, records, warnings, repeated: repeatedTexts(matching), timeBins,
+  };
+}
+
+interface ApiComment {
+  rpid?: number; rpid_str?: string; ctime?: number; like?: number; rcount?: number;
+  root?: number; root_str?: string; parent?: number; parent_str?: string;
+  member?: { uname?: string };
+  content?: { message?: string };
+  replies?: ApiComment[];
+}
+
+function commentRecord(comment: ApiComment): VideoFeedbackRecord | null {
+  const id = comment.rpid_str || (Number.isSafeInteger(comment.rpid) ? String(comment.rpid) : '');
+  if (!id || typeof comment.content?.message !== 'string') return null;
+  const root = comment.root_str || String(comment.root ?? 0);
+  const parent = comment.parent_str || String(comment.parent ?? 0);
+  return {
+    id, text: comment.content.message, sentAt: comment.ctime, likes: comment.like ?? 0,
+    replyCount: comment.rcount ?? 0, author: comment.member?.uname,
+    ...(root !== '0' ? { rootId: root } : {}),
+    ...(parent !== '0' ? { parentId: parent } : {}),
+  };
+}
+
+interface CommentPage {
+  cursor?: { is_end?: boolean; pagination_reply?: { next_offset?: string } };
+  replies?: ApiComment[];
+  top_replies?: ApiComment[];
+}
+
+function attachRelations(records: VideoFeedbackRecord[]): VideoFeedbackRecord[] {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  return records.map((record) => record.rootId ? {
+    ...record,
+    rootText: byId.get(record.rootId)?.text ?? record.rootText,
+    parentText: byId.get(record.parentId ?? record.rootId)?.text ?? record.parentText,
+  } : record);
+}
+
+function freshLane(): CommentLaneCursor {
+  return { offset: '', done: false, buffer: [] };
+}
+
+/** 每个排序独立保存 opaque offset 和剩余主评论，提交成功页后才推进游标。 */
+async function refillLane(lane: CommentLaneCursor, order: Exclude<CommentOrder, 'mixed'>, aid: number,
+  budget: FetchBudget, replies: Map<string, VideoFeedbackRecord>): Promise<void> {
+  const url = await signedUrl('/x/v2/reply/wbi/main', {
+    type: 1, oid: aid, mode: order === 'hot' ? 3 : 2,
+    pagination_str: JSON.stringify({ offset: lane.offset }), plat: 1, web_location: 1315875,
+  }, budget);
+  const page = await jsonGet<CommentPage>(url, budget);
+  if (!page.cursor || !Array.isArray(page.replies) && !page.cursor.is_end) throw new Error('评论分页数据缺失，可稍后重试');
+  const raw = [...(page.top_replies ?? []), ...(page.replies ?? [])];
+  const next = page.cursor.pagination_reply?.next_offset;
+  if (!page.cursor.is_end && (!next || next === lane.offset)) throw new Error('评论分页游标没有前进，可稍后重试');
+  const records: VideoFeedbackRecord[] = [];
+  for (const comment of raw) {
+    const record = commentRecord(comment);
+    if (!record) continue;
+    records.push(record);
+    // 接口附带的少量热回复可直接保留，其余楼中楼由 rootId 按需读取。
+    for (const reply of comment.replies ?? []) {
+      const item = commentRecord(reply);
+      if (item) replies.set(item.id, { ...item, rootId: record.id, rootText: record.text });
+    }
+  }
+  lane.buffer.push(...records);
+  lane.done = !!page.cursor.is_end;
+  if (next) lane.offset = next;
+}
+
+function retainCommentRecords(records: VideoFeedbackRecord[]): { records: VideoFeedbackRecord[]; truncated: boolean } {
+  let chars = 0;
+  const retained: VideoFeedbackRecord[] = [];
+  for (const record of attachRelations(records).reverse()) {
+    if (retained.length >= MAX_COMMENT_ROWS || chars + record.text.length > MAX_COMMENT_CHARS) break;
+    retained.push(record);
+    chars += record.text.length;
+  }
+  return { records: attachRelations(retained.reverse()), truncated: retained.length < records.length };
+}
+
+async function addThread(request: VideoFeedbackRequest, video: VideoIdentity, previous: VideoFeedbackSnapshot | undefined,
+  budget: FetchBudget): Promise<VideoFeedbackSnapshot> {
+  const root = previous?.records.find((record) => record.id === request.rootId && !record.rootId);
+  if (!previous || previous.aid !== video.aid || previous.kind !== 'comments' || !root) {
+    throw new Error('请先读取当前视频的主评论，再按该评论 ID 读取楼中楼');
+  }
+  const thread = previous.comments?.threads?.[root.id];
+  if (request.append && thread?.done) {
+    return { ...previous, fetchedAt: Date.now(), coverage: `${previous.coverage} 该楼中楼已到达可读末尾。` };
+  }
+  const nextPage = request.append ? thread?.nextPage ?? 1 : 1;
+  const url = `${API}/x/v2/reply/reply?type=1&oid=${video.aid}&root=${encodeURIComponent(root.id)}&pn=${nextPage}&ps=20`;
+  const page = await jsonGet<{ replies?: ApiComment[]; page?: { count?: number } }>(url, budget);
+  if (!Array.isArray(page.replies)) throw new Error('未获取到该评论的回复列表');
+  const records = new Map(previous.records.map((record) => [record.id, record]));
+  for (const comment of page.replies) {
+    const record = commentRecord(comment);
+    if (record) records.set(record.id, { ...record, rootId: root.id, rootText: root.text });
+  }
+  const retained = retainCommentRecords([...records.values()]);
+  const totalRead = (request.append ? thread?.readCount ?? 0 : 0) + page.replies.length;
+  const done = typeof page.page?.count === 'number' ? nextPage * 20 >= page.page.count : page.replies.length < 20;
+  const comments = previous.comments ? {
+    ...previous.comments,
+    threads: { ...previous.comments.threads, [root.id]: { nextPage: nextPage + 1, done, readCount: totalRead } },
+  } : undefined;
+  return {
+    ...previous, includeAuthor: request.includeAuthor ?? previous.includeAuthor, fetchedAt: Date.now(),
+    records: retained.records, truncated: previous.truncated || retained.truncated,
+    coverage: `${previous.coverage} 本次读取主评论 ${root.id} 第 ${nextPage} 页的 ${page.replies.length} 条回复，累计 ${totalRead} 条。${done ? '该楼中楼已到可读末尾。' : '可继续读取该楼中楼。'}`,
+    warnings: [...previous.warnings, `楼中楼仅包含已加载的回复（本次最多 20 条），未加载回复对象会保留 ID。`],
+    comments,
+  };
+}
+
+async function readComments(request: VideoFeedbackRequest, video: VideoIdentity, previous: VideoFeedbackSnapshot | undefined,
+  budget: FetchBudget): Promise<VideoFeedbackSnapshot> {
+  if (request.rootId) return addThread(request, video, previous, budget);
+  const order = request.order ?? (request.append ? previous?.comments?.order : undefined) ?? 'mixed';
+  const count = Math.max(1, Math.min(200, Math.floor(request.count ?? 100)));
+  if (!Number.isFinite(count)) throw new Error('评论读取数量无效');
+  const continuing = request.append && previous?.kind === 'comments' && previous.aid === video.aid && previous.comments?.order === order;
+  if (request.append && !continuing) throw new Error('没有同一视频、同一排序的续读位置，请先读取评论或指定原排序');
+  const cursors = continuing ? structuredClone(previous.comments!) : { order, hot: freshLane(), time: freshLane(), seenIds: [] as string[] };
+  if (cursors.seenIds.length >= MAX_SEEN_COMMENTS) throw new Error('当前评论读取记录已达 5000 条，请换用关键词或重新读取');
+  const seen = new Set(cursors.seenIds);
+  const records = new Map((continuing ? previous.records : []).map((record) => [record.id, record]));
+  const replies = new Map<string, VideoFeedbackRecord>();
+  const warnings: string[] = [];
+  const lanes: Array<'hot' | 'time'> = order === 'mixed' ? ['hot', 'time'] : [order];
+  const blocked = new Set<'hot' | 'time'>();
+  let added = 0;
+  let turn = 0;
+  while (added < count && budget.requests < MAX_REQUESTS && seen.size < MAX_SEEN_COMMENTS) {
+    budget.signal.throwIfAborted();
+    const available = lanes.filter((name) => !blocked.has(name) && (!cursors[name].done || cursors[name].buffer.length > 0));
+    if (!available.length) break;
+    const name = available[turn++ % available.length];
+    const lane = cursors[name];
+    if (!lane.buffer.length) {
+      try {
+        await refillLane(lane, name, video.aid, budget, replies);
+      } catch (error) {
+        if (budget.signal.aborted) throw error;
+        blocked.add(name);
+        warnings.push(`${name === 'hot' ? '热门' : '近期'}评论读取未完成：${messageOf(error)}。续读位置已保留。`);
+        continue;
+      }
+    }
+    const record = lane.buffer.shift();
+    if (!record || seen.has(record.id)) continue;
+    seen.add(record.id);
+    records.set(record.id, record);
+    added++;
+  }
+  if (!added && !continuing && blocked.size === lanes.length) throw new Error(warnings.join('\n'));
+  // 只附加本批确实读到的主评论所携带的热回复。
+  for (const record of replies.values()) if (record.rootId && records.has(record.rootId)) records.set(record.id, record);
+  cursors.seenIds = [...seen];
+  const retained = retainCommentRecords([...records.values()]);
+  const complete = lanes.every((name) => cursors[name].done && !cursors[name].buffer.length);
+  const base = snapshotBase({ ...request, includeAuthor: request.includeAuthor ?? previous?.includeAuthor }, video);
+  const keyword = base.keyword ?? (continuing ? previous.keyword : undefined);
+  const matched = retained.records.filter((record) => !record.rootId && (!keyword || record.text.includes(keyword)));
+  if (retained.truncated) warnings.push('较早原文已超出本地保存容量，累计读取数保留，参考资料仅展示仍保留的原文。');
+  if (added < count && !complete && !warnings.length) warnings.push('本次已达到读取预算，可继续读取下一批。');
+  const coverage = `按${order === 'mixed' ? '热门与近期混合' : order === 'hot' ? '热门' : '近期'}排序，本批新增 ${added} 条主评论，累计去重读取 ${seen.size} 条` +
+    `${keyword ? `，本地保留主评论中匹配“${keyword}” ${matched.length} 条` : ''}。` +
+    `${complete ? '已到达本次排序接口的可读末尾。' : '尚未遍历全部评论，可继续读取。'}` +
+    `主评论与楼中楼分别计数，统计仅针对实际读取范围。`;
+  return {
+    ...base, keyword, key: `comments:${video.aid}:${order}`, requestedCount: count,
+    readCount: seen.size, scannedCount: seen.size, matchedCount: matched.length,
+    sampled: !complete, truncated: !complete || retained.truncated, complete, coverage,
+    records: retained.records, warnings, comments: cursors,
+  };
+}
+
+/** 仅获取当前视频的观众反馈，调用方负责将结果存入对应会话。 */
+export async function readBiliFeedback(request: VideoFeedbackRequest, previous?: VideoFeedbackSnapshot, signal?: AbortSignal): Promise<VideoFeedbackSnapshot> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal?.reason ?? new DOMException('读取已停止', 'AbortError'));
+  const timer = setTimeout(() => controller.abort(new Error('读取超时，请稍后重试')), 30000);
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const budget: FetchBudget = { signal: controller.signal, requests: 0 };
+    const video = await resolveVideo(request, budget);
+    return request.kind === 'danmaku'
+      ? await readDanmaku(request, video, budget)
+      : await readComments(request, video, previous, budget);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}

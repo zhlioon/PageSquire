@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   NoteCardData,
   PageStamp,
+  QuoteFollowup,
   SearchTrace,
   Session,
   SessionSubtitleSource,
@@ -47,6 +48,7 @@ import {
 } from '../shared/storage';
 import {
   listSessions,
+  getSession,
   createSession,
   appendMessage,
   replaceMessageByMid,
@@ -55,7 +57,11 @@ import {
   editUserMessageAndRegenerate,
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
+import { formatFeedbackRecords } from '../shared/video-feedback';
+import { hasQuoteQuestion } from '../shared/quote-followups';
+import { normalizeNoteTags } from '../shared/note-tags';
 import { captureStamp, initSelectionTracker, inspectPlaylist, inspectVideoStats } from './stamp';
+import { ComposerQuoteFollowups, SentQuoteFollowups, useQuoteSelection } from './QuoteFollowups';
 import { renderMarkdown } from '../lib/md';
 import { appendSearchSources, safeSearchSources } from '../shared/search-format';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
@@ -83,7 +89,7 @@ import {
   type BallAnchor,
   type ScrollMemo,
 } from './ui-layout';
-import { isAtBottom, canClearUnread, finishAction } from './unread-rules';
+import { isAtBottom, canClearUnread, latestAnswerSignature } from './unread-rules';
 import {
   PANEL_SHORTCUT_META,
   resolvePanelShortcuts,
@@ -104,22 +110,6 @@ function noteKeyOf(m: ChatMessage, index: number): string {
   return m.mid || `idx-${index}`;
 }
 
-/** C1：默认目标卡片 = 会话内全部带 note 的消息中 (note.editedAt ?? note.savedAt ?? 消息 ts) 最大者 */
-function pickLatestNoteMessage(messages: ChatMessage[]): { msg: ChatMessage; index: number } | null {
-  let best: { msg: ChatMessage; index: number } | null = null;
-  let bestScore = -1;
-  for (let i = 0; i < messages.length; i++) {
-    const m = messages[i]!;
-    if (!m.note) continue;
-    const score = m.note.editedAt ?? m.note.savedAt ?? m.ts ?? 0;
-    if (!best || score >= bestScore) {
-      best = { msg: m, index: i };
-      bestScore = score;
-    }
-  }
-  return best;
-}
-
 /** 定位指定任务对应的笔记卡片：优先匹配 note.taskId===taskId，找不到则取该会话最新卡片 */
 function pickTaskNoteMessage(messages: ChatMessage[], taskId: string): { msg: ChatMessage; index: number } | null {
   let best: { msg: ChatMessage; index: number } | null = null;
@@ -133,7 +123,7 @@ function pickTaskNoteMessage(messages: ChatMessage[], taskId: string): { msg: Ch
       bestScore = score;
     }
   }
-  return best ?? pickLatestNoteMessage(messages);
+  return best;
 }
 
 /** 模型配置脱敏条目（background modelProfiles.* 回执；绝不含 apiKey/baseUrl） */
@@ -165,6 +155,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const [unread, setUnread] = useState<boolean>(() => readUiMirror()?.unread === true);
   const unreadRef = useRef(unread);
   unreadRef.current = unread;
+  const answerReadsRef = useRef(readUiMirror()?.answerReads ?? []);
   /** 挂载首次会话加载是否完成：防止刷新展开首帧 active 尚未读回（空容器）时提前误清 unread */
   const [sessionsReady, setSessionsReady] = useState(false);
   const [streamText, setStreamText] = useState('');
@@ -173,7 +164,8 @@ export function App({ setHostPos, drainPending }: Props) {
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const inputRefValue = useRef(input);
-  inputRefValue.current = input;
+  const [quoteDrafts, setQuoteDrafts] = useState<QuoteFollowup[]>([]);
+  const quoteDraftRef = useRef(quoteDrafts);
   /** 按会话草稿作用域键：已有会话用 s.id，空白新鲜态用 BLANK_DRAFT_SESSION_ID */
   const draftSidOf = (s: Session | null | undefined): string => s?.id ?? BLANK_DRAFT_SESSION_ID;
   const activeDraftSidRef = useRef<string>(BLANK_DRAFT_SESSION_ID);
@@ -197,7 +189,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const [pagefullSrc, setPagefullSrc] = useState<SourceEntry | null>(null);
   /** 输入区「＋」弹出层（快捷指令/自定义指令/引用管理） */
   const [plusOpen, setPlusOpen] = useState(false);
-  /** 顶栏「更多」菜单（笔记与任务/设置） */
+  /** 顶栏「更多」菜单（后台任务/设置） */
   const [menuOpen, setMenuOpen] = useState(false);
   /** 输入区模型切换入口（本轮）：当前使用配置 + 全部配置列表。同步存储区已设
    *  TRUSTED_CONTEXTS，内容脚本读不到——数据经 background 消息（modelProfiles.*）获取，
@@ -361,8 +353,6 @@ export function App({ setHostPos, drainPending }: Props) {
   const cardBirthRef = useRef<Map<string, string | null>>(new Map());
   /** D2 卡片锚定聊天时间线：taskId → 出生时消息数（卡片插在消息序列的该下标处，不再漂移到底部） */
   const cardAnchorRef = useRef<Map<string, number>>(new Map());
-  /** D2 待滚入视野的卡片（就绪卡出现时滚动至可见） */
-  const pendingScrollIdsRef = useRef<string[]>([]);
   /** 卡片「轨迹 ▾」展开集合（按任务 id） */
   const [auditOpen, setAuditOpen] = useState<Set<string>>(new Set());
   /** 上一帧任务状态快照（判定「转入 review/failed」：非就绪 → 就绪才入可见集） */
@@ -381,6 +371,9 @@ export function App({ setHostPos, drainPending }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const quoteAction = useQuoteSelection(
+    panelRef, visible && layer === null && !askConfirm && !editConfirm && !menuOpen && !modelMenuOpen && !plusOpen && !cmdForm,
+  );
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const workspaceOf = () => panelRef.current?.querySelector<HTMLElement>('.workspace') ?? null;
   const activeRef = useRef<Session | null>(null);
@@ -402,6 +395,10 @@ export function App({ setHostPos, drainPending }: Props) {
   const accRef = useRef('');
   /** 仅供本轮收尾：停止或断线时仍保留已收到的来源。 */
   const searchRef = useRef<SearchTrace | undefined>(undefined);
+  const answerSignature = latestAnswerSignature(active?.messages ?? [], streaming ? { mid: pendingMidRef.current, text: streamText } : undefined);
+  const currentAnswerRef = useRef({ sid: active?.id ?? '', signature: answerSignature });
+  currentAnswerRef.current = { sid: active?.id ?? '', signature: answerSignature };
+  const answerStateSidRef = useRef<string | null>(null);
   /** layer/菜单关闭后的焦点恢复目标 */
   const layerFocusRef = useRef<HTMLElement | null>(null);
   const layerRef = useRef<HTMLElement | null>(null);
@@ -651,7 +648,19 @@ export function App({ setHostPos, drainPending }: Props) {
   // 跨标签页/其他上下文的同步（R5：记录级键 ps.s.<id> 与索引 ps.sessions 都监听）
   useEffect(() => {
     return onStorageChanged((key) => {
-      if ((key === KEYS.sessions || key.startsWith('ps.s.')) && !streamingRef.current) refreshSessions(false);
+      if (key === KEYS.sessions || key.startsWith('ps.s.')) {
+        if (!streamingRef.current) void refreshSessions(false);
+        else if (key === `ps.s.${activeRef.current?.id}`) {
+          const sid = activeRef.current!.id;
+          void getSession(sid).then((session) => {
+            const current = activeRef.current;
+            if (!session || current?.id !== sid) return;
+            const next = { ...current, videoFeedback: session.videoFeedback };
+            activeRef.current = next;
+            setActive(next);
+          }).catch(() => undefined);
+        }
+      }
       // 全局 active 变化：perTab 开 → 只刷列表、保持本页会话（A 标签页切会话不牵连 B 标签页）；
       // perTab 关 → 跟全局（现状，含本页自己写 activeSessionId 后的回读）
       if (key === KEYS.activeSessionId && !streamingRef.current) refreshSessions(!perTabRef.current);
@@ -760,21 +769,35 @@ export function App({ setHostPos, drainPending }: Props) {
 
   /** D6：置位未读红点（ref + state + 镜像三写） */
   function markUnread(): void {
+    rememberAnswerRead(true);
     unreadRef.current = true;
     setUnread(true);
-    updateUiMirror({ unread: true });
+    syncPinnedState();
   }
 
   /** D6：清除未读红点（ref + state + 镜像三写；仅在当前存在未读时写镜像，避免每次滚动无谓写存储） */
   function clearUnread(): void {
-    if (!unreadRef.current && readUiMirror()?.unread !== true) return;
+    rememberAnswerRead(false);
     unreadRef.current = false;
     setUnread(false);
-    updateUiMirror({ unread: false });
+    syncPinnedState();
+  }
+
+  function rememberAnswerRead(nextUnread: boolean): void {
+    const current = currentAnswerRef.current;
+    if (!current.sid) return;
+    const previous = answerReadsRef.current.find((entry) => entry.sid === current.sid);
+    if (previous?.signature === current.signature && previous.unread === nextUnread && readUiMirror()?.unread === nextUnread) return;
+    answerReadsRef.current = [
+      ...answerReadsRef.current.filter((entry) => entry.sid !== current.sid),
+      { ...current, unread: nextUnread },
+    ].slice(-64);
+    updateUiMirror({ unread: nextUnread, answerReads: answerReadsRef.current });
   }
 
   /** D6：仅当面板展开、位于主对话视图且消息区已滚到底部（含不满一屏）时清除未读红点 */
   function clearUnreadIfRead(): void {
+    if (answerStateSidRef.current !== currentAnswerRef.current.sid) return;
     if (!canClearUnread({ visible: visibleRef.current, layerOpen: layerStateRef.current !== null, atBottom: isAtMessagesBottom(scrollRef.current) })) return;
     clearUnread();
   }
@@ -793,7 +816,7 @@ export function App({ setHostPos, drainPending }: Props) {
   function syncPinnedState(): void {
     setPinned((prev) => (prev === pinnedRef.current ? prev : pinnedRef.current));
     const el = scrollRef.current;
-    const btn = !!el && !pinnedRef.current && el.scrollHeight - el.scrollTop - el.clientHeight > 48;
+    const btn = unreadRef.current && !!el && !pinnedRef.current && el.scrollHeight - el.scrollTop - el.clientHeight > 48;
     setBottomBtn((prev) => (prev === btn ? prev : btn));
   }
 
@@ -910,28 +933,6 @@ export function App({ setHostPos, drainPending }: Props) {
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
   }, []);
 
-  // D2：就绪卡出现时滚动至可见（按 taskId 在消息容器内定位；程序滚动豁免防误判用户意图，
-  // 滚入后按实测距底重算钉底防流式增量拉走）
-  useEffect(() => {
-    const ids = pendingScrollIdsRef.current;
-    if (ids.length === 0) return;
-    pendingScrollIdsRef.current = [];
-    const el = scrollRef.current;
-    if (!el) return; // 收起态（球视图无消息容器）：下次展开由 reseed 重播再滚
-    const last = ids[ids.length - 1]!;
-    const card = el.querySelector(`[data-task-id="${last}"]`);
-    if (card) {
-      programmaticRef.current = true;
-      card.scrollIntoView({ block: 'nearest' });
-      requestAnimationFrame(() => {
-        programmaticRef.current = false;
-      });
-    }
-    pinnedRef.current = isAtMessagesBottom(el);
-    syncPinnedState();
-    clearUnreadIfRead();
-  }, [visibleCards, tasks]);
-
   // ---- 输入框高度自适应：随内容行数增减，上限夹紧（手动拖拽调高已移除） ----
 
   /** 按内容实测高度同步输入框。上限 = max(80, min(280, workspace*0.45, workspace-extra-180))：
@@ -968,7 +969,7 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => {
     if (!visible) return;
     syncComposerHeight();
-  }, [visible, input, plusOpen, cmdForm]);
+  }, [visible, input, quoteDrafts, plusOpen, cmdForm]);
 
   useEffect(() => {
     if (!visible) return;
@@ -987,6 +988,30 @@ export function App({ setHostPos, drainPending }: Props) {
     if (pendingLocateKeyRef.current) return; // 定位卡片后由 scrollMessageChildIntoView 的 rAF 复检
     clearUnreadIfRead();
   }, [visible, layer, active?.id, sessionsReady]);
+
+  // 记录实际新增的助手输出。单纯回看历史只改变滚动位置，不会重新制造未读。
+  useEffect(() => {
+    const sid = active?.id;
+    if (!sessionsReady) return;
+    if (!sid) {
+      answerStateSidRef.current = '';
+      unreadRef.current = false;
+      setUnread(false);
+      updateUiMirror({ unread: false });
+      syncPinnedState();
+      return;
+    }
+    const previous = answerReadsRef.current.find((entry) => entry.sid === sid);
+    const firstSession = answerStateSidRef.current === null;
+    answerStateSidRef.current = sid;
+    const following = visible && layer === null && pinnedRef.current;
+    const changed = !!previous && previous.signature !== answerSignature && !!answerSignature;
+    const restoredUnread = previous?.unread ?? (firstSession && readUiMirror()?.unread === true);
+    const nextUnread = restoredUnread || (changed && !following);
+    if (nextUnread) markUnread();
+    else clearUnread();
+    if (visible && layer === null) clearUnreadIfRead();
+  }, [active?.id, answerSignature, sessionsReady, visible, layer]);
 
   // ---- 按会话自动暂存与恢复（composer 对话输入框 + noteEdit 笔记卡片编辑框） ----
 
@@ -1012,7 +1037,7 @@ export function App({ setHostPos, drainPending }: Props) {
     if (composerDraftTimerRef.current) {
       clearTimeout(composerDraftTimerRef.current);
       composerDraftTimerRef.current = null;
-      ops.push(setComposerDraft(sid, inputRefValue.current));
+      ops.push(setComposerDraft(sid, inputRefValue.current, quoteDraftRef.current));
     }
     if (noteEditDraftTimerRef.current) {
       clearTimeout(noteEditDraftTimerRef.current);
@@ -1031,17 +1056,37 @@ export function App({ setHostPos, drainPending }: Props) {
     return ops.length > 0 ? Promise.all(ops).then(() => undefined) : Promise.resolve();
   }
 
-  /** 对话框输入：同步更新内存镜像并防抖 200ms 写入当前会话草稿（空串会自动移除键） */
-  function onComposerInput(val: string): void {
+  function applyComposerDraft(text: string, quotes: QuoteFollowup[]): void {
+    inputRefValue.current = text;
+    quoteDraftRef.current = quotes;
+    setInput(text);
+    setQuoteDrafts(quotes);
+  }
+
+  /** 正文和选段同步写入本会话草稿，切换时由 flushCurrentDrafts 刷新。 */
+  function onComposerInput(text: string, quotes = quoteDraftRef.current): void {
     composerTouchedSeqRef.current += 1;
-    inputRefValue.current = val;
-    setInput(val);
+    applyComposerDraft(text, quotes);
     const sid = activeDraftSidRef.current;
     cancelComposerDraftTimer();
     composerDraftTimerRef.current = setTimeout(() => {
       composerDraftTimerRef.current = null;
-      void setComposerDraft(sid, val);
+      void setComposerDraft(sid, text, quotes);
     }, 200);
+  }
+
+  function addQuoteFollowup(): void {
+    const selection = quoteAction.selection;
+    if (!selection) return;
+    const quote: QuoteFollowup = {
+      id: uid('quote_'),
+      text: selection.text,
+      question: '',
+      ...(selection.sourceMid ? { sourceMid: selection.sourceMid } : {}),
+    };
+    onComposerInput(inputRefValue.current, [...quoteDraftRef.current, quote]);
+    quoteAction.clearSelection();
+    inputRef.current?.focus({ preventScroll: true });
   }
 
   /** 笔记卡片编辑字段变更：脏状态防抖 200ms 暂存；手动改回原样（dirty=false）立即清理 */
@@ -1103,8 +1148,8 @@ export function App({ setHostPos, drainPending }: Props) {
     cancelNoteEditDraftTimer();
 
     if (opts?.resetBeforeLoad) {
-      inputRefValue.current = '';
-      setInput('');
+      applyComposerDraft('', []);
+      quoteAction.clearSelection();
       pendingNoteEditRef.current = null;
       setRestoredNoteDraft(null);
       setEditingNoteKey(null);
@@ -1118,9 +1163,7 @@ export function App({ setHostPos, drainPending }: Props) {
     if (draftSidOf(activeRef.current) !== targetSid) return { restoredNoteEdit: false };
 
     if (composerTouchedSeqRef.current === touchedComposerSeq) {
-      const nextText = saved?.composer ?? '';
-      inputRefValue.current = nextText;
-      setInput(nextText);
+      applyComposerDraft(saved?.composer ?? '', saved?.quotes ?? []);
     }
 
     if (noteEditTouchedSeqRef.current !== touchedNoteSeq) {
@@ -1135,7 +1178,9 @@ export function App({ setHostPos, drainPending }: Props) {
         matchedIdx = msgs.findIndex((m) => !!m.mid && m.mid === noteEdit.mid && !!m.note);
       }
       if (matchedIdx < 0) {
-        matchedIdx = msgs.findIndex((m, idx) => !!m.note && noteKeyOf(m, idx) === noteEdit.noteKey);
+        matchedIdx = msgs.findIndex((m, idx) => !!m.note && (
+          noteKeyOf(m, idx) === noteEdit.noteKey || (!noteEdit.mid && noteEdit.noteKey === `idx-${idx}`)
+        ));
       }
       if (matchedIdx >= 0) {
         const matchedMsg = msgs[matchedIdx]!;
@@ -1269,9 +1314,7 @@ export function App({ setHostPos, drainPending }: Props) {
           ? mem
           : t.cardBirthSessionId !== undefined
             ? t.cardBirthSessionId
-            : !reseed && !mountFrame
-              ? sid
-              : t.sessionId ?? null;
+            : t.sessionId ?? (!reseed && !mountFrame ? sid : null);
       if (birth === null || birth !== sid) continue; // 孤儿（birth=null）永不入对话流；异会话出生不窜卡；空白态（sid=null）不收养任何卡片
       // 锚点：内存优先；重载后取持久化 cardAnchor；仍无则当前消息数（该会话底部）
       if (!cardAnchorRef.current.has(t.id)) {
@@ -1285,9 +1328,6 @@ export function App({ setHostPos, drainPending }: Props) {
         }
       }
       admitted.push(t);
-    }
-    if (admitted.length > 0) {
-      pendingScrollIdsRef.current.push(...admitted.map((t) => t.id)); // D2：失败提醒卡滚动至可见
     }
     const statusById = new Map(list.map((t) => [t.id, t.status]));
     setVisibleCards((s) => {
@@ -1392,7 +1432,7 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** 定位任务对应的笔记卡片（任务卡点击与 task.locate 消息共用）：
-   *  打开浮窗 → 切换到该任务关联会话 → 找到 note.taskId===task.id（找不到则取该会话最新卡片）
+   *  打开浮窗 → 切换到该任务关联会话 → 按 note.taskId===task.id 精确找到笔记卡片
    *  → 滚动到它并短暂高亮。无 taskId 时兜底打开任务列表层。 */
   async function locateTaskCard(taskId?: string): Promise<void> {
     setMenuOpen(false);
@@ -1408,6 +1448,7 @@ export function App({ setHostPos, drainPending }: Props) {
     show(false);
     setLayer(null);
     setPagefullSrc(null);
+    await chrome.runtime.sendMessage({ type: 'task.ensureCard', taskId }).catch(() => undefined);
     const [taskRec, list] = await Promise.all([
       getTaskRecord(taskId).catch(() => null),
       listSessions().catch(() => [] as Session[]),
@@ -1540,54 +1581,52 @@ export function App({ setHostPos, drainPending }: Props) {
     return s;
   }
 
-  async function send(text: string) {
+  async function send(text: string, fromComposer = false) {
     const q = text.trim();
-    if (!q || streaming || sendingRef.current) return;
+    const quotes = fromComposer ? quoteDraftRef.current : [];
+    if ((!q && !hasQuoteQuestion(quotes)) || streaming || sendingRef.current) return;
     sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
     const fromDraftSid = activeDraftSidRef.current;
-    composerTouchedSeqRef.current += 1;
-    cancelComposerDraftTimer();
-    inputRefValue.current = '';
-    setInput('');
-    void setComposerDraft(fromDraftSid, '');
-    if (fromDraftSid !== BLANK_DRAFT_SESSION_ID && !activeRef.current) {
-      void setComposerDraft(BLANK_DRAFT_SESSION_ID, '');
-    }
+    const draftVersion = composerTouchedSeqRef.current;
+    const clearDraft = fromComposer || !quoteDraftRef.current.length;
     try {
       const wasBlank = activeRef.current == null;
       const session = await ensureSession();
-      if (wasBlank) {
-        activeDraftSidRef.current = session.id;
-        lastLoadedDraftSidRef.current = session.id;
-        void setComposerDraft(BLANK_DRAFT_SESSION_ID, '');
-      }
       const stamp = captureStamp();
-      const userMsg: ChatMessage = { role: 'user', content: q, ts: Date.now(), stamp };
+      const userMsg: ChatMessage = {
+        role: 'user', content: q, ts: Date.now(), stamp,
+        ...(quotes.length ? { quotes: quotes.map((quote) => ({ ...quote, question: quote.question.trim() })) } : {}),
+      };
       const mid = uid('m_');
       // 立即落盘：用户消息 + 带 mid 的助手占位（完成/出错按 mid 回写，绝不覆盖他人消息）
       let updated = await appendMessage(session.id, userMsg);
-      if (!updated) {
-        // 会话已被其他标签页删除等：中止，恢复输入并写回草稿
-        inputRefValue.current = q;
-        setInput(q);
-        void setComposerDraft(activeDraftSidRef.current, q);
-        await refreshSessions(true);
-        return;
-      }
+      if (!updated) throw new Error('会话已变化，问题仍保留在输入区');
       updated = await appendMessage(session.id, {
         role: 'assistant',
         content: '',
         ts: Date.now(),
         mid,
       });
-      if (!updated) {
-        inputRefValue.current = q;
-        setInput(q);
-        void setComposerDraft(activeDraftSidRef.current, q);
-        await refreshSessions(true);
-        return;
+      if (!updated) throw new Error('会话已变化，问题仍保留在输入区');
+      // 等消息落盘后再清草稿。快捷指令不会消费用户正在编辑的引用。
+      if (activeDraftSidRef.current === fromDraftSid) {
+        if (clearDraft && composerTouchedSeqRef.current === draftVersion) {
+          composerTouchedSeqRef.current += 1;
+          cancelComposerDraftTimer();
+          applyComposerDraft('', []);
+          void setComposerDraft(fromDraftSid, '', []);
+        }
+        if (wasBlank) {
+          cancelComposerDraftTimer();
+          activeDraftSidRef.current = session.id;
+          lastLoadedDraftSidRef.current = session.id;
+          void setComposerDraft(BLANK_DRAFT_SESSION_ID, '', []);
+          void setComposerDraft(session.id, inputRefValue.current, quoteDraftRef.current);
+        }
       }
       await beginStream(session.id, updated, mid);
+    } catch (error) {
+      showToast('err', error instanceof Error ? error.message : '发送失败，请重试');
     } finally {
       sendingRef.current = false;
     }
@@ -1661,22 +1700,27 @@ export function App({ setHostPos, drainPending }: Props) {
     const bili = ref
       ? { bvid: ref.bvid, aid: ref.aid, epId: ref.epId, seasonId: ref.seasonId, page: ref.page }
       : undefined;
-    port.postMessage({
-      type: 'chat.start',
-      session: {
-        messages: [...(updated.messages ?? [])],
-        pinnedSources: updated.pinnedSources,
-        subtitleSource: updated.subtitleSource,
-      },
-      sessionId,
-      mid,
-      pageCtx: {
-        isBili: isBiliWatchUrl(pageUrlRef.current) && !!ref,
-        ...(bili ? { bili } : {}),
-        title: ref ? biliPageTitle() || document.title : document.title,
-        url: location.href,
-      },
-    });
+    try {
+      port.postMessage({
+        type: 'chat.start',
+        session: {
+          messages: [...(updated.messages ?? [])],
+          pinnedSources: updated.pinnedSources,
+          subtitleSource: updated.subtitleSource,
+          videoFeedback: updated.videoFeedback,
+        },
+        sessionId,
+        mid,
+        pageCtx: {
+          isBili: isBiliWatchUrl(pageUrlRef.current) && !!ref,
+          ...(bili ? { bili } : {}),
+          title: ref ? biliPageTitle() || document.title : document.title,
+          url: location.href,
+        },
+      });
+    } catch {
+      await finishAssistant(mid, sessionId, '', '连接已断开，请编辑问题后重试');
+    }
   }
 
   /** 回答收尾的唯一入口（函数体见 finishAssistantNow）：done／stopped／error／断连／停止各路共用。
@@ -1738,29 +1782,7 @@ export function App({ setHostPos, drainPending }: Props) {
     pendingMidRef.current = null;
     accRef.current = '';
     searchRef.current = undefined;
-    // D6：收尾那一刻面板处于收起态，或面板虽展开但未处于主对话视图底部（在覆盖层或上滚看历史）
-    // → 置未读红点（完成/错误/断连/停止同口径；仅在真正读到底部时清除）。
-    // 必须读实时 ref：上面 await 期间用户可能已展开/收起/切层/滚动，state 闭包可能滞后一帧。
-    // 判定规则收在 unread-rules.ts 的 finishAction（纯函数，可单测）。
-    const action = finishAction({
-      visible: visibleRef.current,
-      layerOpen: layerStateRef.current !== null,
-      pinned: pinnedRef.current,
-      atBottom: isAtMessagesBottom(scrollRef.current),
-    });
-    if (action === 'mark') {
-      markUnread();
-    } else if (action === 'recheck') {
-      // 未钉底但渲染前刚好距底≤48（例如原本不满一屏时上拨过滚轮）：待本帧最终内容/卡片渲染
-      // 完成后复检一次，若内容撑出视口导致实际未在底部，补置未读红点。
-      const sid = sessionId;
-      requestAnimationFrame(() => {
-        if (activeRef.current?.id !== sid) return;
-        if (!visibleRef.current || layerStateRef.current !== null || !isAtMessagesBottom(scrollRef.current)) {
-          markUnread();
-        }
-      });
-    }
+    // 新输出的未读状态由会话输出指纹 effect 统一维护，避免收尾把已读正文重新标成未读。
   }
 
   /** 停止当前流式：保留已生成部分并标记 incomplete='stopped'（非错误气泡，R3），返回这次收尾的 Promise；
@@ -1791,9 +1813,11 @@ export function App({ setHostPos, drainPending }: Props) {
 
   /** 原位编辑（方案b）：保存→丢弃确认（可"不再提醒"）→截断重生成。保留原邮戳，只改文本与时间。 */
   async function onEditSave(index: number) {
-    const draft = editingMsg?.draft?.trim();
-    if (!draft) return;
-    const after = (activeRef.current?.messages ?? []).slice(index + 1);
+    if (!editingMsg) return;
+    const draft = editingMsg.draft.trim();
+    const messages = activeRef.current?.messages ?? [];
+    if (!draft && !hasQuoteQuestion(messages[index]?.quotes)) return;
+    const after = messages.slice(index + 1);
     const archivedCount = after.filter((m) => m.archived).length;
     // 无可丢弃内容（编辑的是最后一轮）或用户已勾选不再提醒 → 直接重生成
     const ui = await getUiState().catch(() => null);
@@ -2543,17 +2567,17 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // E8：是否存在运行中任务（launcher 活动态呼吸/更多按钮状态点共用判定）
   const hasRunning = tasks.some((t) => RUNNING_STAGES.includes(t.status));
-  /** 面板内更多按钮状态点判定（展开态）：运行中、待确认或失败待重试。
+  /** 面板内更多按钮状态点判定（展开态）：运行中或失败待重试。
    *  launcher 已改用 D6 两态模型，不再复用本判定 */
-  const hasPendingDot = hasRunning || tasks.some((t) => t.status === 'review' || t.status === 'failed');
-  /** 菜单内「笔记与任务」计数：待处理（待确认 + 失败待重试） */
-  const menuTaskCount = tasks.filter((t) => t.status === 'review' || t.status === 'failed').length;
+  const hasPendingDot = hasRunning || tasks.some((t) => t.status === 'failed');
+  /** 菜单内「后台任务」计数：进行中与失败待重试 */
+  const menuTaskCount = tasks.filter((t) => RUNNING_STAGES.includes(t.status) || t.status === 'failed').length;
   /** 当前使用的模型配置（输入区切换入口按钮文字；脱敏条目） */
   const activeModelEntry = modelInfo?.profiles.find((p) => p.id === modelInfo.activeId);
   /** D6 两态（仅收起态 launcher）：活动中 = 回答生成中或后台任务运行中（光晕呼吸，不渲染红点差异） */
   const ballActive = streaming || hasRunning;
-  /** D6 两态：有新事项 = 生成完成未读或任务待确认/失败（红点常亮，读到主对话底部清除） */
-  const hasBallDot = unread || tasks.some((t) => t.status === 'review' || t.status === 'failed');
+  /** D6 两态：有新事项 = 尚未读到的回答（红点常亮，读到主对话底部清除） */
+  const hasBallDot = unread;
 
   if (!anchorReady) {
     // 球位锚点未就绪（新标签页/存储禁用/旧格式纯 '1' 镜像的首帧）：chrome.storage 只能异步读，
@@ -2577,7 +2601,7 @@ export function App({ setHostPos, drainPending }: Props) {
           onClick={onBallClick}
         >
           <Logo class="logo" size={20} />
-          {/* D6：有新事项（生成完成未读或任务待确认/失败）→ 红点常亮，读到主对话底部清除（无脉动）；
+          {/* D6：有新事项（尚未读到的回答）→ 红点常亮，读到主对话底部清除（无脉动）；
               E8：活动中（生成中或任务运行中）→ is-generating 光晕呼吸（reduced-motion 下 CSS 降级为常态） */}
           {hasBallDot && <span class="ball-dot" data-testid="ball-dot" />}
         </button>
@@ -2589,7 +2613,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const msgs = active?.messages ?? [];
   // 引用集（C3：与 SW 组装上下文同源的纯函数计算；引用编号 = 进入上下文的顺序号）
   const sources: SourceEntry[] = active
-    ? collectSources(active.messages, active.pinnedSources ?? [], active.subtitleSource)
+    ? collectSources(active.messages, active.pinnedSources ?? [], active.subtitleSource, undefined, active.videoFeedback)
     : [];
   const sourceRows: Array<{ s: SourceEntry; ref: number | null }> = [];
   {
@@ -2607,7 +2631,11 @@ export function App({ setHostPos, drainPending }: Props) {
       : includedCount === 1
         ? sourceRows.find((r) => r.s.included)!.s.mode === 'subtitle'
           ? '视频字幕'
-          : '文章正文'
+          : sourceRows.find((r) => r.s.included)!.s.mode === 'danmaku'
+            ? '视频弹幕'
+            : sourceRows.find((r) => r.s.included)!.s.mode === 'comments'
+              ? '视频评论'
+              : '文章正文'
         : '普通问答';
   /** 每条 AI 回复的 citation 徽标依据：最近一条用户消息的页面邮戳（无则字幕源） */
   const replyCitations: Array<PageStamp | null> = [];
@@ -2619,7 +2647,7 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
   /** 流式状态文字的单一来源：工具动作优先于搜索阶段（两者正常不会同时出现）；null = 无进行中动作。
-   *  A（状态收敛）：正文区是状态的唯一载体——头部只留「书童」+呼吸圆点、输入区不再有状态提示 */
+   *  A（状态收敛）：正文区是状态的唯一载体——头部只留「书童」标识、输入区不再有状态提示 */
   const statusLabel = toolStatus ?? (searchStage ? (searchStage === 'search' ? '正在搜索' : '正在读取网页') : null);
   /** 状态行（呼吸圆点 + 状态文字 + testid）：占位形态（无正文）与正文下方形态（有正文）复用同一渲染。
    *  testid 约定保持不变（stream-tool-status/stream-search-status，QA 按「可见」等待），两种形态同挂；
@@ -2640,10 +2668,6 @@ export function App({ setHostPos, drainPending }: Props) {
       <div class="answer-head">
         <span class="answer-dot" />
         <span>书童</span>
-        {/* 头部只保留标识与呼吸圆点（.generating/.breathing 的既有克制重复动效），状态文字在正文区 */}
-        <span class="generating">
-          <span class="breathing" />
-        </span>
       </div>
       {/* 正文四态：①无正文无状态=占位「思考中…」②无正文有状态=占位「{状态}…」③有正文有状态=正文下方
           追加状态行（状态结束随 stream.reset/tool.status done 移除）④有正文无状态=只有正文。
@@ -2663,10 +2687,9 @@ export function App({ setHostPos, drainPending }: Props) {
     </article>
   ) : null;
 
-  // R4 对话流任务卡片：仅渲染可见集内的失败提醒（failed）及从失败态放弃后的当前会话定格（cancelled），
-  // 按 D2 锚点插进消息序列；review/done 已有聊天流内嵌 NoteCard，不再重复插入 TaskCard
+  // 所属对话展示运行进度与失败恢复，生成卡片后由 NoteCard 承载结果，避免重复任务卡。
   const cardTasks = tasks
-    .filter((t) => visibleCards.has(t.id) && (t.status === 'failed' || t.status === 'cancelled'))
+    .filter((t) => (RUNNING_STAGES.includes(t.status) && (t.cardBirthSessionId ?? t.sessionId) === active?.id) || (visibleCards.has(t.id) && (t.status === 'failed' || t.status === 'cancelled')))
     .sort((a, b) => a.createdAt - b.createdAt);
   /** D2：按锚点分桶——锚点 < 消息数 → 插在该下标前；锚点 ≥ 消息数（含编辑截断后超界）→ 尾部 */
   const anchoredCards = new Map<number, Task[]>();
@@ -2695,6 +2718,8 @@ export function App({ setHostPos, drainPending }: Props) {
             onOpenNote={(p) => void openNote(p)}
             onRetry={(id) => void retryTask(id)}
             onDelete={() => onCardDelete(t)}
+            onStop={(id) => void stopTask(id)}
+            stopping={stoppingIds.has(t.id)}
           />
         ))}
       </div>
@@ -2731,6 +2756,7 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 渲染单条消息（用户=question 气泡+复制/编辑；AI=内嵌笔记卡片（可含同轮文字） 或 answer 文档排版+复制+citation+徽标）。 */
   const renderMsg = (m: ChatMessage, i: number) => {
     if (m.role === 'user') {
+      const hasSentQuoteQuestion = hasQuoteQuestion(m.quotes);
       return (
         <div class="question-wrap">
           {m.stamp?.title ? (
@@ -2738,6 +2764,7 @@ export function App({ setHostPos, drainPending }: Props) {
               {m.stamp.title}
             </span>
           ) : null}
+          <SentQuoteFollowups quotes={m.quotes} />
           {editingMsg?.index === i ? (
             <div class="edit-message" data-testid="msg-edit-box">
               <label class="sr" for={`message-edit-${i}`}>
@@ -2755,7 +2782,7 @@ export function App({ setHostPos, drainPending }: Props) {
                   // 同底部输入框：Enter 确认重生成（空内容不发），Shift+Enter 换行；Esc 取消回输入框
                   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
                     e.preventDefault();
-                    if (editingMsg.draft.trim()) void onEditSave(i);
+                    if (editingMsg.draft.trim() || hasSentQuoteQuestion) void onEditSave(i);
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
                     setEditingMsg(null);
@@ -2769,7 +2796,7 @@ export function App({ setHostPos, drainPending }: Props) {
                 </button>
                 <button
                   class="primary"
-                  disabled={!editingMsg.draft.trim()}
+                  disabled={!editingMsg.draft.trim() && !hasSentQuoteQuestion}
                   onClick={() => void onEditSave(i)}
                   data-testid="msg-edit-save"
                 >
@@ -2779,12 +2806,12 @@ export function App({ setHostPos, drainPending }: Props) {
             </div>
           ) : (
             <>
-              <div class="question">{m.content}</div>
+              {m.content && <div class="question">{m.content}</div>}
               <div class="user-message-actions">
                 <button
                   title="复制这个问题"
                   aria-label="复制这个问题"
-                  onClick={() => void onCopy(m.content)}
+                  onClick={() => void onCopy([m.content, ...(m.quotes ?? []).map(({ text, question }) => [text, question].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n'))}
                   data-testid={`btn-copy-user-${i}`}
                 >
                   <Icon name="copy" size={13} />
@@ -2818,7 +2845,7 @@ export function App({ setHostPos, drainPending }: Props) {
           </div>
           {hasText && (
             <>
-              <div class="answer-content note-card-text" data-testid="note-card-text" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+              <div class="answer-content note-card-text" data-testid="note-card-text" data-quote-source="" data-source-mid={m.mid} dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
               {renderReplySources(m, replyCitations[i])}
             </>
           )}
@@ -2870,7 +2897,11 @@ export function App({ setHostPos, drainPending }: Props) {
           <span>书童</span>
         </div>
         {m.content ? (
-          <div class="answer-content" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+          <div
+            class="answer-content"
+            {...(!m.error ? { 'data-quote-source': '', 'data-testid': 'quote-source', 'data-source-mid': m.mid } : {})}
+            dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }}
+          />
         ) : !m.error ? (
           <div class="answer-content">
             <span style="color:var(--ps-text-secondary)">（未生成内容）</span>
@@ -2900,9 +2931,9 @@ export function App({ setHostPos, drainPending }: Props) {
                 </button>
               </>
             ) : m.archived ? (
-              <span class="saved" data-testid="arch-pending" title="已加入归档任务，在任务台预览确认">
-                任务台待确认
-              </span>
+              <button class="savebtn" data-testid="arch-pending" onClick={() => void locateTaskCard(m.archived!.taskId)}>
+                查看笔记卡片
+              </button>
             ) : null}
             <span class="answer-meta">{localDateTime(m.ts).slice(11)}</span>
           </div>
@@ -2993,8 +3024,9 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }
 
-  /** tasks layer 列表（createdAt 倒序，截断最近 30 条；更早去全屏任务台/popup 看） */
-  const taskPaneList = [...tasks].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
+  /** 当前任务完整保留，最近完成只展示最近 30 项。 */
+  const taskPaneList = tasks.filter((t) => RUNNING_STAGES.includes(t.status) || t.status === 'failed').sort((a, b) => b.createdAt - a.createdAt);
+  const completedTasks = tasks.filter((t) => !RUNNING_STAGES.includes(t.status) && t.status !== 'failed').sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
 
   // ---- 渲染 ----
 
@@ -3043,7 +3075,7 @@ export function App({ setHostPos, drainPending }: Props) {
             class={`icon-button more-button${hasPendingDot ? ' has-pending' : ''}`}
             ref={moreBtnRef}
             data-testid="btn-menu"
-            aria-label={hasPendingDot ? `更多，有${menuTaskCount}项待处理笔记` : '更多'}
+            aria-label={hasPendingDot ? `更多，有${menuTaskCount}项后台任务进行中或失败` : '更多'}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-controls="ps-menu"
@@ -3064,11 +3096,11 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       </div>
 
-      {/* 更多菜单：笔记与任务 / 设置 */}
+      {/* 更多菜单：后台任务 / 设置 */}
       {menuOpen && (
         <div class="more-menu" id="ps-menu" data-testid="ps-menu" role="menu" aria-label="更多操作">
           <button role="menuitem" data-testid="btn-tasks" onClick={() => openLayer('tasks')}>
-            <span>笔记与任务</span>
+            <span>后台任务</span>
             {menuTaskCount > 0 && <span class="menu-count">{menuTaskCount}</span>}
           </button>
           <button
@@ -3083,6 +3115,21 @@ export function App({ setHostPos, drainPending }: Props) {
             <span aria-hidden="true">↗</span>
           </button>
         </div>
+      )}
+
+      {quoteAction.selection && (
+        <button
+          type="button"
+          class="quote-selection-action"
+          data-testid="btn-quote-followup"
+          ref={quoteAction.actionRef}
+          style={{ left: `${quoteAction.selection.left}px`, top: `${quoteAction.selection.top}px` }}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={addQuoteFollowup}
+        >
+          <Icon name="message" size={15} />
+          引用追问
+        </button>
       )}
 
       <div class="workspace">
@@ -3281,6 +3328,15 @@ export function App({ setHostPos, drainPending }: Props) {
             </div>
           )}
           <div class="composer-box">
+            <ComposerQuoteFollowups
+              key={active?.id ?? BLANK_DRAFT_SESSION_ID}
+              quotes={quoteDrafts}
+              onRemove={(id) => {
+                onComposerInput(inputRefValue.current, quoteDraftRef.current.filter((quote) => quote.id !== id));
+                inputRef.current?.focus({ preventScroll: true });
+              }}
+              onQuestion={(id, question) => onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === id ? { ...quote, question } : quote))}
+            />
             <label class="sr" for="ps-composer">
               向书童提问
             </label>
@@ -3296,7 +3352,7 @@ export function App({ setHostPos, drainPending }: Props) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
-                  send(input);
+                  void send(input, true);
                 }
               }}
             />
@@ -3372,8 +3428,8 @@ export function App({ setHostPos, drainPending }: Props) {
                 data-testid={streaming ? 'btn-stop' : 'btn-send'}
                 aria-label={streaming ? '停止生成' : '发送问题'}
                 title={streaming ? '停止生成（保留已生成部分）' : '发送问题'}
-                disabled={!streaming && !input.trim()}
-                onClick={() => (streaming ? onStopStreaming() : send(input))}
+                disabled={!streaming && !input.trim() && !hasQuoteQuestion(quoteDrafts)}
+                onClick={() => (streaming ? onStopStreaming() : void send(input, true))}
               >
                 <Icon name={streaming ? 'stop' : 'up'} size={17} />
               </button>
@@ -3549,7 +3605,11 @@ export function App({ setHostPos, drainPending }: Props) {
                       data-included={s.included ? 'true' : 'false'}
                     >
                       <span class="reference-kind">
-                        {s.mode === 'subtitle'
+                        {s.mode === 'danmaku'
+                          ? '视频弹幕'
+                          : s.mode === 'comments'
+                            ? '视频评论'
+                            : s.mode === 'subtitle'
                           ? `视频字幕 · 已引入（${s.subtitleLang || '未知语言'}）`
                           : s.mode === 'selection'
                             ? '选区正文'
@@ -3562,14 +3622,16 @@ export function App({ setHostPos, drainPending }: Props) {
                         {s.title}
                       </h3>
                       <p>
-                        {s.mode === 'subtitle'
+                        {s.feedback
+                          ? s.feedback.coverage
+                          : s.mode === 'subtitle'
                           ? `字幕 ${s.subtitleLines ?? 0} 条 · ${s.chars} 字符`
                           : s.mode === 'failed'
                             ? '未提取到正文'
                             : s.mode === 'selection'
                               ? `选区 ${s.chars} 字符`
                               : `${s.chars} 字符`}
-                        {s.truncated ? ' · 已截断' : ''}
+                        {s.truncated && !s.feedback ? ' · 已截断' : ''}
                         {s.included
                           ? ' · 进入上下文'
                           : s.excludeReason === 'over-budget'
@@ -3606,27 +3668,27 @@ export function App({ setHostPos, drainPending }: Props) {
                               class="reference-open"
                               disabled={!s.text}
                               onClick={() => {
-                                setPagefullSrc(s);
+                                setPagefullSrc(s.feedback ? { ...s, text: formatFeedbackRecords(s.feedback) } : s);
                                 setLayer('pagefull');
                               }}
                               data-testid="btn-open-pagefull"
                             >
-                              查看全文
+                              {s.feedback ? '查看已读取原文' : '查看全文'}
                               <Icon name="arrow" size={14} />
                             </button>
                             <button
                               class="reference-open muted"
                               disabled={!s.text}
-                              onClick={() => void onCopy(s.text)}
+                              onClick={() => void onCopy(s.feedback ? formatFeedbackRecords(s.feedback) : s.text)}
                               data-testid="btn-copy-source"
                             >
                               <Icon name="copy" size={14} />
-                              复制全文
+                              {s.feedback ? '复制已读取原文' : '复制全文'}
                             </button>
                           </>
                         )}
                         {/* 页面项保留 pin（pinnedSources 持久化；字幕始终进入，无固定语义） */}
-                        {s.mode !== 'subtitle' && (
+                        {s.mode !== 'subtitle' && !s.feedback && (
                           <button
                             class={`reference-pin${s.pinned ? ' on' : ''}`}
                             data-pinned={s.pinned ? 'true' : 'false'}
@@ -3663,7 +3725,7 @@ export function App({ setHostPos, drainPending }: Props) {
             ref={layerRef}
             tabindex={-1}
             role="dialog"
-            aria-label="页面全文"
+            aria-label={pagefullSrc.feedback ? '已读取原文' : '页面全文'}
             data-testid="ps-pagefull-layer"
           >
             <div class="layer-top">
@@ -3675,15 +3737,15 @@ export function App({ setHostPos, drainPending }: Props) {
               >
                 <Icon name="back" size={17} />
               </button>
-              <h2>页面全文</h2>
-              <span class="layer-detail">{pagefullSrc.mode === 'selection' ? '选区' : '正文'}</span>
+              <h2>{pagefullSrc.feedback ? '已读取原文' : '页面全文'}</h2>
+              <span class="layer-detail">{pagefullSrc.mode === 'danmaku' ? '弹幕' : pagefullSrc.mode === 'comments' ? '评论' : pagefullSrc.mode === 'selection' ? '选区' : '正文'}</span>
             </div>
             <div class="layer-content">
               <h3>{pagefullSrc.title}</h3>
               <div class="source-fulltext" data-testid="pagefull-text">
                 {pagefullSrc.text || '（未提取到正文）'}
               </div>
-              {pagefullSrc.truncated && (
+              {pagefullSrc.truncated && !pagefullSrc.feedback && (
                 <p class="truncation-note" data-testid="pagefull-truncated">
                   正文过长，以上为截断后进入上下文的部分（原始 {pagefullSrc.chars} 字符）。
                 </p>
@@ -3779,25 +3841,26 @@ export function App({ setHostPos, drainPending }: Props) {
             ref={layerRef}
             tabindex={-1}
             role="dialog"
-            aria-label="笔记与任务"
+            aria-label="后台任务"
             data-testid="ps-tasks-layer"
           >
             <div class="layer-top">
               <button class="icon-button" aria-label="返回对话" title="返回对话" onClick={() => closeLayer()}>
                 <Icon name="back" size={17} />
               </button>
-              <h2>笔记与任务</h2>
+              <h2>后台任务</h2>
               <span class="layer-detail">{tasks.length ? `${tasks.length} 项` : ''}</span>
             </div>
             <div class="layer-content">
               <p class="layer-caption">点击卡片定位到对应会话的笔记卡片。删除只移除任务记录，已写入 Obsidian 的笔记不受影响。</p>
-              {taskPaneList.length === 0 && (
+              {tasks.length === 0 && (
                 <div class="compact-state" data-testid="tasks-empty">
                   还没有任务。
                   <br />
                   回到对话，试试「把这个视频转成笔记」。
                 </div>
               )}
+              {taskPaneList.length > 0 && <h3>当前任务</h3>}
               {taskPaneList.map((t) => (
                 <TaskCard
                   key={t.id}
@@ -3810,6 +3873,18 @@ export function App({ setHostPos, drainPending }: Props) {
                   onDelete={() => onCardDelete(t)}
                   onStop={(id) => void stopTask(id)}
                   stopping={stoppingIds.has(t.id)}
+                />
+              ))}
+              {completedTasks.length > 0 && <h3>最近完成</h3>}
+              {completedTasks.map((t) => (
+                <TaskCard
+                  key={t.id}
+                  task={t}
+                  auditOpen={auditOpen.has(t.id)}
+                  onToggleAudit={() => toggleAudit(t.id)}
+                  onLocate={() => void locateTaskCard(t.id)}
+                  onOpenNote={(p) => void openNote(p)}
+                  onDelete={() => onCardDelete(t)}
                 />
               ))}
             </div>
@@ -3922,29 +3997,15 @@ interface NoteEditDraft {
   tags: string;
 }
 
-/** 解析标签输入：按英文逗号、中文逗号、顿号或换行切分，去空、去前导 #、保序去重 */
-function parseNoteTags(raw: string): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const part of raw.split(/[,，、\n\r]+/)) {
-    const t = part.trim().replace(/^#+/, '').trim();
-    if (!t || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t);
-  }
-  return out;
-}
-
 /** 从卡片数据构造原位编辑表单的 6 字段基线（旧卡片缺省日期时回退消息时间，与预览所见即所得） */
 function makeNoteEditDraft(note: NoteCardData, msgTs: number): NoteEditDraft {
-  const cleanTags = Array.from(new Set((note.tags ?? []).map((t) => t.trim()).filter(Boolean)));
   return {
     title: note.title,
     body: note.body,
     sourceUrl: note.sourceUrl ?? '',
     sourceType: note.sourceType === 'bilibili' ? 'bilibili' : 'web',
     date: note.date !== undefined ? note.date.trim() : localDateTime(msgTs),
-    tags: cleanTags.join(', '),
+    tags: normalizeNoteTags(note.tags).join(', '),
   };
 }
 
@@ -4074,13 +4135,17 @@ function NoteCard({
   /** 存笔记（note.save）：同步 ref 锁防同毫秒连点；已存入未改时禁用；失败持续保留错误与恢复提示，笔记内容不动 */
   async function handleSaveNote(): Promise<void> {
     if (savingRef.current || isSavedLocked) return;
+    if (!mid) {
+      setSaveError('未找到对应的笔记卡片，请重新打开会话后重试');
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     try {
       const r = (await chrome.runtime.sendMessage({
         type: 'note.save',
         sessionId,
-        ...(mid ? { mid } : {}),
+        mid,
       })) as { ok: boolean; notePath?: string; stalePreserved?: boolean; message?: string };
       if (r?.ok) {
         setSaveError('');
@@ -4120,7 +4185,7 @@ function NoteCard({
     const sourceUrl = cur.sourceUrl.trim();
     const sourceType = cur.sourceType;
     const date = cur.date.trim();
-    const tags = parseNoteTags(cur.tags);
+    const tags = normalizeNoteTags(cur.tags);
     setEditSaving(true);
     try {
       const r = (await chrome.runtime.sendMessage({
@@ -4170,7 +4235,7 @@ function NoteCard({
   const trimmedSource = note.sourceUrl?.trim() ?? '';
   const sourceTypeLabel = note.sourceType === 'bilibili' ? 'B站视频' : '网页';
   const displayDate = note.date !== undefined ? note.date.trim() : localDateTime(msgTs);
-  const displayTags = Array.from(new Set((note.tags ?? []).map((t) => t.trim()).filter(Boolean)));
+  const displayTags = normalizeNoteTags(note.tags);
 
   return (
     <div
@@ -4498,7 +4563,7 @@ function TaskSteps({ task }: { task: Task }) {
 
 /** R4/A3 任务卡（对话流按 D2 锚点插入 + tasks layer 列表共用）：整卡 task-open 覆盖按钮
  *  点击定位对应会话内的笔记卡片；删除右上角 32px（与停止/重新转写/打开笔记同级不嵌套）；
- *  「轨迹 ▾」可展开审计轨迹。运行中任务不进对话流（tasks layer 内提供停止）。 */
+ *  「轨迹 ▾」可展开审计轨迹。运行中任务在所属对话与后台任务列表中均可停止。 */
 function TaskCard({
   task,
   auditOpen,
@@ -4517,14 +4582,14 @@ function TaskCard({
   onOpenNote: (notePath: string) => void;
   onRetry?: (taskId: string) => void;
   onDelete: () => void;
-  /** 运行中任务的停止（仅 tasks layer 传入） */
+  /** 停止运行中的任务 */
   onStop?: (taskId: string) => void;
   stopping?: boolean;
 }) {
   const t = task;
   const running = RUNNING_STAGES.includes(t.status);
   const hint =
-    t.status === 'review'
+    t.status === 'ready' || t.status === 'review'
       ? '定位笔记卡片'
       : t.status === 'done'
         ? '定位笔记卡片'
@@ -4532,8 +4597,8 @@ function TaskCard({
   const detail =
     t.status === 'done' && t.notePath
       ? `已存入 Obsidian · ${t.notePath}`
-      : t.status === 'review'
-        ? '笔记卡片已就绪，点击定位'
+      : t.status === 'ready' || t.status === 'review'
+        ? '笔记卡片已生成，点击定位'
         : t.status === 'cancelled'
           ? '已停止，未写入'
           : t.status === 'failed'

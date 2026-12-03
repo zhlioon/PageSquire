@@ -15,8 +15,8 @@ import './styles.css';
  *  「页面问答」据此唤回来源页面的浮窗——任务台自己是扩展页，唤自身必失败。 */
 const summonFrom = Number(new URLSearchParams(location.search).get('summon')) || null;
 
-/** 未完结状态（T2：全部置顶，时间正序） */
-const PENDING_STATUSES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'review', 'writing', 'waiting-rest', 'failed'];
+/** 未完结任务全部展示，已生成卡片归入最近完成。 */
+const PENDING_STATUSES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest', 'failed'];
 /** 运行中可停止的状态（发 task.stopRunning） */
 const STOPPABLE_STATUSES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'waiting-rest'];
 
@@ -56,12 +56,12 @@ export function App() {
   async function refresh() {
     const [map, order] = await Promise.all([getTasks(), getTaskIndex()]);
     const all = order.map((id) => map[id]).filter((t): t is Task => !!t);
-    // T2：未完结全部置顶（创建时间正序，先到先办）；done/cancelled 最新在前，封顶 30 条
+    // 未完结全部置顶；已生成、已存入与已停止按最近更新时间展示，封顶 30 条。
     const pending = all
       .filter((t) => PENDING_STATUSES.includes(t.status))
       .sort((a, b) => a.createdAt - b.createdAt);
     const finished = all
-      .filter((t) => t.status === 'done' || t.status === 'cancelled')
+      .filter((t) => t.status === 'ready' || t.status === 'done' || t.status === 'cancelled')
       .sort((a, b) => b.updatedAt - a.updatedAt);
     setDoneCapped(finished.length > 30);
     setTasks([...pending, ...finished.slice(0, 30)]);
@@ -98,16 +98,18 @@ export function App() {
     }
   }
 
-  const running = tasks.filter((t) => PENDING_STATUSES.includes(t.status)).length;
-  const reviewCount = tasks.filter((t) => t.status === 'review').length;
+  const running = tasks.filter((t) => PENDING_STATUSES.includes(t.status) && t.status !== 'failed').length;
+  const failed = tasks.filter((t) => t.status === 'failed').length;
+  const pending = tasks.filter((t) => PENDING_STATUSES.includes(t.status));
+  const finished = tasks.filter((t) => !PENDING_STATUSES.includes(t.status));
 
   return (
     <div class="wrap">
       <div class="head">
         <Logo size={20} />
-        <span class="title">书童 PageSquire</span>
+        <span class="title">后台任务</span>
         <span class="summary" data-testid="task-summary">
-          {running} 进行中{reviewCount > 0 && ` · ${reviewCount} 待确认`}
+          {running} 进行中{failed > 0 && ` · ${failed} 失败`}
         </span>
         <button
           class="icon-button gear"
@@ -131,7 +133,12 @@ export function App() {
 
       <div class="queue" data-testid="popup-queue">
         {tasks.length === 0 && <div class="empty-queue">暂无任务</div>}
-        {tasks.map((t) => (
+        {pending.length > 0 && <h2 class="queue-label">进行中与失败</h2>}
+        {pending.map((t) => (
+          <TaskRow key={t.id} task={t} />
+        ))}
+        {finished.length > 0 && <h2 class="queue-label">最近完成</h2>}
+        {finished.map((t) => (
           <TaskRow key={t.id} task={t} />
         ))}
         {doneCapped && <div class="done-capped">已完成任务较多，仅显示最近 30 条；未完结任务始终全部展示</div>}
@@ -164,6 +171,19 @@ function TaskRow({ task }: { task: Task }) {
     setBusy(false);
   }
 
+  async function locateCard() {
+    setBusy(true);
+    setNoteHint('');
+    try {
+      const result = await chrome.runtime.sendMessage({ type: 'task.locate', taskId: task.id });
+      if (!result?.ok) setNoteHint(result?.message || '未能打开对应笔记卡片');
+    } catch {
+      setNoteHint('打开卡片失败，请稍后重试');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /** T3 打开笔记：配置 vault 名 → obsidian:// 直达；未配置 → 复制路径并提示 */
   async function openNote() {
     if (!task.notePath) return;
@@ -192,21 +212,19 @@ function TaskRow({ task }: { task: Task }) {
   }
 
   const statusCls =
-    task.status === 'done'
+    task.status === 'done' || task.status === 'ready'
       ? 'ok'
       : task.status === 'failed'
         ? 'err'
         : task.status === 'waiting-rest'
           ? 'warn'
-          : task.status === 'review'
-            ? 'review'
-            : task.status === 'cancelled'
-              ? 'cancel'
-              : 'run';
+          : task.status === 'cancelled'
+            ? 'cancel'
+            : 'run';
   const isChat = task.kind === 'chat';
   const srcUrl = sourceUrlOf(task);
   const canRetry = task.status === 'failed' || task.status === 'waiting-rest';
-  const canCancel = STOPPABLE_STATUSES.includes(task.status) || task.status === 'review' || task.status === 'failed';
+  const canCancel = STOPPABLE_STATUSES.includes(task.status) || task.status === 'failed';
   // A3 整卡可点开：仅 done 且有 notePath 时整卡打开笔记，其余展示态不提供无目标的整卡点击层
   const cardOpenable = task.status === 'done' && !!task.notePath;
 
@@ -230,12 +248,12 @@ function TaskRow({ task }: { task: Task }) {
         </div>
       )}
       {task.status === 'done' && task.notePath && <div class="tpath">{task.notePath}</div>}
-      {task.status === 'review' && (
+      {task.status === 'ready' && (
         <div class="review-hint" data-testid="review-hint">
-          笔记卡片已在页面聊天中生成，回页面查看/存入
+          笔记卡片保留在原对话，可随时查看
         </div>
       )}
-      {task.incomplete === 'truncated' && task.status === 'review' && (
+      {task.incomplete === 'truncated' && task.status === 'ready' && (
         <div class="rev-warn">内容已截断：模型输出达到长度上限，正文可能不完整，可回页面聊天卡片中编辑补全后存入</div>
       )}
       {/* 限定 failed 态展示：重跑期间（queued/running）不再提示"上次超时"，避免误导 */}
@@ -244,6 +262,11 @@ function TaskRow({ task }: { task: Task }) {
       )}
       {/* 操作按钮行：重试 / 取消 / 打开笔记 / 返回来源 */}
       <div class="t2 task-actions">
+        {task.status === 'ready' && (
+          <button class="card-btn" disabled={busy} onClick={locateCard} data-testid="btn-locate-card">
+            {busy ? '打开中…' : '查看卡片'}
+          </button>
+        )}
         {canRetry && (
           <button class="card-btn retry" disabled={busy} onClick={retry} data-testid="btn-retry">
             {busy ? '重试中…' : '↻ 重试'}

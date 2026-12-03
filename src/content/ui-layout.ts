@@ -48,9 +48,10 @@ export interface UiMirror {
    *  超 MAX_PAGE_BINDINGS 页清最旧。借 sessionStorage 按 tab 隔离：同标签页同 URL（刷新）续原会话，
    *  站内/跨站换 URL 即新会话，返回看过的页面恢复该页会话。 */
   sids?: Array<{ u: string; sid: string }>;
-  /** 生成完成未读标记（D6：收起期间回答收尾时置位，点开面板清除——只表示"打开面板有新事项"，
-   *  不区分来源）。借 sessionStorage 在刷新/站内跳转后保留：会话还在、事实没变，用户点开才清 */
+  /** 当前会话有未读的助手输出，到主对话底部才清除；刷新/站内跳转后保留。 */
   unread?: boolean;
+  /** 各会话最近一次助手输出的指纹与未读状态，最多保留最近 64 个会话。 */
+  answerReads?: Array<{ sid: string; signature: string; unread: boolean }>;
 }
 
 const MIRROR_KEY = '__pagesquire_ui__';
@@ -158,6 +159,11 @@ export function readUiMirror(): UiMirror | null {
     if (raw === '1') return { v: 1 };
     if (raw === '0') return { v: 0 };
     const m = JSON.parse(raw) as UiMirror;
+    if (m && m.answerReads !== undefined) {
+      m.answerReads = Array.isArray(m.answerReads)
+        ? m.answerReads.filter((entry) => entry && typeof entry.sid === 'string' && typeof entry.signature === 'string' && typeof entry.unread === 'boolean').slice(-64)
+        : [];
+    }
     return m && (m.v === 0 || m.v === 1) ? m : null;
   } catch {
     return null;

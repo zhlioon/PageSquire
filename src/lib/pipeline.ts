@@ -2,9 +2,11 @@
 // 全部状态落盘 chrome.storage.local；串行消费 queued
 import type { ChatMessage, Settings, Task } from '../shared/types';
 import { DEFAULT_TRANSCRIBE_PROMPT } from '../shared/constants';
+import { normalizeNoteTags } from '../shared/note-tags';
 import {
   getSettings,
   getTasks,
+  getSessions,
   getTaskIndex,
   getTaskRecord,
   putTaskRecord,
@@ -29,32 +31,14 @@ import {
 } from './sessions';
 import { sanitizeFileName, cleanBiliTitle, localDateTime, normalizeDir, uid } from '../shared/util';
 
-/** yaml 字符串安全化（标签等短值）：去引号/控制字符/flow 语法字符，限长 40 */
+export { normalizeNoteTags } from '../shared/note-tags';
+
+/** yaml 短标题安全化：去引号和控制字符，限长 40。 */
 function yamlSafe(s: string): string {
   return yamlEscape(s).slice(0, 40);
 }
 
-/** 笔记标签归一化（供卡片编辑回写、对话工具入参、写入 Obsidian 共用）：
- *  支持数组或逗号/顿号/换行分隔的字符串；逐项去首尾空白、去前导 #、去空、保序去重，最多保留 20 个。 */
-export function normalizeNoteTags(raw: unknown): string[] {
-  const list: string[] = Array.isArray(raw)
-    ? raw.filter((x): x is string => typeof x === 'string')
-    : typeof raw === 'string'
-      ? raw.split(/[,，、\r\n]+/)
-      : [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of list) {
-    const tag = item.trim().replace(/^#+/, '').trim();
-    if (!tag || seen.has(tag)) continue;
-    seen.add(tag);
-    out.push(tag);
-    if (out.length >= 20) break;
-  }
-  return out;
-}
-
-/** yaml 双引号标量安全转义（不截断长度，适用于 URL、日期等）：
+/** yaml 双引号标量安全转义（不截断长度，适用于 URL、日期和标签）：
  *  清理不合法控制字符，并转义反斜杠、双引号、换行与制表符。 */
 export function yamlQuote(s: string): string {
   return s
@@ -125,7 +109,7 @@ export function composeNote(input: {
   ];
   if (input.tags.length) {
     fm.push('tags:');
-    for (const t of input.tags) fm.push(`  - "${yamlSafe(t)}"`);
+    for (const t of input.tags) fm.push(`  - "${yamlQuote(t)}"`);
   }
   if (input.links.length) {
     fm.push('links:');
@@ -174,7 +158,7 @@ const LOCK_TTL = 45_000;
 
 async function notifySw(title: string, message: string, id?: string): Promise<void> {
   // D6 任务系统通知默认全关：settings.taskNotifications !== true 一律不发
-  // （review 就绪/写入完成/失败/等待 Obsidian 等状态由悬浮球红点与任务 Tab 徽标呈现）
+  // （卡片生成/写入完成/失败等状态在后台任务中呈现）
   const settings = await getSettings().catch(() => null);
   if (!settings || settings.taskNotifications !== true) return;
   // 通知职责在 service worker。SW 上下文直接创建通知——runtime.sendMessage 不会送达发送者
@@ -339,8 +323,8 @@ export async function stopRunningTask(taskId: string): Promise<boolean> {
 
 /** 失败任务重跑入口（task.retry）：置回 queued 并由调用方 kick 管线。
  *  processTask 幂等续跑（有字幕跳过抓取、有 noteBody 跳过转写），重跑天然"只重失败步骤"。
- *  仅接受 failed / waiting-rest——与任务台既有重试按钮的范围一致；done/review/运行中一律
- *  拒绝（重跑 done/review 会重复产出笔记，运行中重跑会打乱状态机）。
+ *  仅接受 failed / waiting-rest——与任务台既有重试按钮的范围一致；已完成/运行中一律
+ *  拒绝（重跑完成任务会重复产出笔记，运行中重跑会打乱状态机）。
  *  error 清空；partialBody/incomplete 保留（重跑前画布仍可展示上次超时的部分内容），
  *  新一轮转写成功时由 processTask 覆盖清理。
  *  返回 false = 任务不存在或不在可重跑状态。 */
@@ -546,7 +530,7 @@ async function processTask(task: Task): Promise<void> {
         }
         const body = r.text.trim();
         if (!body) throw new Error('转写结果为空（模型未返回内容）');
-        // 截断（finish_reason=length）：正文照常产出，任务标记 truncated，管线继续（review 态用户可见警示）。
+        // 截断（finish_reason=length）：正文照常产出，任务标记 truncated，完成后保留可见警示。
         // 成功产出即清 partialBody/incomplete——超时残留的部分内容不再有意义，防止误导展示
         await updateTask(
           task.id,
@@ -568,7 +552,7 @@ async function processTask(task: Task): Promise<void> {
     const sourceType: 'bilibili' | 'web' = task.kind === 'chat' ? 'web' : 'bilibili';
     const cleanTitle = cleanBiliTitle(task.title) || task.title || '未命名笔记';
 
-    // sessionId 回退链：task.sessionId 存在且会话有效 → 直接落入；否则新建会话并回写 task.sessionId
+    // sessionId 回退链：关联会话有效则落入，否则重建会话。
     let targetSessionId = task.sessionId;
     if (!targetSessionId || !(await getSession(targetSessionId))) {
       const created = await createSession({ title: cleanTitle, url: sourceUrl, text: '' });
@@ -595,12 +579,12 @@ async function processTask(task: Task): Promise<void> {
       },
     };
     await appendMessage(targetSessionId, cardMsg);
-    await updateTask(task.id, { status: 'review', error: undefined });
-    await addStep(task.id, '笔记卡片已生成', '待存入 Obsidian');
+    await updateTask(task.id, { status: 'ready', error: undefined, mid: cardMsg.mid });
+    await addStep(task.id, '笔记卡片已生成');
     void notifySw(
       '书童：笔记卡片已生成',
-      `《${cleanTitle.slice(0, 40)}》笔记卡片已生成——回到页面聊天中预览或说“存入笔记”`,
-      `ps-task-review-${task.id}`,
+      `《${cleanTitle.slice(0, 40)}》笔记卡片已生成，可回到原对话查看`,
+      `ps-task-ready-${task.id}`,
     );
   } catch (e) {
     if (e instanceof LlmStoppedError) {
@@ -618,6 +602,54 @@ async function processTask(task: Task): Promise<void> {
     notifySw('书童：笔记未能生成', `《${task.title.slice(0, 40)}》未能生成笔记：${message.slice(0, 120)}`, `ps-task-fail-${task.id}`);
   } finally {
     stopControllers.delete(task.id);
+  }
+}
+
+const restoringTaskCards = new Map<string, Promise<Task | null>>();
+
+/** 旧版完成任务的卡片恢复：仅按 taskId 精确匹配，保留仍在任务记录中的正文。 */
+export async function ensureTaskNoteCard(taskId: string): Promise<Task | null> {
+  const inFlight = restoringTaskCards.get(taskId);
+  if (inFlight) return inFlight;
+  const restore = async (): Promise<Task | null> => {
+    const task = await getTaskRecord(taskId);
+    if (!task || task.status !== 'ready') return task;
+    const sessions = Object.values(await getSessions());
+    const existing = sessions.find((session) => session.messages.some((message) => message.note?.taskId === task.id));
+    if (existing) {
+      const card = existing.messages.find((message) => message.note?.taskId === task.id)!;
+      if (task.sessionId === existing.id && task.mid === card.mid) return task;
+      return updateTask(task.id, { sessionId: existing.id, mid: card.mid });
+    }
+    if (!task.noteBody?.trim()) return task;
+    const sourceUrl = task.sourceUrl || task.pageUrl ||
+      (task.bvid ? `https://www.bilibili.com/video/${task.bvid}` : '');
+    const title = cleanBiliTitle(task.title) || task.title || '未命名笔记';
+    let session = sessions.find((candidate) => candidate.id === task.sessionId);
+    if (!session) session = await createSession({ title, url: sourceUrl, text: '' });
+    const now = Date.now();
+    const mid = uid('m_');
+    await appendMessage(session.id, {
+      role: 'assistant', content: '', ts: now, mid,
+      note: {
+        title,
+        body: task.noteBody,
+        sourceUrl,
+        sourceType: task.kind === 'chat' ? 'web' : 'bilibili',
+        date: localDateTime(task.createdAt || now),
+        tags: normalizeNoteTags(task.draftTags),
+        taskId: task.id,
+        status: 'draft',
+      },
+    });
+    return updateTask(task.id, { sessionId: session.id, mid });
+  };
+  const promise = restore();
+  restoringTaskCards.set(taskId, promise);
+  try {
+    return await promise;
+  } finally {
+    restoringTaskCards.delete(taskId);
   }
 }
 
@@ -817,10 +849,10 @@ export async function saveNoteCard(
   }
 }
 
-/** 用户在预览中放弃：标记 cancelled，不写入库（failed=写入失败后放弃） */
+/** 用户取消失败任务：标记 cancelled，卡片已生成的完成任务无需取消。 */
 export async function cancelReviewedTask(taskId: string): Promise<boolean> {
   const task = await getTaskRecord(taskId);
-  if (!task || (task.status !== 'review' && task.status !== 'failed')) return false;
+  if (!task || task.status !== 'failed') return false;
   await updateTask(taskId, { status: 'cancelled', error: undefined });
   return true;
 }

@@ -106,6 +106,7 @@ export const QUICK_COMMANDS = [
 /** 流式回答的状态文字：书童执行工具期间，浮窗按工具名显示对应动作（未登记的工具用兜底文案） */
 export const TOOL_STATUS_LABELS: Record<string, string> = {
   import_subtitle: '正在提取字幕',
+  read_video_feedback: '正在读取弹幕与评论',
   inspect_page: '正在查看页面',
   refresh_page: '正在重新读取网页',
   convert_video_to_note: '正在准备转笔记',
