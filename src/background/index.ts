@@ -317,27 +317,14 @@ async function refreshActionPopup(tabId: number, url?: string): Promise<void> {
   } catch { /* tab 可能已关闭 */ }
 }
 
-/** 追踪各窗口当前活跃标签与上一个聚焦窗口，用于标签/窗口切换时通知失焦页收起浮窗。 */
-const activeTabByWindow = new Map<number, number>();
-let lastFocusedWindowId: number | null = null;
+// 0.4.3 收起规则：标签/窗口切换不再向旧标签页发 ui.collapse（切标签/切窗口/切外部应用不收起，
+// 由 content 侧 blur 防抖 + win.focusState 探测统一判定）；此处仅保留 B 站观看页 popup 控制台的补配。
 
-function notifyCollapseTab(tabId: number | undefined): void {
-  if (!tabId) return;
-  void chrome.tabs.sendMessage(tabId, { type: 'ui.collapse' }).catch(() => undefined);
-}
-
-chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
-  const prevTabId = activeTabByWindow.get(windowId);
-  activeTabByWindow.set(windowId, tabId);
-  if (prevTabId && prevTabId !== tabId) notifyCollapseTab(prevTabId);
+chrome.tabs.onActivated.addListener(({ tabId }) => {
   void chrome.tabs
     .get(tabId)
     .then((t) => refreshActionPopup(tabId, t.url))
     .catch(() => undefined);
-});
-
-chrome.tabs.onRemoved.addListener((tabId, { windowId }) => {
-  if (activeTabByWindow.get(windowId) === tabId) activeTabByWindow.delete(windowId);
 });
 
 chrome.tabs.onCreated.addListener((tab) => {
@@ -351,52 +338,21 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
-  const prevWindowId = lastFocusedWindowId;
-  if (prevWindowId !== null && prevWindowId !== windowId) {
-    const prevTabId = activeTabByWindow.get(prevWindowId);
-    if (prevTabId) {
-      notifyCollapseTab(prevTabId);
-    } else {
-      void chrome.tabs
-        .query({ active: true, windowId: prevWindowId })
-        .then(([prevTab]) => notifyCollapseTab(prevTab?.id))
-        .catch(() => undefined);
-    }
-  }
-  if (windowId === chrome.windows.WINDOW_ID_NONE) {
-    lastFocusedWindowId = null;
-    return;
-  }
-  lastFocusedWindowId = windowId;
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
   void (async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, windowId });
-      if (tab?.id) {
-        activeTabByWindow.set(windowId, tab.id);
-        await refreshActionPopup(tab.id, tab.url);
-      }
+      if (tab?.id) await refreshActionPopup(tab.id, tab.url);
     } catch { /* ignore */ }
   })();
-});
-
-chrome.windows.onRemoved.addListener((windowId) => {
-  activeTabByWindow.delete(windowId);
-  if (lastFocusedWindowId === windowId) lastFocusedWindowId = null;
 });
 
 /** 启动全量补配：扩展安装/重载时已存在的标签页收不到 onActivated/onCreated */
 async function sweepActionPopups(): Promise<void> {
   const tabs = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
   for (const t of tabs) {
-    if (t.id) {
-      if (t.active && typeof t.windowId === 'number') activeTabByWindow.set(t.windowId, t.id);
-      await refreshActionPopup(t.id, t.url);
-    }
+    if (t.id) await refreshActionPopup(t.id, t.url);
   }
-  try {
-    const focused = await chrome.windows.getLastFocused();
-    if (focused.focused && typeof focused.id === 'number') lastFocusedWindowId = focused.id;
-  } catch { /* ignore */ }
 }
 
 // ---- offscreen 生命周期 ----
@@ -485,6 +441,24 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     switch (msg?.type) {
       case 'sw.wake': {
         sendResponse({ ok: true });
+        return;
+      }
+      case 'win.focusState': {
+        // 失焦收起探测（0.4.3 收起规则）：content 在 window.blur 防抖后询问自身焦点环境。
+        // 仅当浏览器窗口仍聚焦且本标签仍前台（地址栏/浏览器菜单/扩展弹窗夺焦）才允许收起；
+        // 切外部应用（windowFocused=false）、切标签/切窗口（tabActive=false）→ content 不收起。
+        const asked = (msg as { tabId?: number }).tabId ?? _sender?.tab?.id;
+        if (typeof asked !== 'number') {
+          sendResponse({ ok: false });
+          return;
+        }
+        try {
+          const tab = await chrome.tabs.get(asked);
+          const win = await chrome.windows.get(tab.windowId);
+          sendResponse({ ok: true, windowFocused: !!win.focused, tabActive: !!tab.active });
+        } catch {
+          sendResponse({ ok: false });
+        }
         return;
       }
       case 'session.op': {

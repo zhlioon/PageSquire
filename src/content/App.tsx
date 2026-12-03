@@ -90,6 +90,7 @@ import {
   type ScrollMemo,
 } from './ui-layout';
 import { isAtBottom, canClearUnread, latestAnswerSignature } from './unread-rules';
+import { BLUR_COLLAPSE_DEBOUNCE_MS, shouldCollapseOnBlur } from './collapse-rule';
 import {
   PANEL_SHORTCUT_META,
   resolvePanelShortcuts,
@@ -2415,7 +2416,9 @@ export function App({ setHostPos, drainPending }: Props) {
   };
   collapsePanelRef.current = collapsePanel;
 
-  // 按下浮窗外网页区域（主键）或焦点离开当前网页（地址栏/菜单/iframe/切换标签页/切换窗口）→ 收起面板
+  // 按下浮窗外网页区域（主键）→ 收起面板；焦点离开当前网页时按 0.4.3 收起规则细分：
+  // 仅「仍在浏览器内操作界面」（地址栏/浏览器菜单/扩展弹窗：窗口聚焦+标签前台）或页面内
+  // iframe 夺焦才收起；切外部应用、切标签页、切另一个窗口、最小化一律不收起。
   // （pointerdown 阶段响应，不等 click 合成；对话不中断，流式继续后台落盘，收起前先落盘当前草稿）
   useEffect(() => {
     if (!visible) return;
@@ -2431,21 +2434,44 @@ export function App({ setHostPos, drainPending }: Props) {
       clearTimeout(blurTimer);
       blurTimer = setTimeout(() => {
         const active = document.activeElement;
-        const inPageIframe = active instanceof HTMLIFrameElement && !host.contains(active);
-        if (!document.hasFocus() || inPageIframe) collapsePanel(true);
-      }, 0);
+        const focusInPageIframe = active instanceof HTMLIFrameElement && !host.contains(active);
+        if (focusInPageIframe) {
+          collapsePanel(true); // 页面内 iframe 夺焦：本地可靠判定，无需后台探测
+          return;
+        }
+        if (document.hasFocus()) return; // 防抖期间焦点已回到本页（地址栏点回网页）：取消收起
+        if (document.visibilityState !== 'visible') return; // 已切走标签/最小化：不收起
+        // 向后台询问窗口/标签焦点状态；询问失败（SW 不可达等）保守不收起——
+        // 宁可少收起，不在切微信等外部应用时误收
+        void chrome.runtime
+          .sendMessage({ type: 'win.focusState' })
+          .then((r) => {
+            if (document.hasFocus()) return; // 探测往返期间焦点已回到本页：取消收起
+            const p = (r ?? {}) as { ok?: boolean; windowFocused?: boolean; tabActive?: boolean };
+            if (
+              shouldCollapseOnBlur({
+                visibilityState: document.visibilityState,
+                focusInPageIframe,
+                windowFocused: p.windowFocused === true,
+                tabActive: p.tabActive === true,
+                probeFailed: p.ok !== true,
+              })
+            ) {
+              collapsePanel(true);
+            }
+          })
+          .catch(() => undefined);
+      }, BLUR_COLLAPSE_DEBOUNCE_MS);
     };
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') collapsePanel(true);
-    };
+    const onFocus = () => clearTimeout(blurTimer); // 焦点回到本页即取消待执行的收起
     document.addEventListener('pointerdown', onDown, true);
     window.addEventListener('blur', onBlur);
-    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
     return () => {
       clearTimeout(blurTimer);
       document.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('blur', onBlur);
-      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
     };
   }, [visible]);
 
