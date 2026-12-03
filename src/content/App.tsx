@@ -58,10 +58,10 @@ import {
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecords } from '../shared/video-feedback';
-import { hasQuoteQuestion } from '../shared/quote-followups';
+import { formatQuoteQuestionBody, hasQuoteQuestion } from '../shared/quote-followups';
 import { normalizeNoteTags } from '../shared/note-tags';
 import { captureStamp, initSelectionTracker, inspectPlaylist, inspectVideoStats } from './stamp';
-import { ComposerQuoteFollowups, SentQuoteFollowups, useQuoteSelection } from './QuoteFollowups';
+import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups, useQuoteSelection, type QuoteAnchor } from './QuoteFollowups';
 import { renderMarkdown } from '../lib/md';
 import { appendSearchSources, safeSearchSources } from '../shared/search-format';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
@@ -371,9 +371,13 @@ export function App({ setHostPos, drainPending }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const [quoteEditor, setQuoteEditor] = useState<{ id: string; anchor: QuoteAnchor } | null>(null);
   const quoteAction = useQuoteSelection(
     panelRef, visible && layer === null && !askConfirm && !editConfirm && !menuOpen && !modelMenuOpen && !plusOpen && !cmdForm,
   );
+  useEffect(() => {
+    if (!visible) setQuoteEditor(null);
+  }, [visible]);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const workspaceOf = () => panelRef.current?.querySelector<HTMLElement>('.workspace') ?? null;
   const activeRef = useRef<Session | null>(null);
@@ -1085,8 +1089,70 @@ export function App({ setHostPos, drainPending }: Props) {
       ...(selection.sourceMid ? { sourceMid: selection.sourceMid } : {}),
     };
     onComposerInput(inputRefValue.current, [...quoteDraftRef.current, quote]);
+    setQuoteEditor({
+      id: quote.id,
+      anchor: { left: selection.left, top: selection.anchorTop, bottom: selection.anchorBottom },
+    });
     quoteAction.clearSelection();
-    inputRef.current?.focus({ preventScroll: true });
+  }
+
+  function editQuoteFollowup(quote: QuoteFollowup, fallbackAnchor: QuoteAnchor): void {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const sources = panel.querySelectorAll<HTMLElement>('[data-quote-source]');
+    const source = quote.sourceMid ? Array.from(sources).find((item) => item.dataset.sourceMid === quote.sourceMid) : undefined;
+    if (!source) {
+      setQuoteEditor({ id: quote.id, anchor: fallbackAnchor });
+      return;
+    }
+    const messages = scrollRef.current;
+    const range = findQuoteRange(source, quote.text);
+    if (range && messages) {
+      const msgBounds = messages.getBoundingClientRect();
+      const rawRect = range.getBoundingClientRect();
+      if (rawRect.top < msgBounds.top || rawRect.bottom > msgBounds.bottom) {
+        const delta = rawRect.top - msgBounds.top - (msgBounds.height - rawRect.height) / 2;
+        programmaticRef.current = true;
+        messages.scrollTop = Math.max(0, messages.scrollTop + delta);
+        requestAnimationFrame(() => {
+          programmaticRef.current = false;
+          lastScrollTopRef.current = messages.scrollTop;
+          pinnedRef.current = isAtMessagesBottom(messages);
+          syncPinnedState();
+          clearUnreadIfRead();
+        });
+      }
+      const afterBounds = messages.getBoundingClientRect();
+      const visibleRects = Array.from(range.getClientRects()).filter(
+        (rect) => rect.width && rect.top < afterBounds.bottom && rect.bottom > afterBounds.top,
+      );
+      const firstRect = visibleRects[0] ?? range.getBoundingClientRect();
+      const lastRect = visibleRects[visibleRects.length - 1] ?? firstRect;
+      const panelBounds = panel.getBoundingClientRect();
+      setQuoteEditor({
+        id: quote.id,
+        anchor: {
+          left: firstRect.left - panelBounds.left,
+          top: Math.max(afterBounds.top - panelBounds.top, firstRect.top - panelBounds.top),
+          bottom: Math.min(afterBounds.bottom - panelBounds.top, lastRect.bottom - panelBounds.top),
+        },
+      });
+      return;
+    }
+    scrollMessageChildIntoView(source, 'nearest');
+    const panelBounds = panel.getBoundingClientRect();
+    const srcRect = source.getBoundingClientRect();
+    const msgBounds = messages?.getBoundingClientRect();
+    const topEdge = msgBounds ? Math.max(srcRect.top, msgBounds.top) : srcRect.top;
+    const bottomEdge = msgBounds ? Math.min(srcRect.bottom, msgBounds.bottom) : srcRect.bottom;
+    setQuoteEditor({
+      id: quote.id,
+      anchor: {
+        left: srcRect.left - panelBounds.left,
+        top: topEdge - panelBounds.top,
+        bottom: Math.max(topEdge, bottomEdge) - panelBounds.top,
+      },
+    });
   }
 
   /** 笔记卡片编辑字段变更：脏状态防抖 200ms 暂存；手动改回原样（dirty=false）立即清理 */
@@ -1149,6 +1215,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
     if (opts?.resetBeforeLoad) {
       applyComposerDraft('', []);
+      setQuoteEditor(null);
       quoteAction.clearSelection();
       pendingNoteEditRef.current = null;
       setRestoredNoteDraft(null);
@@ -2353,6 +2420,11 @@ export function App({ setHostPos, drainPending }: Props) {
       setTimeout(() => inputRef.current?.focus(), 0);
       return true;
     }
+    if (quoteEditor) {
+      setQuoteEditor(null);
+      inputRef.current?.focus({ preventScroll: true });
+      return true;
+    }
     if (editingNoteKey) {
       if (cancelNoteEditRef.current) cancelNoteEditRef.current();
       else setEditingNoteKey(null);
@@ -2751,6 +2823,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const renderMsg = (m: ChatMessage, i: number) => {
     if (m.role === 'user') {
       const hasSentQuoteQuestion = hasQuoteQuestion(m.quotes);
+      const displayQuestion = m.content.trim() ? m.content : formatQuoteQuestionBody(m.quotes);
       return (
         <div class="question-wrap">
           {m.stamp?.title ? (
@@ -2758,49 +2831,58 @@ export function App({ setHostPos, drainPending }: Props) {
               {m.stamp.title}
             </span>
           ) : null}
-          <SentQuoteFollowups quotes={m.quotes} />
           {editingMsg?.index === i ? (
-            <div class="edit-message" data-testid="msg-edit-box">
-              <label class="sr" for={`message-edit-${i}`}>
-                编辑已发送的问题
-              </label>
-              <textarea
-                id={`message-edit-${i}`}
-                data-testid="msg-edit-input"
-                rows={4}
-                value={editingMsg.draft}
-                onInput={(e) =>
-                  setEditingMsg({ index: i, draft: (e.target as HTMLTextAreaElement).value })
-                }
-                onKeyDown={(e) => {
-                  // 同底部输入框：Enter 确认重生成（空内容不发），Shift+Enter 换行；Esc 取消回输入框
-                  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
-                    e.preventDefault();
-                    if (editingMsg.draft.trim() || hasSentQuoteQuestion) void onEditSave(i);
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setEditingMsg(null);
-                    setTimeout(() => inputRef.current?.focus(), 0);
+            <>
+              <SentQuoteFollowups quotes={m.quotes} />
+              <div class="edit-message" data-testid="msg-edit-box">
+                <label class="sr" for={`message-edit-${i}`}>
+                  编辑已发送的问题
+                </label>
+                <textarea
+                  id={`message-edit-${i}`}
+                  data-testid="msg-edit-input"
+                  rows={4}
+                  value={editingMsg.draft}
+                  onInput={(e) =>
+                    setEditingMsg({ index: i, draft: (e.target as HTMLTextAreaElement).value })
                   }
-                }}
-              />
-              <div>
-                <button class="secondary" onClick={() => setEditingMsg(null)} data-testid="msg-edit-cancel">
-                  取消
-                </button>
-                <button
-                  class="primary"
-                  disabled={!editingMsg.draft.trim() && !hasSentQuoteQuestion}
-                  onClick={() => void onEditSave(i)}
-                  data-testid="msg-edit-save"
-                >
-                  保存并重新生成
-                </button>
+                  onKeyDown={(e) => {
+                    // 同底部输入框：Enter 确认重生成（空内容不发），Shift+Enter 换行；Esc 取消回输入框
+                    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+                      e.preventDefault();
+                      if (editingMsg.draft.trim() || hasSentQuoteQuestion) void onEditSave(i);
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setEditingMsg(null);
+                      setTimeout(() => inputRef.current?.focus(), 0);
+                    }
+                  }}
+                />
+                <div>
+                  <button class="secondary" onClick={() => setEditingMsg(null)} data-testid="msg-edit-cancel">
+                    取消
+                  </button>
+                  <button
+                    class="primary"
+                    disabled={!editingMsg.draft.trim() && !hasSentQuoteQuestion}
+                    onClick={() => void onEditSave(i)}
+                    data-testid="msg-edit-save"
+                  >
+                    保存并重新生成
+                  </button>
+                </div>
               </div>
-            </div>
+            </>
           ) : (
             <>
-              {m.content && <div class="question">{m.content}</div>}
+              {m.quotes?.length ? (
+                <div class="question question-with-quotes">
+                  <SentQuoteFollowups quotes={m.quotes} />
+                  {displayQuestion && <div class="question-body">{displayQuestion}</div>}
+                </div>
+              ) : (
+                m.content && <div class="question">{m.content}</div>
+              )}
               <div class="user-message-actions">
                 <button
                   title="复制这个问题"
@@ -3126,6 +3208,17 @@ export function App({ setHostPos, drainPending }: Props) {
         </button>
       )}
 
+      {quoteEditor && panelRef.current && quoteDrafts.find((quote) => quote.id === quoteEditor.id) && (
+        <QuoteEditor
+          quote={quoteDrafts.find((quote) => quote.id === quoteEditor.id)!}
+          anchor={quoteEditor.anchor}
+          panel={panelRef.current}
+          onQuestion={(question) => onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === quoteEditor.id ? { ...quote, question } : quote))}
+          onClose={() => { setQuoteEditor(null); inputRef.current?.focus({ preventScroll: true }); }}
+          onDismiss={() => setQuoteEditor(null)}
+        />
+      )}
+
       <div class="workspace">
         {/* 消息区（回底悬浮钮以 msg-wrap 为定位基准，不随内容滚动） */}
         <div class="msg-wrap">
@@ -3327,9 +3420,10 @@ export function App({ setHostPos, drainPending }: Props) {
               quotes={quoteDrafts}
               onRemove={(id) => {
                 onComposerInput(inputRefValue.current, quoteDraftRef.current.filter((quote) => quote.id !== id));
-                inputRef.current?.focus({ preventScroll: true });
+                if (quoteEditor?.id === id) setQuoteEditor(null);
+                if (quoteDraftRef.current.length === 0) inputRef.current?.focus({ preventScroll: true });
               }}
-              onQuestion={(id, question) => onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === id ? { ...quote, question } : quote))}
+              onEdit={editQuoteFollowup}
             />
             <label class="sr" for="ps-composer">
               向书童提问

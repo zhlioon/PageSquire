@@ -20,6 +20,17 @@ export function hasQuoteQuestion(quotes: readonly QuoteFollowup[] | undefined): 
   return quotes?.some((quote) => !!quote.question.trim()) ?? false;
 }
 
+/** 仅填写逐段问题时，生成展示在已发送气泡正文中的问题文本（单条直接展示，多条按序号分行）。 */
+export function formatQuoteQuestionBody(quotes: readonly QuoteFollowup[] | undefined): string {
+  if (!quotes?.length) return '';
+  const items = quotes
+    .map((quote, index) => ({ index: index + 1, question: quote.question.trim() }))
+    .filter((item) => !!item.question);
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0]!.question;
+  return items.map((item) => `${item.index}. ${item.question}`).join('\n');
+}
+
 /** 发给模型的引用带明确边界，每个段落的问题就近呈现。 */
 export function formatQuoteFollowups(value: unknown): string {
   const quotes = readQuoteFollowups(value);

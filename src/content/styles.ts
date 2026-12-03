@@ -205,24 +205,21 @@ const SHELL_CSS = `
 .user-message-actions button:disabled { cursor: not-allowed; opacity: 0.45; }
 .user-message-actions svg { width: 13px; height: 13px; }
 .question-wrap:has(.edit-message) { align-items: stretch; }
-
-.sent-quotes {
-  max-width: 90%;
-  padding: var(--ps-space-1) var(--ps-space-2);
-  border: 1px solid var(--ps-border-default);
-  border-radius: var(--ps-radius-control);
-  color: var(--ps-text-secondary);
-  font-size: var(--ps-font-caption);
+.question-with-quotes .sent-quotes { max-width: 100%; }
+.question-with-quotes .sent-quotes:has(+ .question-body) {
+  margin-bottom: var(--ps-space-2);
+  padding-bottom: var(--ps-space-2);
+  border-bottom: 1px solid var(--ps-border-default);
 }
-.sent-quotes summary { cursor: pointer; }
-.sent-quotes li { padding-block: var(--ps-space-1); }
-.sent-quotes li + li { border-top: 1px solid var(--ps-border-default); }
-.sent-quotes li p {
-  margin: var(--ps-space-1) 0 0;
-  color: var(--ps-text-primary);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
+.question-with-quotes .quote-summary {
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ps-radius-citation);
+  background: transparent;
 }
+.question-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* 原位编辑框（textarea + 取消 / 保存并重新生成） */
 .edit-message {
@@ -601,6 +598,61 @@ const SHELL_CSS = `
   color: var(--ps-text-secondary);
 }
 .quote-show-all { min-height: var(--ps-control-compact); }
+/* 引用摘要和浮层独立于对话流高度。 */
+.composer-quotes { position: relative; margin-bottom: var(--ps-space-2); }
+.sent-quotes { max-width: 90%; padding: 0; border: 0; }
+.quote-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ps-space-1);
+  max-width: 100%;
+  min-height: var(--ps-control-compact);
+  padding: 0 var(--ps-space-2);
+  border: 1px solid var(--ps-border-default);
+  border-radius: var(--ps-radius-pill);
+  background: var(--ps-surface-inset);
+  color: var(--ps-text-secondary);
+  font-size: var(--ps-font-caption);
+  text-align: left;
+}
+.quote-summary:hover { color: var(--ps-action-text); }
+.quote-summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.quote-popover, .quote-editor {
+  position: absolute;
+  z-index: 7;
+  width: min(340px, calc(100% - 16px));
+  max-width: calc(100vw - 32px);
+  max-height: min(45%, 300px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--ps-space-3);
+  border: 1px solid var(--ps-border-default);
+  border-radius: var(--ps-radius-control);
+  background: var(--ps-surface-raised);
+  box-shadow: var(--ps-shadow-pop);
+  color: var(--ps-text-primary);
+  font-size: var(--ps-font-caption);
+}
+.quote-popover-label, .quote-editor-head { color: var(--ps-text-secondary); }
+.quote-popover-list { list-style: none; padding: 0; margin: var(--ps-space-2) 0 0; }
+.quote-popover-list li { display: flex; gap: var(--ps-space-2); align-items: flex-start; padding: var(--ps-space-2) 0; }
+.quote-popover-list li + li { border-top: 1px solid var(--ps-border-default); }
+.quote-number { flex: none; color: var(--ps-action-text); font-weight: var(--ps-weight-medium); }
+.quote-popover-content { flex: 1; min-width: 0; }
+.quote-popover-content blockquote, .quote-editor blockquote {
+  margin: 0;
+  max-height: 100px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ps-text-secondary);
+}
+.quote-popover-content p { margin: var(--ps-space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quote-editor-head { display: flex; align-items: center; justify-content: space-between; }
+.quote-editor .quote-question { width: 100%; margin-top: var(--ps-space-2); }
+.quote-editor-actions { display: flex; justify-content: flex-end; margin-top: var(--ps-space-2); }
+.quote-editor-actions .primary { min-height: var(--ps-control-compact); padding: 4px 12px; }
 .composer-actions {
   display: flex;
   align-items: center;
