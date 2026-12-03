@@ -338,6 +338,8 @@ export function App() {
   const [showAllProfiles, setShowAllProfiles] = useState(false);
   // 本轮：卡片级连接测试结果（profileId → 状态），多卡可各自独立测试
   const [cardTests, setCardTests] = useState<Record<string, CardTestState>>({});
+  // 常规页是否回填了向导跳过转来的遗留草稿（见下方「遗留草稿收尾」effect；不用 state：只供 effect 读取）
+  const leftoverDraftRef = useRef(false);
 
   // 确认层打开时先聚焦「取消」（DESIGN.md「返回与焦点」）；autoFocus 在动态插入时不可靠，显式聚焦。
   // 先删后弃的顺序：丢弃确认层叠放在删除确认层之上时，焦点最终落在丢弃层的「取消」。
@@ -384,6 +386,7 @@ export function App() {
       const leftoverLlm = !enteringWizard ? draft?.llm : undefined;
       const leftoverFilled =
         !!leftoverLlm && !!(leftoverLlm.baseUrl.trim() || leftoverLlm.apiKey.trim() || leftoverLlm.model.trim());
+      leftoverDraftRef.current = leftoverFilled;
       const restoredLlm = dLlm || (leftoverFilled ? leftoverLlm : undefined);
       // 表单：非 AI 字段取存储值；AI 字段为空 + 协议默认 = 新建态（有草稿时回填草稿值）。
       // 快照同帧对齐，保证「打开页面即干净」（无未保存修改标记），丢弃修改也回到这个空态；
@@ -492,6 +495,16 @@ export function App() {
     return () => clearTimeout(t);
   }, [wizardStep, s?.llmBaseUrl, s?.llmApiKey, s?.llmModel, s?.llmProtocol, s?.restPort, s?.restApiKey, planSel, planSource, urlSource]);
 
+  // 遗留草稿收尾（本轮）：向导跳过转来的未保存 AI 字段，用户在常规页把三个 AI 字段全部手动清空即视为丢弃——
+  // 草稿同步清除，否则重开设置页又会从草稿回填（「删了又回来」）。只清一部分不算丢弃（草稿保留）；
+  // 「保存设置」「丢弃并继续」两条路径在各自处显式清草稿。
+  useEffect(() => {
+    if (!leftoverDraftRef.current || !s || wizardStep !== 0) return;
+    if (s.llmBaseUrl.trim() || s.llmApiKey.trim() || s.llmModel.trim()) return;
+    leftoverDraftRef.current = false;
+    void clearWizardDraftPart('llm');
+  }, [wizardStep, s?.llmBaseUrl, s?.llmApiKey, s?.llmModel]);
+
   // 向导反馈随步骤清理：离开第③步（含失败后返回修正步骤）即清除上次错误
   useEffect(() => {
     if (wizardStep !== 3) setWizardError('');
@@ -580,6 +593,7 @@ export function App() {
     setKeyNotice('');
     loadPresetState(base.llmBaseUrl, base.llmProtocol ?? 'chat-completions', profileOriginal?.provider);
     // 常规页遗留的向导第①步草稿一并清除，避免丢弃后刷新又回填回来
+    leftoverDraftRef.current = false;
     void clearWizardDraftPart('llm');
   }
 
@@ -977,6 +991,7 @@ export function App() {
         const p: ModelProfile = { id: profileId || crypto.randomUUID(), name: profileName.trim() || s.llmModel.trim().slice(0, 30), provider: providerName, protocol: s.llmProtocol ?? 'chat-completions', baseUrl: s.llmBaseUrl.trim(), apiKey: s.llmApiKey, model: s.llmModel.trim() };
         await saveModelProfile(p, profileOriginal);
         // 常规页把遗留的向导第①步草稿正式保存为配置后清掉草稿
+        leftoverDraftRef.current = false;
         void clearWizardDraftPart('llm');
         // saveModelProfile 抛错时不会执行到此处（保存失败不启用）
         if (isNewProfile) {
@@ -1131,6 +1146,7 @@ export function App() {
         // AI 字段留在表单（未保存修改）：快照对齐到「AI 字段为空」的已落盘态；
         // 第①步草稿随表单保留，仅清第②步草稿
         setSnapshot(JSON.stringify({ ...s, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions' }));
+        leftoverDraftRef.current = true; // 本页后续若把 AI 字段全部手动清空，由「遗留草稿收尾」effect 清草稿
         await clearWizardDraftPart('rest');
         await patchWizardDraft({
           step: 1,
