@@ -225,20 +225,31 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
   sent?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState({ left: EDGE, top: EDGE });
+  const [position, setPosition] = useState<{ left: number; top: number; maxHeight?: number }>({ left: EDGE, top: EDGE });
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
+  const hoveredRef = useRef(false);
+  const suppressFocusOpenRef = useRef(false);
+  const removeFocusRafRef = useRef(0);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const panel = trigger.current?.closest<HTMLElement>('.panel');
   const cancelClose = () => { if (closeTimer.current) clearTimeout(closeTimer.current); closeTimer.current = null; };
-  const scheduleClose = () => {
+  const cancelRemoveFocusRaf = () => {
+    if (removeFocusRafRef.current) cancelAnimationFrame(removeFocusRafRef.current);
+    removeFocusRafRef.current = 0;
+  };
+  const scheduleClose = (fromPointer = false) => {
     cancelClose();
     closeTimer.current = setTimeout(() => {
+      if (hoveredRef.current) return;
       const active = getActiveInRoot(trigger.current);
-      if (!trigger.current?.contains(active) && !popup.current?.contains(active)) setOpen(false);
+      if (popup.current?.contains(active)) return;
+      if (!fromPointer && trigger.current?.contains(active)) return;
+      cancelRemoveFocusRaf();
+      setOpen(false);
     }, 180);
   };
-  useEffect(() => () => cancelClose(), []);
+  useEffect(() => () => { cancelClose(); cancelRemoveFocusRaf(); }, []);
 
   useLayoutEffect(() => {
     if (!open || !trigger.current || !popup.current || !panel) return;
@@ -247,31 +258,37 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
     const box = popup.current.getBoundingClientRect();
     const maxLeft = Math.max(EDGE, bounds.width - box.width - EDGE);
     const left = Math.max(EDGE, Math.min(anchor.left - bounds.left, maxLeft));
-    const above = anchor.top - bounds.top - box.height - 6;
-    const below = anchor.bottom - bounds.top + 6;
-    let top: number;
-    if (above >= EDGE) {
-      top = above;
-    } else if (below + box.height <= bounds.height - EDGE) {
-      top = below;
-    } else {
-      top = Math.max(EDGE, Math.min(below, bounds.height - box.height - EDGE));
-    }
-    setPosition({ left, top });
+    const gap = 6;
+    const availAbove = Math.max(0, anchor.top - bounds.top - EDGE - gap);
+    const availBelow = Math.max(0, bounds.bottom - anchor.bottom - EDGE - gap);
+    const cap = Math.min(300, Math.floor(bounds.height * 0.45));
+    const contentHeight = popup.current.scrollHeight;
+    // 优先在上方展示；若上方不够而下方空间更大则翻到下方，同时限制最大高度防止遮挡触发按钮。
+    const placeAbove = availAbove >= Math.min(contentHeight, cap) || availAbove >= availBelow;
+    const maxHeight = Math.max(80, Math.min(cap, placeAbove ? availAbove : availBelow));
+    const actualHeight = Math.min(contentHeight, maxHeight);
+    const top = placeAbove
+      ? Math.max(EDGE, anchor.top - bounds.top - actualHeight - gap)
+      : Math.min(bounds.height - actualHeight - EDGE, anchor.bottom - bounds.top + gap);
+    setPosition({ left, top: Math.max(EDGE, top), maxHeight });
   }, [open, panel, quotes.length]);
 
   useEffect(() => {
     if (!open || !panel) return;
     const closeOnEsc = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
-      if (!event.composedPath().includes(panel)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const active = getActiveInRoot(trigger.current);
       const focusInsidePopup = !!(active && popup.current?.contains(active));
+      cancelRemoveFocusRaf();
       setOpen(false);
-      // 仅当焦点在浮层内部时回退给触发按钮；鼠标悬浮查看时保持当前输入焦点不动。
-      if (focusInsidePopup) trigger.current?.focus({ preventScroll: true });
+      // 仅当焦点在浮层内部时回退给触发按钮（抑制归还焦点瞬间的 onFocus 反手重开）；鼠标悬浮查看时保持当前输入焦点不动。
+      if (focusInsidePopup) {
+        suppressFocusOpenRef.current = true;
+        trigger.current?.focus({ preventScroll: true });
+        requestAnimationFrame(() => { suppressFocusOpenRef.current = false; });
+      }
     };
     const closeOnMessagesScroll = (event: Event) => {
       if (sent && event.target instanceof Element && event.target.classList.contains('messages')) {
@@ -305,12 +322,15 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
     if (!onRemove) return;
     const remaining = quotes.length - 1;
     onRemove(id);
+    cancelRemoveFocusRaf();
     if (remaining > 0) {
-      requestAnimationFrame(() => {
+      removeFocusRafRef.current = requestAnimationFrame(() => {
+        removeFocusRafRef.current = 0;
+        if (!popup.current) return;
         const active = getActiveInRoot(trigger.current);
-        if (!active || (!popup.current?.contains(active) && !trigger.current?.contains(active))) {
-          const nextBtn = popup.current?.querySelector<HTMLButtonElement>('button');
-          (nextBtn ?? trigger.current)?.focus({ preventScroll: true });
+        if (!active || (!popup.current.contains(active) && !trigger.current?.contains(active))) {
+          const nextBtn = popup.current.querySelector<HTMLButtonElement>('button');
+          nextBtn?.focus({ preventScroll: true });
         }
       });
     } else {
@@ -322,16 +342,20 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
     <div class={sent ? 'sent-quotes' : 'composer-quotes'} data-testid={sent ? 'sent-quotes' : 'composer-quotes'}>
       <button type="button" class="quote-summary" ref={trigger} data-testid="quote-summary"
         aria-label={`查看 ${quotes.length} 处引用`} aria-expanded={open} aria-haspopup="true"
-        onMouseEnter={() => { cancelClose(); setOpen(true); }} onMouseLeave={scheduleClose}
-        onFocus={() => { cancelClose(); setOpen(true); }} onBlur={scheduleClose}
+        onMouseEnter={() => { hoveredRef.current = true; cancelClose(); setOpen(true); }}
+        onMouseLeave={() => { hoveredRef.current = false; scheduleClose(true); }}
+        onFocus={() => { if (suppressFocusOpenRef.current) return; cancelClose(); setOpen(true); }}
+        onBlur={() => scheduleClose(false)}
         onClick={() => setOpen((value) => !value)}>
         <Icon name="message" size={14} />
         <span>{sent ? `引用 ${quotes.length} 处 · ${firstSnippet}` : `${quotes.length} 处引用`}</span>
       </button>
       {open && panel && createPortal(
         <div class="quote-popover" ref={popup} data-testid="quote-popover" role="region" aria-label={sent ? '已发送的引用' : '待发送的引用'}
-          style={{ left: `${position.left}px`, top: `${position.top}px` }}
-          onMouseEnter={cancelClose} onMouseLeave={scheduleClose} onFocus={cancelClose} onBlur={scheduleClose}>
+          style={{ left: `${position.left}px`, top: `${position.top}px`, ...(position.maxHeight ? { maxHeight: `${position.maxHeight}px` } : {}) }}
+          onMouseEnter={() => { hoveredRef.current = true; cancelClose(); }}
+          onMouseLeave={() => { hoveredRef.current = false; scheduleClose(true); }}
+          onFocus={cancelClose} onBlur={() => scheduleClose(false)}>
           <div class="quote-popover-label">{sent ? '引用内容' : `本次将携带 ${quotes.length} 处引用`}</div>
           <ol class="quote-popover-list">
             {quotes.map((quote, index) => <li key={quote.id} data-testid="composer-quote-row">
@@ -369,15 +393,22 @@ export function QuoteEditor({ quote, anchor, panel, onQuestion, onClose, onDismi
     const box = editorRef.current?.getBoundingClientRect();
     if (!box) return;
     const bounds = panel.getBoundingClientRect();
+    const messagesRect = panel.querySelector('.messages')?.getBoundingClientRect();
     const maxLeft = Math.max(EDGE, bounds.width - box.width - EDGE);
     const left = Math.max(EDGE, Math.min(anchor.left, maxLeft));
     const below = anchor.bottom + EDGE;
     const above = anchor.top - box.height - EDGE;
+    // 若选段在阅读区内，尽量不压住底部输入区：先按阅读区底边判下方是否够放，不够则向上避让。
+    const preferredBottom = messagesRect && anchor.bottom <= messagesRect.bottom - bounds.top + 2
+      ? messagesRect.bottom - bounds.top
+      : bounds.height;
     let top: number;
-    if (below + box.height <= bounds.height - EDGE) {
+    if (below + box.height <= preferredBottom - EDGE) {
       top = below;
     } else if (above >= EDGE) {
       top = above;
+    } else if (below + box.height <= bounds.height - EDGE) {
+      top = below;
     } else {
       const spaceBelow = bounds.height - EDGE - anchor.bottom;
       const spaceAbove = anchor.top - EDGE;
