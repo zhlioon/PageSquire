@@ -1525,7 +1525,13 @@ export function App() {
             <div style={{ marginTop: '12px' }}>
               <button type="button" class="secondary" onClick={() => withDirtyGuard(startNewProfile, '添加新配置')} disabled={profiles.length >= 20}>添加模型配置</button>
             </div>
-            <p class="hint">最多保存 20 份；可编辑或删除已保存配置。</p>
+            {profiles.length >= 20 ? (
+              <p class="hint" role="status" data-testid="model-cap-hint" style={{ color: 'var(--ps-status-warning-text)', fontWeight: 'var(--ps-weight-semibold)' }}>
+                已达上限 20 份，请先删除一份。
+              </p>
+            ) : (
+              <p class="hint">最多保存 20 份；可编辑或删除已保存配置。</p>
+            )}
             <label><input type="checkbox" checked={syncModels} onChange={e => changeModelSync((e.currentTarget as HTMLInputElement).checked)} /> 通过浏览器同步模型配置（含 API Key）</label>
             <p class="hint">同步由浏览器服务完成，书童不在自己的服务器保存配置。关闭后此设备保留本地副本，其他设备的配置不受影响。</p>
             {modelNotice && <p role="status" data-testid="model-notice">{modelNotice}</p>}
