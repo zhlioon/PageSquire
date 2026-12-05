@@ -1707,7 +1707,7 @@ export function App() {
           <div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="delete-confirm-title">
             <h2 id="delete-confirm-title">删除这份模型配置？</h2>
             <p data-testid="delete-confirm-desc">
-              将删除「{deletingProfile.name}」。{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}
+              将删除「{deletingProfile.name}」（{deletingProfile.model || '未填模型名'}）。{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}
               {activeProfileId === deletingProfile.id ? '该配置正在使用，删除后需要重新选择。' : ''}
             </p>
             <div>
@@ -1718,7 +1718,7 @@ export function App() {
                 type="button"
                 class="btn-danger"
                 data-testid="profile-delete-confirm"
-                onClick={() => withDirtyGuard(() => void removeProfile(deletingProfile), `删除「${deletingProfile.name}」`)}
+                onClick={() => withDirtyGuard(() => void removeProfile(deletingProfile), `删除「${deletingProfile.name}」（${deletingProfile.model || '未填模型名'}）`)}
               >
                 删除
               </button>
