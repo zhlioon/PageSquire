@@ -43,7 +43,8 @@ try {
     await T.sleep(400);
     const addDisabled = await T.addBtn(page).isDisabled().catch(() => null);
     const text = await T.bodyText(page);
-    const hintOk = text.includes('最多保存 20 份');
+    // 0.4.x 文案修正：满 20 份时提示改为 warning「已达上限 20 份，请先删除一份。」
+    const hintOk = text.includes('已达上限 20 份，请先删除一份。');
     const cnt = await T.cards(page).count();
     rec.record(
       `C2 20 上限（添加按钮 disabled=${addDisabled} 计数提示=${hintOk} 折叠卡=${cnt}）`,
