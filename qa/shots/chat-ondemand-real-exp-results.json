@@ -1,0 +1,497 @@
+{
+  "generatedAt": "2026-12-09T14:22:51.720Z",
+  "actualRequestTotal": 37,
+  "hardCap": 40,
+  "endpoint": {
+    "responses": "https://open.bigmodel.cn/api/v1/responses",
+    "model": "glm-5.3-flash"
+  },
+  "e0": null,
+  "e1": {
+    "records": [
+      {
+        "turn": 1,
+        "requestChars": 2207,
+        "estInputTokens": 2271,
+        "serverUsage": {
+          "inputTokens": 996,
+          "outputTokens": 110,
+          "totalTokens": 1106
+        },
+        "finishReason": "stop",
+        "durationMs": 2828,
+        "answerChars": 202,
+        "ratio": 0.439
+      },
+      {
+        "turn": 2,
+        "requestChars": 2941,
+        "estInputTokens": 3021,
+        "serverUsage": {
+          "inputTokens": 1347,
+          "outputTokens": 177,
+          "totalTokens": 1524
+        },
+        "finishReason": "stop",
+        "durationMs": 3011,
+        "answerChars": 323,
+        "ratio": 0.446
+      },
+      {
+        "turn": 3,
+        "requestChars": 3135,
+        "estInputTokens": 3108,
+        "serverUsage": {
+          "inputTokens": 1365,
+          "outputTokens": 293,
+          "totalTokens": 1658
+        },
+        "finishReason": "stop",
+        "durationMs": 4181,
+        "answerChars": 238,
+        "ratio": 0.439
+      },
+      {
+        "turn": 4,
+        "requestChars": 3545,
+        "estInputTokens": 3515,
+        "serverUsage": {
+          "inputTokens": 1517,
+          "outputTokens": 134,
+          "totalTokens": 1651
+        },
+        "finishReason": "stop",
+        "durationMs": 2016,
+        "answerChars": 215,
+        "ratio": 0.432
+      }
+    ],
+    "settings": {
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "model": "glm-5.3-flash",
+      "budget": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "outputTokens": 32768,
+        "inputTokens": 965184,
+        "safetyTokens": 2048,
+        "source": "catalog"
+      }
+    }
+  },
+  "e2": {
+    "searchRound": {
+      "ok": true,
+      "sourceCount": 40,
+      "queryCount": 5,
+      "replayChars": 20341,
+      "usage": {
+        "inputTokens": 17926,
+        "outputTokens": 1517,
+        "totalTokens": 19443
+      },
+      "itemTypes": [
+        "web_search_call",
+        "web_search_call",
+        "web_search_call",
+        "web_search_call",
+        "web_search_call",
+        "web_search_call",
+        "reasoning",
+        "message"
+      ]
+    },
+    "listChars": 10760,
+    "replayChars": 20341,
+    "verdict": {
+      "V1": {
+        "runs": 14,
+        "hits": 13,
+        "hitRate": 0.929,
+        "fabrications": 0,
+        "fabricationRate": 0,
+        "avgDurationMs": 2656,
+        "avgInputTokens": 10683,
+        "avgEstTokens": 12251,
+        "reSearchRuns": 0,
+        "perPin": {
+          "1": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "2": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "3": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "4": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "5": {
+            "hits": 1,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "6": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "7": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          }
+        }
+      },
+      "V2": {
+        "runs": 14,
+        "hits": 14,
+        "hitRate": 1,
+        "fabrications": 0,
+        "fabricationRate": 0,
+        "avgDurationMs": 2622,
+        "avgInputTokens": 4806,
+        "avgEstTokens": 8107,
+        "reSearchRuns": 0,
+        "perPin": {
+          "1": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "2": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "3": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "4": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "5": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "6": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          },
+          "7": {
+            "hits": 2,
+            "runs": 2,
+            "fabrications": 0
+          }
+        }
+      }
+    }
+  },
+  "e3": {
+    "rows": [
+      {
+        "variant": "A-replay",
+        "correct": false,
+        "usage": {
+          "inputTokens": 10719,
+          "outputTokens": 85,
+          "totalTokens": 10804
+        },
+        "durationMs": 3648,
+        "estInputTokens": 0,
+        "urlFabricated": false
+      },
+      {
+        "variant": "B-no-context",
+        "correct": false,
+        "usage": {
+          "inputTokens": 68,
+          "outputTokens": 826,
+          "totalTokens": 894
+        },
+        "durationMs": 18196,
+        "estInputTokens": 0,
+        "urlFabricated": false
+      }
+    ],
+    "expected": "Magnifica",
+    "question": "文中引用了一位教皇在2026年6月发布的通谕，请给出该通谕的拉丁文名称（原文）。"
+  },
+  "fatal": null,
+  "requestLog": [
+    {
+      "n": 1,
+      "tag": "req1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:13:47.763Z",
+      "status": 200
+    },
+    {
+      "n": 2,
+      "tag": "req2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:14:08.668Z",
+      "status": 200
+    },
+    {
+      "n": 3,
+      "tag": "e1-turn1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:15:49.873Z",
+      "status": 200
+    },
+    {
+      "n": 4,
+      "tag": "e1-turn2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:15:52.697Z",
+      "status": 200
+    },
+    {
+      "n": 5,
+      "tag": "e1-turn3",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:15:55.711Z",
+      "status": 200
+    },
+    {
+      "n": 6,
+      "tag": "e1-turn4",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:15:59.893Z",
+      "status": 200
+    },
+    {
+      "n": 7,
+      "tag": "e2-search",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:16:15.456Z",
+      "status": 200
+    },
+    {
+      "n": 8,
+      "tag": "e2-p1-V1-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:18:58.757Z",
+      "status": 200
+    },
+    {
+      "n": 9,
+      "tag": "e2-p1-V2-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:00.905Z",
+      "status": 200
+    },
+    {
+      "n": 10,
+      "tag": "e2-p1-V2-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:02.570Z",
+      "status": 200
+    },
+    {
+      "n": 11,
+      "tag": "e2-p1-V1-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:05.458Z",
+      "status": 200
+    },
+    {
+      "n": 12,
+      "tag": "e2-p2-V1-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:23.574Z",
+      "status": 200
+    },
+    {
+      "n": 13,
+      "tag": "e2-p2-V2-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:25.762Z",
+      "status": 200
+    },
+    {
+      "n": 14,
+      "tag": "e2-p2-V2-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:28.102Z",
+      "status": 200
+    },
+    {
+      "n": 15,
+      "tag": "e2-p2-V1-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:30.786Z",
+      "status": 200
+    },
+    {
+      "n": 16,
+      "tag": "e2-p3-V1-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:33.049Z",
+      "status": 200
+    },
+    {
+      "n": 17,
+      "tag": "e2-p3-V2-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:34.757Z",
+      "status": 200
+    },
+    {
+      "n": 18,
+      "tag": "e2-p3-V2-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:36.414Z",
+      "status": 200
+    },
+    {
+      "n": 19,
+      "tag": "e2-p3-V1-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:39.386Z",
+      "status": 200
+    },
+    {
+      "n": 20,
+      "tag": "e2-p4-V1-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:41.051Z",
+      "status": 200
+    },
+    {
+      "n": 21,
+      "tag": "e2-p4-V2-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:42.357Z",
+      "status": 200
+    },
+    {
+      "n": 22,
+      "tag": "e2-p4-V2-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:43.506Z",
+      "status": 200
+    },
+    {
+      "n": 23,
+      "tag": "e2-p4-V1-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:44.673Z",
+      "status": 200
+    },
+    {
+      "n": 24,
+      "tag": "e2-p5-V1-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:19:54.880Z",
+      "status": 200
+    },
+    {
+      "n": 25,
+      "tag": "e2-p5-V2-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:05.406Z",
+      "status": 200
+    },
+    {
+      "n": 26,
+      "tag": "e2-p5-V2-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:11.600Z",
+      "status": 200
+    },
+    {
+      "n": 27,
+      "tag": "e2-p5-V1-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:16.117Z",
+      "status": 200
+    },
+    {
+      "n": 28,
+      "tag": "e2-p6-V1-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:18.175Z",
+      "status": 200
+    },
+    {
+      "n": 29,
+      "tag": "e2-p6-V2-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:19.784Z",
+      "status": 200
+    },
+    {
+      "n": 30,
+      "tag": "e2-p6-V2-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:23.063Z",
+      "status": 200
+    },
+    {
+      "n": 31,
+      "tag": "e2-p6-V1-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:24.434Z",
+      "status": 200
+    },
+    {
+      "n": 32,
+      "tag": "e2-p7-V1-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:25.707Z",
+      "status": 200
+    },
+    {
+      "n": 33,
+      "tag": "e2-p7-V2-r1",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:27.593Z",
+      "status": 200
+    },
+    {
+      "n": 34,
+      "tag": "e2-p7-V2-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:29.327Z",
+      "status": 200
+    },
+    {
+      "n": 35,
+      "tag": "e2-p7-V1-r2",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:20:32.444Z",
+      "status": 200
+    },
+    {
+      "n": 36,
+      "tag": "e3-A-replay",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:22:01.100Z",
+      "status": 200
+    },
+    {
+      "n": 37,
+      "tag": "e3-B-nocontext",
+      "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+      "ts": "2026-12-09T14:22:04.745Z",
+      "status": 200
+    }
+  ]
+}

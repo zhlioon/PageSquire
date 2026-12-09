@@ -1,0 +1,127 @@
+[
+  {
+    "id": "FLOW-T1-done",
+    "pass": true,
+    "detail": "reply=已通读《哨兵资料验证集》全部 60 行，整体分为开头设定、中段论证、结尾结论三部…"
+  },
+  {
+    "id": "FLOW-T2-done",
+    "pass": true,
+    "detail": "reply=第 42 行附近的结论是：上下文按需加载能够显著降低每轮请求体积，同时保留按需回…"
+  },
+  {
+    "id": "FLOW-T3-done",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "id": "FLOW-T4-done",
+    "pass": true,
+    "detail": "reply=已重新核对，第 0007 行原话与此前结论一致，资料结论仍然成立。…"
+  },
+  {
+    "id": "SC-U1-negative",
+    "pass": true,
+    "detail": "T5 之前 note-card 数量=0（应为 0；若此时做 U1 正断言必失败）"
+  },
+  {
+    "id": "FLOW-T5-done",
+    "pass": true,
+    "detail": "note=哨兵资料验证笔记 error=无"
+  },
+  {
+    "id": "U1-note-card-visible",
+    "pass": true,
+    "detail": "note-card 可见=true title=哨兵资料验证笔记"
+  },
+  {
+    "id": "FLOW-T6-save-note",
+    "pass": true,
+    "detail": "receipt=已存入 Obsidian：11_Generate/哨兵资料验证笔记.md restWrites=[\"11_Generate/哨兵资料验证笔记.md\"]"
+  },
+  {
+    "id": "FLOW-T7-after-reload",
+    "pass": true,
+    "detail": "reply=刷新后这份资料仍在会话资料目录中，随时可以按需回查。…"
+  },
+  {
+    "id": "S1-no-stale-tool-messages",
+    "pass": true,
+    "detail": "T2/T3/T5/T6/T7 共 5 个请求均无 role:'tool'/tool_calls"
+  },
+  {
+    "id": "S2-sentinel-only-T1-T4",
+    "pass": true,
+    "detail": "各轮哨兵数 {\"T1\":60,\"T2\":0,\"T3\":0,\"T4\":2,\"T5\":0,\"T6\":0,\"T7\":0}（T2/T3/T5/T6/T7 应为 0，T1/T4 应 >0）"
+  },
+  {
+    "id": "S3-catalog-single-entry",
+    "pass": true,
+    "detail": "各新轮目录恰好 1 条本资料条目、含读取工具提示、无正文/哨兵泄漏"
+  },
+  {
+    "id": "S5-history-trunk-kept",
+    "pass": true,
+    "detail": "T3 含 T1/T2 问答、T5 含此前各轮问答原文"
+  },
+  {
+    "id": "FLOW-complete",
+    "pass": true,
+    "detail": "T1–T7 全部走完"
+  },
+  {
+    "id": "METRICS-turn-chars-groups",
+    "pass": true,
+    "detail": "每轮请求[字符数/哨兵数/历史组数]={\"T1\":[{\"idx\":0,\"chars\":6076,\"sentinels\":0,\"historyGroups\":0},{\"idx\":1,\"chars\":9963,\"sentinels\":60,\"historyGroups\":0}],\"T2\":[{\"idx\":0,\"chars\":6246,\"sentinels\":0,\"historyGroups\":1}],\"T3\":[{\"idx\":0,\"chars\":6369,\"sentinels\":0,\"historyGroups\":2}],\"T4\":[{\"idx\":0,\"chars\":6486,\"sentinels\":0,\"historyGroups\":3},{\"idx\":1,\"chars\":6797,\"sentinels\":0,\"historyGroups\":3},{\"idx\":2,\"chars\":7170,\"sentinels\":2,\"historyGroups\":3}],\"T5\":[{\"idx\":0,\"chars\":6598,\"sentinels\":0,\"historyGroups\":4}],\"T6\":[{\"idx\":0,\"chars\":7227,\"sentinels\":0,\"historyGroups\":5}],\"T7\":[{\"idx\":0,\"chars\":7349,\"sentinels\":0,\"historyGroups\":6}]}"
+  },
+  {
+    "id": "EX1-tool-receipt-replay",
+    "pass": true,
+    "detail": "出现轮次=T7；T7 请求含 save_note 回执=true，回执字符数=36，占该请求 0.5%（回执：已存入 Obsidian：11_Generate/哨兵资料验证笔记.md）"
+  },
+  {
+    "id": "EX2-auto-page-text",
+    "pass": true,
+    "detail": "本对话未触发（对话在 B 站页进行，页面正文不自动注入；全部请求 0 处【当前页面正文】）"
+  },
+  {
+    "id": "EX3-note-card-fulltext",
+    "pass": true,
+    "detail": "出现轮次=T6/T7；【笔记卡片清单】块（含默认卡片全文）[字符数/占请求比例]={\"T6\":{\"chars\":270,\"ratio\":\"3.7%\"},\"T7\":{\"chars\":270,\"ratio\":\"3.7%\"}}"
+  },
+  {
+    "id": "EX4-quote-followup-replay",
+    "pass": true,
+    "detail": "本对话未触发（未使用引用追问/选区；全部请求 0 处）"
+  },
+  {
+    "id": "EX5-search-output-replay",
+    "pass": true,
+    "detail": "本对话未触发（协议为 chat-completions 且未联网搜索；全部请求 0 处）"
+  },
+  {
+    "id": "SC-S1",
+    "pass": true,
+    "detail": "注入上一轮工具消息后 S1 判定=FAIL（反向验证通过）：发现历史工具消息：T3#0"
+  },
+  {
+    "id": "SC-S2",
+    "pass": true,
+    "detail": "注入工具回执后 S2 判定=FAIL（反向验证通过）：注入后 T3 哨兵数=3"
+  },
+  {
+    "id": "SC-S3",
+    "pass": true,
+    "detail": "目录塞入资料全文后 S3 判定=FAIL（反向验证通过）：T3#0 目录条目数=2"
+  },
+  {
+    "id": "SC-S5",
+    "pass": true,
+    "detail": "抹掉 T1/T2 历史后 S5 判定=FAIL（反向验证通过）：T3 缺历史: 请先通读这份长资料，读完后告诉我…; T3 缺历史: 已通读《哨兵资料验证集》全部 6…; T3 缺历史: 这份资料第 42 行附近的结论是…; T3 缺历史: 第"
+  },
+  {
+    "id": "SC-U2",
+    "pass": true,
+    "detail": "刷新后请求注入历史工具消息，S1 判定=FAIL（反向验证通过）：发现历史工具消息：T7#0"
+  }
+]

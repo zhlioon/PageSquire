@@ -1,0 +1,226 @@
+{
+  "generatedAt": "2026-12-09T23:52:46.762Z",
+  "script": "qa/harness/chat-on-demand-verify-qa.mjs",
+  "branch": "codex/chat-context-management",
+  "mode": "full",
+  "protocol": "chat-completions（主对话）；responses（例外⑤旁支）",
+  "fixture": {
+    "video": "按需加载验证样本访谈（BV1OND050QA）",
+    "subtitleLines": 150,
+    "subtitleChars": 7082,
+    "sentinelRange": "⟦SUB-L0001⟧ … ⟦SUB-L0150⟧",
+    "limits": {
+      "contextWindow": 128000,
+      "maxInputTokens": 96000,
+      "maxOutputTokens": 4096
+    }
+  },
+  "assertions": [
+    {
+      "id": "F1-fixture-sentinels-in-T1-tail",
+      "pass": true,
+      "detail": "T1 续答请求 tail 工具消息哨兵数=150（唯一 150，期望 150）；工具消息字符数=8351"
+    },
+    {
+      "id": "S1-no-stale-tool-messages",
+      "pass": true,
+      "detail": "新轮次请求（T2/T3/T4#0/T5a/T5b）均无 role:'tool' 或 assistant.tool_calls 痕迹；T1#1/T4#1 的工具痕迹全部属于本轮且 tool_calls 与 role:'tool' 严格配对"
+    },
+    {
+      "id": "S2-subtitle-not-carried-across-turns",
+      "pass": true,
+      "detail": "T2/T3/T4#0/T5a/T5b 请求体中哨兵出现均为 0 次；T1 tail（本轮回喂）与 T4#1（主动回查）按规则允许"
+    },
+    {
+      "id": "S3-subtitle-single-catalog-entry",
+      "pass": true,
+      "detail": "T2/T3/T4#0/T5a/T5b 目录中字幕恰占 1 条（「…已缓存 150 条字幕…」），含「当前 B 站页面可按需尝试读取字幕、弹幕和评论」工具提示，目录不含字幕正文哨兵"
+    },
+    {
+      "id": "S4-reread-rediscovers-subtitle",
+      "pass": true,
+      "detail": "T4#1 工具输出哨兵数=150（唯一 150，期望 150）；T4 期间 B 站网络请求数=0（期望 0，即命中会话缓存 subtitleSource 而非重新抓取）"
+    },
+    {
+      "id": "S5-history-qa-retained",
+      "pass": true,
+      "detail": "T3 请求含 T1、T2 的提问与回答全文；T5a/T5b 请求含此前各轮问答全文（T5b 纳入 6 个历史提问组）"
+    },
+    {
+      "id": "S1R-responses-form-no-stale-tool-items",
+      "pass": true,
+      "detail": "EX5a 第二轮（新轮次）请求 input 中无 function_call / function_call_output 项（web_search_call 原样回放属已知例外⑤，不计入）"
+    }
+  ],
+  "selfChecks": [
+    {
+      "id": "SC1",
+      "target": "S1-no-stale-tool-messages",
+      "injectedViolation": "向 T2 请求注入上一轮 assistant.tool_calls(call_T1) + role:tool(call_T1) 消息",
+      "pass": true,
+      "detail": "S1 判定报出 2 条违规：assistant.tool_calls id=call_T1(import_subtitle); role:'tool' tool_call_id=call_T1"
+    },
+    {
+      "id": "SC2",
+      "target": "S3-subtitle-single-catalog-entry + S2-subtitle-not-carried-across-turns",
+      "injectedViolation": "向 T2 请求的【资料目录】字幕条目后追加 150 行字幕全文（含哨兵）",
+      "pass": true,
+      "detail": "注入后 S3 判据「目录哨兵数=0」失败（实测 150）、S2 判据「全 body 哨兵数=0」失败（实测 150）——断言并非摆设"
+    }
+  ],
+  "turnMetrics": [
+    {
+      "turn": "T1",
+      "req": 0,
+      "totalChars": 6065,
+      "estTokens": 4966,
+      "userMsgCount": 1,
+      "sentinelCount": 0,
+      "catalogSubtitleEntries": 0,
+      "tailToolChars": 0
+    },
+    {
+      "turn": "T1",
+      "req": 1,
+      "totalChars": 14849,
+      "estTokens": 13554,
+      "userMsgCount": 1,
+      "sentinelCount": 150,
+      "catalogSubtitleEntries": 1,
+      "tailToolChars": 8351
+    },
+    {
+      "turn": "T2",
+      "req": 0,
+      "totalChars": 6286,
+      "estTokens": 5153,
+      "userMsgCount": 2,
+      "sentinelCount": 0,
+      "catalogSubtitleEntries": 1,
+      "tailToolChars": 0
+    },
+    {
+      "turn": "T3",
+      "req": 0,
+      "totalChars": 6391,
+      "estTokens": 5226,
+      "userMsgCount": 3,
+      "sentinelCount": 0,
+      "catalogSubtitleEntries": 1,
+      "tailToolChars": 0
+    },
+    {
+      "turn": "T4",
+      "req": 0,
+      "totalChars": 6496,
+      "estTokens": 5300,
+      "userMsgCount": 4,
+      "sentinelCount": 0,
+      "catalogSubtitleEntries": 1,
+      "tailToolChars": 0
+    },
+    {
+      "turn": "T4",
+      "req": 1,
+      "totalChars": 15209,
+      "estTokens": 13831,
+      "userMsgCount": 4,
+      "sentinelCount": 150,
+      "catalogSubtitleEntries": 1,
+      "tailToolChars": 8351
+    },
+    {
+      "turn": "T5a",
+      "req": 0,
+      "totalChars": 6604,
+      "estTokens": 5378,
+      "userMsgCount": 5,
+      "sentinelCount": 0,
+      "catalogSubtitleEntries": 1,
+      "tailToolChars": 0
+    },
+    {
+      "turn": "T5b",
+      "req": 0,
+      "totalChars": 7201,
+      "estTokens": 5872,
+      "userMsgCount": 6,
+      "sentinelCount": 0,
+      "catalogSubtitleEntries": 1,
+      "tailToolChars": 0
+    }
+  ],
+  "exceptions": {
+    "readChatReferenceReach": {
+      "turn": "TX（证据性附加轮，不计入 5 轮主对话）",
+      "tool": "read_chat_reference turn=1",
+      "subtitleSentinelsInReceipt": 0,
+      "receiptChars": 75,
+      "receiptPreview": "第 1 轮问答\n读一下这个视频的字幕，讲讲嘉宾说了什么。\n\nT1_SUMMARY：这是一场行业访谈，嘉宾在第 37 句提出了绿色方案作为最终定稿方向。",
+      "note": "字幕正文不在 read_chat_reference 可读范围（chat.ts:645-681：仅页面快照与旧问答文本；旧问答组由 conversationGroups 产出，不含工具消息），字幕的回查工具是 import_subtitle 命中会话缓存（见 S4）"
+    },
+    "ex2": {
+      "branch": "普通网页",
+      "stampTextChars": 9758,
+      "autoCarriedBlockChars": 9772,
+      "requestTotalChars": 15718,
+      "ratio": 0.6217075963863087,
+      "tailMarkerPresent": true,
+      "biliBranch": {
+        "turns": 5,
+        "autoCarriedBlocks": 0
+      }
+    },
+    "ex3": {
+      "turn": "T5b",
+      "cardsListBlockChars": 1060,
+      "defaultCardFullTextChars": 55,
+      "cardBodyChars": 33,
+      "requestTotalChars": 7201,
+      "ratio": 0.007637828079433412,
+      "earlierTurnsWithCards": 0
+    },
+    "ex1": {
+      "turn": "T5b",
+      "tool": "save_note",
+      "receiptChars": 36,
+      "receiptPreview": "已存入 Obsidian：11_Generate/按需加载访谈笔记.md",
+      "laterRequestsInConversation": 0,
+      "replayedChars": 0,
+      "codePath": "chat.ts finishWithReceipt（终态动作类回执直接作为 assistant 文本落盘，随历史组重发）"
+    },
+    "ex4": {
+      "turn": "第 3 轮请求（历史为第 2 轮）",
+      "quoteBlockChars": 283,
+      "formattedLengthForReference": 283,
+      "presentInHistoryRequest": true,
+      "requestTotalChars": 6423,
+      "ratio": 0.044060407909076754,
+      "blockHeader": "【本轮引用的书童回答选段】"
+    },
+    "ex5a": {
+      "turn": "第 2 轮请求",
+      "protocol": "responses",
+      "storedOutputJsonChars": 256,
+      "replayedChars": 256,
+      "replayBudget": 36000,
+      "withinBudget": true,
+      "requestTotalChars": 6308,
+      "ratio": 0.040583386176284084,
+      "replayCondition": "同服务同模型（canReplaySearchOutput）时 responsesOutput 原样回放",
+      "messageItemsReplayed": 1,
+      "searchCallItemsReplayed": 1
+    },
+    "ex5b": {
+      "turn": "第 2 轮请求",
+      "protocol": "responses",
+      "storedOutputJsonChars": 63611,
+      "overBudget": true,
+      "replayBudget": 36000,
+      "degradedToSummary": true,
+      "summaryChars": 448,
+      "requestTotalChars": 6545,
+      "ratio": 0.06844919786096257
+    }
+  }
+}
