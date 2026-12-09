@@ -90,6 +90,7 @@ import {
   type ScrollMemo,
 } from './ui-layout';
 import { isAtBottom, canClearUnread, latestAnswerSignature } from './unread-rules';
+import { RUNNING_STAGES, taskReminderCount } from './task-reminder';
 import { BLUR_COLLAPSE_DEBOUNCE_MS, shouldCollapseOnBlur } from './collapse-rule';
 import {
   PANEL_SHORTCUT_META,
@@ -99,9 +100,6 @@ import {
   type PanelShortcutMap,
 } from '../shared/shortcuts';
 import { Icon, Logo } from '../shared/ui/Icon';
-
-/** 任务运行态集合（R4：运行中任务不在对话流渲染卡片；球红点/状态点共用） */
-const RUNNING_STAGES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
 
 /** A3 layer 清单：null=主对话；transcript/pagefull 返回时先回 sources */
 type LayerName = 'history' | 'sources' | 'transcript' | 'pagefull' | 'tasks';
@@ -322,6 +320,10 @@ export function App({ setHostPos, drainPending }: Props) {
   const scrollSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 任务队列快照（storage 事件驱动刷新；tasks layer 与对话内任务卡数据源） */
   const [tasks, setTasks] = useState<Task[]>([]);
+  /** 最近查看后台任务的时间（ps.taskAckAt，「新完成转写」提醒的时间界）。
+   *  首帧防误报：存储值读到之前按 +∞ 处理——ready.updatedAt > +∞ 恒假，先按
+   *  「没有新完成」渲染，读到真实值（未设置按 0）后再按真实值计算，不先亮再灭 */
+  const [taskAckAt, setTaskAckAt] = useState(Number.POSITIVE_INFINITY);
   /** 当前处于原位编辑态的笔记卡片键（同一时刻至多一张，参与 Esc 逐层关闭） */
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
   const editingNoteKeyRef = useRef<string | null>(null);
@@ -497,6 +499,11 @@ export function App({ setHostPos, drainPending }: Props) {
         await refreshSessions(true);
         setSessionsReady(true);
         void refreshTasks();
+        // 「新完成转写」提醒的时间界初值（ps.taskAckAt）：未设置按 0（所有 ready 都算新完成）
+        void chrome.storage.local
+          .get(KEYS.taskAckAt)
+          .then((v) => setTaskAckAt((v[KEYS.taskAckAt] as number | undefined) ?? 0))
+          .catch(() => undefined);
         refreshModelInfo(); // 输入区模型切换入口的初始数据（经 background，脱敏回执）
         const cmds = await getQuickCommands();
         setCustoms(cmds);
@@ -661,7 +668,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // 跨标签页/其他上下文的同步（R5：记录级键 ps.s.<id> 与索引 ps.sessions 都监听）
   useEffect(() => {
-    return onStorageChanged((key) => {
+    return onStorageChanged((key, newValue) => {
       if (key === KEYS.sessions || key.startsWith('ps.s.')) {
         if (!streamingRef.current) void refreshSessions(false);
         else if (key === `ps.s.${activeRef.current?.id}`) {
@@ -681,6 +688,9 @@ export function App({ setHostPos, drainPending }: Props) {
       if (key === KEYS.quickCommands) getQuickCommands().then(setCustoms);
       // 任务索引/任意任务记录变化（入队、状态推进、草稿落盘）→ 刷新任务列表
       if (key === KEYS.tasks || key.startsWith('ps.t.')) void refreshTasks();
+      // ack 时间界（popup 任务台或本层「后台任务」打开时写入）：跨上下文同步「新完成」
+      // 提醒的清除；键被删除（newValue undefined）与未设置同口径按 0
+      if (key === KEYS.taskAckAt) setTaskAckAt((newValue as number | undefined) ?? 0);
       // 设置页保存后热更新浮窗内快捷键与会话绑定模式（不必刷新页面）
       if (key === KEYS.settings)
         getLocalUiSettings()
@@ -2733,17 +2743,31 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => {
     if (layer) layerRef.current?.focus({ preventScroll: true });
   }, [layer]);
+  // 浮窗内「后台任务」层 = 用户正看着队列：打开即 ack，层保持打开期间任务列表有变化
+  // 重发（消息与口径均与 popup 任务台一致，见 src/popup/App.tsx）。统一按 layer==='tasks'
+  // 处理，菜单「后台任务」与 locateTaskCard 无 taskId 兜底两个入口都被覆盖。ack 清除
+  // 「新完成」提醒（面板状态点/计数与工具栏绿色 ✓ 一并清除），运行中与失败不受影响
+  useEffect(() => {
+    if (layer !== 'tasks') return;
+    void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
+    return onStorageChanged((key) => {
+      if (key === KEYS.tasks || key.startsWith('ps.t.')) {
+        void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
+      }
+    });
+  }, [layer]);
   useEffect(() => {
     if (askConfirm || editConfirm) askCancelRef.current?.focus();
   }, [askConfirm, editConfirm]);
 
-  // E8：是否存在运行中任务（launcher 活动态呼吸/更多按钮状态点共用判定）
+  // E8：是否存在运行中任务（launcher 活动态呼吸判定；launcher 已改用 D6 两态模型）
   const hasRunning = tasks.some((t) => RUNNING_STAGES.includes(t.status));
-  /** 面板内更多按钮状态点判定（展开态）：运行中或失败待重试。
-   *  launcher 已改用 D6 两态模型，不再复用本判定 */
-  const hasPendingDot = hasRunning || tasks.some((t) => t.status === 'failed');
-  /** 菜单内「后台任务」计数：进行中与失败待重试 */
-  const menuTaskCount = tasks.filter((t) => RUNNING_STAGES.includes(t.status) || t.status === 'failed').length;
+  /** 面板内更多按钮状态点与「后台任务」计数：运行中、失败待重试与「新完成的转写」，
+   *  判定收敛在 task-reminder.ts（状态点与计数共用）。「新完成」口径来自工具栏角标
+   *  refreshBadge 的规则；面板有意只算 ready 不算 done——用户把卡片存入笔记后不应
+   *  被再次提醒（详见该模块说明） */
+  const menuTaskCount = taskReminderCount(tasks, taskAckAt);
+  const hasPendingDot = menuTaskCount > 0;
   /** 当前使用的模型配置（输入区切换入口按钮文字；脱敏条目） */
   const activeModelEntry = modelInfo?.profiles.find((p) => p.id === modelInfo.activeId);
   /** D6 两态（仅收起态 launcher）：活动中 = 回答生成中或后台任务运行中（光晕呼吸，不渲染红点差异） */
@@ -3252,7 +3276,7 @@ export function App({ setHostPos, drainPending }: Props) {
             class={`icon-button more-button${hasPendingDot ? ' has-pending' : ''}`}
             ref={moreBtnRef}
             data-testid="btn-menu"
-            aria-label={hasPendingDot ? `更多，有${menuTaskCount}项后台任务进行中或失败` : '更多'}
+            aria-label={hasPendingDot ? `更多，有${menuTaskCount}项后台任务进行中、失败或有新完成的转写` : '更多'}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-controls="ps-menu"
