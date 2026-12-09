@@ -11,6 +11,12 @@ import { fitsLlmRequest, streamChat, type LlmChatMessage } from './llm';
 import type { SessionSubtitleSource, Settings } from '../shared/types';
 import type { VideoFeedbackSnapshot } from '../shared/video-feedback';
 
+// 分段笔记单次请求的输出预留：思考型模型的思考与笔记正文共用输出上限，原先的 1_024
+// 极易被两者合计撞满（撞到即按该段失败处理，见 runSummarize 对 finishReason === 'length'
+// 的判定）。8_192 保证单段笔记有足够余量；小窗口模型由 resolveChatBudget 的「窗口 1/8」
+// 约束自动下调。
+const SEGMENT_OUTPUT_TOKENS = 8_192;
+
 function summarizeMessages(
   kind: 'subtitle' | 'article' | 'feedback',
   question: string,
@@ -123,7 +129,7 @@ export async function analyzeLongSubtitle(
   signal?: AbortSignal,
   warning?: string,
 ): Promise<string> {
-  const budget = resolveChatBudget(settings, 1024);
+  const budget = resolveChatBudget(settings, SEGMENT_OUTPUT_TOKENS);
   const options = { budget };
   const fits = (text: string, merge: boolean) =>
     fitsLlmRequest(settings, summarizeMessages('subtitle', question, text, merge), undefined, options);
@@ -183,7 +189,7 @@ export async function analyzeLongArticle(
   signal?: AbortSignal,
   options?: { sourceKey?: string; partialSource?: boolean },
 ): Promise<string> {
-  const budget = resolveChatBudget(settings, 1024);
+  const budget = resolveChatBudget(settings, SEGMENT_OUTPUT_TOKENS);
   const llmOptions = { budget };
   const fits = (chunk: string, merge: boolean) =>
     fitsLlmRequest(settings, summarizeMessages('article', question, chunk, merge), undefined, llmOptions);
@@ -249,7 +255,7 @@ export async function analyzeLongFeedback(
   fitsResult: (text: string) => boolean,
   signal?: AbortSignal,
 ): Promise<string> {
-  const budget = resolveChatBudget(settings, 1024);
+  const budget = resolveChatBudget(settings, SEGMENT_OUTPUT_TOKENS);
   const llmOptions = { budget };
   const fits = (chunk: string, merge: boolean) =>
     fitsLlmRequest(settings, summarizeMessages('feedback', question, chunk, merge), undefined, llmOptions);

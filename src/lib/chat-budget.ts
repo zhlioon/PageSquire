@@ -13,7 +13,10 @@ export interface ChatBudget extends ModelLimits {
 }
 
 const ESTIMATED_CONTEXT_WINDOW = 32_768;
-const DEFAULT_MAX_OUTPUT = 4_096;
+// 默认输出预留回到 0.4.4 及之前版本的 32_768：思考型模型（glm-5.3 系等）的思考与正文
+// 共用输出上限，过小的默认值会被思考占满——2026-12-08 事故（B 站长视频总结）中 4_096
+// 全部用于思考、正文 0 字；实测该模型正文约 1.83 汉字/token，4_096 只够写约 7_500 字。
+const DEFAULT_MAX_OUTPUT = 32_768;
 
 function positiveInteger(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
@@ -29,7 +32,13 @@ export function resolveChatBudget(settings: BudgetSettings, requestedOutputToken
   // 输出预留按整窗 5% 余量计算，与输入上限无关：max_tokens 是请求内保留的输出上限，
   // 不随 maxInputTokens 收紧而放大（行为与历史版本一致）。
   const windowSafety = Math.min(2_048, Math.floor(contextWindow * 0.05));
-  const preferredOutput = positiveInteger(requestedOutputTokens) ?? Math.min(DEFAULT_MAX_OUTPUT, Math.max(1, Math.floor(contextWindow / 8)));
+  // 首选输出先按「窗口的 1/8」缩放，默认值与调用方显式请求（如分段笔记的 8_192）一视同仁：
+  // 小窗口模型若预留过大的输出额度，会把输入额度挤没。
+  const preferredOutput = Math.min(
+    positiveInteger(requestedOutputTokens) ?? DEFAULT_MAX_OUTPUT,
+    Math.max(1, Math.floor(contextWindow / 8)),
+  );
+  // 用户在设置页配置的 maxOutputTokens 只作上限（往下压），不会把默认输出抬高。
   const outputTokens = Math.max(1, Math.min(preferredOutput, maxOutputTokens ?? preferredOutput, contextWindow - windowSafety));
   // 安全余量取「实际可用输入跨度」的 5%（P2-1：旧版按整窗 5% 且上限 2048，大窗口配小
   // maxInputTokens 时余量吃满输入额度导致 inputTokens 归零）。基数取窗口、输入上限与
