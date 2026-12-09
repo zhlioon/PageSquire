@@ -2,7 +2,8 @@
 //  F1. 模型通道-转笔记：B 站 mock 页输入「帮我把这个视频转成笔记」→ mock toolcall convert → 回执 + 任务入队
 //      + 任务 Tab 行存在、对话流无运行中卡片（R4）；D11：入队标题剥掉 `_哔哩哔哩_bilibili` 站点后缀
 //  F2. 防误伤：「视频第三分钟讲了什么？」走正常聊天（mock LLM 回复）且无新任务
-//  F3. 模型通道-引入字幕：mock toolcall import_subtitle + mock B站 view/player/字幕文件 API → 回执 + 会话 subtitleSource
+//  F3. 模型通道-引入字幕：mock toolcall import_subtitle + mock B站 view/player/字幕文件 API →
+//      工具回执（0.5.0 起字幕全文经 role:'tool' 回执送达，不再有「字幕已引入」旧文案）+ 会话 subtitleSource
 //  F4. 写入短口令：种 review 任务 → 输入「存进去」→ 任务 done + notePath 落盘（REST 离线则断言 failed + 回执文字）
 //  F7. 放宽写入（R6）：种 review 任务 → 输入「存入笔记」→ 走写入（done/failed）且任务总数不变（无误建归档任务）
 //  F8. 写入防误伤：有就绪任务时，疑问句「怎么保存网页」不得触发写入（走普通聊天）
@@ -10,10 +11,12 @@
 //      → 任务 done 且任务总数不变（在线）/ failed（离线降级）
 //  F12. 疑问句零工具（D4 新增）：「这个视频的字幕说了什么？」→ 正常聊天回复、零工具调用、任务数不变
 //  F13. 工具结果回喂（1e E5 agent loop）：mock 第一轮返回 import_subtitle toolcall、第二轮（请求含 tool 消息）
-//      返回文字总结 → 断言最终 assistant 消息是总结文字（非回执）、第二轮 system 含字幕块、会话落盘 subtitleSource
+//      返回文字总结 → 断言最终 assistant 消息是总结文字（非回执）、回喂轮 tool 消息含字幕原文、
+//      system 含字幕资料目录条目（0.5.0 起不再注入字幕引用块）、会话落盘 subtitleSource
 //  F17. refresh_page 页面重看（Phase2 新工具）：mock 第一轮 toolcall refresh_page、第二轮文字作答；
 //      本地 127.0.0.1 假页正文可控——提问后（首轮请求已到 mock 的 900ms 延迟窗口内）向页面 DOM
-//      追加新段落 → 断言回喂轮 system 含「（刚重新扫描）」新引用块且带新段落（首轮 system 不含，
+//      追加新段落 → 断言回喂轮 role:'tool' 回执含重扫标记与新段落全文（0.5.0 起重扫快照经 tool
+//      回执送达，不再有 system「（刚重新扫描）」引用块；首轮请求与回喂轮 system 均不含新段落，
 //      证明 content script 真收到 page.recapture 并现场重抓）、最终消息是第二轮文字（非回执）、
 //      会话恰 user+assistant 两条无脏消息
 //  F18. 空返守卫：mock 只吐 reasoning_content、零正文、无 finish_reason 直接掐流（复现 glm 思考
@@ -237,7 +240,7 @@ try {
     }
     return route.fulfill({
       contentType: 'application/json',
-      body: JSON.stringify({ code: 0, data: { bvid: BVID, title: '意图层测试视频', cid: 990001, duration: 600, pages: [{ page: 1, cid: 990001 }] } }),
+      body: JSON.stringify({ code: 0, data: { bvid: BVID, title: '意图层测试视频', cid: 990001, duration: 600, pages: [{ page: 1, cid: 990001, duration: 600 }] } }),
     });
   });
   // nav（wbi 签名取钥）：返回有效假钥（fetchSubtitleList 构造 URL 数组时就地 await wbiSign，
@@ -340,11 +343,15 @@ try {
     `reply=${f2Reply ? 'ok' : '缺失'} tasks=${Object.keys(f2Tasks).length} cards=${f2Cards}`);
 
   // ---------- F3. 模型通道-引入字幕（toolcall import_subtitle + mock B站 API） ----------
+  // 0.5.0（fe36a5a）起回执改由工具结果送达：字幕全文经 role:'tool' 回执（presentSourceResult，
+  // 「【视频字幕｜…】本批提供 N / M 条…」+ 原文），不再有「字幕已引入（N 条）」旧文案；
+  // mode='toolcall' 每轮都回 toolcall → agent loop 对数据类工具放宽到 4 轮（chat.ts DATA_TOOLS），
+  // 最终气泡 = 最后一轮回执（缓存命中后仍全量回读）。
   viewMock = true;
   mode = 'toolcall';
   toolName = 'import_subtitle';
   await ask('把这个视频的字幕引入进来');
-  const f3Reply = await waitLastAi(p, '字幕已引入（40 条）');
+  const f3Reply = await waitLastAi(p, '本批提供 40 / 40 条');
   const f3Sessions = await readSessionsMap(ctrl);
   const f3Sub = Object.values(f3Sessions).find((s) => s.subtitleSource)?.subtitleSource;
   rec.record('F3-model-subtitle', !!f3Reply && !!f3Sub && f3Sub.lines === 40 && f3Sub.bvid === BVID,
@@ -505,10 +512,12 @@ try {
 
   // ---------- F13. 工具结果回喂（1e E5 agent loop） ----------
   // mock 两幕剧：第一轮 toolcall import_subtitle → SW 执行（mock B站 API）→ 把工具结果作为
-  // tool 消息回喂 → 第二轮（请求含 role:'tool'）返回文字总结。断言：
+  // tool 消息回喂 → 第二轮（请求含 role:'tool'）返回文字总结。断言（0.5.0 载体适配，fe36a5a）：
   //  a) 最终 assistant 消息 = 总结文字（非「字幕已引入」回执）；
-  //  b) 请求序列中第二轮 system 含字幕引用块（重建的会话上下文）；
-  //  c) 当前会话落盘 subtitleSource（40 条）。
+  //  b) 回喂轮 role:'tool' 消息含字幕原文（「本批提供 40 / 40 条」+ F3字幕第1行）——字幕进模型
+  //     上下文的载体从 system 引用块改为工具回执；
+  //  c) 回喂轮 system 含字幕资料目录条目（「已缓存 40 条字幕」）且不再含字幕原文（原文只走回执）；
+  //  d) 当前会话落盘 subtitleSource（40 条）。
   viewMock = true;
   mode = 'agent-sub';
   await p.getByTestId('btn-new-chat').click(); // 新会话：排除 F3 残留 subtitleSource 的干扰
@@ -518,16 +527,19 @@ try {
   const f13Reply = await waitLastAi(p, 'MRK13', 25000);
   const f13Reqs = captured.slice(f13Cap0).filter((r) => Array.isArray(r?.messages));
   const f13R2 = f13Reqs.find((r) => (r.messages ?? []).some((m) => m.role === 'tool'));
+  const f13Tool = (f13R2?.messages ?? []).find((m) => m.role === 'tool')?.content ?? '';
   const f13Sys = f13R2?.messages?.[0]?.content ?? '';
-  const f13SysHasSub = f13Sys.includes('（视频字幕）') && f13Sys.includes('F3字幕第1行');
+  const f13ToolHasSub = f13Tool.includes('本批提供 40 / 40 条') && f13Tool.includes('F3字幕第1行');
+  const f13SysHasCatalog = f13Sys.includes('已缓存 40 条字幕') && f13Sys.includes(BVID);
+  const f13SysNoRaw = !f13Sys.includes('F3字幕第1行'); // 反向：system 不再注入字幕原文
   const f13FinalIsAnswer = !!f13Reply && !/字幕已引入|已开始转写|已存入/.test(f13Reply);
   const f13Sid = await ctrl.evaluate(async () =>
     (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'],
   );
   const f13Sub = f13Sid ? (await readSessionsMap(ctrl))[f13Sid]?.subtitleSource : undefined;
   rec.record('F13-tool-result-feed',
-    f13FinalIsAnswer && !!f13R2 && f13SysHasSub && !!f13Sub && f13Sub.lines === 40,
-    `final=${f13Reply ? 'answer' : '缺失'} round2=${f13R2 ? '有tool轮' : '无'} sysHasSub=${f13SysHasSub} sub=${f13Sub ? `${f13Sub.lines}条` : '未落盘'}`);
+    f13FinalIsAnswer && !!f13R2 && f13ToolHasSub && f13SysHasCatalog && f13SysNoRaw && !!f13Sub && f13Sub.lines === 40,
+    `final=${f13Reply ? 'answer' : '缺失'} round2=${f13R2 ? '有tool轮' : '无'} toolHasSub=${f13ToolHasSub} sysHasCatalog=${f13SysHasCatalog} sysNoRaw=${f13SysNoRaw} sub=${f13Sub ? `${f13Sub.lines}条` : '未落盘'}`);
   await shot(p, 'intent-layer-07-agent-feed.png');
   viewMock = false;
   mode = 'chat';
@@ -642,8 +654,9 @@ try {
   // 本地 127.0.0.1 假页（http/https 均注入内容脚本）正文可控：提问 → 等首轮请求到 mock（此刻
   // 提问快照已采集完毕）→ 给 DOM 追加新段落 → mock 900ms 后才回 refresh_page toolcall →
   // SW 向该标签页发 page.recapture（content 侧 captureStamp 现场重抓，拿到含新段落的快照）→
-  // 回喂轮作答。断言：a) 回喂轮 system 含「（刚重新扫描）」新引用块且带新段落标记、首轮 system
-  // 不含（证明快照确实是重抓的，不是提问时的旧快照）；b) 回喂轮 tool 消息含「已重新扫描页面」；
+  // 回喂轮作答。断言（0.5.0 载体适配，fe36a5a 移除 system「（刚重新扫描）」引用块机制）：
+  // a) 回喂轮 role:'tool' 回执含重扫标签（页面标题）+「已重新扫描页面」+ 新段落全文（模型拿到的
+  //    确是重抓后的新快照）；b) 首轮请求与回喂轮 system 均不含新段落（原文只在 tool 回执）；
   // c) 最终 assistant 消息 = 第二轮文字（非回执）；d) 会话恰 user+assistant 两条、无脏消息。
   {
     const F17_URL = 'http://127.0.0.1:59990/qa-f17-refresh.html';
@@ -683,12 +696,15 @@ try {
     const f17R2 = f17Reqs.find((r) => (r.messages ?? []).some((m) => m.role === 'tool'));
     const f17R1Sys = f17R1?.messages?.[0]?.content ?? '';
     const f17R2Sys = f17R2?.messages?.[0]?.content ?? '';
-    const f17FreshOk =
-      f17R2Sys.includes('（刚重新扫描）') &&
-      f17R2Sys.includes('F17V2-UPDATE') &&
-      f17R2Sys.includes('F17重扫测试页'); // 新引用块头部带页面标题（document.title，无空格）
-    const f17R1Clean = !f17R1Sys.includes('F17V2-UPDATE'); // 对照组：提问时快照确为旧版
     const f17ToolMsg = (f17R2?.messages ?? []).find((m) => m.role === 'tool');
+    // 重扫新快照送达模型的位置 = 回喂轮 role:'tool' 回执（【刚重新扫描的页面｜标题｜URL】头部 +
+    // 「已重新扫描页面（共 N 字）。」+ readArticleSource 全文），新段落全文必须在内
+    const f17FreshOk =
+      !!f17ToolMsg?.content?.includes('【刚重新扫描的页面｜F17重扫测试页｜') &&
+      f17ToolMsg.content.includes('已重新扫描页面') &&
+      f17ToolMsg.content.includes('F17V2-UPDATE');
+    const f17R1Clean = !f17R1Sys.includes('F17V2-UPDATE'); // 对照组：提问时快照确为旧版（首轮请求不含后来才出现的内容）
+    const f17SysClean = !f17R2Sys.includes('F17V2-UPDATE'); // 反向：回喂轮 system 不再注入重扫原文（原文只走 tool 回执）
     const f17ToolOk = !!f17ToolMsg?.content?.includes('已重新扫描页面');
     const f17FinalIsAnswer = !!f17Reply && !/已重新扫描页面|页面重看失败/.test(f17Reply);
     const f17Sid = await ctrl.evaluate(async () =>
@@ -707,8 +723,8 @@ try {
       !!f17Msgs[0]?.stamp?.text?.includes('F17V1-ORIGINAL') &&
       !f17Msgs[0].stamp.text.includes('F17V2-UPDATE');
     rec.record('F17-refresh-page',
-      f17FinalIsAnswer && f17FreshOk && f17R1Clean && f17ToolOk && f17Clean && f17StampOld,
-      `final=${f17Reply ? 'answer' : '缺失'} fresh=${f17FreshOk} r1Clean=${f17R1Clean} toolMsg=${f17ToolOk} msgs=${f17Msgs.length} stampOld=${f17StampOld}`);
+      f17FinalIsAnswer && f17FreshOk && f17R1Clean && f17SysClean && f17ToolOk && f17Clean && f17StampOld,
+      `final=${f17Reply ? 'answer' : '缺失'} fresh=${f17FreshOk} r1Clean=${f17R1Clean} sysClean=${f17SysClean} toolMsg=${f17ToolOk} msgs=${f17Msgs.length} stampOld=${f17StampOld}`);
     await shot(p17, 'intent-layer-09-refresh-page.png');
     mode = 'chat';
     await clearTaskStorage(ctrl);

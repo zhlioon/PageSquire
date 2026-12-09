@@ -1,6 +1,8 @@
 // C5 聊天引入 B 站字幕验证：
 //  S1. 种子字幕源会话 → 引用面板显示字幕条目（语言/条数/始终进入上下文；mock 字幕小 → 不截断，上限逻辑不变）
-//  S2. mock LLM 全链路：面板提问 → SW 组装的 system 提示含字幕引用块（离线可重复；末行在内 = 小字幕全量进入）
+//  S2. mock LLM 全链路：面板提问 → SW 组装的 system 提示含字幕资料目录条目（0.5.0 起：
+//      字幕改为「目录 + import_subtitle 工具按需读取」，原文不再注入 system；末行时间在目录
+//      覆盖范围内 = 小字幕全量在册）
 //  S3. 真实 B 站视频对话指令「把这个视频的字幕引入进来」→ 模型通道 import_subtitle 工具 →
 //      会话落盘 subtitleSource + 空会话自动改名（网络依赖；1e E5 后工具结果回喂模型续答）
 //  S4. 仅含字幕的空会话不被「新对话」清理（守卫 messages=0 && !subtitleSource）
@@ -50,10 +52,13 @@ const mock = http.createServer((req, res) => {
 await new Promise((r) => mock.listen(0, '127.0.0.1', r));
 const mockPort = mock.address().port;
 
-// 种子字幕文本：40 行带时间戳，含可断言的专有名词
-const SUB_TEXT = Array.from({ length: 40 }, (_, i) =>
-  `[00:${String(i * 5).padStart(2, '0')}] 字幕第${i + 1}行：讲解 Coucou 工具的用法`,
-).join('\n');
+// 种子字幕文本：40 行合法 [MM:SS] 时间戳（每 5 秒一行，末行 195s=3:15），含可断言的专有名词。
+// （原种子用 `[00:195]` 形态的伪时间戳：真实 B 站字幕为 [MM:SS]，且 0.5.0 起资料目录条目的
+// 时间范围/条数按 cue 解析计算，伪时间戳会被解析丢行——夹具修正为真实形态）
+const SUB_TEXT = Array.from({ length: 40 }, (_, i) => {
+  const t = i * 5;
+  return `[${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}] 字幕第${i + 1}行：讲解 Coucou 工具的用法`;
+}).join('\n');
 const SUB_URL = 'https://www.bilibili.com/video/BV1GJ411x7h7';
 
 try {
@@ -152,20 +157,24 @@ try {
   await p.locator('[data-testid="ps-sources-drawer"] .layer-top .icon-button').first().click();
   await p.waitForTimeout(200);
 
-  // ---------- S2. mock LLM 全链路：system 含字幕引用块（末行在内 = 小字幕全量不截断） ----------
+  // ---------- S2. mock LLM 全链路：system 含字幕资料目录条目、不再注入字幕原文 ----------
+  // 0.5.0（fe36a5a）载体适配：字幕进入模型上下文改为「system 资料目录条目 + import_subtitle
+  // 工具按需读取」，system 不再有【引用N｜…（视频字幕）】块。目录条目 = subtitleSourceCatalog
+  // 格式「标题（bvid / P1）已缓存 N 条字幕，字幕时间 0:00–…」。保护的用户行为不变：
+  // 字幕在会话资料中在册（目录含标题/bvid/条数）、覆盖范围含末行（小字幕全量，无截断标记）。
   await p.locator('[data-testid=ps-composer]').fill('视频第三分钟讲了什么？');
   await p.getByTestId('btn-send').click();
   await p.waitForTimeout(2500); // SW → mock → SSE 回流
   const lastReq = captured[captured.length - 1];
   const sys = lastReq?.messages?.[0];
-  const ok2 =
-    sys?.role === 'system' &&
-    sys?.content?.includes('【引用1｜测试视频（视频字幕）｜') &&
-    sys?.content?.includes('[00:00] 字幕第1行') &&
-    sys?.content?.includes('视频字幕');
-  const lastLineIn = !!sys?.content?.includes('[00:195] 字幕第40行'); // 种子文本第 40 行（39×5s=195）
-  rec.record('S2-system-has-subtitle-block', ok2 && lastLineIn,
-    `systemHead=${sys?.content?.slice(0, 120)}… blocks=${(sys?.content?.match(/【引用/g) ?? []).length} lastLineIn=${lastLineIn}`);
+  const sysText = sys?.content ?? '';
+  const hasCatalogEntry = sysText.includes('测试视频（BV1GJ411x7h7 / P1）已缓存') && sysText.includes('【资料目录】');
+  const noRawSubtitle = !sysText.includes('[00:00] 字幕第1行'); // 反向：原文不再注入 system
+  const lastLineCovered = sysText.includes('3:15'); // 末行 195s=3:15 在目录时间范围内（全量在册）
+  const countInCatalog = sysText.includes('已缓存 40 条字幕'); // cue 全解析 → 目录条数与 lines 一致
+  const noTruncatedMark = !sysText.includes('旧缓存只有部分原文'); // 种子 truncated=false → 无截断标记
+  rec.record('S2-system-has-subtitle-catalog', hasCatalogEntry && noRawSubtitle && lastLineCovered && countInCatalog && noTruncatedMark,
+    `systemHead=${sysText.slice(0, 120)}… hasCatalog=${hasCatalogEntry} noRaw=${noRawSubtitle} lastLineCovered=${lastLineCovered} count40=${countInCatalog} noTruncated=${noTruncatedMark}`);
   const lastUser = lastReq?.messages?.[lastReq.messages.length - 1];
   rec.record('S2b-user-question-passed', lastUser?.content?.includes('视频第三分钟讲了什么'),
     `user=${lastUser?.content}`);

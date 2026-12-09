@@ -526,16 +526,26 @@ try {
     await armGuard(p);
     await growTo(p, 3);
     const up = await userScrollUp(p);
-    const btnVisible = await p.getByTestId('btn-scroll-bottom').isVisible().catch(() => false);
+    // 0.4.1（f6fcda9）起回底按钮与未读联动（D6）：上滚后有新 delta 到达（回答签名变化且未跟随）
+    // 才渲染按钮，不再随「未钉底+远离底部」即时出现——改为窗口内等待按钮可见（保护的用户行为
+    // 不变：未钉底阅读时「最新回答」入口出现并可点）
+    const btnShown = await (async () => {
+      const t0 = Date.now();
+      for (;;) {
+        if (await p.getByTestId('btn-scroll-bottom').isVisible().catch(() => false)) return true;
+        if (Date.now() - t0 > 3000) return false;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    })();
     const segAtClick = up.segN;
-    await p.getByTestId('btn-scroll-bottom').click(); // 文案「最新回答」
+    if (btnShown) await p.getByTestId('btn-scroll-bottom').click(); // 文案「最新回答」
     const rp = await waitRepinned(p, 2000);
     const re = rp.samples.at(-1);
     const f = await watchFinish(p);
     const gr = await disarmGuard(p);
     const ss = settled([...rp.samples, ...f.during]).filter((s) => s.segN > segAtClick);
     const worst = maxAbs(ss.map((s) => s.top - s.max));
-    rec.record('F5-pre-unpinned-while-streaming', prePass(st, up) && up.btn === 1 && btnVisible, `${preDetail(st, up)} btn=${up.btn} visible=${btnVisible}`);
+    rec.record('F5-pre-unpinned-while-streaming', prePass(st, up) && btnShown, `${preDetail(st, up)} btnShown=${btnShown}`);
     rec.record(
       'F5-latest-answer-repins-bottom',
       rp.ok && !!re?.stream && re.nb === '1' && re.btn === 0,

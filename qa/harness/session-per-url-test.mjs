@@ -165,6 +165,11 @@ try {
       },
       'ps.ui': { floatingVisible: false },
     });
+    // 0.4.x（156d903）设置页新增首次配置向导：ps.wizardDone 未置位且留有向导草稿时，打开设置页
+    // 落在向导页、常规设置页不渲染（B13 断言的分区开关找不到）。模拟已走过向导的既有用户，
+    // 并清掉首次打开页面时自动暂存的草稿
+    await chrome.storage.local.remove('ps.wizardDraft');
+    await chrome.storage.local.set({ 'ps.wizardDone': true });
   }, mockPort);
 
   // ================= B1. 同 URL F5 → 续原会话 =================
@@ -345,12 +350,18 @@ try {
   await p12.close();
 
   // ================= B13. 设置页开关文案「换页面后使用新会话」 =================
+  // 0.4.x（156d903/11af7d6）设置页改为分类导航 + 首次配置向导：开关位于「对话与通知」分区，
+  // 需点导航切换（default=model 分区，其余分区为 hidden section 不在可视区）
   const opt = await openExtPage(ctx, extId, 'options.html');
+  await opt.getByTestId('settings-nav-conversation').waitFor({ timeout: 8000 });
+  await opt.getByTestId('settings-nav-conversation').click();
+  await opt.waitForTimeout(400);
   const optHasLabel = await opt.getByText('换页面后使用新会话', { exact: false }).count().catch(() => 0);
   const optToggle = await opt.getByTestId('session-per-tab').count().catch(() => 0);
   const optChecked = await opt.getByTestId('session-per-tab').isChecked().catch(() => null);
-  rec.record('B13-options-label-text', optHasLabel >= 1 && optToggle === 1 && optChecked === true,
-    `文案命中=${optHasLabel} toggle=${optToggle} checked=${optChecked}`);
+  const optVisible = await opt.getByTestId('session-per-tab').isVisible().catch(() => false);
+  rec.record('B13-options-label-text', optHasLabel >= 1 && optToggle === 1 && optChecked === true && optVisible,
+    `文案命中=${optHasLabel} toggle=${optToggle} checked=${optChecked} visible=${optVisible}`);
   await shot(opt, 'session-per-url-11-B13-options.png');
   await opt.close();
 

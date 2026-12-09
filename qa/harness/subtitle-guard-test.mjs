@@ -10,13 +10,14 @@
 //  ⑤ 无时长不采用 + 全行最晚时间 + 换轨重试（2026-11-28）：取不到视频时长直接放弃；
 //     体检取全部行最晚时间（行可能乱序）；某轨下载失败/体检不过换下一轨，全轨失败重取列表再试一轮
 // 用例：
-//  A1 签名端点正常字幕 → 引入成功（字幕源落盘、回喂轮 system 含字幕块、终答为模型文字）
+//  A1 签名端点正常字幕 → 引入成功（字幕源落盘、回喂轮 tool 回执含字幕原文 + system 含资料目录条目、终答为模型文字）
 //  A2 字幕末行超出视频时长 → 拒用「不属于本视频」（回喂轮 tool 消息含字样、不落字幕源、终答非回执）
 //  A3 报空 → 恰重试一次（共 2 次、间隔≥1.5s；脚本第 3 次备有真轨也不取）→ 如实「未取到字幕」
 //  A4 首次报错重试恢复（第 2 次成功 → 字幕源落盘）/ A4b 双报错 → 如实失败（含 HTTP 500）
 //  A5 全程（A1-A4/A7-A13）零次请求未签名端点（route 命中即违规）
 //  A6 多P按当前分P时长核对：P2 时长 90s、字幕末行 120s（若误用全视频总时长 150s 则漏判）→ 必须拒用，且签名请求带 P2 cid
-//  A7 转笔记遇假字幕 → 任务 failed 且 error 含「不属于本视频」（不产出他人内容草稿）
+//  A7 转笔记遇假字幕（夹具 pages 与 ?p=2 一致）→ 任务 failed 且 error 含「不属于本视频」（不产出他人内容草稿）
+//  A7b 夹具 URL 与接口数据矛盾（?p=2 但无 pages）→ 0.5.0 防线：任务 failed 且 error 含「未能确认当前视频的第 2 分 P」、字幕零落盘
 //  A8 覆盖率 20% → 下界拒用「无法确认属于本视频」/ A8b 恰好 30%（180s）→ 边界通过落盘
 //  A9 视频时长取不到（duration 0）→ 不请求字幕端点直接拒用「未取到视频时长」
 //  A10 字幕行乱序（末行只到 80s、最晚 700s）→ 按全行最晚时间拒用「不属于本视频」
@@ -310,10 +311,15 @@ customElements.define('bwp-video', BwpVideo);
   const a1Ai = await waitAnswer('总结一下这个视频');
   const a1Tool = toolMsgText(cap0);
   const a1Sub = await activeSub();
+  // 0.5.0（fe36a5a）载体适配：字幕原文经回喂轮 role:'tool' 回执送达模型；system 只含资料目录
+  // 条目（「已缓存 40 条字幕」）不再注入字幕引用块——两者都断言，防「目录在册但原文未送达」
+  const a1Sys = a1Tool.r2?.messages?.[0]?.content ?? '';
   rec.record(
     'A1-signed-track-imported',
-    !!a1Ai && (a1Ai.content ?? '').includes('MRKA1') && !/字幕已引入/.test(a1Ai?.content ?? '') && !!a1Sub && a1Sub.lines === 40 && (a1Tool.r2?.messages?.[0]?.content ?? '').includes('（视频字幕）'),
-    `final=${a1Ai ? 'ok' : '缺失'} sub=${a1Sub ? `${a1Sub.lines}条` : '未落盘'} sysHasSub=${(a1Tool.r2?.messages?.[0]?.content ?? '').includes('（视频字幕）')}`,
+    !!a1Ai && (a1Ai.content ?? '').includes('MRKA1') && !/字幕已引入/.test(a1Ai?.content ?? '') && !!a1Sub && a1Sub.lines === 40
+      && a1Sys.includes('已缓存 40 条字幕') && a1Sys.includes(GUARD)
+      && a1Tool.text.includes('本批提供 40 / 40 条') && a1Tool.text.includes('A1真字幕'),
+    `final=${a1Ai ? 'ok' : '缺失'} sub=${a1Sub ? `${a1Sub.lines}条` : '未落盘'} sysHasCatalog=${a1Sys.includes('已缓存 40 条字幕')} toolHasSub=${a1Tool.text.includes('A1真字幕')}`,
   );
 
   // ---------- A2 字幕超时长拒用 ----------
@@ -423,12 +429,18 @@ customElements.define('bwp-video', BwpVideo);
   );
 
   // ---------- A7 转笔记遇假字幕 → 任务失败不产草稿 ----------
-  // 注意沿用当前页面（A6 已导航到 BV1GUARDA6?p=2，resetCase 不导航）
+  // 注意沿用当前页面（A6 已导航到 BV1GUARDA6?p=2，resetCase 不导航）。夹具带与 URL 一致的
+  // pages（P2 时长 90s）：0.5.0（fe36a5a）起管线按当前分 P 时长做字幕体检，夹具缺 pages 会先撞
+  // 「未能确认分 P」而不是假字幕拒用（该形态由 A7b 单独守卫）
   await resetCase();
-  viewMap['BV1GUARDA6'] = { title: '守卫测试视频A7', cid: 601, duration: 600 };
+  viewMap['BV1GUARDA6'] = {
+    title: '守卫多P视频A7', cid: 601, duration: 600,
+    pages: [{ page: 1, cid: 601, duration: 60 }, { page: 2, cid: 602, duration: 90 }],
+    pageTitle: '守卫多P视频A7',
+  };
   signedBehavior = 'track';
   trackFile = 'https://cc.hdslb.com/qa-guard-a7.json';
-  subFiles = { [trackFile]: { body: makeLines(120, 6, 'A7假字幕') } }; // 末行 720s > 610 → 管线拒用
+  subFiles = { [trackFile]: { body: makeLines(120, 6, 'A7假字幕') } }; // 末行 720s > P2 90+10 → 管线拒用
   mode = 'toolcall';
   await ask('帮我把这个视频转成笔记');
   let a7Task = null;
@@ -442,6 +454,30 @@ customElements.define('bwp-video', BwpVideo);
     'A7-pipeline-junk-rejected',
     !!a7Task && a7Task.status === 'failed' && a7Err.includes('不属于本视频') && !(a7Task.subtitle?.length > 0),
     `status=${a7Task?.status} err=${a7Err.slice(0, 56)}… subtitle条数=${a7Task?.subtitle?.length ?? 0}`,
+  );
+  await clearTaskStorage(ctrl);
+
+  // ---------- A7b 夹具 URL 与接口数据矛盾（?p=2 但无 pages）→ 未能确认分 P，任务失败零落盘 ----------
+  // 0.5.0 新增防线（fe36a5a）的专项负向用例：getVideoInfo 找不到当前分 P 且 page≠1 时如实拒绝，
+  // 管线在字幕体检之前终止，不落任何字幕
+  await resetCase();
+  viewMap['BV1GUARDA6'] = { title: '守卫测试视频A7b', cid: 601, duration: 600 }; // 单 P 形态，与 URL ?p=2 矛盾
+  signedBehavior = 'track';
+  trackFile = 'https://cc.hdslb.com/qa-guard-a7b.json';
+  subFiles = { [trackFile]: { body: makeLines(40, 5, 'A7b真字幕') } }; // 即便备好真轨也不可被采用
+  mode = 'toolcall';
+  await ask('帮我把这个视频转成笔记');
+  let a7bTask = null;
+  for (let i = 0; i < 40 && !a7bTask; i++) {
+    await sleep(500);
+    const tasks = Object.values(await readTasksMap(ctrl));
+    a7bTask = tasks.find((t) => ['failed', 'review', 'done'].includes(t.status)) ?? null;
+  }
+  const a7bErr = String(a7bTask?.error ?? '');
+  rec.record(
+    'A7b-page-unknown-failed',
+    !!a7bTask && a7bTask.status === 'failed' && a7bErr.includes('未能确认当前视频的第 2 分 P') && !(a7bTask.subtitle?.length > 0),
+    `status=${a7bTask?.status} err=${a7bErr.slice(0, 56)}… subtitle条数=${a7bTask?.subtitle?.length ?? 0}`,
   );
   await clearTaskStorage(ctrl);
   mode = 'two-act';

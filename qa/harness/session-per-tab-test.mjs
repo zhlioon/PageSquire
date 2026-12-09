@@ -12,11 +12,16 @@
 //    T6（末位回归，因需全局关闭开关）sessionPerTab=false 回退现状：新页跟全局 active；空白态无 chips
 //    T9/T10（46c75dd 空白态不收养任务卡专项，T6 之后执行并重新打开开关）：
 //    T9a 播种四形态任务（遗留孤儿/null出生盖章/带sessionId排队/出生登记+锚点）→ 新 origin
-//        空白标签页零卡片；任务 Tab 四任务全列出+角标不受收养门槛影响
-//    T9b 空白页挂着时 ③ queued→failed 实时翻转仍不入对话流
+//        空白标签页零卡片；开任务层之前先读提醒（运行中+失败+新完成，遗留 review 归一 ready
+//        算「新完成」）→ 任务 Tab 四任务全列出不受收养门槛影响 → 开层即 ack，返回后计数回落
+//        为运行中+失败（新完成的 ready 不再计入）
+//    T9b 空白页挂着时 ③ queued→failed 实时翻转仍不入对话流（失败/运行中不受 ack 影响）
 //    T9c 正向防过度修复：出生会话明确的卡（③实时收养入流 + ④持久化出生重播）在出生
 //        会话的对话流照常渲染、锚点位置不变；孤儿/null 出生仍不混入；③被合法盖章出生=SEED
 //    T10 空白态挂载+实时翻转后出生登记不再被盖章成 null（①缺省未写null/②原null不变/③未写null）
+//    T9d（转写完成也提醒专项，T9c 之后执行）：仅新完成 ready → 状态点/菜单计数/aria 数字/绿✓角标；
+//        打开任务层即清除（含角标，ackAt 落盘且跨标签页同步）；只开菜单不清除；层开着时完成算看过；
+//        关层后完成才亮；存入 done 不再提醒；历史完成（updatedAt 早于 ackAt）不提醒；失败照旧计入
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot, readSessionsMap, writeSessionRecord, clearSessionStorage, clearTaskStorage, writeTaskRecord, readTasksMap } from './lib.mjs';
 import http from 'node:http';
 
@@ -122,8 +127,11 @@ try {
 
   // ================= T1. 默认开 + 懒建 + 跨 origin 标签页隔离 =================
   {
+    // 开关现居设置页「对话与通知」分类（11af7d6 分类导航重排：页面默认落在「AI 模型」分类，
+    // 需先切分类才能看到该开关）。保护点不变：会话按标签页绑定默认开启；老存储无键 → 合并默认 true
+    await ctrl.getByTestId('settings-nav-conversation').click();
     const defOn = await ctrl.getByTestId('session-per-tab').isChecked().catch(() => null);
-    rec.record('T1a-default-on-legacy-storage', defOn === true, `session-per-tab checked=${defOn}（老存储无键→合并默认 true）`);
+    rec.record('T1a-default-on-legacy-storage', defOn === true, `对话与通知分类 session-per-tab checked=${defOn}（老存储无键→合并默认 true）`);
 
     const pA = await openTab(URL_A);
     const blankA = (await msgTotal(pA)) === 0;
@@ -343,12 +351,14 @@ try {
     await pF.close();
   }
 
-  // ================= T9/T10. 空白新鲜态不收养任务卡（被测提交 46c75dd 专项） =================
+  // ================= T9/T10/T9d. 空白新鲜态不收养任务卡 + 转写完成也提醒 =================
   // T6 已把 sessionPerTab 关掉，这里恢复默认开（本组前置）。播种四形态任务：
   //  ① 遗留孤儿（review，无 sessionId 无出生登记）
   //  ② null 出生已盖章（failed，cardBirthSessionId:null + cardAnchor:1）
   //  ③ 带 sessionId=SEED 的 queued（T9b 实时转失败对象；T9c 挂载帧收养对象）
   //  ④ 出生登记=SEED+锚点1 的 review 卡（T9c 持久化出生重播 + 锚点不变验证）
+  // 提醒断言已迁移到「运行中+失败+新完成」语义（转写完成也提醒，判定在 src/content/task-reminder.ts）：
+  // 段首显式清 ps.taskAckAt 让期望确定；T9a 先读提醒再开任务层（开层即 ack）；T9d 为新规则专项
   {
     await ctrl.evaluate(async () => {
       const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
@@ -356,6 +366,9 @@ try {
     });
     await clearSessionStorage(ctrl);
     await clearTaskStorage(ctrl);
+    // 显式清掉 ps.taskAckAt（「新完成转写」提醒的时间界）：套件前面步骤可能留下旧值，不清会让
+    // T9a 的期望漂移。清掉后面板按 0 读取——种子 ready（updatedAt 晚于 0）一律算「新完成」
+    await ctrl.evaluate(async () => { await chrome.storage.local.remove('ps.taskAckAt'); });
     const now9 = Date.now();
     const SEED = 'spt-t9-seed';
     await writeSessionRecord(ctrl, {
@@ -384,9 +397,42 @@ try {
       `task-cards容器=${aCards} task-card=${aCardN} msgs=${aMsgs} chips=${aChips}（四形态任务一张都不入空白对话流，空白新鲜态成立）`);
     await shot(p9, 'session-per-tab-08-T9a-blank.png');
 
-    // 任务 Tab 列表/角标不受收养门槛影响：四任务全列出。角标=运行中+review 数
-    //（注：③queued 是真实后台任务形态——SW 会自行接手处理（无网/无字幕→failed），
-    //  角标期望从观测到的行状态推算，不写死数字；列表完整性才是断言核心）
+    // ---------- T9a-2：打开任务层之前读提醒（顺序不能反：开层动作本身就是 ack） ----------
+    // 「转写完成也提醒」语义：提醒 = 运行中 + 失败 + 新完成（ready 且 updatedAt 晚于
+    // ps.taskAckAt；面板读存储时把遗留 review 归一为 ready）。ackAt 已显式清除 → 按 0，
+    // 种子 ①④（review→ready）算新完成计入。期望从存储观测推算不写死：③queued 会被后台
+    // 接手处理（无网/无字幕→failed），两种结局都计入（运行中或失败），总数不受影响
+    const RUNNING9 = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
+    const normStatus9 = (s) => (s === 'review' ? 'ready' : s);
+    const reminderCount9 = (map, ackAt) => Object.values(map).filter((t) => {
+      const st = normStatus9(t.status);
+      return RUNNING9.includes(st) || st === 'failed' || (st === 'ready' && (t.updatedAt ?? 0) > ackAt);
+    }).length;
+    const readAckAt9 = () => ctrl.evaluate(async () => (await chrome.storage.local.get('ps.taskAckAt'))['ps.taskAckAt']);
+    // 开菜单读计数与 aria 再确定性关菜单，随后读状态点（只开菜单不清除提醒，可安全反复读）
+    const readMenuReminder9 = async (p) => {
+      await p.getByTestId('btn-menu').click();
+      await p.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+      const cnt = (await p.getByTestId('ps-menu').locator('.menu-count').textContent({ timeout: 1200 }).catch(() => '')) ?? '';
+      const aria = (await p.getByTestId('btn-menu').getAttribute('aria-label')) ?? '';
+      await p.getByTestId('btn-menu').click();
+      await p.waitForTimeout(150);
+      const dot = await p.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
+      return { cnt, aria, dot };
+    };
+    let pre9 = { cnt: '', aria: '', dot: null };
+    let expectPre9 = -1;
+    for (let i = 0; i < 12; i++) {
+      expectPre9 = reminderCount9(await readTasksMap(ctrl), 0); // ackAt 已清 → 面板按 0
+      pre9 = await readMenuReminder9(p9);
+      if (pre9.cnt === String(expectPre9) && pre9.dot === (expectPre9 > 0)) break;
+      await sleep(250);
+    }
+    rec.record('T9a-reminder-before-ack-includes-new-ready',
+      pre9.cnt === String(expectPre9) && pre9.dot === (expectPre9 > 0) && pre9.aria.includes(`${expectPre9}项后台任务`),
+      `开层前 count=${pre9.cnt}/${expectPre9} dot=${pre9.dot} aria=${pre9.aria}（提醒=运行中+失败+新完成：ready①④ updatedAt>ackAt(0) 计入——转写完成也提醒）`);
+
+    // ---------- T9a-3：打开任务层（本动作即 ack）→ 列表完整性照旧断言 ----------
     await p9.getByTestId('btn-menu').click();
     await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
     await p9.getByTestId('btn-tasks').click();
@@ -395,26 +441,25 @@ try {
     const rows9a = await p9.getByTestId('ps-tasks-layer').getByTestId('task-card').evaluateAll((els) => els.map((e) => `${e.dataset.taskId}:${e.dataset.status}`));
     const rowIds = rows9a.map((r) => r.split(':')[0]);
     const listedAll = ['t9_orphan', 't9_nullborn', 't9_sid', 't9_born'].every((id) => rowIds.includes(id));
-    // A3 角标语义迁移：tab-tasks-badge → 更多按钮 has-pending 状态点 + 菜单计数（review+failed）
-    const RUNNING = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
-    const expectCount = rows9a.filter((r) => ['review', 'failed'].includes(r.split(':')[1])).length;
-    const expectDot = rows9a.some((r) => RUNNING.includes(r.split(':')[1]) || r.split(':')[1] === 'review');
-    let count9a = '';
-    let dot9a = false;
-    for (let i = 0; i < 10; i++) { // 计数与列表同源，短暂轮询防读到中间帧
-      await p9.getByTestId('btn-menu').click();
-      await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
-      count9a = await p9.getByTestId('ps-menu').locator('.menu-count').textContent().catch(() => '');
-      await p9.getByTestId('btn-menu').click(); // 确定性关菜单
-      await p9.waitForTimeout(200);
-      dot9a = await p9.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
-      if (count9a === String(expectCount) && dot9a === expectDot) break;
-      await sleep(200);
-    }
-    rec.record('T9a-tasks-layer-lists-all', listedAll && count9a === String(expectCount) && dot9a === expectDot,
-      `rows=[${rows9a.join(',')}] count=${count9a}/${expectCount} dot=${dot9a}/${expectDot}（四任务全列出，菜单计数=review+failed，状态点=运行中或review，不受收养门槛影响）`);
-    await p9.locator('[data-testid="ps-tasks-layer"] .layer-top .icon-button').click(); // 返回主界面
+    rec.record('T9a-tasks-layer-lists-all', listedAll,
+      `rows=[${rows9a.join(',')}]（四任务全列出，不受收养门槛影响；遗留 review 读取时归一为 ready 显示）`);
+
+    // 返回主界面后再读：开层即 ack → 新完成的 ready 不再计入，计数回落=运行中+失败；
+    // 仍有失败/运行中则状态点仍亮。期望用刚落盘的实际 ackAt 推算
+    await p9.locator('[data-testid="ps-tasks-layer"] .layer-top .icon-button').click(); // 返回对话
     await p9.waitForTimeout(300);
+    let post9 = { cnt: '', aria: '', dot: null };
+    let expectPost9 = -1;
+    for (let i = 0; i < 12; i++) {
+      const ack9 = (await readAckAt9()) ?? 0;
+      expectPost9 = reminderCount9(await readTasksMap(ctrl), ack9);
+      post9 = await readMenuReminder9(p9);
+      if (post9.cnt === String(expectPost9) && post9.dot === (expectPost9 > 0)) break;
+      await sleep(250);
+    }
+    rec.record('T9a-reminder-acked-after-layer',
+      post9.cnt === String(expectPost9) && post9.dot === (expectPost9 > 0),
+      `返回后 count=${post9.cnt}/${expectPost9} dot=${post9.dot}（开层即 ack：ready①④ 不再计入；失败②与③不受 ack 影响，点仍亮）`);
 
     // ---------- T9b：空白页挂着时 ③ 实时转入 failed → 仍不入对话流 ----------
     // SW 可能已把 queued ③ 自行终态化：若已非 queued，先归位 cancelled（非可见态）
@@ -429,19 +474,19 @@ try {
     await p9.waitForTimeout(1500); // storage.onChanged → refreshTasks 实时帧落定
     const bCards = await p9.getByTestId('task-cards').count();
     const bCardN = await p9.getByTestId('task-card').count();
-    // A3 计数语义：review①④ + failed②③ = 4
-    let count9b = '';
-    for (let i = 0; i < 10; i++) {
-      await p9.getByTestId('btn-menu').click();
-      await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
-      count9b = await p9.getByTestId('ps-menu').locator('.menu-count').textContent().catch(() => '');
-      await p9.getByTestId('btn-menu').click();
-      await p9.waitForTimeout(200);
-      if (count9b === '4') break;
-      await sleep(200);
+    // ack 后计数语义：失败与运行中不受 ack 影响 → 计数 = failed②③（新完成 ready①④ 已在
+    // T9a 开层时清掉不再计入）；期望从存储观测推算不写死
+    let b9 = { cnt: '', aria: '', dot: null };
+    let expectB9 = -1;
+    for (let i = 0; i < 12; i++) {
+      const ack9b = (await readAckAt9()) ?? 0;
+      expectB9 = reminderCount9(await readTasksMap(ctrl), ack9b);
+      b9 = await readMenuReminder9(p9);
+      if (b9.cnt === String(expectB9) && b9.dot === (expectB9 > 0)) break;
+      await sleep(250);
     }
-    rec.record('T9b-live-flip-still-excluded', bCards === 0 && bCardN === 0 && count9b === '4',
-      `flip=${flipPath} task-cards容器=${bCards} task-card=${bCardN} count=${count9b}（实时翻转帧仍不入流；review+failed=4）`);
+    rec.record('T9b-live-flip-still-excluded', bCards === 0 && bCardN === 0 && b9.cnt === String(expectB9) && b9.dot === (expectB9 > 0),
+      `flip=${flipPath} task-cards容器=${bCards} task-card=${bCardN} count=${b9.cnt}/${expectB9} dot=${b9.dot}（实时翻转帧仍不入流；失败/运行中不受 ack 影响，新完成 ready 已 ack 不计）`);
 
     // ---------- T10：空白态挂载 + 实时翻转后，出生登记不再被盖章成 null ----------
     const m10 = await readTasksMap(ctrl);
@@ -481,10 +526,222 @@ try {
       m9c['t9_sid']?.cardBirthSessionId === SEED && m9c['t9_born']?.cardBirthSessionId === SEED && m9c['t9_born']?.cardAnchor === 1,
       `③出生=${m9c['t9_sid']?.cardBirthSessionId} ④出生=${m9c['t9_born']?.cardBirthSessionId} ④锚点=${m9c['t9_born']?.cardAnchor}（正常会话内盖章的是出生会话，非null）`);
 
+    // ================= T9d. 转写完成也提醒专项（判定：src/content/task-reminder.ts） =================
+    // 「新完成」= status ready 且 updatedAt 晚于 ps.taskAckAt；done/cancelled 不计；失败/运行中
+    // 不受 ack 影响。干净任务起点 + 显式过去时间的 ackAt：比「新」种子早、可作「历史」种子的界。
+    // 种子只用后台不会接手的终态（ready/failed/done），避免 queued 被管线处理导致计数漂移
+    await clearTaskStorage(ctrl);
+    const ackT9d = Date.now();
+    await ctrl.evaluate(async (t) => { await chrome.storage.local.set({ 'ps.taskAckAt': t }); }, ackT9d);
+    const badge9 = () => ctrl.evaluate(() => new Promise((res) => chrome.action.getBadgeText({}, (r) => res(typeof r === 'string' ? r : r?.text ?? ''))));
+    const seedReady9 = (id, title, updatedAt) => writeTaskRecord(ctrl, { ...base9, id, title, status: 'ready', noteBody: '正文', updatedAt });
+    const closeTasksLayer9 = async (p) => {
+      await p.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
+      await p.waitForTimeout(300);
+      await p.locator('[data-testid="ps-tasks-layer"] .layer-top .icon-button').click(); // 返回对话
+      await p.waitForTimeout(300);
+    };
+
+    // T9d-1 只有新完成：仅一条 ready（updatedAt 晚于 ackAt）→ 状态点 + 菜单计数 + aria 数字 + 绿✓角标
+    {
+      await seedReady9('t9d_r1', 'T9d新完成·仅ready', Date.now());
+      let d1 = { cnt: '', aria: '', dot: null };
+      let badge1 = '';
+      for (let i = 0; i < 12; i++) {
+        d1 = await readMenuReminder9(p9);
+        badge1 = await badge9();
+        if (d1.dot && d1.cnt === '1' && badge1 === '✓' && d1.aria.includes('1项后台任务')) break;
+        await sleep(250);
+      }
+      rec.record('T9d-1-new-ready-reminds',
+        d1.dot === true && d1.cnt === '1' && d1.aria.includes('1项后台任务') && badge1 === '✓',
+        `dot=${d1.dot} count=${d1.cnt} aria=${d1.aria} badge=${JSON.stringify(badge1)}（仅新完成 ready：updatedAt>ackAt → 点亮/计数1/aria含数字/绿✓）`);
+      await shot(p9, 'session-per-tab-10-T9d1-new-ready.png');
+    }
+
+    // T9d-2 打开任务层即清除：开层前点/计数/角标在 → 开「后台任务」层返回后全清；
+    // ps.taskAckAt 被写入且不早于打开前时刻（本步同时覆盖「无失败/运行中时计数清零」）
+    {
+      const dotPre = await p9.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
+      const cntPre = (await readMenuReminder9(p9)).cnt;
+      const tOpen = Date.now();
+      await p9.getByTestId('btn-menu').click();
+      await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+      await p9.getByTestId('btn-tasks').click();
+      await closeTasksLayer9(p9);
+      let dotPost = null; let cntPost = ''; let ackPost = 0; let badgePost = '';
+      for (let i = 0; i < 12; i++) {
+        const r = await readMenuReminder9(p9);
+        dotPost = r.dot; cntPost = r.cnt;
+        ackPost = (await readAckAt9()) ?? 0;
+        badgePost = await badge9();
+        if (dotPost === false && cntPost === '' && ackPost >= tOpen && badgePost === '') break;
+        await sleep(250);
+      }
+      rec.record('T9d-2-layer-open-acks-clears',
+        dotPre === true && cntPre === '1' && dotPost === false && cntPost === '' && ackPost >= tOpen && badgePost === '',
+        `开层前 dot=${dotPre} count=${cntPre} → 返回后 dot=${dotPost} count=${cntPost} ackAt=${ackPost}>=${tOpen} badge=${JSON.stringify(badgePost)}（开层即 ack：新完成提醒与绿✓一并清除，ackAt 落盘）`);
+    }
+
+    // T9d-3 只开菜单不清除：再种一条新 ready，仅开/关「更多」菜单（不进任务层）→ 提醒仍在、ackAt 未变
+    {
+      await seedReady9('t9d_r2', 'T9d新完成·只开菜单', Date.now());
+      let pre = { cnt: '', dot: null };
+      for (let i = 0; i < 12; i++) {
+        pre = await readMenuReminder9(p9);
+        if (pre.dot && pre.cnt === '1') break; // 仅 r2（r1 已被 T9d-2 ack）
+        await sleep(250);
+      }
+      const ackBefore3 = (await readAckAt9()) ?? 0;
+      const after = await readMenuReminder9(p9); // 开菜单读计数再关掉 = 一次完整「只开菜单」周期
+      const ackAfter3 = (await readAckAt9()) ?? 0;
+      rec.record('T9d-3-menu-open-no-ack',
+        pre.dot === true && pre.cnt === '1' && after.dot === true && after.cnt === '1' && ackAfter3 === ackBefore3,
+        `开菜单前 dot=${pre.dot} count=${pre.cnt} → 开/关菜单后 dot=${after.dot} count=${after.cnt} ackAt ${ackBefore3}→${ackAfter3}（只开菜单不清除）`);
+    }
+
+    // T9d-4 层开着时完成算看过：开层前两条未看过（计数2）→ 开层期间再完成一条 → 层开着时列表变化
+    // 会再次 ack → 返回后三条全不亮
+    {
+      await seedReady9('t9d_r3', 'T9d新完成·开层前对照', Date.now());
+      let pre = { cnt: '', dot: null };
+      for (let i = 0; i < 12; i++) {
+        pre = await readMenuReminder9(p9);
+        if (pre.dot && pre.cnt === '2') break; // r2 + r3（均未看过）
+        await sleep(250);
+      }
+      await p9.getByTestId('btn-menu').click();
+      await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+      await p9.getByTestId('btn-tasks').click();
+      await p9.getByTestId('ps-tasks-layer').waitFor({ timeout: 5000 });
+      await p9.waitForTimeout(400); // 开层即 ack 的首次写入落定
+      const ackAfterOpen = (await readAckAt9()) ?? 0;
+      await seedReady9('t9d_r4', 'T9d新完成·层开着时完成', Date.now());
+      let ackMid = ackAfterOpen;
+      for (let i = 0; i < 12; i++) { // 层开着 → 列表变化 → 再次 ack
+        ackMid = (await readAckAt9()) ?? 0;
+        if (ackMid > ackAfterOpen) break;
+        await sleep(250);
+      }
+      await closeTasksLayer9(p9);
+      let post = { cnt: '', dot: null };
+      for (let i = 0; i < 12; i++) {
+        post = await readMenuReminder9(p9);
+        if (post.dot === false && post.cnt === '') break;
+        await sleep(250);
+      }
+      rec.record('T9d-4-done-while-layer-open-counts-seen',
+        pre.dot === true && pre.cnt === '2' && ackMid > ackAfterOpen && post.dot === false && post.cnt === '',
+        `开层前 dot=${pre.dot} count=${pre.cnt} → 层开着完成一条 ackAt ${ackAfterOpen}→${ackMid} → 返回后 dot=${post.dot} count=${post.cnt}（层开着时完成算看过，不再提醒）`);
+    }
+
+    // T9d-5 关层后完成才亮：层已关，再完成一条（updatedAt=当前）→ 状态点亮、计数 0→1
+    {
+      await seedReady9('t9d_r5', 'T9d新完成·关层后完成', Date.now());
+      let post = { cnt: '', aria: '', dot: null };
+      for (let i = 0; i < 12; i++) {
+        post = await readMenuReminder9(p9);
+        if (post.dot && post.cnt === '1') break;
+        await sleep(250);
+      }
+      rec.record('T9d-5-ready-after-layer-lights',
+        post.dot === true && post.cnt === '1' && post.aria.includes('1项后台任务'),
+        `dot=${post.dot} count=${post.cnt} aria=${post.aria}（关层后完成 → 重新点亮，计数 0→1）`);
+    }
+
+    // T9d-6 存入后不再提醒：再种一条新 ready（计数2）→ 写成 done（updatedAt 仍晚于 ackAt）→ 计数回落 1
+    {
+      await seedReady9('t9d_r6', 'T9d新完成·待存入', Date.now());
+      let pre = { cnt: '', dot: null };
+      for (let i = 0; i < 12; i++) {
+        pre = await readMenuReminder9(p9);
+        if (pre.dot && pre.cnt === '2') break; // r5 + r6
+        await sleep(250);
+      }
+      await writeTaskRecord(ctrl, { ...base9, id: 't9d_r6', title: 'T9d新完成·待存入', status: 'done', notePath: '11_Generate/.ps-qa/T9d.md', updatedAt: Date.now() });
+      let post = { cnt: '', dot: null };
+      for (let i = 0; i < 12; i++) {
+        post = await readMenuReminder9(p9);
+        if (post.dot && post.cnt === '1') break; // r6→done 不计，仅剩 r5
+        await sleep(250);
+      }
+      rec.record('T9d-6-done-not-reminded',
+        pre.dot === true && pre.cnt === '2' && post.dot === true && post.cnt === '1',
+        `存入前 dot=${pre.dot} count=${pre.cnt} → r6 写成 done（updatedAt 晚于 ackAt）→ dot=${post.dot} count=${post.cnt}（done=已存入笔记不再提醒；r5 仍提醒）`);
+    }
+
+    // T9d-7 历史完成不提醒：种 updatedAt 早于当前 ackAt 的 ready → 计数不变（界在 ackAt 不在状态）
+    {
+      const curAck = (await readAckAt9()) ?? 0;
+      await seedReady9('t9d_r7', 'T9d历史完成·早于ackAt', curAck - 5000);
+      let post = { cnt: '', dot: null };
+      for (let i = 0; i < 12; i++) {
+        post = await readMenuReminder9(p9);
+        if (post.dot && post.cnt === '1') break; // r7 不计入，仍只有 r5
+        await sleep(250);
+      }
+      rec.record('T9d-7-old-ready-not-reminded',
+        post.dot === true && post.cnt === '1',
+        `种入 updatedAt=ackAt-5s 的 ready 后 dot=${post.dot} count=${post.cnt}（历史完成不提醒；仅 r5 的新完成计入）`);
+    }
+
+    // T9d-8 失败照旧（运行中已在 T9a/T9b 的 queued/failed 分支覆盖）：
+    // ack 之后种 updatedAt 早于 ackAt 的 failed → 仍计入（计数 2，点仍亮）
+    {
+      const curAck = (await readAckAt9()) ?? 0;
+      await writeTaskRecord(ctrl, { ...base9, id: 't9d_r8', title: 'T9d失败·早于ackAt', status: 'failed', error: '该视频没有可用的字幕', updatedAt: curAck - 5000 });
+      let post = { cnt: '', dot: null };
+      for (let i = 0; i < 12; i++) {
+        post = await readMenuReminder9(p9);
+        if (post.dot && post.cnt === '2') break; // r5（新完成）+ r8（失败，不受 ack 影响）
+        await sleep(250);
+      }
+      rec.record('T9d-8-failed-still-counts-after-ack',
+        post.dot === true && post.cnt === '2',
+        `ack 后种 updatedAt=ackAt-5s 的 failed → dot=${post.dot} count=${post.cnt}（失败不受 ack 影响）`);
+    }
+
+    // T9d-9 跨标签页同步：B 页浮窗随 A 页开任务层 ack 后状态点消失
+    //（先移除 failed 的 r8，保证 ack 后无任何剩余提醒源，状态点可干净熄灭）
+    {
+      const p9b = await openTab(URL_C);
+      await ctrl.evaluate(async (id) => {
+        await chrome.storage.local.remove('ps.t.' + id);
+        const cur = (await chrome.storage.local.get('ps.tasks'))['ps.tasks'];
+        const ids = (Array.isArray(cur) ? cur : Object.keys(cur ?? {})).filter((i) => i !== id);
+        await chrome.storage.local.set({ 'ps.tasks': ids });
+      }, 't9d_r8');
+      await seedReady9('t9d_r9', 'T9d新完成·跨页同步', Date.now());
+      let dotA = null; let dotB = null;
+      for (let i = 0; i < 12; i++) { // 两页浮窗都应亮（r5 + r9 未看过）
+        dotA = await p9.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
+        dotB = await p9b.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
+        if (dotA === true && dotB === true) break;
+        await sleep(250);
+      }
+      await p9.getByTestId('btn-menu').click();
+      await p9.getByTestId('ps-menu').waitFor({ timeout: 3000 });
+      await p9.getByTestId('btn-tasks').click();
+      await closeTasksLayer9(p9);
+      let dotAAfter = null; let dotBAfter = null;
+      for (let i = 0; i < 12; i++) {
+        dotAAfter = await p9.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
+        dotBAfter = await p9b.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
+        if (dotAAfter === false && dotBAfter === false) break;
+        await sleep(250);
+      }
+      rec.record('T9d-9-ack-syncs-across-tabs',
+        dotA === true && dotB === true && dotAAfter === false && dotBAfter === false,
+        `A/B 两页 dot=${dotA}/${dotB} → A 开任务层 ack 返回后 A/B dot=${dotAAfter}/${dotBAfter}（ackAt 经 storage 同步到所有浮窗）`);
+      await shot(p9b, 'session-per-tab-11-T9d9-cross-tab.png');
+      await p9b.close();
+    }
+
     await p9.close();
-    // 清场：不遗留任务/会话给后续套件
+    // 清场：不遗留任务/会话/ack 界给后续套件
     await clearTaskStorage(ctrl);
     await clearSessionStorage(ctrl);
+    await ctrl.evaluate(async () => { await chrome.storage.local.remove('ps.taskAckAt'); });
   }
 
   // ---------- 收尾：恢复 LLM 设置与会话绑定默认（不污染后续套件） ----------

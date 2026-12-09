@@ -1,17 +1,18 @@
 // 75dac03 专项：转写空闲超时 + 自动重试 + 失败画布重跑入口（T1-T7）。
 //  全程 mock LLM（本地 SSE，127.0.0.1 在 host_permissions 内）+ settings.llmTimeoutOverrideMs=3000
 //  注入短空闲超时；REST 探测由同一 mock 的 /vault/ 200 等价承担（本套件无成功写入路径，
-//  T2/T4/T5a 停在 review，T7b 写入走死端口必然失败），不读真实 key。
+//  T2/T4/T5a 停在 ready（0.4.1 f6fcda9 起完成态由 review 更名 ready，读取时旧值归一），
+//  T7b 写入走死端口必然失败），不读真实 key。
 //  T1 零输出挂死判死：mock 完全不发字节 → 恰好 2 次请求后 failed；error=「生成超时（3 秒无响应），
 //     模型未返回任何内容」；无 partialBody；失败画布无 rev-partial-failed 折叠块、有 btn-retry-transcribe。
 //  T2 慢速持续输出不误杀：mock 每 150ms 发一个 delta、总时长 ≥3 倍注入值（10.5s > 9s）→ 正常到
-//     review 且仅 1 次请求（旧实现固定总时长 3s 必误杀：abort→重试→再 abort→failed，2 次请求）。
+//     ready 且仅 1 次请求（旧实现固定总时长 3s 必误杀：abort→重试→再 abort→failed，2 次请求）。
 //  T3 中途停滞：mock 发部分正文后停住（两轮发不同内容）→ 2 次请求后 failed；error 含「已保留部分
 //     结果」；partialBody=第二轮内容（不含第一轮）；画布 rev-partial-failed 展示第二轮内容。
-//  T4 首挂重试成功：第 1 请求零输出挂死、第 2 请求正常 → 直达 review；恰 2 次请求；总耗时 <15s
+//  T4 首挂重试成功：第 1 请求零输出挂死、第 2 请求正常 → 直达 ready；恰 2 次请求；总耗时 <15s
 //     （无 429 退避位占用，退避为 30s 起步）；partialBody/incomplete 被清理、画布无折叠块无截断警示。
 //  T5 失败画布重跑：
-//     T5a 在 T1 失败态画布点「重新转写」→ 画布自动切运行视图（rev-running）→ mock 正常 → 到 review；
+//     T5a 在 T1 失败态画布点「重新转写」→ 画布自动切运行视图（rev-running）→ mock 正常 → 到 ready；
 //        审计轨迹含「重新入队」；attempts+1。
 //     T5b 在 T3 失败态（有 partialBody）重跑，mock 慢流保持运行 → 画布切运行视图；重跑期间任务行
 //        「停止」可用，点击 → cancelled（partial 更新为本次已生成内容、步骤含「已停止」）。
@@ -22,7 +23,7 @@
 //  T7 文案落点：
 //     T7a popup 任务台：failed+timeout+零 partial 行 → 「上次转写超时，点「↻ 重试」重新转写」且不提
 //        浮窗画布；failed+timeout+有 partial 行 → 含「（超时前的部分内容可在浮窗画布查看）」；
-//        review+timeout 种子行与 cancelled 行 → 不出现该提示（仅 failed 态）。
+//        review（读取归一 ready）+timeout 种子行与 cancelled 行 → 不出现该提示（仅 failed 态）。
 //     T7b 写入失败（有 noteBody，REST 死端口）画布：提示行仍为「写入失败过…编辑后点「存入」」、
 //        主按钮为存入（btn-confirm-write），无重新转写按钮、无 rev-partial-failed。
 import http from 'node:http';
@@ -324,13 +325,13 @@ try {
   script = [{ t: 'drip', intervalMs: 150, chunks: 70, text: 'T2慢流' }]; // 70×150ms=10.5s ≥ 3×注入值
   const t2t0 = Date.now();
   await seedTask(T2, T2_TITLE);
-  const t2Task = await waitTask(T2, ['review', 'failed'], 75000);
+  const t2Task = await waitTask(T2, ['ready', 'failed'], 75000);
   const t2Elapsed = Date.now() - t2t0;
   const t2Reqs = reqCount(T2_TITLE);
   rec.record('T2-slow-stream-not-killed',
-    t2Task?.status === 'review' && t2Reqs === 1 && t2Elapsed >= 3 * IDLE_MS && !t2Task?.partialBody && !t2Task?.incomplete && !!t2Task?.noteBody?.includes('T2慢流'),
+    t2Task?.status === 'ready' && t2Reqs === 1 && t2Elapsed >= 3 * IDLE_MS && !t2Task?.partialBody && !t2Task?.incomplete && !!t2Task?.noteBody?.includes('T2慢流'),
     `status=${t2Task?.status} reqs=${t2Reqs} elapsed=${t2Elapsed}ms(需≥${3 * IDLE_MS}) partial=${t2Task?.partialBody ? '有' : '无'} incomplete=${t2Task?.incomplete ?? '无'} body=${t2Task?.noteBody?.length ?? 0}字`);
-  await shot(p, 'retry-idle-02-t2-review.png');
+  await shot(p, 'retry-idle-02-t2-ready.png');
 
   // ========== T3. 中途停滞（两轮不同内容，partial 只取第二轮） ==========
   const T3 = 't_qa_ri_t3';
@@ -359,14 +360,14 @@ try {
   const t4t0 = Date.now();
   await seedTask(T4, T4_TITLE);
   const wd4 = watchdog('T4');
-  const t4Task = await waitTask(T4, ['review', 'failed'], 75000);
+  const t4Task = await waitTask(T4, ['ready', 'failed'], 75000);
   wd4();
   const t4Elapsed = Date.now() - t4t0;
   const t4Reqs = reqCount(T4_TITLE);
   const t4ReqAt = captured.filter((c) => (c.prompt ?? '').includes(T4_TITLE)).map((c) => c.at);
   const t4RetryGap = t4ReqAt.length === 2 ? t4ReqAt[1] - t4ReqAt[0] : -1;
   rec.record('T4-first-hang-retry-ok',
-    t4Task?.status === 'review' && t4Reqs === 2 && t4RetryGap >= IDLE_MS && t4RetryGap < 10000 && !t4Task?.partialBody && !t4Task?.incomplete && !!t4Task?.noteBody?.includes('T4重试成功正文'),
+    t4Task?.status === 'ready' && t4Reqs === 2 && t4RetryGap >= IDLE_MS && t4RetryGap < 10000 && !t4Task?.partialBody && !t4Task?.incomplete && !!t4Task?.noteBody?.includes('T4重试成功正文'),
     `status=${t4Task?.status} reqs=${t4Reqs} retryGap=${t4RetryGap}ms(应≈${IDLE_MS}) elapsed=${t4Elapsed}ms partial=${t4Task?.partialBody ? '有' : '无'} incomplete=${t4Task?.incomplete ?? '无'}`);
   // 转写成功后清理断言（partial/incomplete 清空，无重新转写按钮，会话已落笔记卡片）
   await openTasksLayer();
@@ -374,18 +375,18 @@ try {
   rec.record('T4b-success-cleans-partial',
     t4RetryBtn === 0 && !t4Task?.partialBody && !t4Task?.incomplete,
     `retryBtn=${t4RetryBtn} partial=${t4Task?.partialBody ? '有' : '无'} incomplete=${t4Task?.incomplete ?? '无'}`);
-  await shot(p, 'retry-idle-04-t4-review.png');
+  await shot(p, 'retry-idle-04-t4-ready.png');
 
-  // ========== T5a. 失败任务卡重跑（T1 任务：failed → 重新转写 → review） ==========
+  // ========== T5a. 失败任务卡重跑（T1 任务：failed → 重新转写 → ready） ==========
   script = [{ t: 'drip', intervalMs: 120, chunks: 12, text: 'T5A重跑' }];
   await openTasksLayer();
   await taskCardOf(T1).getByTestId('btn-card-retry').click();
-  const t5aTask = await waitTask(T1, ['review', 'failed', 'cancelled'], 75000);
+  const t5aTask = await waitTask(T1, ['ready', 'failed', 'cancelled'], 75000);
   const t5aStep = t5aTask?.steps?.some((s) => s.event === '重新入队') ?? false;
-  rec.record('T5a-card-retry-to-review',
-    t5aTask?.status === 'review' && t5aStep && t5aTask?.attempts === 2 && !!t5aTask?.noteBody?.includes('T5A重跑') && !t5aTask?.partialBody && !t5aTask?.incomplete,
+  rec.record('T5a-card-retry-to-ready',
+    t5aTask?.status === 'ready' && t5aStep && t5aTask?.attempts === 2 && !!t5aTask?.noteBody?.includes('T5A重跑') && !t5aTask?.partialBody && !t5aTask?.incomplete,
     `status=${t5aTask?.status} 重新入队step=${t5aStep} attempts=${t5aTask?.attempts} body=${t5aTask?.noteBody?.length ?? 0}字 partial=${t5aTask?.partialBody ? '有' : '无'} incomplete=${t5aTask?.incomplete ?? '无'}`);
-  await shot(p, 'retry-idle-05-t5a-rerun-review.png');
+  await shot(p, 'retry-idle-05-t5a-rerun-ready.png');
 
   // ---- 从这里起 REST 切死端口：T5b 慢流重跑期间等待轮询器不抢跑（T6 语义归因） ----
   const deadPort = await findDeadPort();
@@ -401,7 +402,7 @@ try {
   // 等重跑真正被串行执行器接手（transcribing = drip 在途）——T6 的「执行器被占用」前置与
   // 停止语义（在途 LLM 中止，partial 更新为本次内容）都以此为条件；本环境消息 kick 偶发
   // 不达（分摊给分钟级自愈 alarm，≤60s），显式轮询防竞态
-  const t5bPicked = await waitTask(T3, ['transcribing', 'review', 'failed', 'cancelled'], 75000);
+  const t5bPicked = await waitTask(T3, ['transcribing', 'ready', 'failed', 'cancelled'], 75000);
   const t5bDripLive = t5bPicked?.status === 'transcribing';
   // 任务行「停止」仍可用（重跑期间）
   const stopBtn = p.locator(`[data-testid="ps-tasks-layer"] [data-testid="task-card"][data-task-id="${T3}"]`).getByTestId('btn-task-stop');
