@@ -1,0 +1,12 @@
+[
+  {
+    "id": "OLD-behavior-retried-once",
+    "pass": true,
+    "detail": "reqs=2（旧行为应为 2）"
+  },
+  {
+    "id": "OLD-message-old-text",
+    "pass": true,
+    "detail": "err=模型未返回内容（已自动重试一次），请重发或换个问法"
+  }
+]

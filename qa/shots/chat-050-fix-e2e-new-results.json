@@ -1,0 +1,17 @@
+[
+  {
+    "id": "F3-new-length-empty-no-retry",
+    "pass": true,
+    "detail": "reqs=1（应为 1：length 空返不重试）"
+  },
+  {
+    "id": "F3-new-message-with-budget",
+    "pass": true,
+    "detail": "cap=4,096 err=模型用完了本次输出额度（4,096 token）仍没有写出正文，通常是思考占满了额度。可以重发一次、换个问法，或在模型配置里换思考量更少的模型。"
+  },
+  {
+    "id": "F3-new-no-old-message",
+    "pass": true,
+    "detail": "err=模型用完了本次输出额度（4,096 token）仍没有写出正文，通常是思考占满了额度。可以重发一次、换个问法，或在模型配"
+  }
+]
