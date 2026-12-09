@@ -2,7 +2,7 @@
 // 业务链路（会话/邮戳/流式/任务/存储/协议调用）与迁移前一致，仅渲染结构与视觉换 A3。
 // 结构对照 docs/migration-matrix.md 第一节与 design-demos/2026-10-29/a3.js/a3.html。
 import { Fragment } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type {
   ChatMessage,
   NoteCardData,
@@ -13,6 +13,7 @@ import type {
   SessionSubtitleSource,
   SubtitleLine,
   Task,
+  TaskCardSeenRecord,
   TaskStatus,
 } from '../shared/types';
 import { TASK_STATUS_LABEL } from '../shared/types';
@@ -41,6 +42,7 @@ import {
   getTaskIndex,
   getTaskRecord,
   deleteTask,
+  markTaskCardSeen,
   onStorageChanged,
   sweepOrphans,
   KEYS,
@@ -90,7 +92,14 @@ import {
   type ScrollMemo,
 } from './ui-layout';
 import { isAtBottom, canClearUnread, latestAnswerSignature } from './unread-rules';
-import { RUNNING_STAGES, taskReminderCount } from './task-reminder';
+import {
+  RUNNING_STAGES,
+  findUnsurfaceableReadyIds,
+  isNoteCardReadEnough,
+  isTaskCardUnread,
+  migrateTaskCardSeen,
+  taskReminderCount,
+} from './task-reminder';
 import { BLUR_COLLAPSE_DEBOUNCE_MS, shouldCollapseOnBlur } from './collapse-rule';
 import {
   PANEL_SHORTCUT_META,
@@ -124,6 +133,13 @@ function pickTaskNoteMessage(messages: ChatMessage[], taskId: string): { msg: Ch
   }
   return best;
 }
+
+/** R11 会话未就绪时的空排除集（稳定引用，避免 useMemo 每帧重算） */
+const EMPTY_TASK_SET: ReadonlySet<string> = new Set();
+/** R2「读到」检测的 IO 触发步进（0~1 每 5%）：IntersectionObserver 只能在固定比例边界派发
+ *  回调，而实际阈值是动态的 min(卡高/2, 阅读区高/2)——步进只负责让滚动过程持续产回调，
+ *  精确达标判定在回调里用 isNoteCardReadEnough 逐条做 */
+const READ_TICK_STEPS = Array.from({ length: 21 }, (_, i) => i / 20);
 
 /** 模型配置脱敏条目（background modelProfiles.* 回执；绝不含 apiKey/baseUrl） */
 interface PanelModelEntry {
@@ -320,10 +336,11 @@ export function App({ setHostPos, drainPending }: Props) {
   const scrollSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 任务队列快照（storage 事件驱动刷新；tasks layer 与对话内任务卡数据源） */
   const [tasks, setTasks] = useState<Task[]>([]);
-  /** 最近查看后台任务的时间（ps.taskAckAt，「新完成转写」提醒的时间界）。
-   *  首帧防误报：存储值读到之前按 +∞ 处理——ready.updatedAt > +∞ 恒假，先按
-   *  「没有新完成」渲染，读到真实值（未设置按 0）后再按真实值计算，不先亮再灭 */
-  const [taskAckAt, setTaskAckAt] = useState(Number.POSITIVE_INFINITY);
+  /** 各任务笔记卡片已读表（ps.taskCardSeen）：「未读转写卡片」提醒的逐任务真源——ready 任务
+   *  的卡片必须在对话里被读到才逐条落盘清除（R2/R3），与工具栏角标的 ps.taskAckAt 互不影响
+   *  （后者只服务 refreshBadge 的「新完成 ✓」，见 task-reminder.ts 模块说明）。
+   *  首帧防误报（R8）：null = 尚未从存储读回，一律按「没有未读卡片」渲染，不先亮再灭 */
+  const [taskCardSeen, setTaskCardSeen] = useState<TaskCardSeenRecord | null>(null);
   /** 当前处于原位编辑态的笔记卡片键（同一时刻至多一张，参与 Esc 逐层关闭） */
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
   const editingNoteKeyRef = useRef<string | null>(null);
@@ -499,11 +516,34 @@ export function App({ setHostPos, drainPending }: Props) {
         await refreshSessions(true);
         setSessionsReady(true);
         void refreshTasks();
-        // 「新完成转写」提醒的时间界初值（ps.taskAckAt）：未设置按 0（所有 ready 都算新完成）
-        void chrome.storage.local
-          .get(KEYS.taskAckAt)
-          .then((v) => setTaskAckAt((v[KEYS.taskAckAt] as number | undefined) ?? 0))
-          .catch(() => undefined);
+        // 卡片已读表读回 + R7 一次性升级兼容：ps.taskCardSeen 键不存在 = 首次以新版运行，
+        // 按 ps.taskAckAt 旧口径把已被清除的 ready 任务记为已读（migrateTaskCardSeen），并把
+        // 迁移结果（含空表）写回——键的存在性即「迁移已完成」，此后 taskAckAt 变化不再触发。
+        // 读回失败保持 null（R8：按没有未读卡片处理），下次挂载重试
+        void (async () => {
+          try {
+            const raw = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
+              | TaskCardSeenRecord
+              | undefined;
+            if (raw !== undefined) {
+              setTaskCardSeen(raw);
+              return;
+            }
+            const [ackV, taskMap] = await Promise.all([
+              chrome.storage.local.get(KEYS.taskAckAt),
+              getTasks(),
+            ]);
+            const { record, migrated } = migrateTaskCardSeen(
+              Object.values(taskMap),
+              ackV[KEYS.taskAckAt] as number | undefined,
+              undefined,
+            );
+            if (migrated) await chrome.storage.local.set({ [KEYS.taskCardSeen]: record });
+            setTaskCardSeen(record);
+          } catch {
+            // 存储异常时保持未读回状态（R8 口径），不阻塞挂载其余流程
+          }
+        })();
         refreshModelInfo(); // 输入区模型切换入口的初始数据（经 background，脱敏回执）
         const cmds = await getQuickCommands();
         setCustoms(cmds);
@@ -688,9 +728,9 @@ export function App({ setHostPos, drainPending }: Props) {
       if (key === KEYS.quickCommands) getQuickCommands().then(setCustoms);
       // 任务索引/任意任务记录变化（入队、状态推进、草稿落盘）→ 刷新任务列表
       if (key === KEYS.tasks || key.startsWith('ps.t.')) void refreshTasks();
-      // ack 时间界（popup 任务台或本层「后台任务」打开时写入）：跨上下文同步「新完成」
-      // 提醒的清除；键被删除（newValue undefined）与未设置同口径按 0
-      if (key === KEYS.taskAckAt) setTaskAckAt((newValue as number | undefined) ?? 0);
+      // 卡片已读表（本页 IO 读到卡片写入回显 / 其他标签页读到卡片）：跨上下文同步
+      // 「未读转写卡片」提醒；键被删（升级清理/测试清场）按空表处理
+      if (key === KEYS.taskCardSeen) setTaskCardSeen((newValue as TaskCardSeenRecord | undefined) ?? {});
       // 设置页保存后热更新浮窗内快捷键与会话绑定模式（不必刷新页面）
       if (key === KEYS.settings)
         getLocalUiSettings()
@@ -963,6 +1003,75 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => () => {
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
   }, []);
+
+  /** 当前会话中待观察的未读转写卡片（R2 的观察目标，通常 0-2 个）：ready 且尚未读到的任务，
+   *  在当前会话里有对应笔记卡片。只观察当前会话——其它会话的未读卡片继续提醒（R4），等各自
+   *  会话被打开、卡片进入视野时再逐张清除。seen 未读回（null）时不观察（R8 首帧防误报） */
+  const watchCards = useMemo(() => {
+    if (!taskCardSeen) return [];
+    const messages = active?.messages ?? [];
+    const out: { taskId: string; noteKey: string }[] = [];
+    for (const t of tasks) {
+      if (!isTaskCardUnread(t, taskCardSeen)) continue;
+      const hit = pickTaskNoteMessage(messages, t.id);
+      if (hit) out.push({ taskId: t.id, noteKey: noteKeyOf(hit.msg, hit.index) });
+    }
+    return out;
+  }, [taskCardSeen, tasks, active?.id, active?.messages]);
+
+  // 「读到」检测（R2/R3/R9）：IntersectionObserver（root=阅读区滚动容器）观察 watchCards
+  // 对应的卡片元素，露出高度达标即落盘已读（markTaskCardSeen → storage.onChanged →
+  // taskCardSeen 刷新 → 提醒计数回落并停止观察）。三条件必须同时成立：浮窗展开可见 +
+  // 主对话视图（无覆盖层）+ 卡片在阅读区内露出 ≥ min(卡高/2, 阅读区高/2)（isNoteCardReadEnough）。
+  // root 与卡片同处浮窗 Shadow DOM 一棵树，intersectionRect 已被滚动容器裁剪，Shadow DOM
+  // 不影响 IO 判定（root 为目标祖先即可）。程序定位（locateTaskCard 把卡片滚进阅读区）与
+  // 手动滚动走同一回调（R9）。本 effect 声明在 U5b 阅读位置恢复与定位滚动 effect 之后：
+  // 先恢复/滚动、后挂观察器，IO 首次观察拿到的即落定后的几何，不把恢复前的位置误判成读到。
+  // 卡片落盘后 watchCards 缩短 → 观察器重挂，已读任务自动停止观察，不泄漏
+  useEffect(() => {
+    if (!visible || layer !== null || !sessionsReady) return;
+    const root = scrollRef.current;
+    if (!root || watchCards.length === 0) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        // R2 前两条件的兜底：effect 随 visible/layer 重挂已覆盖常规路径，这里防御同一帧内
+        // 可见性/覆盖层刚变化而重挂尚未执行的异步回调边帧
+        if (!visibleRef.current || layerStateRef.current !== null) return;
+        const hitIds: string[] = [];
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const taskId = (entry.target as HTMLElement).dataset.noteTaskId;
+          if (!taskId) continue;
+          const readerH = entry.rootBounds?.height ?? root.clientHeight;
+          if (isNoteCardReadEnough(entry.intersectionRect.height, entry.boundingClientRect.height, readerH)) {
+            hitIds.push(taskId);
+          }
+        }
+        // 同一批达标卡片顺序逐个 await 标记：存储层已有同上下文串行队列兜底并发，这里
+        // 顺序执行只为批内有序、便于阅读。单个标记失败不跳过同批其余卡片，整段也不会
+        // 产生未处理的 Promise 拒绝
+        if (hitIds.length > 0) {
+          void (async () => {
+            for (const id of hitIds) {
+              try {
+                await markTaskCardSeen(id);
+              } catch {
+                // 单个标记失败（存储异常等）：放弃该张，其余照常；卡片仍在视野内，
+                // 后续观察周期会再次触发标记
+              }
+            }
+          })();
+        }
+      },
+      { root, threshold: READ_TICK_STEPS },
+    );
+    for (const w of watchCards) {
+      const safeKey = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(w.noteKey) : w.noteKey.replace(/"/g, '\\"');
+      const el = root.querySelector<HTMLElement>(`[data-note-key="${safeKey}"]`);
+      if (el && el.dataset.noteTaskId === w.taskId) io.observe(el);
+    }
+    return () => io.disconnect();
+  }, [visible, layer, sessionsReady, watchCards]);
 
   // ---- 输入框高度自适应：随内容行数增减，上限夹紧（手动拖拽调高已移除） ----
 
@@ -2743,10 +2852,13 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => {
     if (layer) layerRef.current?.focus({ preventScroll: true });
   }, [layer]);
-  // 浮窗内「后台任务」层 = 用户正看着队列：打开即 ack，层保持打开期间任务列表有变化
-  // 重发（消息与口径均与 popup 任务台一致，见 src/popup/App.tsx）。统一按 layer==='tasks'
-  // 处理，菜单「后台任务」与 locateTaskCard 无 taskId 兜底两个入口都被覆盖。ack 清除
-  // 「新完成」提醒（面板状态点/计数与工具栏绿色 ✓ 一并清除），运行中与失败不受影响
+  // 浮窗内「后台任务」层沿用旧 ack 行为：打开即发 task.ackDone 写 ps.taskAckAt，层保持打开
+  // 期间任务列表有变化重发（消息与口径均与 popup 任务台一致，见 src/popup/App.tsx）。统一按
+  // layer==='tasks' 处理，菜单「后台任务」与 locateTaskCard 无 taskId 兜底两个入口都被覆盖。
+  // 它现在只清工具栏角标的「新完成 ✓」（refreshBadge 以 ps.taskAckAt 为界）；面板自己的
+  // 「未读转写卡片」提醒不再消费 ps.taskAckAt，改由逐任务已读表 ps.taskCardSeen 决定
+  // （卡片被读到才清除，见下方 IntersectionObserver effect 与 task-reminder.ts），
+  // 因此打开任务层不清面板提醒（R5）
   useEffect(() => {
     if (layer !== 'tasks') return;
     void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
@@ -2762,11 +2874,18 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // E8：是否存在运行中任务（launcher 活动态呼吸判定；launcher 已改用 D6 两态模型）
   const hasRunning = tasks.some((t) => RUNNING_STAGES.includes(t.status));
-  /** 面板内更多按钮状态点与「后台任务」计数：运行中、失败待重试与「新完成的转写」，
-   *  判定收敛在 task-reminder.ts（状态点与计数共用）。「新完成」口径来自工具栏角标
-   *  refreshBadge 的规则；面板有意只算 ready 不算 done——用户把卡片存入笔记后不应
-   *  被再次提醒（详见该模块说明） */
-  const menuTaskCount = taskReminderCount(tasks, taskAckAt);
+  /** R11 防死提醒排除集：无卡片且 ensureCard 也补不出（noteBody 为空）的 ready 任务不算
+   *  提醒（findUnsurfaceableReadyIds）。会话列表就绪前不判定——空列表会把「卡片在别的会话」
+   *  误判成「无卡片」；就绪后随任务/会话变化重算 */
+  const unsurfaceableCards = useMemo(
+    () => (sessionsReady ? findUnsurfaceableReadyIds(tasks, sessions) : EMPTY_TASK_SET),
+    [sessionsReady, tasks, sessions],
+  );
+  /** 面板内更多按钮状态点与「后台任务」计数：运行中、失败待重试与未读的转写卡片，
+   *  判定收敛在 task-reminder.ts（状态点与计数共用）。与旧口径的区别：旧版「新完成」按
+   *  ps.taskAckAt 时间界、打开任务层即清除；新版按逐任务已读表，必须在对话里读到笔记卡片
+   *  才清除（R2-R5）。面板有意只算 ready 不算 done——用户把卡片存入笔记后不应被再次提醒 */
+  const menuTaskCount = taskReminderCount(tasks, { seen: taskCardSeen, unsurfaceable: unsurfaceableCards });
   const hasPendingDot = menuTaskCount > 0;
   /** 当前使用的模型配置（输入区切换入口按钮文字；脱敏条目） */
   const activeModelEntry = modelInfo?.profiles.find((p) => p.id === modelInfo.activeId);
@@ -3276,7 +3395,7 @@ export function App({ setHostPos, drainPending }: Props) {
             class={`icon-button more-button${hasPendingDot ? ' has-pending' : ''}`}
             ref={moreBtnRef}
             data-testid="btn-menu"
-            aria-label={hasPendingDot ? `更多，有${menuTaskCount}项后台任务进行中、失败或有新完成的转写` : '更多'}
+            aria-label={hasPendingDot ? `更多，有${menuTaskCount}项后台任务进行中、失败或有未读的转写卡片` : '更多'}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-controls="ps-menu"

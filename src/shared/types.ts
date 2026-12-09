@@ -295,6 +295,11 @@ export interface Task {
   cardAnchor?: number;
 }
 
+/** 任务笔记卡片已读表（ps.taskCardSeen）：taskId → 卡片在对话中被读到的时刻（ms）。
+ *  条目缺失 = 尚未读到。面板「未读转写卡片」提醒的逐任务真源：读到才落盘清除，
+ *  与工具栏角标的时间界 ps.taskAckAt 互不影响（详见 src/content/task-reminder.ts）。 */
+export type TaskCardSeenRecord = Record<string, number>;
+
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   queued: '排队中',
   fetching: '抓字幕',

@@ -2,7 +2,7 @@
 // 会话/任务为记录级键（R5）：索引键存 id 有序数组，单条记录各占一个键。
 // chrome.storage.local 对不同键的 set 天然原子——多标签页并发写不同会话/任务互不覆盖。
 import { KEYS, sessionKey, taskKey, DEFAULT_SETTINGS } from './constants';
-import type { Settings, Session, Task, BallAnchor } from './types';
+import type { Settings, Session, Task, TaskCardSeenRecord, BallAnchor } from './types';
 import { getActiveModelProfile, getModelProfiles, hasInitializedModelProfiles, settingsFromProfile } from './model-profiles';
 
 export { KEYS };
@@ -363,6 +363,68 @@ export async function updateTask(id: string, patch: Partial<Task>): Promise<Task
 export async function deleteTask(id: string): Promise<void> {
   await chrome.storage.local.remove(taskKey(id));
   await removeFromIndex(KEYS.tasks, id);
+  // R10：任务删除顺带清掉已读表条目（记录不在了条目只增无益）。best-effort，不阻塞删除主链路
+  await removeTaskCardSeenEntries([id]).catch(() => undefined);
+}
+
+// ===================== 任务卡片已读表（ps.taskCardSeen） =====================
+
+// 本上下文内对该表的整表写共用一条串行队列：逐个排队执行、互不重叠——标记与标记、
+// 标记与删除清理之间都不会交错出「过期读取的整表写互相覆盖」的丢条目窗口。操作抛错
+// 原样传给调用方，队列本身吞掉拒绝继续跑后续操作，不会卡死
+let seenWriteChain: Promise<unknown> = Promise.resolve();
+function enqueueSeenWrite<T>(op: () => Promise<T>): Promise<T> {
+  const run = seenWriteChain.then(op, op);
+  seenWriteChain = run.catch(() => undefined);
+  return run;
+}
+
+/** 标记某任务卡片已读。幂等（已有条目直接返回，保留第一次的时刻）。
+ *  并发保证分两层：
+ *  - 同一上下文内：所有对已读表的写经串行队列逐个执行，不重叠、不丢（白盒单测覆盖
+ *    ≥8 路并发标记、标记与删除并发）；
+ *  - 跨上下文（多标签页同时整表写）的极端时序：对方基于过期读取的整表写在本方回读校验
+ *    通过之后才落盘，可能丢一条，回读校验防不住该窗口。面板一侧自愈：卡片此时仍在视野内，
+ *    未读判定会把卡片重新纳入观察、再次触发标记落盘。不为「绝对不丢」引入跨上下文锁或
+ *    改存储结构，复杂度超出本项需要 */
+export async function markTaskCardSeen(taskId: string, at = Date.now()): Promise<void> {
+  return enqueueSeenWrite(async () => {
+    // 有界重试防的是跨标签页的交错（同上下文内的交错已由队列消除）：回读发现本条目
+    // 被对方过期整表写覆盖时，重读合并对方条目再写回
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const cur = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
+        | TaskCardSeenRecord
+        | undefined;
+      const record: TaskCardSeenRecord = cur && typeof cur === 'object' ? { ...cur } : {};
+      if (record[taskId] !== undefined) return;
+      record[taskId] = at;
+      await chrome.storage.local.set({ [KEYS.taskCardSeen]: record });
+      const back = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
+        | TaskCardSeenRecord
+        | undefined;
+      if (back && typeof back === 'object' && back[taskId] !== undefined) return;
+    }
+  });
+}
+
+/** 从已读表移除条目（读-改-写；键不存在或无命中时不写）。与标记共用同一串行队列 */
+async function removeTaskCardSeenEntries(ids: string[]): Promise<void> {
+  return enqueueSeenWrite(async () => {
+    const cur = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
+      | TaskCardSeenRecord
+      | undefined;
+    if (!cur || typeof cur !== 'object') return;
+    const next: TaskCardSeenRecord = {};
+    let changed = false;
+    for (const [k, v] of Object.entries(cur)) {
+      if (ids.includes(k)) {
+        changed = true;
+        continue;
+      }
+      next[k] = v;
+    }
+    if (changed) await chrome.storage.local.set({ [KEYS.taskCardSeen]: next });
+  });
 }
 
 // ===================== UI / 快捷指令 =====================

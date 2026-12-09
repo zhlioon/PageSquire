@@ -15,6 +15,9 @@ export const KEYS = {
   quickCommands: 'ps.quickCommands',
   /** 用户最近一次查看任务台的时间（角标"新完成 ✓"以此为界） */
   taskAckAt: 'ps.taskAckAt',
+  /** 任务笔记卡片已读表（Record<taskId, number>）：面板「未读转写卡片」提醒读到才清除的
+   *  逐任务落盘（与 taskAckAt 互不影响——后者只服务工具栏角标，不再被面板消费） */
+  taskCardSeen: 'ps.taskCardSeen',
   /** F3：连接验证状态（llm/rest 各自 {at, ok, baseUrl?, model?, apiKeyFp?}；apiKeyFp 为 key 指纹非明文），
    *  修改字段（含 API Key）后转"待重新验证" */
   verifyState: 'ps.verifyState',
