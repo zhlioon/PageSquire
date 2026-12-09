@@ -96,6 +96,21 @@ export function isDeepSeekFlashResponses(settings: Settings): boolean {
       && /^(deepseek-flash|deepseek-v4(?:\.1)?-flash(?:-.*)?)$/i.test(settings.llmModel);
   } catch { return false; }
 }
+
+/** 已实测应带低思考档的 Responses 端点白名单：仅智谱国内 open.bigmodel.cn 且路径
+ *  /api/v1（去末尾斜杠）。2026-12-08 事故：该端点 Responses 协议不带思考参数时服务端
+ *  默认按最高档思考，且思考计入 max_output_tokens，glm-5.3-flash 把 4,096 输出上限
+ *  全部用于思考、正文 0 字；2026-12-09 实测带 reasoning:{effort:'low'} 后 139,288 token
+ *  输入仅思考 9 个 token 即出完整总结（官方文档称 low 映射 high，实测思考量已接近 0）。
+ *  海外 api.z.ai 同名接口及 MiniMax、DeepSeek、Kimi 等其他厂家的 Responses 接口是否
+ *  接受该字段未核实，一律不带。是否 responses 协议由调用处判断；入参为空串或不合法
+ *  URL 时返回 false，不抛异常。 */
+export function isVerifiedResponsesLowEffort(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl.trim());
+    return url.hostname.toLowerCase() === 'open.bigmodel.cn' && url.pathname.replace(/\/+$/, '') === '/api/v1';
+  } catch { return false; }
+}
 function protocolOf(settings: Settings): LlmProtocol {
   const protocol = (settings as Settings & { llmProtocol?: string }).llmProtocol ?? 'chat-completions';
   if (protocol !== 'chat-completions' && protocol !== 'responses' && protocol !== 'messages') {
@@ -148,6 +163,9 @@ function protocolPayload(settings: Settings, messages: LlmChatMessage[], protoco
     const searchTools = webSearch ? (deepseekFlash ? [{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }] : [{ type: 'web_search' }]) : [];
     return { model: settings.llmModel, input, stream: true, max_output_tokens: maxTokens, store: false,
       ...(new URL(settings.llmBaseUrl).hostname === 'api.openai.com' ? { include: ['reasoning.encrypted_content'] } : {}),
+      // 白名单端点必须显式压低思考档（依据见 isVerifiedResponsesLowEffort）；放在
+      // protocolPayload 内，使实际发送与 fitsLlmRequest 预算校验用同一份请求体。
+      ...(isVerifiedResponsesLowEffort(settings.llmBaseUrl) ? { reasoning: { effort: 'low' } } : {}),
       ...(functions.length || searchTools.length ? { tools: [...functions, ...searchTools], tool_choice: 'auto' } : {}) };
   }
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
