@@ -220,9 +220,9 @@ const SEARCH_ROUTE_TOOL: LlmToolDef = {
 /** 工具执行结果（E5 两类工具 + Phase2 refresh_page）：
  *  终态动作类（convert/save）→ 仅 receipt，回执即本轮最终回复；
  *  取上下文类（import_subtitle）成功 → continue:true，receipt 作为 tool 消息回喂模型续答，
- *  session 为执行后的最新会话快照（字幕已入 subtitleSource，重建 system 引用块用）；
- *  页面重看（refresh_page）成功 → 同样 continue:true，但快照不改会话记录——freshStamp
- *  由 agent loop 在回喂轮追加到 system 引用块末尾（不落入会话，单轮有效）。 */
+ *  session 为执行后的最新会话快照（字幕已入 subtitleSource，供资料目录与按需回查使用）；
+ *  页面重看（refresh_page）成功 → 同样 continue:true，快照不改会话记录——重扫结果以
+ *  role:'tool' 回执经 toolExchange 回喂模型（不落入会话，单轮有效）。 */
 interface ToolOutcome {
   receipt: string;
   continue?: boolean;
