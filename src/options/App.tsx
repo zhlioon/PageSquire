@@ -18,8 +18,8 @@
 // - 「添加模型配置」落点与聚焦改为厂家／套餐下拉（新建态首字段）；编辑态落点仍是配置名称
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChild } from 'preact';
-import type { Settings } from '../shared/types';
-import { MODEL_PRESETS, matchPresetByUrl, presetsFor, protocolsForProvider, type ModelPreset } from '../shared/model-presets';
+import type { ModelLimits, Settings } from '../shared/types';
+import { MODEL_PRESETS, catalogModelLimits, matchPresetByUrl, presetsFor, protocolsForProvider, type ModelPreset } from '../shared/model-presets';
 import { getModelProfiles, initializeModelProfiles, saveModelProfile, deleteModelProfile, setActiveModelProfile, setModelSync, settingsFromProfile, type ModelProfile } from '../shared/model-profiles';
 import { DEFAULT_SETTINGS, REST_POLL_INTERVAL } from '../shared/constants';
 import {
@@ -93,15 +93,24 @@ const CATEGORIES: ReadonlyArray<readonly [CategoryId, string]> = [
 
 /** 保存时就地校验的字段 → 所属分类（无效值定位到字段与分类）。
  *  llmApiKey 仅由向导「下一步」的必填校验产生（常规保存对空 Key 豁免，不拦此字段） */
-type ErrorField = 'llmBaseUrl' | 'llmApiKey' | 'llmModel' | 'restPort' | 'sessionRetentionDays';
+type LimitField = keyof ModelLimits;
+const LIMIT_FIELDS: ReadonlyArray<readonly [LimitField, string]> = [
+  ['contextWindow', '上下文总窗口'],
+  ['maxInputTokens', '单次最大输入'],
+  ['maxOutputTokens', '单次最大输出'],
+];
+type ErrorField = 'llmBaseUrl' | 'llmApiKey' | 'llmModel' | LimitField | 'restPort' | 'sessionRetentionDays';
 const FIELD_CATEGORY: Record<ErrorField, CategoryId> = {
   llmBaseUrl: 'model',
   llmApiKey: 'model',
   llmModel: 'model',
+  contextWindow: 'model',
+  maxInputTokens: 'model',
+  maxOutputTokens: 'model',
   restPort: 'obsidian',
   sessionRetentionDays: 'conversation',
 };
-const ERROR_ORDER: ErrorField[] = ['llmBaseUrl', 'llmApiKey', 'llmModel', 'restPort', 'sessionRetentionDays'];
+const ERROR_ORDER: ErrorField[] = ['llmBaseUrl', 'llmApiKey', 'llmModel', ...LIMIT_FIELDS.map(([key]) => key), 'restPort', 'sessionRetentionDays'];
 
 const REST_PLUGIN_MARKET = 'https://obsidian.md/plugins?search=local%20rest%20api';
 const REST_PLUGIN_GITHUB = 'https://github.com/coddingtonbear/obsidian-local-rest-api';
@@ -213,6 +222,18 @@ function validateSettings(s: Settings, opts?: { allowEmptyLlm?: boolean }): Part
     if (!s.llmBaseUrl.trim()) delete errors.llmBaseUrl;
     if (!s.llmModel.trim()) delete errors.llmModel;
   }
+  const limits = s.llmLimits;
+  if (limits) {
+    for (const [key] of LIMIT_FIELDS) {
+      const value = limits[key];
+      if (value === undefined) continue;
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        errors[key] = '请输入正整数，或留空由书童自动判断。';
+      } else if (key !== 'contextWindow' && limits.contextWindow && value > limits.contextWindow) {
+        errors[key] = '不能超过上下文总窗口。';
+      }
+    }
+  }
   if (!Number.isInteger(s.restPort) || s.restPort < 1 || s.restPort > 65535) {
     errors.restPort = '端口范围为 1–65535。';
   }
@@ -220,6 +241,21 @@ function validateSettings(s: Settings, opts?: { allowEmptyLlm?: boolean }): Part
     errors.sessionRetentionDays = '请填写 1–365 的整数。';
   }
   return errors;
+}
+
+/** 限值只绑定到当前服务、协议和模型，改换目标后重用该目标已保存的配置。 */
+function limitsForEditedTarget(previous: Settings, next: Settings, original?: ModelProfile): ModelLimits | undefined {
+  const baseUrl = next.llmBaseUrl.trim().replace(/\/+$/, '');
+  const protocol = next.llmProtocol ?? 'chat-completions';
+  const model = next.llmModel.trim();
+  if (baseUrl === previous.llmBaseUrl.trim().replace(/\/+$/, '') &&
+      protocol === (previous.llmProtocol ?? 'chat-completions') && model === previous.llmModel.trim()) {
+    return previous.llmLimits;
+  }
+  if (baseUrl === original?.baseUrl.trim().replace(/\/+$/, '') && protocol === original.protocol && model === original.model) {
+    return original.limits;
+  }
+  return undefined;
 }
 
 /** F4：数据发送范围说明（向导第③步与「AI 模型」分类共用，措辞如实不夸大） */
@@ -397,8 +433,8 @@ export function App() {
       // 快照同帧对齐，保证「打开页面即干净」（无未保存修改标记），丢弃修改也回到这个空态；
       // 例外：常规页回填的遗留草稿是「未保存修改」——快照对齐到 AI 字段为空的已落盘态
       const form: Settings = restoredLlm
-        ? { ...v, llmBaseUrl: restoredLlm.baseUrl, llmApiKey: restoredLlm.apiKey, llmModel: restoredLlm.model, llmProtocol: restoredLlm.protocol ?? 'chat-completions' }
-        : { ...v, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions' };
+        ? { ...v, llmBaseUrl: restoredLlm.baseUrl, llmApiKey: restoredLlm.apiKey, llmModel: restoredLlm.model, llmProtocol: restoredLlm.protocol ?? 'chat-completions', llmLimits: undefined }
+        : { ...v, llmBaseUrl: '', llmApiKey: '', llmModel: '', llmProtocol: 'chat-completions', llmLimits: undefined };
       if (draft?.rest && enteringWizard) {
         form.restPort = draft.rest.port;
         form.restApiKey = draft.rest.apiKey;
@@ -446,7 +482,7 @@ export function App() {
   /** 显式编辑（本轮）：表单处于「新建且未填任何 AI 字段」状态。
    *  用于：空表单点测试的守卫、保存时保留 ps.settings 既有 AI 字段（空表单语义是
    *  “未在编辑 AI 配置”，不是“清除 AI 配置”）、验证 chip 的空态展示 */
-  const formIsPristineNew = !!s && !profileId && !s.llmBaseUrl.trim() && !s.llmApiKey.trim() && !s.llmModel.trim();
+  const formIsPristineNew = !!s && !profileId && !s.llmBaseUrl.trim() && !s.llmApiKey.trim() && !s.llmModel.trim() && !s.llmLimits;
 
   useEffect(() => {
     const listener = (_changes: Record<string, chrome.storage.StorageChange>, area: string) => {
@@ -525,12 +561,50 @@ export function App() {
   /** A3：修改字段即清除该字段的就地错误；连接参数变化即清除旧测试结果（需求 4） */
   function patchField<K extends keyof Settings>(key: K, value: Settings[K]) {
     if (key === 'llmBaseUrl' || key === 'llmModel' || key === 'llmApiKey' || key === 'llmProtocol') setLlmTest({ phase: 'idle' });
-    setS((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setS((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, [key]: value };
+      if (key === 'llmModel') next.llmLimits = limitsForEditedTarget(prev, next, profileOriginal);
+      return next;
+    });
     setFieldErrors((prev) => {
+      if (key === 'llmLimits' || key === 'llmModel') {
+        const { contextWindow, maxInputTokens, maxOutputTokens, ...rest } = prev;
+        if (key === 'llmModel') delete rest.llmModel;
+        return rest;
+      }
       if (prev[key as ErrorField] === undefined) return prev;
       const next = { ...prev };
       delete next[key as ErrorField];
       return next;
+    });
+  }
+
+  function setModelTarget(next: Settings) {
+    if (!s) return;
+    const limits = limitsForEditedTarget(s, next, profileOriginal);
+    setS({ ...next, llmLimits: limits });
+    if (limits !== s.llmLimits) {
+      setFieldErrors(({ contextWindow, maxInputTokens, maxOutputTokens, ...rest }) => rest);
+    }
+  }
+
+  /** 限值字段逐项更新（A3）：只清除当前字段的就地错误；三项全部留空时收敛回未自定义。
+   *  type="number" 对无效输入（如 "1e"、"1."）与清空同样返回空串——按「留空」处理交回
+   *  自动判断；可解析但非法的值（小数/负数/0/超精度大数）先如实存入，
+   *  由保存时 validateSettings 就地拦截、展开 #model-limit-settings 并聚焦该字段。 */
+  function updateModelLimitField(key: LimitField, value: number | undefined) {
+    if (!s) return;
+    const next: ModelLimits = { ...s.llmLimits };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    const limits = Object.keys(next).length ? next : undefined;
+    setS((prev) => (prev ? { ...prev, llmLimits: limits } : prev));
+    setFieldErrors((prev) => {
+      if (prev[key] === undefined) return prev;
+      const rest = { ...prev };
+      delete rest[key];
+      return rest;
     });
   }
 
@@ -681,7 +755,7 @@ export function App() {
    *  快照同帧对齐（新态即干净态）。打开页面/向导落地/「添加模型配置」共用 */
   function resetFormToNew() {
     const base = s ?? (JSON.parse(snapshot) as Settings);
-    const form: Settings = { ...base, llmApiKey: '', llmBaseUrl: '', llmModel: '', llmProtocol: 'chat-completions' };
+    const form: Settings = { ...base, llmApiKey: '', llmBaseUrl: '', llmModel: '', llmProtocol: 'chat-completions', llmLimits: undefined };
     setS(form); setSnapshot(JSON.stringify(form));
     setProfileId(''); setProfileName(''); setProfileProvider('自定义'); setProfileOriginal(undefined);
     setLlmTest({ phase: 'idle' });
@@ -734,7 +808,7 @@ export function App() {
     } else if (llmOrigin(s.llmBaseUrl) !== llmOrigin(newUrl)) {
       setKeyNotice('');
     }
-    setS(next);
+    setModelTarget(next);
     setPlanSel({ provider, label }); setPlanSource('user'); setDetectedProvider(null);
     setUrlSource(keepManual ? 'manual' : 'preset');
     // 0.4.4：不再把套餐标签自动填进「配置名称」——新建态该字段已不渲染，名称由保存时的
@@ -778,7 +852,7 @@ export function App() {
       }
       setUrlSource('manual');
     }
-    setS(next);
+    setModelTarget(next);
     setLlmTest({ phase: 'idle' });
   }
 
@@ -799,7 +873,7 @@ export function App() {
       next.llmApiKey = '';
       setKeyNotice(guard.notice);
     }
-    setS(next);
+    setModelTarget(next);
     setLlmTest({ phase: 'idle' });
   }
 
@@ -814,7 +888,7 @@ export function App() {
       next.llmApiKey = '';
       setKeyNotice(guard.notice);
     }
-    setS(next);
+    setModelTarget(next);
     setUrlSource('preset');
     setLlmTest({ phase: 'idle' });
   }
@@ -960,6 +1034,10 @@ export function App() {
       if (first) {
         if (wizardStep === 0) setActive(FIELD_CATEGORY[first]);
         setTimeout(() => {
+          if (LIMIT_FIELDS.some(([key]) => key === first)) {
+            const details = document.getElementById('model-limit-settings') as HTMLDetailsElement | null;
+            if (details) details.open = true;
+          }
           document.getElementById(`setting-${first}`)?.focus();
         }, 60);
       }
@@ -1001,7 +1079,16 @@ export function App() {
         const providerName = planSel?.provider ?? detectedProvider ?? (profileProvider.trim() || '自定义');
         // 名称：编辑态用户输入优先；留空/新建态按自动规则（下拉所示套餐 → 套餐标签，否则 →
         // 模型名，截断 30）——与向导第①步同一规则（profile-name.ts）
-        const p: ModelProfile = { id: profileId || crypto.randomUUID(), name: profileName.trim() || autoProfileName({ planSel, model: s.llmModel }), provider: providerName, protocol: s.llmProtocol ?? 'chat-completions', baseUrl: s.llmBaseUrl.trim(), apiKey: s.llmApiKey, model: s.llmModel.trim() };
+        const p: ModelProfile = {
+          id: profileId || crypto.randomUUID(),
+          name: profileName.trim() || autoProfileName({ planSel, model: s.llmModel }),
+          provider: providerName,
+          protocol: s.llmProtocol ?? 'chat-completions',
+          baseUrl: s.llmBaseUrl.trim(),
+          apiKey: s.llmApiKey,
+          model: s.llmModel.trim(),
+          ...(s.llmLimits ? { limits: s.llmLimits } : {}),
+        };
         await saveModelProfile(p, profileOriginal);
         // 常规页把遗留的向导第①步草稿正式保存为配置后清掉草稿
         leftoverDraftRef.current = false;
@@ -1557,6 +1644,7 @@ export function App() {
               onProtocolChange={onProtocolChange}
               onUsePresetUrl={usePresetUrl}
             />
+            <ModelLimitFields settings={s} errors={fieldErrors} onField={updateModelLimitField} />
             <details class="info-section">
               <summary>数据发送范围</summary>
               <DataScope />
@@ -2140,6 +2228,49 @@ function LlmFields({
         {llmTest.phase === 'fail' && <TestBanner ok={false} message={llmTest.message} testid="llm-test-result" />}
       </div>
     </>
+  );
+}
+
+/** 模型限值覆盖（A3）：.info-section 折叠，三项走共享 FieldGroup（标签关联、就地错误、
+ *  aria-invalid 错误边界）。占位显示目录已核实值或「自动」，不伪装已填值；
+ *  逐字段回调（onField）只清除当前字段的错误，保存时统一校验并展开定位。 */
+function ModelLimitFields({ settings, errors, onField }: {
+  settings: Settings;
+  errors: Partial<Record<ErrorField, string>>;
+  onField: (key: LimitField, value: number | undefined) => void;
+}) {
+  const limits = settings.llmLimits;
+  const catalog = catalogModelLimits(settings.llmBaseUrl, settings.llmProtocol ?? 'chat-completions', settings.llmModel);
+  return (
+    <details class="info-section" id="model-limit-settings">
+      <summary>{limits ? '模型上下文限制（已自定义）' : '模型上下文限制'}</summary>
+      <p>单位为 Token。留空使用已收录的规格，或由书童保守估算。填写的上限只适用于当前接口地址、协议和模型。</p>
+      {LIMIT_FIELDS.map(([key, label]) => {
+        const id = `setting-${key}`;
+        return (
+          <FieldGroup key={key} id={id} label={label} error={errors[key]}>
+            <input
+              id={id}
+              class="field"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              aria-invalid={errors[key] ? 'true' : undefined}
+              value={limits?.[key] ?? ''}
+              placeholder={catalog?.[key]?.toString() ?? '自动'}
+              onInput={(e) => {
+                const raw = e.currentTarget.value;
+                // type="number" 对非法输入与清空都返回空串：按留空处理（可解析但非法的
+                // 值如实上交，由保存校验拦截）；逐项更新不覆盖其他限值字段。
+                if (!raw) onField(key, undefined);
+                else onField(key, Number(raw));
+              }}
+            />
+          </FieldGroup>
+        );
+      })}
+    </details>
   );
 }
 

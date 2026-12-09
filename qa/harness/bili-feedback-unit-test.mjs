@@ -103,6 +103,17 @@ try {
   await check('window 不提供播放点会明确失败', async () => {
     await assert.rejects(readBiliFeedback({ ...base, kind: 'danmaku', scope: 'window' }), /播放位置/);
   });
+  await check('自定义弹幕区间沿用 CID，分段边界记录只出现在后一批', async () => {
+    calls = [];
+    route = async () => new Response(packet([dm(1, 359, '边界之前'), dm(2, 360, '边界'), dm(3, 361, '边界之后')]));
+    const before = await readBiliFeedback({ ...base, kind: 'danmaku', startSec: 350, endSec: 360 });
+    assert.deepEqual(before.records.map(row => row.id), ['1']);
+    assert(before.key.startsWith('danmaku:200:range:350:360:'));
+    assert.deepEqual(calls.filter(u => u.pathname.endsWith('seg.so')).map(u => u.searchParams.get('segment_index')), ['1']);
+    const after = await readBiliFeedback({ ...base, kind: 'danmaku', startSec: 360, endSec: 370 });
+    assert.deepEqual(after.records.map(row => row.id), ['2', '3']);
+    await assert.rejects(readBiliFeedback({ ...base, kind: 'danmaku', startSec: 910 }), /时间范围无效/);
+  });
   await check('弹幕大于1000条时保留时间样本，重复次数按实际扫描统计', async () => {
     route = async () => new Response(packet(Array.from({ length: 1250 }, (_, i) => dm(i + 1, 100 + i / 100, '刷屏'))));
     const large = await readBiliFeedback({ ...base, kind: 'danmaku', scope: 'window', position: 110 });

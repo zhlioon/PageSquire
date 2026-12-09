@@ -1,5 +1,6 @@
 // LLM 客户端（OpenAI 兼容 /chat/completions，SSE 流式）
 import type { Settings, SearchTrace, SearchSource, SearchCitation } from '../shared/types';
+import { fitsChatBudget, type ChatBudget } from './chat-budget';
 
 export interface LlmChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -38,12 +39,22 @@ export interface LlmToolCall {
   responsesOutput?: Array<Record<string, unknown>>;
 }
 
+/** 服务端用量（被动采集）：仅当响应携带时返回，各字段可缺席。
+ *  不主动向请求体添加 stream_options 等开启统计的字段，兼容不支持该参数的旧网关。 */
+export interface StreamUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+}
+
 /** 流式完成元信息 */
 export interface StreamDoneMeta {
   /** SSE finish_reason：'stop'=完整完成；'length'=输出被 max_tokens 截断；null=流自然结束且未携带（按完成对待） */
   finishReason: 'stop' | 'length' | null;
   search?: SearchTrace;
   responsesOutput?: Array<Record<string, unknown>>;
+  /** 本次调用的服务端用量（若服务端返回） */
+  usage?: StreamUsage;
 }
 
 export interface StreamHandlers {
@@ -65,6 +76,12 @@ export interface StreamHandlers {
 }
 
 export class LlmConfigError extends Error {}
+export class LlmInputBudgetError extends Error {}
+
+interface StreamOptions {
+  webSearch?: boolean;
+  budget?: ChatBudget;
+}
 
 function chatUrl(baseUrl: string): string {
   const base = baseUrl.trim().replace(/\/+$/, '');
@@ -95,6 +112,20 @@ function protocolUrl(baseUrl: string, protocol: LlmProtocol): string {
 
 function jsonArgs(args: string): unknown {
   try { return JSON.parse(args || '{}'); } catch { throw new LlmConfigError('工具调用参数不是有效 JSON'); }
+}
+
+function intField(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
+}
+
+/** 由服务端用量字段构建 usage；全部缺席时返回 undefined（不产生空对象）。 */
+function buildUsage(input?: number, output?: number, total?: number): StreamUsage | undefined {
+  const usage: StreamUsage = {
+    ...(input === undefined ? {} : { inputTokens: input }),
+    ...(output === undefined ? {} : { outputTokens: output }),
+    ...(total === undefined ? {} : { totalTokens: total }),
+  };
+  return Object.keys(usage).length ? usage : undefined;
 }
 
 /** 将内部消息格式转换为不同协议，回传工具调用与结果。 */
@@ -143,7 +174,46 @@ function searchRejection(detail: string): boolean {
   return /(?:web[_ -]?search|deepseek_web_search)/i.test(detail) && /(?:unsupported|not supported|not available|invalid tool|unrecognized|unknown tool|不支持|暂不支持|无效的?工具)/i.test(detail);
 }
 
-async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[], handlers: StreamHandlers, protocol: Exclude<LlmProtocol, 'chat-completions'>, signal?: AbortSignal, tools?: LlmToolDef[], enableSearch = false): Promise<void> {
+/** cap 字段名：'max_completion_tokens' 比 'max_tokens' 长 11 字符。
+ *  部分服务端拒绝 max_tokens 并指名要求 max_completion_tokens（见 streamChat 降级重试），
+ *  预算校验必须对两种字段名的最终序列化形态都放行，避免降级重试时被 serializeRequest 拦下。 */
+type CapField = 'max_tokens' | 'max_completion_tokens';
+
+function chatCompletionsPayload(settings: Settings, messages: LlmChatMessage[], tools?: LlmToolDef[], cap?: number, capField: CapField = 'max_tokens'): Record<string, unknown> {
+  return {
+    model: settings.llmModel,
+    messages,
+    stream: true,
+    reasoning_effort: 'low',
+    ...(cap === undefined ? {} : { [capField]: cap }),
+    ...(tools?.length ? { tools } : {}),
+  };
+}
+
+export function fitsLlmRequest(settings: Settings, messages: LlmChatMessage[], tools: LlmToolDef[] | undefined, options: StreamOptions & { budget: ChatBudget }): boolean {
+  const protocol = protocolOf(settings);
+  const cap = options.budget.outputTokens;
+  if (protocol === 'chat-completions') {
+    // 两种 cap 字段名都须通过：服务端要求降级到 max_completion_tokens 时字段名更长，
+    // 若只按 max_tokens 放行，重试请求会在边界处被 serializeRequest 拒绝。
+    return fitsChatBudget(options.budget, chatCompletionsPayload(settings, messages, tools, cap, 'max_tokens'))
+      && fitsChatBudget(options.budget, chatCompletionsPayload(settings, messages, tools, cap, 'max_completion_tokens'));
+  }
+  const search = protocol === 'responses' && !!options.webSearch;
+  return fitsChatBudget(options.budget, protocolPayload(settings, messages, protocol, tools, cap, search))
+    && (!search || fitsChatBudget(options.budget, protocolPayload(settings, [NO_SEARCH_MESSAGE, ...messages], protocol, tools, cap)));
+}
+
+function serializeRequest(body: Record<string, unknown>, budget?: ChatBudget): string {
+  if (budget && !fitsChatBudget(budget, body)) {
+    throw new LlmInputBudgetError('本次请求超过模型的输入预算。请缩小提问范围，或在模型设置中核对 Token 上限。');
+  }
+  return JSON.stringify(body);
+}
+
+const NO_SEARCH_MESSAGE: LlmChatMessage = { role: 'system', content: '当前模型的联网搜索不可用。如果用户要求联网搜索或需要实时信息，请明确说明无法联网核实，不要假称已搜索；其他问题正常回答。' };
+
+async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[], handlers: StreamHandlers, protocol: Exclude<LlmProtocol, 'chat-completions'>, signal?: AbortSignal, tools?: LlmToolDef[], options?: StreamOptions): Promise<void> {
   const url = protocolUrl(settings.llmBaseUrl, protocol);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (protocol === 'messages') { headers['x-api-key'] = settings.llmApiKey; headers['anthropic-version'] = '2023-06-01'; }
@@ -151,26 +221,29 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
   let res: Response | null = null;
   let failureDetail = '';
   const provider = searchProvider(settings);
-  let webSearch = protocol === 'responses' && enableSearch;
+  let webSearch = protocol === 'responses' && !!options?.webSearch;
   let searchUnavailable = false;
-  const noSearchMessage: LlmChatMessage = { role: 'system', content: '当前模型的联网搜索不可用。如果用户要求联网搜索或需要实时信息，请明确说明无法联网核实，不要假称已搜索；其他问题正常回答。' };
-  let actualMessages = protocol === 'responses' && enableSearch && !webSearch ? [noSearchMessage, ...messages] : messages;
+  let actualMessages = messages;
+  const caps = options?.budget
+    ? [...new Set([options.budget.outputTokens, Math.min(options.budget.outputTokens, 1024)])]
+    : [32768, 8192, 1024];
   try {
-    for (const maxTokens of [32768, 8192, 1024]) {
-      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(protocolPayload(settings, actualMessages, protocol, tools, maxTokens, webSearch)), signal });
+    for (const maxTokens of caps) {
+      res = await fetch(url, { method: 'POST', headers, body: serializeRequest(protocolPayload(settings, actualMessages, protocol, tools, maxTokens, webSearch), options?.budget), signal });
       if (res.ok) break;
       failureDetail = await errDetail(res);
       if (res.status === 400 && webSearch && searchRejection(failureDetail)) {
         webSearch = false;
         searchUnavailable = true;
-        actualMessages = [noSearchMessage, ...messages];
-        res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(protocolPayload(settings, actualMessages, protocol, tools, maxTokens, false)), signal });
+        actualMessages = [NO_SEARCH_MESSAGE, ...messages];
+        res = await fetch(url, { method: 'POST', headers, body: serializeRequest(protocolPayload(settings, actualMessages, protocol, tools, maxTokens, false), options?.budget), signal });
         if (res.ok) break;
         failureDetail = await errDetail(res);
       }
       if (res.status !== 400 || !/max_tokens|max_output_tokens/i.test(failureDetail)) break;
     }
   } catch (e) {
+    if (e instanceof LlmInputBudgetError) throw e;
     if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) { handlers.onAbort?.(''); return; }
     throw new Error(`无法连接 LLM 服务：${e instanceof Error ? e.message : String(e)}`);
   }
@@ -187,6 +260,8 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
   }
   let finishReason: StreamDoneMeta['finishReason'] = null;
   let terminal = false;
+  // 被动采集服务端用量（响应携带才有，请求体不做任何开启统计的改动）
+  let usage: StreamUsage | undefined;
   const calls = new Map<number, LlmToolCall>();
   const thinking = new Map<number, Record<string, unknown>>();
   const reasoning = new Map<number, Record<string, unknown>>();
@@ -232,6 +307,8 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
     if (v.type === 'error' || v.type === 'response.failed') { streamError = v.error?.message ?? v.response?.error?.message ?? '模型返回流式错误'; return; }
     if (protocol === 'messages') {
       if (v.type === 'message_stop') terminal = true;
+      // message_start 带输入用量（message.usage.input_tokens）与初始输出；message_delta 带累计输出
+      if (v.type === 'message_start') usage = buildUsage(intField(v.message?.usage?.input_tokens), intField(v.message?.usage?.output_tokens)) ?? usage;
       if (v.type === 'content_block_start' && v.content_block?.type === 'thinking') thinking.set(v.index, { type: 'thinking', thinking: v.content_block.thinking ?? '', signature: v.content_block.signature ?? '' });
       if (v.type === 'content_block_start' && v.content_block?.type === 'redacted_thinking') thinking.set(v.index, { type: 'redacted_thinking', data: v.content_block.data });
       if (v.type === 'content_block_start' && v.content_block?.type === 'tool_use') calls.set(v.index, { id: v.content_block.id, function: { name: v.content_block.name ?? '', arguments: v.content_block.input && Object.keys(v.content_block.input).length ? JSON.stringify(v.content_block.input) : '' } });
@@ -242,7 +319,11 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
         if (block && v.delta?.type === 'thinking_delta') block.thinking = String(block.thinking ?? '') + String(v.delta.thinking ?? '');
         if (block && v.delta?.type === 'signature_delta') block.signature = String(block.signature ?? '') + String(v.delta.signature ?? '');
       }
-      if (v.type === 'message_delta') { if (v.delta?.stop_reason === 'max_tokens') finishReason = 'length'; else if (v.delta?.stop_reason) finishReason = 'stop'; }
+      if (v.type === 'message_delta') {
+        if (v.delta?.stop_reason === 'max_tokens') finishReason = 'length'; else if (v.delta?.stop_reason) finishReason = 'stop';
+        const outTokens = intField(v.usage?.output_tokens);
+        if (outTokens !== undefined) usage = { ...usage, outputTokens: outTokens };
+      }
     } else {
       if (v.type === 'response.output_item.added' && v.item?.type === 'web_search_call') {
         sawSearch = true;
@@ -271,7 +352,12 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
         terminal = true;
         if (v.response?.incomplete_details?.reason === 'max_output_tokens') finishReason = 'length';
         else streamError = `模型响应未完成${v.response?.incomplete_details?.reason ? `：${v.response.incomplete_details.reason}` : ''}`;
-      } else if (v.type === 'response.completed') { terminal = true; finishReason = 'stop'; }
+        usage = buildUsage(intField(v.response?.usage?.input_tokens), intField(v.response?.usage?.output_tokens), intField(v.response?.usage?.total_tokens)) ?? usage;
+      } else if (v.type === 'response.completed') {
+        terminal = true;
+        finishReason = 'stop';
+        usage = buildUsage(intField(v.response?.usage?.input_tokens), intField(v.response?.usage?.output_tokens), intField(v.response?.usage?.total_tokens)) ?? usage;
+      }
       if ((v.type === 'response.completed' || v.type === 'response.incomplete') && Array.isArray(v.response?.output)) {
         v.response.output.forEach((item: any, index: number) => {
           responseItems.set(index,item);
@@ -303,7 +389,7 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
     const orderedOutput = [...responseItems.entries()].sort((a,b)=>a[0]-b[0]).map(([,item])=>item);
     if (protocol === 'responses' && toolCalls.length && toolCalls.every(c => orderedOutput.some(i => i.type === 'function_call' && i.call_id === c.id))) toolCalls[0].responsesOutput = orderedOutput;
     if (toolCalls.some(c => c.function.name)) handlers.onToolCalls?.(toolCalls);
-    handlers.onDone(full, { finishReason, ...(orderedOutput.length ? {responsesOutput:orderedOutput} : {}), ...(sawSearch ? {search:snapshot()} : {}) });
+    handlers.onDone(full, { finishReason, ...(orderedOutput.length ? {responsesOutput:orderedOutput} : {}), ...(sawSearch ? {search:snapshot()} : {}), ...(usage ? {usage} : {}) });
   } catch (e) {
     if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) handlers.onAbort?.(full);
     else handlers.onError(`流式传输中断：${e instanceof Error ? e.message : String(e)}`);
@@ -385,47 +471,47 @@ export async function streamChat(
   handlers: StreamHandlers,
   signal?: AbortSignal,
   tools?: LlmToolDef[],
-  options?: { webSearch?: boolean },
+  options?: StreamOptions,
 ): Promise<void> {
   if (!settings.llmApiKey) throw new LlmConfigError('尚未配置 LLM API Key，请到设置页填写');
   if (!settings.llmModel) throw new LlmConfigError('尚未配置模型名，请到设置页填写');
   const protocol = protocolOf(settings);
-  if (protocol !== 'chat-completions') return streamOtherProtocol(settings, messages, handlers, protocol, signal, tools, !!options?.webSearch);
+  if (protocol !== 'chat-completions') return streamOtherProtocol(settings, messages, handlers, protocol, signal, tools, options);
   const url = chatUrl(settings.llmBaseUrl); // 配置错误在 fetch 前显式抛出
 
   let res: Response | null = null;
   let httpStatus = 0;
   let httpDetail = '';
   try {
-    for (const cap of MAX_TOKENS_LADDER) {
-      const body: Record<string, unknown> = {
-        model: settings.llmModel,
-        messages,
-        stream: true,
-        // 思考级别取最低档：GLM-5.3-Flash 默认 max（三档 low/high/max），思考与正文共享
-        // max_tokens 输出预算，max 档曾把 65 分钟视频的转写正文截断到 5169 字（2026-10-29）。
-        // low 档实测（coding 端点流式）思考量 66→6，长笔记预算基本全让给正文；
-        // 不支持的旧模型（4.x）服务端忽略未知参数不报错。
-        reasoning_effort: 'low',
-      };
-      if (cap !== undefined) body.max_tokens = cap;
-      if (tools && tools.length > 0) body.tools = tools;
+    const caps = options?.budget
+      ? [...new Set([options.budget.outputTokens, Math.min(options.budget.outputTokens, 1024)])]
+      : MAX_TOKENS_LADDER;
+    let capField: CapField = 'max_tokens';
+    for (let index = 0; index < caps.length; index++) {
+      const cap = caps[index];
+      const body = chatCompletionsPayload(settings, messages, tools, cap, capField);
       res = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${settings.llmApiKey}`,
         },
-        body: JSON.stringify(body),
+        body: serializeRequest(body, options?.budget),
         signal,
       });
       if (res.ok) break;
       httpStatus = res.status;
       httpDetail = await errDetail(res);
+      if (options?.budget && httpStatus === 400 && capField === 'max_tokens' && /max_completion_tokens/i.test(httpDetail)) {
+        capField = 'max_completion_tokens';
+        index--;
+        continue;
+      }
       // 仅当 400 且错误指名 max_tokens 时降档重试；其他错误（401/429/400 其他原因）按原路径抛出
-      if (httpStatus !== 400 || !/max_tokens/i.test(httpDetail)) break;
+      if (httpStatus !== 400 || !/max_tokens|max_completion_tokens/i.test(httpDetail)) break;
     }
   } catch (e) {
+    if (e instanceof LlmInputBudgetError) throw e;
     if (e instanceof Error && e.name === 'AbortError') {
       handlers.onAbort?.(''); // 请求尚未发出即被中止
       return;
@@ -442,14 +528,16 @@ export async function streamChat(
   }
 
   if (!res.body) {
-    // 无流 body 的兜底（理论上不该发生）
+    // 无流 body 的兜底（理论上不该发生）；顺带读取非流式响应可能携带的 usage
     const j = (await res.json()) as {
       choices?: { message?: { content?: string }; finish_reason?: string }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     };
     const full = j.choices?.[0]?.message?.content ?? '';
     const fr = j.choices?.[0]?.finish_reason;
     if (full) handlers.onDelta(full);
-    handlers.onDone(full, { finishReason: fr === 'length' ? 'length' : fr === 'stop' ? 'stop' : null });
+    const usage = buildUsage(intField(j.usage?.prompt_tokens), intField(j.usage?.completion_tokens), intField(j.usage?.total_tokens));
+    handlers.onDone(full, { finishReason: fr === 'length' ? 'length' : fr === 'stop' ? 'stop' : null, ...(usage ? { usage } : {}) });
     return;
   }
 
@@ -459,6 +547,8 @@ export async function streamChat(
   let full = '';
   let finishReason: 'stop' | 'length' | null = null;
   let streamError = '';
+  // 被动采集服务端用量：部分服务商在末尾 chunk 或独立 chunk 中返回 usage（不请求开启）
+  let usage: StreamUsage | undefined;
   // 流式 tools：按 index 累积的增量片段（name/arguments 均为字符串拼接）
   const toolAcc = new Map<number, LlmToolCall>();
 
@@ -492,8 +582,12 @@ export async function streamChat(
                 };
                 finish_reason?: string | null;
               }[];
+              usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
             };
             if (j.error) { streamError = j.error.message || '模型返回流式错误'; continue; }
+            if (j.usage && typeof j.usage === 'object') {
+              usage = buildUsage(intField(j.usage.prompt_tokens), intField(j.usage.completion_tokens), intField(j.usage.total_tokens)) ?? usage;
+            }
             const choice = j.choices?.[0];
             // 思考型模型：reasoning_content 不上抛，UI 只渲染 content
             if (choice?.delta?.content) {
@@ -522,7 +616,7 @@ export async function streamChat(
       const calls = [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c);
       if (calls.some((c) => c.function.name)) handlers.onToolCalls?.(calls);
     }
-    handlers.onDone(full, { finishReason });
+    handlers.onDone(full, { finishReason, ...(usage ? { usage } : {}) });
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
       handlers.onAbort?.(full); // 中止：保留已生成部分，但绝不报告为完成

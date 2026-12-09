@@ -152,14 +152,27 @@ function snapshotBase(request: VideoFeedbackRequest, video: VideoIdentity): Pick
 }
 
 async function readDanmaku(request: VideoFeedbackRequest, video: VideoIdentity, budget: FetchBudget): Promise<VideoFeedbackSnapshot> {
-  const scope = request.scope ?? (Number.isFinite(request.position) ? 'window' : 'all');
+  const scope = request.startSec !== undefined || request.endSec !== undefined
+    ? 'range'
+    : request.scope ?? (Number.isFinite(request.position) ? 'window' : 'all');
   if (scope === 'window' && !Number.isFinite(request.position)) throw new Error('未读到提问时的播放位置，请指定视频时间或读取当前分P');
   const center = Math.max(0, Math.min(video.duration, request.position ?? 0));
-  const range = scope === 'window'
+  let range = scope === 'window'
     ? { from: Math.max(0, center - 30), to: Math.min(video.duration, center + 30) }
     : { from: 0, to: video.duration };
+  if (scope === 'range') {
+    const from = request.startSec ?? 0;
+    const to = Math.min(request.endSec ?? video.duration, video.duration);
+    if (!Number.isFinite(from) || (request.endSec !== undefined && !Number.isFinite(request.endSec)) || from < 0 || from >= to) {
+      throw new Error('弹幕时间范围无效，请在当前分 P 的时长内指定范围');
+    }
+    range = { from, to };
+  }
+  // 相邻自定义范围共用端点，只有末段包含分 P 结束时间，避免同一条边界弹幕进入两批。
+  const excludeEnd = scope === 'range' && range.to < video.duration;
   const first = Math.floor(range.from / SEGMENT_SECONDS) + 1;
-  const last = Math.max(first, Math.min(Math.ceil(video.duration / SEGMENT_SECONDS), Math.floor(range.to / SEGMENT_SECONDS) + 1));
+  const lastInRange = excludeEnd ? Math.ceil(range.to / SEGMENT_SECONDS) : Math.floor(range.to / SEGMENT_SECONDS) + 1;
+  const last = Math.max(first, Math.min(Math.ceil(video.duration / SEGMENT_SECONDS), lastInRange));
   const needed = Array.from({ length: last - first + 1 }, (_, i) => first + i);
   const segments = evenlySpaced(needed, MAX_SEGMENTS);
   const found = new Map<string, VideoFeedbackRecord>();
@@ -182,7 +195,7 @@ async function readDanmaku(request: VideoFeedbackRequest, video: VideoIdentity, 
   if (!succeeded) throw new Error(warnings[0] ?? '未能读取弹幕');
   const base = snapshotBase(request, video);
   const matching = [...found.values()].filter((record) =>
-    (record.position ?? 0) >= range.from && (record.position ?? 0) <= range.to &&
+    (record.position ?? 0) >= range.from && (excludeEnd ? (record.position ?? 0) < range.to : (record.position ?? 0) <= range.to) &&
     (!base.keyword || record.text.includes(base.keyword)) &&
     (request.color === undefined || record.color === request.color) &&
     (request.fontSize === undefined || record.fontSize === request.fontSize) &&

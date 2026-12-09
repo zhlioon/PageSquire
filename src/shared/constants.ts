@@ -75,12 +75,6 @@ export const SOURCE_CONTEXT_BUDGET = 36000;
 /** C4 选区优先：非平凡选区的最小字符数 */
 export const SELECTION_MIN_CHARS = 20;
 
-/** 引入字幕进入对话上下文的上限（字符，单视频）。字幕由 import_subtitle 工具喂给模型作答，
- *  2 万字符（约 1.2 万 token）已覆盖长视频的关键内容；再长会挤占其余引用与输出预算，
- *  得不偿失。超长保留开头（时间序），截断在回执与引用面板如实标注；transcript 层展示
- *  全文按需重拉、转笔记管线始终全量，均不受此限。 */
-export const SUBTITLE_IMPORT_LIMIT = 20000;
-
 /** C4 选区快照 TTL：仅在此时间窗内，"最近一次页面选区"可作为邮戳正文；过期回落整页正文（mode='page'）。
  *  理由：用户点进浮窗输入框后实时选区即丢失，只能依赖快照；但陈旧选区不应永远覆盖整页正文
  *  （否则几小时前的一次选区会污染其后所有提问的上下文）。5 分钟覆盖"选中→稍作输入→提问"的
@@ -109,6 +103,7 @@ export const QUICK_COMMANDS = [
 /** 流式回答的状态文字：书童执行工具期间，浮窗按工具名显示对应动作（未登记的工具用兜底文案） */
 export const TOOL_STATUS_LABELS: Record<string, string> = {
   import_subtitle: '正在提取字幕',
+  read_chat_reference: '正在查阅会话资料',
   read_video_feedback: '正在读取弹幕与评论',
   inspect_page: '正在查看页面',
   refresh_page: '正在重新读取网页',

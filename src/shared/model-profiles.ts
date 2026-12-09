@@ -1,4 +1,4 @@
-import type { Settings } from './types';
+import type { ModelLimits, Settings } from './types';
 
 export type ModelProtocol = NonNullable<Settings['llmProtocol']>;
 export interface ModelProfile {
@@ -9,6 +9,7 @@ export interface ModelProfile {
   baseUrl: string;
   apiKey: string;
   model: string;
+  limits?: ModelLimits;
 }
 
 const PREFIX = 'ps.modelProfile.';
@@ -35,14 +36,32 @@ function isProfile(value: unknown): value is ModelProfile {
     ['chat-completions', 'responses', 'messages'].includes(p.protocol ?? '');
 }
 
+/** limits 形状校验（读存储时的信任边界）：仅接受三项正安全整数或整体缺失；
+ *  旧版本/其他设备写入的损坏值（负数、小数、未知键、非数字）整体丢弃，
+ *  由模型目录与保守估算兜底，不影响配置其余字段。 */
+function validLimits(limits: unknown): limits is ModelLimits {
+  if (!limits || typeof limits !== 'object' || Array.isArray(limits)) return false;
+  const record = limits as Record<string, unknown>;
+  return Object.entries(record).every(([key, value]) =>
+    ['contextWindow', 'maxInputTokens', 'maxOutputTokens'].includes(key) &&
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0);
+}
+
+/** 读取后消毒：limits 不合法时剥离该字段（保留配置本身），写回时即恢复干净形态。 */
+function sanitizeProfile(profile: ModelProfile): ModelProfile {
+  return profile.limits === undefined || validLimits(profile.limits)
+    ? profile
+    : { ...profile, limits: undefined };
+}
+
 async function readLocal(): Promise<ModelProfile[]> {
   const entries = (await chrome.storage.local.get(LOCAL_PROFILES))[LOCAL_PROFILES];
-  return Array.isArray(entries) ? entries.filter(isProfile) : [];
+  return Array.isArray(entries) ? entries.filter(isProfile).map(sanitizeProfile) : [];
 }
 
 async function readSync(): Promise<ModelProfile[]> {
   const entries = await chrome.storage.sync.get(null);
-  return Object.entries(entries).filter(([key]) => key.startsWith(PREFIX)).map(([, p]) => p).filter(isProfile);
+  return Object.entries(entries).filter(([key]) => key.startsWith(PREFIX)).map(([, p]) => p).filter(isProfile).map(sanitizeProfile);
 }
 
 export async function getModelProfiles(): Promise<{ profiles: ModelProfile[]; sync: boolean; activeId?: string; pendingConsent?: boolean }> {
@@ -67,7 +86,7 @@ export async function initializeModelProfiles(settings: Settings): Promise<void>
     const match = syncProfiles.find(p => p.apiKey === settings.llmApiKey && p.baseUrl === settings.llmBaseUrl && p.model === settings.llmModel && p.protocol === (settings.llmProtocol ?? 'chat-completions'));
     let activeId = m.activeId ?? match?.id ?? syncProfiles[0].id;
     if (settings.llmApiKey.trim() && !match) {
-      const p: ModelProfile = { id: crypto.randomUUID(), name: '原有模型配置', provider: '自定义', protocol: settings.llmProtocol ?? 'chat-completions', baseUrl: settings.llmBaseUrl, apiKey: settings.llmApiKey, model: settings.llmModel };
+      const p: ModelProfile = { id: crypto.randomUUID(), name: '原有模型配置', provider: '自定义', protocol: settings.llmProtocol ?? 'chat-completions', baseUrl: settings.llmBaseUrl, apiKey: settings.llmApiKey, model: settings.llmModel, ...(settings.llmLimits ? { limits: settings.llmLimits } : {}) };
       await chrome.storage.local.set({ [LOCAL_PROFILES]: [...syncProfiles, p] });
       await putMeta({ ...m, sync: false, pendingConsent: true, initialized: true, activeId: p.id });
       return;
@@ -76,7 +95,7 @@ export async function initializeModelProfiles(settings: Settings): Promise<void>
     return;
   }
   if (settings.llmApiKey.trim()) {
-    const p: ModelProfile = { id: crypto.randomUUID(), name: '原有模型配置', provider: '自定义', protocol: settings.llmProtocol ?? 'chat-completions', baseUrl: settings.llmBaseUrl, apiKey: settings.llmApiKey, model: settings.llmModel };
+    const p: ModelProfile = { id: crypto.randomUUID(), name: '原有模型配置', provider: '自定义', protocol: settings.llmProtocol ?? 'chat-completions', baseUrl: settings.llmBaseUrl, apiKey: settings.llmApiKey, model: settings.llmModel, ...(settings.llmLimits ? { limits: settings.llmLimits } : {}) };
     await chrome.storage.local.set({ [LOCAL_PROFILES]: [p] });
     await putMeta({ ...m, sync: false, pendingConsent: true, initialized: true, activeId: p.id });
   } else await putMeta({ ...m, initialized: true, autoSelectSynced: true });
@@ -102,7 +121,10 @@ export async function setActiveModelProfile(id: string): Promise<void> {
  *  否则内容相同、仅 key 顺序不同的配置会被误判为冲突。 */
 function sameProfile(a: ModelProfile, b: ModelProfile): boolean {
   return a.id === b.id && a.name === b.name && a.provider === b.provider && a.protocol === b.protocol &&
-    a.baseUrl === b.baseUrl && a.apiKey === b.apiKey && a.model === b.model;
+    a.baseUrl === b.baseUrl && a.apiKey === b.apiKey && a.model === b.model &&
+    a.limits?.contextWindow === b.limits?.contextWindow &&
+    a.limits?.maxInputTokens === b.limits?.maxInputTokens &&
+    a.limits?.maxOutputTokens === b.limits?.maxOutputTokens;
 }
 
 export async function saveModelProfile(profile: ModelProfile, original?: ModelProfile): Promise<void> {
@@ -169,5 +191,5 @@ export async function setModelSync(enabled: boolean): Promise<void> {
 }
 
 export function settingsFromProfile(settings: Settings, p: ModelProfile): Settings {
-  return { ...settings, llmBaseUrl: p.baseUrl, llmApiKey: p.apiKey, llmModel: p.model, llmProtocol: p.protocol };
+  return { ...settings, llmBaseUrl: p.baseUrl, llmApiKey: p.apiKey, llmModel: p.model, llmProtocol: p.protocol, llmLimits: p.limits };
 }

@@ -311,13 +311,22 @@ export async function editUserMessageAndRegenerate(
     const target = s.messages[index];
     if (!target || target.role !== 'user') return null;
     const mid = uid('m_');
+    const cutoffTs = target.ts;
     const edited: Session['messages'][number] = { ...target, content: newText, ts: Date.now() };
     const messages: Session['messages'] = [
       ...s.messages.slice(0, index),
       edited,
       { role: 'assistant', content: '', ts: Date.now(), mid },
     ];
-    const next = { ...s, messages, updatedAt: Date.now() };
+    const next: Session = { ...s, messages, updatedAt: Date.now() };
+    if (next.subtitleSource && next.subtitleSource.fetchedAt >= cutoffTs) {
+      delete next.subtitleSource;
+    }
+    if (next.videoFeedback?.length) {
+      const kept = next.videoFeedback.filter((item) => item.fetchedAt < cutoffTs);
+      if (kept.length > 0) next.videoFeedback = kept;
+      else delete next.videoFeedback;
+    }
     await putSessionRecord(next);
     return { session: next, mid };
   });

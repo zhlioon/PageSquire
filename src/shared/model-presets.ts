@@ -1,3 +1,5 @@
+import type { ModelLimits } from './types';
+
 // 模型预设目录：数据段由 tools/update-model-presets.mjs 从 models.dev（MIT）生成；
 // 标记之外的内容（类型说明与辅助函数）为手写代码，更新数据时必须保留，脚本只替换标记区间。
 export type ModelPreset = {
@@ -1756,6 +1758,127 @@ export function matchPresetByUrl(url: string): { provider: string; protocol: Mod
   const presets = MODEL_PRESETS.filter((p) => normalizeBaseUrl(p.baseUrl) === normalized);
   if (!presets.length) return undefined;
   return { provider: presets[0].provider, protocol: presets[0].protocol, presets };
+}
+
+/** 仅记录已核实的服务和模型组合（依据：models.dev v2 快照各模型 limit 字段，与预设数据同源）。
+ *  代理、未收录模型和不同套餐可单独配置；未收录组合不在此命中，由 resolveChatBudget 保守估算，
+ *  用户可在设置页覆盖。 */
+const catalogLimits: ReadonlyArray<{
+  presetSource: string;
+  models: readonly string[];
+  limits: ModelLimits;
+}> = [
+  // https://developers.openai.com/api/docs/models · models.dev providers/openai
+  {
+    presetSource: 'openai',
+    models: ['chat-latest', 'gpt-5.2', 'gpt-5.2-2025-12-11', 'gpt-5.2-pro', 'gpt-5.4-mini', 'gpt-5.6-cyber'],
+    limits: { contextWindow: 400_000, maxOutputTokens: 128_000 },
+  },
+  {
+    presetSource: 'openai',
+    models: ['gpt-5.4', 'gpt-5.4-2026-03-05', 'gpt-5.4-pro', 'gpt-5.5', 'gpt-5.5-pro', 'gpt-5.6', 'gpt-5.6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-astra', 'gpt-6-cyber', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol'],
+    limits: { contextWindow: 1_050_000, maxOutputTokens: 128_000 },
+  },
+  {
+    presetSource: 'openai',
+    models: ['gpt-5-search-api'],
+    limits: { contextWindow: 200_000, maxOutputTokens: 100_000 },
+  },
+  {
+    presetSource: 'openai',
+    models: ['gpt-audio-1.5'],
+    limits: { contextWindow: 128_000, maxOutputTokens: 16_384 },
+  },
+  // https://platform.claude.com/docs/en/models/overview · models.dev providers/anthropic
+  {
+    presetSource: 'anthropic',
+    models: ['claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-4-6', 'claude-sonnet-5', 'claude-sonnet-5-5'],
+    limits: { contextWindow: 1_000_000, maxOutputTokens: 128_000 },
+  },
+  {
+    presetSource: 'anthropic',
+    models: ['claude-sonnet-4-5', 'claude-sonnet-4-5-20250929', 'claude-haiku-4-5', 'claude-haiku-4-5-20251001'],
+    limits: { contextWindow: 200_000, maxOutputTokens: 64_000 },
+  },
+  // https://api-docs.deepseek.com/api/list-models/ and /quick_start/pricing/ · models.dev providers/deepseek
+  {
+    presetSource: 'deepseek',
+    models: ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'],
+    limits: { contextWindow: 1_048_576, maxOutputTokens: 393_216 },
+  },
+  // https://models.dev/providers/zhipuai/ 与 /providers/zai/：国内 open.bigmodel.cn 与海外 z.ai
+  // 提供同一批 GLM 模型且限值一致，按 presetSource 分开登记以精确命中各自套餐入口。
+  {
+    presetSource: 'zhipuai',
+    models: ['glm-5.2', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.3-flashx-legal', 'glm-5.4'],
+    limits: { contextWindow: 1_000_000, maxOutputTokens: 131_072 },
+  },
+  {
+    presetSource: 'zhipuai',
+    models: ['glm-4.6', 'glm-4.7', 'glm-4.7-flash', 'glm-4.7-flashx', 'glm-5', 'glm-5-turbo', 'glm-5.1', 'glm-5v-turbo'],
+    limits: { contextWindow: 202_752, maxOutputTokens: 131_072 },
+  },
+  {
+    presetSource: 'zhipuai',
+    models: ['glm-4.5', 'glm-4.5-air', 'glm-4.5-flash'],
+    limits: { contextWindow: 131_072, maxOutputTokens: 98_304 },
+  },
+  {
+    presetSource: 'zhipuai',
+    models: ['glm-4.5v'],
+    limits: { contextWindow: 64_000, maxOutputTokens: 16_384 },
+  },
+  {
+    presetSource: 'zhipuai',
+    models: ['glm-4.6v', 'glm-4.6v-flash', 'glm-4.6v-flashx'],
+    limits: { contextWindow: 131_072, maxOutputTokens: 32_768 },
+  },
+  {
+    presetSource: 'zai',
+    models: ['glm-5.2', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.3-flashx-legal', 'glm-5.4'],
+    limits: { contextWindow: 1_000_000, maxOutputTokens: 131_072 },
+  },
+  {
+    presetSource: 'zai',
+    models: ['glm-4.6', 'glm-4.7', 'glm-4.7-flash', 'glm-4.7-flashx', 'glm-5', 'glm-5-turbo', 'glm-5.1', 'glm-5v-turbo'],
+    limits: { contextWindow: 202_752, maxOutputTokens: 131_072 },
+  },
+  {
+    presetSource: 'zai',
+    models: ['glm-4.5', 'glm-4.5-air', 'glm-4.5-airx', 'glm-4.5-flash', 'glm-4.5-x'],
+    limits: { contextWindow: 131_072, maxOutputTokens: 98_304 },
+  },
+  {
+    presetSource: 'zai',
+    models: ['glm-4.5v'],
+    limits: { contextWindow: 64_000, maxOutputTokens: 16_384 },
+  },
+  {
+    presetSource: 'zai',
+    models: ['glm-4.6v', 'glm-4.6v-flash', 'glm-4.6v-flashx'],
+    limits: { contextWindow: 131_072, maxOutputTokens: 32_768 },
+  },
+  // Coding 套餐独立入口（open.bigmodel.cn/api/coding/paas/v4、api.z.ai/api/coding/paas/v4 等）：
+  // 套餐内模型与普通版同规格。glm-5.3-highspeed 按海外 Coding 套餐快照记录（1M/131072），
+  // 国内 Coding 套餐同模型同规格；未收录的套餐专属模型走保守估算。
+  {
+    presetSource: 'zhipuai-coding-plan',
+    models: ['glm-5.3', 'glm-5.3-flash', 'glm-5.3-highspeed', 'glm-5.4'],
+    limits: { contextWindow: 1_000_000, maxOutputTokens: 131_072 },
+  },
+  {
+    presetSource: 'zai-coding-plan',
+    models: ['glm-5.3', 'glm-5.3-flash', 'glm-5.3-highspeed', 'glm-5.4'],
+    limits: { contextWindow: 1_000_000, maxOutputTokens: 131_072 },
+  },
+];
+
+export function catalogModelLimits(url: string, protocol: ModelPreset['protocol'], model: string): ModelLimits | undefined {
+  const sources = matchPresetByUrl(url)?.presets
+    .filter((preset) => preset.protocol === protocol)
+    .map((preset) => preset.id.split(':', 1)[0]);
+  if (!sources?.length) return undefined;
+  return catalogLimits.find((entry) => sources.includes(entry.presetSource) && entry.models.includes(model.trim()))?.limits;
 }
 
 /** 该厂家实际支持且已接入的协议去重列表（按数据出现顺序）。 */

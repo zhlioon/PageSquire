@@ -11,6 +11,9 @@ export interface VideoFeedbackRequest {
   scope?: 'window' | 'all';
   /** 发送问题时的播放点，单位秒。window 默认前后各 30 秒。 */
   position?: number;
+  /** 弹幕可按当前分 P 的时间范围读取，省略一端时使用该分 P 的起点或终点。 */
+  startSec?: number;
+  endSec?: number;
   count?: number;
   order?: CommentOrder;
   append?: boolean;
@@ -77,6 +80,8 @@ export interface VideoFeedbackSnapshot {
   complete: boolean;
   coverage: string;
   records: VideoFeedbackRecord[];
+  /** append=true 续读时本次新增的记录 ID 列表，供小预算分批优先读取新批次。 */
+  latestBatchIds?: string[];
   repeated?: Array<{ text: string; count: number }>;
   timeBins?: Array<{ from: number; to: number; count: number }>;
   keyword?: string;
@@ -98,7 +103,7 @@ function timeLabel(seconds: number): string {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
 }
 
-function recordText(record: VideoFeedbackRecord, snapshot: VideoFeedbackSnapshot, preview: boolean): string {
+export function formatFeedbackRecord(record: VideoFeedbackRecord, snapshot: VideoFeedbackSnapshot, preview = false): string {
   if (snapshot.kind === 'danmaku') {
     const style = preview || snapshot.includeStyle
       ? `｜颜色 #${(record.color ?? 0xFFFFFF).toString(16).padStart(6, '0')}｜字号 ${record.fontSize ?? '未知'}｜模式 ${record.mode ?? '未知'}`
@@ -115,7 +120,7 @@ function recordText(record: VideoFeedbackRecord, snapshot: VideoFeedbackSnapshot
 /** 参考资料原文预览，保留读取到的字段，范围受本地快照容量限制。 */
 export function formatFeedbackRecords(snapshot: VideoFeedbackSnapshot): string {
   const heading = [snapshot.coverage, ...snapshot.warnings].join('\n');
-  return `${heading}\n\n${snapshot.records.map((record) => recordText(record, snapshot, true)).join('\n\n')}`;
+  return `${heading}\n\n${snapshot.records.map((record) => formatFeedbackRecord(record, snapshot, true)).join('\n\n')}`;
 }
 
 /** 模型只接收有界统计和原文样本，不把读取条数冒充已逐字提供的评论条数。 */
@@ -152,7 +157,7 @@ export function formatFeedbackContext(snapshot: VideoFeedbackSnapshot): string {
   ];
   let used = lines.join('\n').length;
   for (const record of selected) {
-    const row = recordText({
+    const row = formatFeedbackRecord({
       ...record,
       text: record.text.length > 700 ? `${record.text.slice(0, 700)}（该条原文已截短）` : record.text,
       rootText: record.rootText?.slice(0, 500),

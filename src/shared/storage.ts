@@ -105,7 +105,7 @@ export async function getSettings(): Promise<Settings> {
   const settings = { ...DEFAULT_SETTINGS, ...(v ?? {}) };
   const profile = await getActiveModelProfile().catch(() => undefined);
   if (profile) return settingsFromProfile(settings, profile);
-  if (await hasInitializedModelProfiles()) return { ...settings, llmApiKey: '' };
+  if (await hasInitializedModelProfiles()) return { ...settings, llmApiKey: '', llmLimits: undefined };
   if (!settings.llmApiKey) {
     const synced = await getModelProfiles().catch(() => undefined);
     if (synced?.sync && synced.profiles.length) return settingsFromProfile(settings, synced.profiles[0]);
@@ -127,6 +127,7 @@ export async function setSettings(patch: Partial<Settings>): Promise<void> {
     delete next.llmBaseUrl;
     delete next.llmModel;
     delete next.llmProtocol;
+    delete next.llmLimits;
   }
   await chrome.storage.local.set({ [KEYS.settings]: next });
 }

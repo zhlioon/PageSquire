@@ -12,6 +12,12 @@ export interface BallAnchor {
   ayEdge: 't' | 'b';
 }
 
+export interface ModelLimits {
+  contextWindow?: number;
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
+}
+
 export interface Settings {
   /** LLM API Base URL，如 https://open.bigmodel.cn/api/paas/v4 */
   llmBaseUrl: string;
@@ -19,6 +25,8 @@ export interface Settings {
   llmModel: string;
   /** 缺省为 OpenAI Chat Completions，兼容旧设置。 */
   llmProtocol?: 'chat-completions' | 'responses' | 'messages';
+  /** 当前模型配置的限值覆盖。缺省值由模型目录和本地估算提供。 */
+  llmLimits?: ModelLimits;
   /** Obsidian Local REST API 端口（默认 27123） */
   restPort: number;
   restApiKey: string;
@@ -179,17 +187,24 @@ export interface Session {
   videoFeedback?: VideoFeedbackSnapshot[];
 }
 
-/** 会话的 B 站 CC 字幕源（C5）：text 为带时间戳全文（超长截断），始终进入上下文 */
+/** 会话缓存的 B 站 CC 字幕。旧会话可能只有开头。 */
 export interface SessionSubtitleSource {
   /** 视频页原始 URL */
   url: string;
   bvid: string;
+  cid?: number;
+  page?: number;
+  durationSec?: number;
   /** 视频标题 */
   title: string;
   /** 字幕语言显示名（lan_doc，如"中文（自动生成）"） */
   lang: string;
-  /** 带时间戳字幕全文（[mm:ss] 内容，已截断到 SUBTITLE_IMPORT_LIMIT） */
+  /** 带时间戳的字幕原文（[mm:ss] 内容），供参考资料预览和按需读取。 */
   text: string;
+  /** 每条字幕在 text 中的起始字符位置与时间范围。旧会话按 text 内时间戳定位。 */
+  cueIndex?: [offset: number, from: number, to: number][];
+  /** B 站视频章节边界（若接口提供）。旧会话缓存无此字段。 */
+  chapters?: Array<{ from: number; to?: number; title: string }>;
   /** 字幕行数 */
   lines: number;
   /** 截断前原始字符数 */

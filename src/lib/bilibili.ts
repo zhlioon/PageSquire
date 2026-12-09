@@ -55,12 +55,15 @@ export async function getVideoInfo(ref: BiliRef, page: number): Promise<VideoInf
       pages?: { page: number; cid: number; duration?: number }[];
     };
     const hit = d.pages?.find((p) => p.page === page);
+    if (!hit && (page !== 1 || d.pages?.length)) {
+      throw new Error(`未能确认当前视频的第 ${page} 分 P，已停止读取字幕`);
+    }
     // 多 P：时长必须取当前分 P 的——顶层 duration 是全部分 P 总和，
     // 字幕时长体检（fetchSubtitle）按「当前分 P 时长」核对，取总时长会漏判
     return {
       title: d.title ?? ref.bvid ?? String(ref.aid ?? ''),
-      cid: hit?.cid ?? d.cid ?? 0,
-      durationSec: hit?.duration ?? d.duration ?? 0,
+      cid: (hit ? hit.cid : d.cid) ?? 0,
+      durationSec: (hit ? hit.duration : d.duration) ?? 0,
       bvid: d.bvid ?? ref.bvid,
     };
   }
@@ -103,20 +106,59 @@ interface SubtitleEntry {
   ai_type?: number;
 }
 
+export interface SubtitleChapter {
+  from: number;
+  to?: number;
+  title: string;
+}
+
+interface PlayerSubtitlePayload {
+  subtitles: SubtitleEntry[];
+  chapters?: SubtitleChapter[];
+}
+
+function parseViewPoints(raw: unknown): SubtitleChapter[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const chapters: SubtitleChapter[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as { from?: unknown; to?: unknown; content?: unknown };
+    const from = Number(record.from);
+    const to = record.to === undefined ? undefined : Number(record.to);
+    const title = typeof record.content === 'string' ? record.content.trim() : '';
+    if (!Number.isFinite(from) || from < 0 || !title) continue;
+    chapters.push({
+      from,
+      ...(to !== undefined && Number.isFinite(to) && to >= from ? { to } : {}),
+      title,
+    });
+  }
+  if (!chapters.length) return undefined;
+  chapters.sort((a, b) => a.from - b.from);
+  return chapters;
+}
+
 /** 拉取字幕列表（wbi 签名端点，优先中文非AI → 中文AI → 任意第一条）。番剧需带 ep_id。
  *  2026-11-26 字幕错配修复：只用 wbi 签名端点，未签名端点（x/player/v2）已移除——
  *  实测（登录态，10 视频多轮）该端点约半数请求返回其他视频的字幕且元数据无法区分，
  *  签名端点 80+ 次观测零异常、报空稳定可信。
  *  报错与报空都等 2 秒重试一次（确定性错误如「视频不存在」不重试）；仍失败才上抛/返回空。 */
-async function fetchSubtitleList(bvid: string, cid: number, epId?: number): Promise<SubtitleEntry[]> {
-  const attemptOnce = async (): Promise<SubtitleEntry[]> => {
+async function fetchSubtitleList(bvid: string, cid: number, epId?: number): Promise<PlayerSubtitlePayload> {
+  const attemptOnce = async (): Promise<PlayerSubtitlePayload> => {
     const url =
       `${API}/x/player/wbi/v2?` +
       (await wbiSign({ bvid, cid, try_look: 1, ...(epId ? { ep_id: epId } : {}) }));
-    const d = (await apiGet(url)) as { subtitle?: { subtitles?: SubtitleEntry[] } };
-    return d.subtitle?.subtitles ?? [];
+    const d = (await apiGet(url)) as {
+      subtitle?: { subtitles?: SubtitleEntry[] };
+      view_points?: unknown;
+    };
+    const chapters = parseViewPoints(d.view_points);
+    return {
+      subtitles: d.subtitle?.subtitles ?? [],
+      ...(chapters ? { chapters } : {}),
+    };
   };
-  let first: SubtitleEntry[];
+  let first: PlayerSubtitlePayload;
   try {
     first = await attemptOnce();
   } catch (e) {
@@ -124,7 +166,7 @@ async function fetchSubtitleList(bvid: string, cid: number, epId?: number): Prom
     await new Promise((r) => setTimeout(r, 2000));
     return attemptOnce();
   }
-  if (first.length > 0) return first;
+  if (first.subtitles.length > 0) return first;
   // E4：空列表延迟重试一轮（AI 字幕生成延迟与接口偶发空返回通常可自愈）
   await new Promise((r) => setTimeout(r, 2000));
   return attemptOnce();
@@ -133,6 +175,7 @@ async function fetchSubtitleList(bvid: string, cid: number, epId?: number): Prom
 export interface FetchedSubtitle {
   lines: SubtitleLine[];
   lang: string;
+  chapters?: SubtitleChapter[];
 }
 
 /** 每次取字幕前独立检查登录状态，失败时返回未知，不影响字幕获取。 */
@@ -203,10 +246,12 @@ async function fetchSubtitleTracks(
     if (!r.ok) throw new Error(`字幕文件下载失败 HTTP ${r.status}`);
     const j = (await r.json()) as { body?: { from: number; to: number; content: string }[] };
     if (!j.body || j.body.length === 0) throw new Error('字幕文件内容为空');
-    const lines = j.body.map((b) => ({ from: b.from, to: b.to, content: b.content }));
+    const lines = j.body.filter((b) => Number.isFinite(b.from) && b.from >= 0 && Number.isFinite(b.to) && b.to >= b.from && typeof b.content === 'string')
+      .map((b) => ({ from: b.from, to: b.to, content: b.content }));
+    if (!lines.length) throw new Error('字幕文件缺少有效的时间或内容');
     // 字幕时长体检（取全行最晚时间——行可能乱序，末行未必最晚）：
     // 上界明显超出 → 判定别的视频的字幕；下界覆盖率不足 → 无法确认属于本视频。均拒绝使用（不猜不将就）
-    const maxT = Math.max(...lines.map((l) => Math.max(l.from, l.to)));
+    const maxT = lines.reduce((latest, line) => Math.max(latest, line.to), 0);
     if (maxT > durationSec + SUBTITLE_DURATION_TOLERANCE_SEC) {
       throw new Error(
         `B站返回的字幕不属于本视频（字幕 ${Math.round(maxT)} 秒，视频 ${Math.round(durationSec)} 秒），已拒绝使用`,
@@ -237,34 +282,38 @@ async function fetchSubtitleTracks(
     }
     throw lastErr;
   };
-  const subs = await fetchSubtitleList(bvid, cid, epId);
-  if (subs.length === 0) {
+  const firstPayload = await fetchSubtitleList(bvid, cid, epId);
+  if (firstPayload.subtitles.length === 0) {
     throw new Error('未取到字幕：B 站未返回可用的字幕（CC 或 AI 字幕）');
   }
   let firstErr: unknown;
   try {
-    return await tryAllTracks(subs);
+    const result = await tryAllTracks(firstPayload.subtitles);
+    return firstPayload.chapters ? { ...result, chapters: firstPayload.chapters } : result;
   } catch (e) {
     firstErr = e;
   }
   // 全轨失败：重取一次列表再试一轮（列表接口刚成功过，只是轨不可用；重取失败/仍空则按第一轮错误抛，
   // 不吞掉具体原因）。第二轮仍失败的错误原样上抛。
-  let subs2: SubtitleEntry[];
+  let secondPayload: PlayerSubtitlePayload;
   try {
-    subs2 = await fetchSubtitleList(bvid, cid, epId);
+    secondPayload = await fetchSubtitleList(bvid, cid, epId);
   } catch {
     throw firstErr;
   }
-  if (subs2.length === 0) throw firstErr;
-  return await tryAllTracks(subs2);
+  if (secondPayload.subtitles.length === 0) throw firstErr;
+  const result = await tryAllTracks(secondPayload.subtitles);
+  const chapters = secondPayload.chapters ?? firstPayload.chapters;
+  return chapters ? { ...result, chapters } : result;
 }
 
-/** 字幕行 → 带时间戳的文本（喂给 LLM） */
+export function formatSubtitleLine(line: SubtitleLine): string {
+  const minutes = Math.floor(line.from / 60);
+  const seconds = Math.floor(line.from % 60);
+  return `[${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}] ${line.content}`;
+}
+
+/** 字幕行 → 带时间戳的文本 */
 export function formatSubtitleText(lines: SubtitleLine[]): string {
-  const mmss = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `[${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}]`;
-  };
-  return lines.map((l) => `${mmss(l.from)} ${l.content}`).join('\n');
+  return lines.map(formatSubtitleLine).join('\n');
 }

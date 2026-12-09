@@ -39,7 +39,7 @@ async function test(name, body) {
   console.log(`PASS ${name}`);
 }
 
-await test('参考资料和模型引用同源，最多20原文，默认作者不进模型', () => {
+await test('0.5.0 目录按需模式：system 提供反馈目录且不自动重发全文或作者名，collectSources 仍提供最多20条样本', () => {
   const data = snapshot();
   const session = { messages: [{ role: 'user', content: '大家怎么看', ts: 1, stamp: { title: '视频', url, text: '网页正文' } }], videoFeedback: [data] };
   const sources = collectSources(session.messages, [], undefined, undefined, session.videoFeedback);
@@ -47,10 +47,11 @@ await test('参考资料和模型引用同源，最多20原文，默认作者不
   const system = messages[0].content;
   assert.equal(sources[0].feedback, data);
   assert.equal(sources[0].mode, 'comments');
-  assert(system.includes(sources[0].text));
-  assert(!system.includes('公开昵称'));
   assert.equal((sources[0].text.match(/\[评论 /g) ?? []).length, 20);
-  assert(messages[1].content.includes('本条提问时页面：引用2'));
+  assert(system.includes('【资料目录】'), 'system 应提供资料目录');
+  assert(system.includes('BV040qa / 视频评论') && system.includes('已存 100 条原文'), '目录应列出已存评论摘要');
+  assert(!system.includes('原文0'), '0.5.0 目录模式下旧评论原文不得自动重发进 system');
+  assert(!system.includes('公开昵称'), '默认不得把作者昵称传入模型');
 });
 
 await test('反馈摘要受预算限制，排除来源不会错误传入模型', () => {
