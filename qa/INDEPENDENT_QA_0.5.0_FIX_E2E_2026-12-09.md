@@ -14,6 +14,8 @@
 | 候选包（被测） | `.scratch/050-fix/candidate-dist/` | 2026-12-09 08:46 由当前工作区源码构建，版本 0.5.0 |
 | 基线包（对照） | `.scratch/050-fix/prefix-dist/` | 2026-12-08 21:00 的 0.5.0 构建副本（事故版本） |
 
+> 收尾说明（主控于提交后补记）：两个构建目录均为 `.scratch/` 下的临时产物，已清理。交付包 `dist/`（2026-12-09 09:40 原地构建）与 R2 被测候选包逐字节一致；基线包对应基线提交 `fe36a5a`，需要时可用 `PS_DIST=<临时目录> npm run build` 重建。
+
 运行方式：`PS_DIST=.scratch/050-fix/candidate-dist PS_QA_PROFILE=.scratch/050-fix-qa-e2e/profile node qa/harness/<套件>.mjs`，逐套件独立进程串行执行；基线对照用 `prefix-dist` + `profile-prefix`。
 
 ## 完整性核对

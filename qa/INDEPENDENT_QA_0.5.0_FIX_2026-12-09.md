@@ -12,6 +12,7 @@
   - F3 空返守卫：`emptyReplyError(finishReason, retried, outputTokens)`；`length` 且零正文不重试、报明额度新文案；`'stop'/null` 保持重试一次旧文案；detached 路径同样生效。
   - F4 工具意图：`SYSTEM_PROMPT` 增加「只总结=提问」规则；`convert_video_to_note` 描述收窄并删除「总结视频成笔记」触发说法；两者改为 `export`。
 - 修复前留底：提交对象 `4d3bbf0`（`refs/snapshots/050-prefix`），已 `git archive` 导出至 `.scratch/050-fix-qa-white/prefix-src/`（依赖沿目录向上解析仓库根 `node_modules`，无任何链接）。
+- 收尾说明（主控于提交后补记）：QA 期间源码尚未提交；现已在基线提交 `fe36a5a` 之上按功能提交为 `6273796`（F1 输出预算）、`4ab34a5`（F2 低思考档）、`33b94cd`（F3 空返守卫）、`9ebd556`（F4 工具意图）。快照引用 `refs/snapshots/050-prefix` 与 `.scratch/` 下的导出树均已清理；该快照的树与基线提交 `fe36a5a` 完全相同，复现反向验证请改用 `git archive fe36a5a`（R2 的补修前源码则由 `4ab34a5` 的 `llm.ts` 加 `9ebd556` 的 `chat.ts` 去掉 outputCap 一行还原）。
 - 全程未联网、未调用真实模型、未读取 `qa/harness/.env`、未启动浏览器；所有模型响应为合成 SSE 夹具 + stub fetch（对非模型域名一律抛错防泄漏联网）。
 
 ## 2. 完整性核对
