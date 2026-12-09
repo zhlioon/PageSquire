@@ -1014,6 +1014,17 @@ export function composeNoteTurnText(input: {
   return text;
 }
 
+/** 空返错误文案（纯函数，导出便于白盒单测）：
+ *  - finishReason 'length' 且正文零字 = 输出额度耗尽的确定性结果（2026-12-08 事故：思考型模型在最高
+ *    思考档把全部输出上限花在思考上，正文 0 字并被额度截断），重摇无法恢复，如实报出本次输出上限并给出下一步；
+ *  - 其余（'stop'/null，流被掐断等偶发空返）保持旧文案：自动重试一次后仍空才报错。 */
+export function emptyReplyError(finishReason: StreamDoneMeta['finishReason'], retried: boolean, outputTokens: number): string {
+  if (finishReason === 'length') {
+    return `模型用完了本次输出额度（${outputTokens.toLocaleString('en-US')} token）仍没有写出正文，通常是思考占满了额度。可以重发一次、换个问法，或在模型配置里换思考量更少的模型。`;
+  }
+  return `模型未返回内容${retried ? '（已自动重试一次）' : ''}，请重发或换个问法`;
+}
+
 export function registerChatPort(): void {
   chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'ps-chat') return;
@@ -1386,8 +1397,12 @@ export function registerChatPort(): void {
             }
             if (!(calls && calls.length > 0 && gen === generation)) {
               // 文字路径收尾（onError/onAbort 已各自收尾，outcome 为空即到此为止）。
-              // 空返守卫：正文零字且非正常完成（思考失控被服务端掐断，无 finish_reason）→
-              // 自动重试一次（重摇大概率恢复）；仍空则明确报错，绝不静默落空消息
+              // 空返守卫区分两种空正文（2026-12-09）：
+              // - finish_reason=length 且正文零字：输出额度被思考耗尽的确定性结果（2026-12-08 事故：
+              //   思考型模型在最高思考档把 4096 输出上限全花在思考上，正文 0 字并因额度截断），
+              //   重摇无法恢复，直接按 emptyReplyError 报明额度，不再白烧一轮重试；
+              // - 'stop'/null 的零字（思考失控被服务端掐断等偶发空返）→ 自动重试一次（重摇大概率
+              //   恢复）；仍空则按旧文案明确报错，绝不静默落空消息。
               if (outcome && gen === generation) {
                 if (deepSeekRoute && deepSeekStage === 'search' && searchNeedsAction && search?.searched && safeSearchSources(search).length > 0 && outcome.full.trim() && outcome.meta.finishReason !== 'length' && !searchUnavailable) {
                   searchAnswer = outcome.full;
@@ -1402,7 +1417,7 @@ export function registerChatPort(): void {
                 }
                 const bodyWithoutNotice = (s: string) => s.startsWith(unavailableNotice) ? s.slice(unavailableNotice.length) : s;
                 const emptyBody = !bodyWithoutNotice(outcome.full).trim() && !bodyWithoutNotice(acc).trim();
-                if (emptyBody && !emptyRetried) {
+                if (emptyBody && outcome.meta.finishReason !== 'length' && !emptyRetried) {
                   emptyRetried = true;
                   round -= 1; // 重试不占工具轮预算；本轮零文字增量，UI 无残留
                   continue;
@@ -1410,7 +1425,8 @@ export function registerChatPort(): void {
                 finalized = true;
                 stop();
                 if (emptyBody) {
-                  const errMsg = `模型未返回内容${emptyRetried ? '（已自动重试一次）' : ''}，请重发或换个问法`;
+                  // 额度数字取本次实际生效的输出上限（服务端 400 指名上限被拒降档后为降档值），元信息缺失时兜底预算值
+                  const errMsg = emptyReplyError(outcome.meta.finishReason, emptyRetried, outcome.meta.outputCap ?? budget.outputTokens);
                   if (detached) {
                     persist({ role: 'assistant', content: '', ts: Date.now(), mid: streamMid ?? undefined, error: errMsg });
                   } else {

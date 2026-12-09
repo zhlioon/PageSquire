@@ -55,6 +55,9 @@ export interface StreamDoneMeta {
   responsesOutput?: Array<Record<string, unknown>>;
   /** 本次调用的服务端用量（若服务端返回） */
   usage?: StreamUsage;
+  /** 本次最终成功那次请求实际发出的输出上限：服务端 400 指名 max_tokens/max_output_tokens
+   *  降档重试后为降档值；末档省略上限参数时不带该字段 */
+  outputCap?: number;
 }
 
 export interface StreamHandlers {
@@ -238,6 +241,8 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
   else headers.Authorization = `Bearer ${settings.llmApiKey}`;
   let res: Response | null = null;
   let failureDetail = '';
+  // 最终成功那次请求实际发出的输出上限（400 指名上限被拒降档后为降档值），经 onDone 带出
+  let outputCap: number | undefined;
   const provider = searchProvider(settings);
   let webSearch = protocol === 'responses' && !!options?.webSearch;
   let searchUnavailable = false;
@@ -248,14 +253,15 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
   try {
     for (const maxTokens of caps) {
       res = await fetch(url, { method: 'POST', headers, body: serializeRequest(protocolPayload(settings, actualMessages, protocol, tools, maxTokens, webSearch), options?.budget), signal });
-      if (res.ok) break;
+      if (res.ok) { outputCap = maxTokens; break; }
       failureDetail = await errDetail(res);
       if (res.status === 400 && webSearch && searchRejection(failureDetail)) {
         webSearch = false;
         searchUnavailable = true;
         actualMessages = [NO_SEARCH_MESSAGE, ...messages];
+        // 搜索被拒后改发不带搜索的请求：仍在同一档上限内，outputCap 不变
         res = await fetch(url, { method: 'POST', headers, body: serializeRequest(protocolPayload(settings, actualMessages, protocol, tools, maxTokens, false), options?.budget), signal });
-        if (res.ok) break;
+        if (res.ok) { outputCap = maxTokens; break; }
         failureDetail = await errDetail(res);
       }
       if (res.status !== 400 || !/max_tokens|max_output_tokens/i.test(failureDetail)) break;
@@ -407,7 +413,7 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
     const orderedOutput = [...responseItems.entries()].sort((a,b)=>a[0]-b[0]).map(([,item])=>item);
     if (protocol === 'responses' && toolCalls.length && toolCalls.every(c => orderedOutput.some(i => i.type === 'function_call' && i.call_id === c.id))) toolCalls[0].responsesOutput = orderedOutput;
     if (toolCalls.some(c => c.function.name)) handlers.onToolCalls?.(toolCalls);
-    handlers.onDone(full, { finishReason, ...(orderedOutput.length ? {responsesOutput:orderedOutput} : {}), ...(sawSearch ? {search:snapshot()} : {}), ...(usage ? {usage} : {}) });
+    handlers.onDone(full, { finishReason, ...(orderedOutput.length ? {responsesOutput:orderedOutput} : {}), ...(sawSearch ? {search:snapshot()} : {}), ...(usage ? {usage} : {}), ...(outputCap === undefined ? {} : { outputCap }) });
   } catch (e) {
     if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) handlers.onAbort?.(full);
     else handlers.onError(`流式传输中断：${e instanceof Error ? e.message : String(e)}`);
@@ -500,6 +506,8 @@ export async function streamChat(
   let res: Response | null = null;
   let httpStatus = 0;
   let httpDetail = '';
+  // 最终成功那次请求实际发出的输出上限（400 指名上限被拒降档后为降档值；末档省略参数时为 undefined），经 onDone 带出
+  let outputCap: number | undefined;
   try {
     const caps = options?.budget
       ? [...new Set([options.budget.outputTokens, Math.min(options.budget.outputTokens, 1024)])]
@@ -517,7 +525,7 @@ export async function streamChat(
         body: serializeRequest(body, options?.budget),
         signal,
       });
-      if (res.ok) break;
+      if (res.ok) { outputCap = cap; break; }
       httpStatus = res.status;
       httpDetail = await errDetail(res);
       if (options?.budget && httpStatus === 400 && capField === 'max_tokens' && /max_completion_tokens/i.test(httpDetail)) {
@@ -555,7 +563,7 @@ export async function streamChat(
     const fr = j.choices?.[0]?.finish_reason;
     if (full) handlers.onDelta(full);
     const usage = buildUsage(intField(j.usage?.prompt_tokens), intField(j.usage?.completion_tokens), intField(j.usage?.total_tokens));
-    handlers.onDone(full, { finishReason: fr === 'length' ? 'length' : fr === 'stop' ? 'stop' : null, ...(usage ? { usage } : {}) });
+    handlers.onDone(full, { finishReason: fr === 'length' ? 'length' : fr === 'stop' ? 'stop' : null, ...(usage ? { usage } : {}), ...(outputCap === undefined ? {} : { outputCap }) });
     return;
   }
 
@@ -634,7 +642,7 @@ export async function streamChat(
       const calls = [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c);
       if (calls.some((c) => c.function.name)) handlers.onToolCalls?.(calls);
     }
-    handlers.onDone(full, { finishReason, ...(usage ? { usage } : {}) });
+    handlers.onDone(full, { finishReason, ...(usage ? { usage } : {}), ...(outputCap === undefined ? {} : { outputCap }) });
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
       handlers.onAbort?.(full); // 中止：保留已生成部分，但绝不报告为完成
