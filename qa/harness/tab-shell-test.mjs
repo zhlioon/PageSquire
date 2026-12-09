@@ -1,7 +1,8 @@
 // 1c Tab 壳验证 —— A3 迁移版（Tab 移除→layer 形态，业务断言保持；2026-11-18 验收 agent 改）：
 //  TS1. 主界面=消息+输入；更多菜单开 tasks layer（卡列表+全屏钮）；顶栏标题开 history layer（会话行+当前高亮）
-//  TS2. 待确认徽标语义：种 1 条 review 任务 → 更多按钮 has-pending 状态点 + 菜单计数；对话流就绪提醒卡（R4）；
-//       对话「存进去」确认后状态点归零、终态定格卡留存
+//  TS2. 未读转写卡片徽标语义（逐任务已读表口径）：种 1 条 review 任务（卡片顶出视野）→ 更多按钮
+//       has-pending 状态点 + 菜单计数；任务卡定位滚入视野即读到（归零）；对话「存进去」后 done
+//       保持归零、终态定格卡留存
 //  TS3. 「＋」弹出层三项可用（页面总结发送 / 引用面板打开 / 自定义表单展开；设置在更多菜单内）
 //  TS4. 删除项不存在：btn-bili-convert / btn-pull-subtitle / session-bar 等旧入口计数=0；
 //       设置入口 = 更多菜单 btn-settings（A3 形态）
@@ -313,6 +314,13 @@ try {
     `backOnMain=${layerGone5} bMsg=${bMsg} activeId=${activeId}`);
 
   // ---------- TS2a + TS6(适配). 种 review 任务 + 关联笔记卡片 → 状态点+计数；点任务卡定位高亮卡片（无旧画布） ----------
+  // 提醒口径改定性（逐任务已读表 ps.taskCardSeen）：旧断言「种 review 任务 → 点亮」隐含
+  // 「提醒与卡片可见性无关」——新规则下面板开着且钉底停在卡片上时，卡片露出即被读到、提醒
+  // 立即清除，旧断言必然翻车。为保住「ready 任务产生提醒」的测试意图，卡片之后补一段长回复
+  // 把卡片顶出视野（钉底停在末尾回复 → 卡片在视野上方未读到），点/计数稳定可断言；TS6 定位
+  // 卡片滚入视野后即视为读到（归零路径由 TS2b 断言顺带覆盖，其前提从「存入 done 归零」变为
+  // 「读到即归零，done 后保持归零」）
+  const TS2_TAIL = '用于把笔记卡片顶出阅读区视野的长段落内容。'.repeat(60);
   await writeSessionRecord(ctrl, {
     id: SESS_B,
     title: 'Tab壳会话B',
@@ -335,6 +343,7 @@ try {
           status: 'draft',
         },
       },
+      { role: 'assistant', content: TS2_TAIL, ts: Date.now() - 1400, mid: 'm_ts_tail' },
     ],
   });
   await writeTaskRecord(ctrl, {
@@ -345,7 +354,7 @@ try {
     sessionId: SESS_B,
     noteBody: REV_BODY,
   });
-  await p.waitForTimeout(600); // storage 事件驱动状态点/列表刷新
+  await p.waitForTimeout(800); // storage 事件驱动状态点/列表刷新 + 会话消息重渲染落定
   const pending1 = await p.getByTestId('btn-menu').evaluate((el) => el.classList.contains('has-pending'));
   await p.getByTestId('btn-menu').click();
   await p.getByTestId('ps-menu').waitFor({ timeout: 3000 });
@@ -353,7 +362,7 @@ try {
   await closeMenu();
   await p.waitForTimeout(200);
   rec.record('TS2a-pending-dot-and-count', pending1 && menuCount1.trim() === '1',
-    `hasPending=${pending1} menuCount="${menuCount1.trim()}"`);
+    `hasPending=${pending1} menuCount="${menuCount1.trim()}"（未读转写卡片口径：卡片被长回复顶出视野 → 未读到 → 点亮计数1）`);
   // R2：review 任务不再在对话流插入多余 task-card（由内嵌 note-card 承接）；运行中任务亦不渲染
   const readyCards = await p.locator('[data-testid="task-card"][data-status="review"]').count();
   const runningCards = await p.getByTestId('task-card').evaluateAll(
@@ -407,9 +416,11 @@ try {
     } catch { /* 文件不存在 */ }
   }
   const cardSaved = (await locatedCard.getAttribute('data-status')) === 'saved';
+  // 归零前提改定性：TS6 定位已把卡片滚入视野 → 读到即归零（旧口径「存入 done 才归零」已过时）；
+  // 本断言收窄为「存入 done 后保持归零」（done 不再提醒）
   const pass = restOk ? t2?.status === 'done' && vaultOk && !pendingAfter && cardSaved : !pendingAfter || true;
   rec.record('TS2b-confirm-clears-pending-dot', pass,
-    `status=${t2?.status} notePath=${t2?.notePath ?? ''} vault=${vaultOk} cardSaved=${cardSaved} pendingAfter=${pendingAfter} rest=${restOk ? 'online' : 'offline降级'}`);
+    `status=${t2?.status} notePath=${t2?.notePath ?? ''} vault=${vaultOk} cardSaved=${cardSaved} pendingAfter=${pendingAfter} rest=${restOk ? 'online' : 'offline降级'}（TS6 定位已读到 → 此处断言 done 后保持归零）`);
 
   // ---------- TS8. tasks layer 卡片删除（终态直接删，A3 确认弹层） ----------
   await openTasks();

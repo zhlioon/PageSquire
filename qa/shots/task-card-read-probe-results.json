@@ -1,0 +1,167 @@
+[
+  {
+    "id": "C0-no-task-no-reminder",
+    "pass": true,
+    "detail": "dot=false n=0 aria=\"更多\""
+  },
+  {
+    "id": "C1-pre-card-visible-on-open",
+    "pass": true,
+    "detail": "{\"top\":282.109375,\"height\":292.71875,\"rootH\":639,\"scrollTop\":0,\"scrollH\":639}"
+  },
+  {
+    "id": "C1-card-visible-on-open-is-read",
+    "pass": true,
+    "detail": "seen={\"t1\":1796825441825} dot=false n=0"
+  },
+  {
+    "id": "C1-toolbar-badge-rule-unchanged-ready-shows-check",
+    "pass": true,
+    "detail": "badge=\"✓\" ackAt=0"
+  },
+  {
+    "id": "C1-persists-after-reload",
+    "pass": true,
+    "detail": "dot=false n=0"
+  },
+  {
+    "id": "C16-lost-seen-entry-self-heals-while-card-visible",
+    "pass": true,
+    "detail": "re-marked=true dot=false n=0"
+  },
+  {
+    "id": "C2-pre-card-above-viewport",
+    "pass": true,
+    "detail": "{\"top\":56.390625,\"height\":292.71875,\"rootH\":639,\"scrollTop\":9690,\"scrollH\":10329}"
+  },
+  {
+    "id": "C2-unseen-card-keeps-reminder",
+    "pass": true,
+    "detail": "dot=true n=1 menuCount=1 seen={} aria=更多，有1项后台任务进行中、失败或有未读的转写卡片"
+  },
+  {
+    "id": "C5-menu-open-close-does-not-ack",
+    "pass": true,
+    "detail": "ackAt 0→0"
+  },
+  {
+    "id": "C2-scroll-card-into-view-clears",
+    "pass": true,
+    "detail": "seen=true dot=false n=0"
+  },
+  {
+    "id": "C3a-12px-sliver-not-read",
+    "pass": true,
+    "detail": "seen={}"
+  },
+  {
+    "id": "C3b-below-threshold-not-read",
+    "pass": true,
+    "detail": "visible=299.5 threshold=319.5 seen={}"
+  },
+  {
+    "id": "C3c-above-threshold-is-read",
+    "pass": true,
+    "detail": "visible=349.5 seen=true"
+  },
+  {
+    "id": "C4-pre-reminder-and-badge",
+    "pass": true,
+    "detail": "dot=true badge=\"✓\""
+  },
+  {
+    "id": "C4-tasks-layer-clears-toolbar-badge-only",
+    "pass": true,
+    "detail": "badge=\"\" ackAt=1796825463985"
+  },
+  {
+    "id": "C4-tasks-layer-does-not-clear-panel-reminder",
+    "pass": true,
+    "detail": "dot=true n=1 seen={}"
+  },
+  {
+    "id": "C6a-only-visible-card-is-read",
+    "pass": true,
+    "detail": "seen={\"t6b\":1796825466293} dot=true n=1"
+  },
+  {
+    "id": "C6b-reading-second-card-clears-all",
+    "pass": true,
+    "detail": "seen={\"t6a\":1796825469289,\"t6b\":1796825466293}"
+  },
+  {
+    "id": "C7a-card-in-other-session-keeps-reminder",
+    "pass": true,
+    "detail": "dot=true n=1"
+  },
+  {
+    "id": "C7b-locate-from-tasks-layer-reads-card",
+    "pass": true,
+    "detail": "seen={\"t7\":1796825474844} cards=1"
+  },
+  {
+    "id": "C8-cross-tab-sync",
+    "pass": true,
+    "detail": "before A/B=true/true after both cleared=true seen={\"t8\":1796825482433}"
+  },
+  {
+    "id": "C9-upgrade-old-acked-counts-as-read",
+    "pass": true,
+    "detail": "seen={\"t9old\":1796825333324} firstRunKeys=ps.taskCardSeen"
+  },
+  {
+    "id": "C9-upgrade-new-still-reminds",
+    "pass": true,
+    "detail": "dot=true n=1"
+  },
+  {
+    "id": "C9-ackAt-no-longer-affects-panel",
+    "pass": true,
+    "detail": "dot=true n=1"
+  },
+  {
+    "id": "C10-failed-counts-done-cancelled-not",
+    "pass": true,
+    "detail": "dot=true n=1 aria=更多，有1项后台任务进行中、失败或有未读的转写卡片"
+  },
+  {
+    "id": "C11-ready-without-card-does-not-remind",
+    "pass": true,
+    "detail": "dot=true n=1"
+  },
+  {
+    "id": "C12-deleting-task-removes-seen-record",
+    "pass": true,
+    "detail": "wasSeen=true taskGone=true seen={}"
+  },
+  {
+    "id": "C13a-collapsed-panel-does-not-read",
+    "pass": true,
+    "detail": "seen={}"
+  },
+  {
+    "id": "C13b-expanding-and-seeing-card-reads",
+    "pass": true,
+    "detail": "seen=true"
+  },
+  {
+    "id": "C14a-layer-open-blocks-read",
+    "pass": true,
+    "detail": "seen={}"
+  },
+  {
+    "id": "C15-pre-two-tabs-bound-and-card-in-background-tab",
+    "pass": true,
+    "detail": "bound=true cardsInB=1 visibility A/B=visible/visible"
+  },
+  {
+    "id": "C15a-card-appearing-in-background-tab-not-read",
+    "pass": false,
+    "detail": "seen={\"t15\":1796825523190} visibility A/B=visible/visible"
+  },
+  {
+    "id": "C15b-front-tab-showing-card-reads",
+    "pass": true,
+    "detail": "seen=true"
+  }
+]
