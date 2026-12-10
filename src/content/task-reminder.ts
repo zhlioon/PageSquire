@@ -1,48 +1,54 @@
 // 面板后台任务提醒判定（纯函数，Node 可直接导入）：只做判定，不触碰浏览器全局、
-// 组件状态与镜像存储。「更多」按钮状态点与「后台任务」计数共用同一判定，App.tsx 不重复写条件。
+// 组件状态与镜像存储。「更多」按钮状态点、「后台任务」计数、悬浮球红点与工具栏角标
+// 共用同一套「没看过」判定，App.tsx / background 不重复写条件。
 //
-// 与旧口径的区别：旧版「新完成的转写」以 ps.taskAckAt 为时间界，打开「后台任务」层即整体
-// 清除；新版改为逐任务已读表 ps.taskCardSeen——ready 任务的笔记卡片必须在对话里被「读到」
-// （浮窗展开 + 主对话视图 + 卡片在阅读区露出足够部分）才逐张落盘清除。打开任务层、只开更多
-// 菜单、popup 任务台都不再清除面板提醒；ps.taskAckAt 仍由 ackDone 写入，但只服务工具栏角标
-// （background refreshBadge 的「新完成 ✓」时间界），面板不再消费它。
+// 现行口径（D 规则）：提醒项 = 「没看过」的 ready（转写结果卡片）与 failed（失败）。
+// 「看过」= ps.taskCardSeen 有该任务条目；落盘入口只有两个——进入后台任务（面板任务层 /
+// 全屏任务页 / 工具栏任务窗口，ackDone 把当时全部 ready/failed 记为已看）与在对话里读到
+// 笔记卡片；任务重新排队（重试/续跑）清条目，之后重新算没看过。运行中（queued/fetching/
+// transcribing/tagging/writing/waiting-rest）一律不算提醒；done、cancelled 不算。
+// 旧口径（已退役）：「新完成的转写」以 ps.taskAckAt 为时间界、打开任务层即整体清除。
 import type { Session, Task, TaskCardSeenRecord, TaskStatus } from '../shared/types';
 
-/** 任务运行态集合（R4：运行中任务不在对话流渲染卡片；launcher 呼吸态、面板「更多」状态点/计数与任务层分区共用） */
+/** 任务运行态集合（R4：运行中任务不在对话流渲染卡片；launcher 呼吸态、任务层分区共用） */
 export const RUNNING_STAGES: TaskStatus[] = ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'];
 
 /**
- * 单条任务是否算作面板提醒项：运行中、失败待重试，或未读的转写卡片。
- *
- * 「未读的转写卡片」= 状态 ready（转写完成，笔记卡片已落入会话）且已读表无该任务条目。
- * 与旧版的有意差异：面板只算 ready、不算 done——用户在对话里亲手把卡片存入笔记后变 done，
- * 不应被再次提醒；ready 一旦读到就永久算已读（逐任务条目），不因打开任务层而回退。
- *
- * ctx.seen 为 null 表示已读表尚未从存储读回（首帧防误报 R8）：先按「没有未读卡片」渲染，
- * 不先亮再灭。ctx.unsurfaceable 为 R11 防死提醒的排除集（见 findUnsurfaceableReadyIds）。
+ * 「没看过」统一判定（状态点/计数、悬浮球红点、任务层未读标记与排序、工具栏角标共用）：
+ * 状态 ready 或 failed 且已看表无该任务条目。运行中不算（D1/D5/D6）；seen 为 null 表示
+ * 已看表尚未从存储读回（首帧防误报 R8）：一律按「没有未看项」处理，不先亮再灭。
+ */
+export function isTaskUnseen(task: Task, seen: TaskCardSeenRecord | null): boolean {
+  if (task.status !== 'ready' && task.status !== 'failed') return false;
+  if (seen === null) return false;
+  return seen[task.id] === undefined;
+}
+
+/** ready 任务是否算「未读的转写卡片」（对话流读到检测的观察目标只含 ready：failed 的
+ *  提醒由「进入后台任务」清除，卡片读取路径不覆盖它）。seen=null（未读回）恒 false，与 R8 同口径 */
+export function isTaskCardUnread(task: Task, seen: TaskCardSeenRecord | null): boolean {
+  return task.status === 'ready' && isTaskUnseen(task, seen);
+}
+
+/**
+ * 单条任务是否算作面板提醒项：没看过的 ready（转写结果）或 failed（失败）。
+ * ctx.unsurfaceable 为 R11 防死提醒的排除集（见 findUnsurfaceableReadyIds），只作用于 ready——
+ * failed 的提醒由进入后台任务清除，不存在永远清不掉的死提醒。
  */
 export interface TaskReminderCtx {
-  /** 各任务卡片已读表；null = 尚未读回（R8） */
+  /** 各任务「已看」表；null = 尚未读回（R8） */
   seen: TaskCardSeenRecord | null;
   /** 永远无法在对话中出现卡片的 ready 任务 id（不计提醒，防死提醒 R11） */
   unsurfaceable?: ReadonlySet<string>;
 }
 
-/** ready 任务是否算「未读的转写卡片」。seen=null（未读回）恒 false，与 R8 首帧防误报同口径 */
-export function isTaskCardUnread(task: Task, seen: TaskCardSeenRecord | null): boolean {
-  if (task.status !== 'ready') return false;
-  if (seen === null) return false;
-  return seen[task.id] === undefined;
-}
-
 export function isTaskReminderItem(task: Task, ctx: TaskReminderCtx): boolean {
-  if (RUNNING_STAGES.includes(task.status)) return true;
-  if (task.status === 'failed') return true;
-  if (!isTaskCardUnread(task, ctx.seen)) return false;
-  return !(ctx.unsurfaceable?.has(task.id));
+  if (!isTaskUnseen(task, ctx.seen)) return false;
+  if (task.status === 'ready' && ctx.unsurfaceable?.has(task.id)) return false;
+  return true;
 }
 
-/** 面板提醒项计数：运行中 + 失败待重试 + 未读转写卡片的条数（状态点与菜单计数共用） */
+/** 面板提醒项计数：没看过的 ready + failed 条数（状态点与菜单计数共用） */
 export function taskReminderCount(tasks: Task[], ctx: TaskReminderCtx): number {
   return tasks.reduce((n, t) => (isTaskReminderItem(t, ctx) ? n + 1 : n), 0);
 }
@@ -58,26 +64,13 @@ export function isNoteCardReadEnough(visibleHeight: number, cardHeight: number, 
 }
 
 /**
- * R7 一次性升级兼容：旧规则下（打开任务层写 ps.taskAckAt）已被清除的 ready 任务直接记为已读，
- * 不在升级后重新亮起；旧规则下仍算「新完成」的（updatedAt > taskAckAt）保持未读。
- *
- * 触发条件由调用方控制：ps.taskCardSeen 键不存在（existing 传 undefined）即视为「首次以新版
- * 运行」，返回 migrated=true 且调用方须把 record 写回存储（空表也写——键的存在性即「迁移已
- * 完成」标记，此后 ps.taskAckAt 的变化不再触发迁移）。键已存在时原样透传。
- * 迁移条目的已读时刻取任务自身的 updatedAt：只作「已读」标记，无时间语义。
+ * D4 一次性升级迁移的纯函数部分：首次以新版运行时，把当时全部 ready 与 failed 任务记为已看，
+ * 只提醒之后新出现的。返回需要补条目的任务 id 列表（调用方经存储层批量落盘并写版本标记
+ * KEYS.taskSeenMigrated——ps.taskCardSeen 键在存量用户机器上已存在，键的存在性不是迁移依据，
+ * 不能再用「键是否存在」触发迁移）。条目时刻统一取执行时刻：只作「已看」标记，无时间语义。
  */
-export function migrateTaskCardSeen(
-  tasks: Task[],
-  taskAckAt: number | undefined,
-  existing: TaskCardSeenRecord | undefined,
-): { record: TaskCardSeenRecord; migrated: boolean } {
-  if (existing !== undefined) return { record: existing, migrated: false };
-  const boundary = typeof taskAckAt === 'number' ? taskAckAt : 0;
-  const record: TaskCardSeenRecord = {};
-  for (const t of tasks) {
-    if (t.status === 'ready' && t.updatedAt <= boundary) record[t.id] = t.updatedAt;
-  }
-  return { record, migrated: true };
+export function taskSeenMigrationIds(tasks: Task[]): string[] {
+  return tasks.filter((t) => t.status === 'ready' || t.status === 'failed').map((t) => t.id);
 }
 
 /**

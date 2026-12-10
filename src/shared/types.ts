@@ -297,9 +297,10 @@ export interface Task {
   cardAnchor?: number;
 }
 
-/** 任务笔记卡片已读表（ps.taskCardSeen）：taskId → 卡片在对话中被读到的时刻（ms）。
- *  条目缺失 = 尚未读到。面板「未读转写卡片」提醒的逐任务真源：读到才落盘清除，
- *  与工具栏角标的时间界 ps.taskAckAt 互不影响（详见 src/content/task-reminder.ts）。 */
+/** 任务「已看」表（ps.taskCardSeen）：taskId → 看到的时刻（ms）。条目缺失 = 没看过。
+ *  ready（转写完成）与 failed（失败）的提醒逐任务真源：进入后台任务（面板任务层 /
+ *  全屏任务页 / 工具栏任务窗口）或在对话里读到笔记卡片才落盘（D2），重新排队清条目（D3）。
+ *  面板状态点/计数、悬浮球红点与工具栏角标共用本表（详见 src/content/task-reminder.ts）。 */
 export type TaskCardSeenRecord = Record<string, number>;
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {

@@ -90,15 +90,15 @@ const SHELL_CSS = `
 .session-name svg { width: 12px; height: 12px; color: var(--ps-text-secondary); }
 .header-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 
-/* 更多按钮待处理状态点（替代旧任务 Tab 徽标） */
+/* 更多按钮待处理状态点（D9：直径 5px → 7px，右移/下移各 1px 保持原中心点与面板底色描边） */
 .more-button { position: relative; }
 .more-button.has-pending::after {
   content: "";
   position: absolute;
-  right: 5px;
-  top: 5px;
-  width: 5px;
-  height: 5px;
+  right: 4px;
+  top: 4px;
+  width: 7px;
+  height: 7px;
   background: var(--ps-action-primary);
   border-radius: 50%;
   box-shadow: 0 0 0 2px var(--ps-surface-panel);
@@ -393,6 +393,17 @@ const SHELL_CSS = `
 /* 任务卡容器（对话流内按锚点成组） */
 .task-cards { display: flex; flex-direction: column; gap: 12px; align-self: stretch; }
 .task-cards .task-card { margin-bottom: 0; }
+/* D8：任务层「本次未读」徽标（提醒色文字 + 淡底胶囊，轻量表达不加重色/阴影） */
+.task-card .task-unread {
+  flex: none;
+  font-size: var(--ps-font-caption);
+  line-height: 1;
+  padding: 3px 7px;
+  margin-top: 2px;
+  border-radius: var(--ps-radius-pill);
+  color: var(--ps-status-warning-text);
+  background: var(--ps-status-warning-surface);
+}
 /* 任务卡「轨迹 ▾」与审计轨迹（A3 卡内展开区） */
 .tc-toggle {
   font-size: var(--ps-font-caption);

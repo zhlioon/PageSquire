@@ -3,6 +3,7 @@
 import type { ChatMessage, Settings, Task } from '../shared/types';
 import { DEFAULT_TRANSCRIBE_PROMPT } from '../shared/constants';
 import { normalizeNoteTags } from '../shared/note-tags';
+import { removeTaskCardSeenEntries } from '../shared/storage';
 import {
   getSettings,
   getTasks,
@@ -259,7 +260,8 @@ async function pickNext(): Promise<Task | null> {
   return runnable[0];
 }
 
-/** 启动时复位：崩溃/重启遗留的"进行中"任务回到 queued（幂等续跑；逐条记录写，不整表覆盖） */
+/** 启动时复位：崩溃/重启遗留的"进行中"任务回到 queued（幂等续跑；逐条记录写，不整表覆盖）。
+ *  D3：重新排队顺带清「已看」条目——续跑之后再失败或再完成要重新算没看过 */
 export async function recoverStaleTasks(): Promise<void> {
   const lock = await readLock();
   if (lock && Date.now() - lock.at < LOCK_TTL) return; // 有执行器在跑，不动
@@ -267,6 +269,7 @@ export async function recoverStaleTasks(): Promise<void> {
   for (const t of tasks) {
     if (['fetching', 'transcribing', 'tagging', 'writing'].includes(t.status)) {
       await updateTask(t.id, { status: 'queued' });
+      await removeTaskCardSeenEntries([t.id]).catch(() => undefined);
     }
   }
 }
@@ -327,6 +330,7 @@ export async function stopRunningTask(taskId: string): Promise<boolean> {
  *  拒绝（重跑完成任务会重复产出笔记，运行中重跑会打乱状态机）。
  *  error 清空；partialBody/incomplete 保留（重跑前画布仍可展示上次超时的部分内容），
  *  新一轮转写成功时由 processTask 覆盖清理。
+ *  D3：重试即重新排队，顺带清该任务的「已看」条目——之后再失败或再完成重新算没看过。
  *  返回 false = 任务不存在或不在可重跑状态。 */
 export async function retryTask(taskId: string): Promise<boolean> {
   const t = await getTaskRecord(taskId);
@@ -334,6 +338,8 @@ export async function retryTask(taskId: string): Promise<boolean> {
   const reason = t.error;
   const attempts = (t.attempts ?? 1) + 1;
   await updateTask(taskId, { status: 'queued', attempts, error: undefined });
+  // D3：重试清「已看」条目——之后再失败或再完成重新算没看过（重新亮提醒）
+  await removeTaskCardSeenEntries([taskId]).catch(() => undefined);
   await addStep(taskId, '重新入队', `第 ${attempts} 次尝试${reason ? `（上次失败：${reason.slice(0, 80)}）` : ''}`);
   return true;
 }

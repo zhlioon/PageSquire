@@ -4,8 +4,10 @@
 //     管线以 SW 为主执行器（20s 心跳保活），offscreen 仍按规格创建并经 storage 锁竞争，
 //     两方互斥、任一存活即可驱动队列。
 import {
+  ensureTaskCardSeenMigrated,
   getSettings,
   getTasks,
+  markTaskCardsSeen,
   onStorageChanged,
   sweepOrphans,
   KEYS,
@@ -58,6 +60,7 @@ import {
 void chrome.storage.sync.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => undefined);
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
+import { RUNNING_STAGES, isTaskUnseen } from '../content/task-reminder';
 import { cleanBiliTitle, sanitizeFileName, localDateTime, normalizeDir } from '../shared/util';
 
 setPipelineOwner('sw');
@@ -80,6 +83,9 @@ chrome.runtime.onStartup.addListener(() => {
 // 冷启动自愈（验收缺陷 #1/#2 的恢复兜底）：SW 被 idle 回收后由消息/alarm 唤醒时，
 // onInstalled/onStartup 都不会触发——此前 writing/tagging 在制任务无人复位（pickNext 只认 queued），
 // waiting-rest 轮询器也随 SW 一起死亡。每次 SW 脚本求值都执行一次复位+续跑（幂等，锁新鲜时跳过）。
+// 注意 D4 迁移不在这里跑：冷唤醒无「首次以新版运行」语义，若标记被测试/清场移除，
+// 唤醒即迁移会把此后播种的任务误收编为已看；迁移只在 bootstrap（onInstalled/onStartup）
+// 与面板挂载执行
 void recoverStaleTasks()
   .then(() => kickPipeline())
   .catch(() => undefined);
@@ -102,6 +108,8 @@ async function cleanupSessions(): Promise<void> {
 /** 启动引导：旧格式迁移 + 孤儿调和 → 清理过期会话 → 复位崩溃遗留任务 → 本地续跑 + 重建 offscreen → 刷新角标 + 补配 popup */
 async function bootstrap(): Promise<void> {
   await sweepOrphans().catch(() => undefined);
+  // D4 一次性升级迁移（幂等）：升级后先于面板挂载落盘「已看」，角标不因旧任务先亮再灭
+  await ensureTaskCardSeenMigrated().catch(() => undefined);
   await cleanupSessions().catch(() => undefined);
   await recoverStaleTasks();
   kickPipeline();
@@ -393,25 +401,30 @@ async function kickOffscreen(): Promise<void> {
 }
 
 // ---- 角标 ----
-/** 图标角标状态化：失败 > 进行中 > 新完成（以最近查看后台任务时间为界）。 */
+/** 图标角标状态化（D6）：没看过的失败「!」> 进行中数字 > 没看过的完成「✓」；看过即消。
+ *  「没看过」与运行态判定复用 content/task-reminder.ts 的同一套纯函数（状态点/计数、悬浮球
+ *  红点与角标共用）；「看过」= ps.taskCardSeen 有该任务条目（进入后台任务 ackDone 批量落盘，
+ *  或面板里读到笔记卡片逐张落盘）。旧的时间界 ps.taskAckAt 已退役。 */
 async function refreshBadge(): Promise<void> {
   const tasks = await getTasks();
   const all = Object.values(tasks);
-  const running = all.filter((t) =>
-    ['queued', 'fetching', 'transcribing', 'tagging', 'writing', 'waiting-rest'].includes(t.status),
-  );
-  const failed = all.filter((t) => t.status === 'failed');
-  const ackAt = ((await chrome.storage.local.get(KEYS.taskAckAt))[KEYS.taskAckAt] as number) ?? 0;
-  const newDone = all.filter((t) => (t.status === 'ready' || t.status === 'done') && t.updatedAt > ackAt);
+  const rawSeen = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen];
+  // 键不存在（undefined）/异常形态一律按空表处理——这是实时读取，「键不存在 = 还没人看过」，
+  // 不能传 null：null 是 isTaskUnseen 的 R8 首帧语义（已看表尚未读回 → 一律按没有未看项），
+  // 只适用于面板挂载首帧，会让角标在表被清空后永远不算未看
+  const seen: Record<string, number> = rawSeen && typeof rawSeen === 'object' ? (rawSeen as Record<string, number>) : {};
+  const running = all.filter((t) => RUNNING_STAGES.includes(t.status));
+  const unseenFailed = all.filter((t) => t.status === 'failed' && isTaskUnseen(t, seen));
+  const unseenReady = all.filter((t) => t.status === 'ready' && isTaskUnseen(t, seen));
   let text = '';
   let color = '#ae473a';
-  if (failed.length > 0) {
+  if (unseenFailed.length > 0) {
     text = '!';
     color = '#ef4444';
   } else if (running.length > 0) {
     text = String(running.length);
     color = '#ae473a';
-  } else if (newDone.length > 0) {
+  } else if (unseenReady.length > 0) {
     text = '✓';
     color = '#10b981';
   }
@@ -420,11 +433,13 @@ async function refreshBadge(): Promise<void> {
 }
 
 onStorageChanged((key) => {
-  // 任务索引（入队/删除）或任意任务记录键（状态推进，R5 记录级写）都刷新角标并续跑管线
+  // 任务索引（入队/删除）或任意任务记录键（状态推进，R5 记录级写）都刷新角标并续跑管线；
+  // 已看表变化（ackDone 批量落盘 / 面板读到卡片逐张落盘）→ 「!」/「✓」看过即消（D6）
   if (key === KEYS.tasks || key.startsWith('ps.t.')) {
     void refreshBadge();
     kickPipeline(); // SW 自踢：offscreen storage 监听在本环境不可用（决策日志 #D10）
   }
+  if (key === KEYS.taskCardSeen) void refreshBadge();
 });
 
 // ---- 模型配置（浮窗入口）----
@@ -849,8 +864,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case 'task.ackDone': {
-        // 用户已打开任务台：记录时间，"新完成 ✓"角标以此为界清除
-        await chrome.storage.local.set({ [KEYS.taskAckAt]: Date.now() });
+        // 用户已打开后台任务（面板任务层 / 面板「全屏打开」的任务页 / 工具栏任务窗口，
+        // D2 入口①）：把当前全部 ready/failed 任务记为已看——页面开着期间任务有变化时
+        // 入口会重发本消息，新出现的也算看过；随后刷新角标，未看的「!」/「✓」一并消除。
+        // 旧实现写 ps.taskAckAt 时间界，已退役
+        const all = Object.values(await getTasks());
+        await markTaskCardsSeen(all.filter((t) => t.status === 'ready' || t.status === 'failed').map((t) => t.id));
         await refreshBadge();
         sendResponse({ ok: true });
         return;

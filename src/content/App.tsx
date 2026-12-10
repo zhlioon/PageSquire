@@ -42,6 +42,7 @@ import {
   getTaskIndex,
   getTaskRecord,
   deleteTask,
+  ensureTaskCardSeenMigrated,
   markTaskCardSeen,
   onStorageChanged,
   sweepOrphans,
@@ -97,7 +98,7 @@ import {
   findUnsurfaceableReadyIds,
   isNoteCardReadEnough,
   isTaskCardUnread,
-  migrateTaskCardSeen,
+  isTaskUnseen,
   taskReminderCount,
 } from './task-reminder';
 import { BLUR_COLLAPSE_DEBOUNCE_MS, shouldCollapseOnBlur } from './collapse-rule';
@@ -336,10 +337,11 @@ export function App({ setHostPos, drainPending }: Props) {
   const scrollSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 任务队列快照（storage 事件驱动刷新；tasks layer 与对话内任务卡数据源） */
   const [tasks, setTasks] = useState<Task[]>([]);
-  /** 各任务笔记卡片已读表（ps.taskCardSeen）：「未读转写卡片」提醒的逐任务真源——ready 任务
-   *  的卡片必须在对话里被读到才逐条落盘清除（R2/R3），与工具栏角标的 ps.taskAckAt 互不影响
-   *  （后者只服务 refreshBadge 的「新完成 ✓」，见 task-reminder.ts 模块说明）。
-   *  首帧防误报（R8）：null = 尚未从存储读回，一律按「没有未读卡片」渲染，不先亮再灭 */
+  /** 各任务「已看」表（ps.taskCardSeen）：任务提醒的逐任务真源——ready（转写结果）/failed
+   *  （失败）只有进入后台任务（ackDone 批量落盘）或在对话里读到笔记卡片（R2/R3）才算看过
+   *  （D2），重新排队清条目（D3）；面板状态点/计数、悬浮球红点与工具栏角标共用（见
+   *  task-reminder.ts 模块说明）。
+   *  首帧防误报（R8）：null = 尚未从存储读回，一律按「没有未读项」渲染，不先亮再灭 */
   const [taskCardSeen, setTaskCardSeen] = useState<TaskCardSeenRecord | null>(null);
   /** 当前处于原位编辑态的笔记卡片键（同一时刻至多一张，参与 Esc 逐层关闭） */
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
@@ -377,6 +379,16 @@ export function App({ setHostPos, drainPending }: Props) {
   const cardAnchorRef = useRef<Map<string, number>>(new Map());
   /** 卡片「轨迹 ▾」展开集合（按任务 id） */
   const [auditOpen, setAuditOpen] = useState<Set<string>>(new Set());
+  /** D8 任务层「本次未读」快照：打开层时记入当时的全部未看任务（ready/failed 且已看表无
+   *  条目；seen 未读回时按全部 ready/failed 处理——ack 同样会全量落盘），层开着期间新转入
+   *  ready/failed 的任务也并入；「未读」标记与分区置顶只消费这份快照，关层即清。打开即
+   *  ack（D2），此后已看表里不再有这些条目，快照是列表标记的唯一来源 */
+  const [paneUnreadIds, setPaneUnreadIds] = useState<Set<string>>(() => new Set());
+  /** 层打开时刻的任务状态基线（D8：层开着期间的状态迁移靠它与已看表竞速兜底——ack 落盘
+   *  可能在「新转入 ready/failed」与快照合并之间抢先完成，基线比对保证迁移任务不漏标） */
+  const paneOpenStatusRef = useRef<Map<string, TaskStatus> | null>(null);
+  /** 从「更多」菜单的「后台任务」进入任务层时置位：层渲染后滚到第一条未读（D8） */
+  const openTasksScrollUnreadRef = useRef(false);
   /** 上一帧任务状态快照（判定「转入 review/failed」：非就绪 → 就绪才入可见集） */
   const prevStatusRef = useRef<Map<string, TaskStatus>>(new Map());
   /** R3 运行中任务「先停后删」窗口期（按钮显示"停止中…"并禁用） */
@@ -516,30 +528,19 @@ export function App({ setHostPos, drainPending }: Props) {
         await refreshSessions(true);
         setSessionsReady(true);
         void refreshTasks();
-        // 卡片已读表读回 + R7 一次性升级兼容：ps.taskCardSeen 键不存在 = 首次以新版运行，
-        // 按 ps.taskAckAt 旧口径把已被清除的 ready 任务记为已读（migrateTaskCardSeen），并把
-        // 迁移结果（含空表）写回——键的存在性即「迁移已完成」，此后 taskAckAt 变化不再触发。
-        // 读回失败保持 null（R8：按没有未读卡片处理），下次挂载重试
+        // 「已看」表读回 + D4 一次性升级迁移：首次以新版运行时（版本标记
+        // ps.taskCardSeenMigrated 缺失）把当时全部 ready/failed 任务记为已看，只提醒之后
+        // 新出现的。旧版按 ps.taskAckAt 分界的 R7 迁移退役；ps.taskCardSeen 键在存量用户
+        // 机器上已存在，键的存在性不是迁移依据。background 启动也会跑同一迁移（幂等，
+        // 保证工具栏角标不在面板挂载前先亮旧任务）。读回失败保持 null（R8：按没有未读
+        // 卡片处理），下次挂载重试
         void (async () => {
           try {
+            await ensureTaskCardSeenMigrated();
             const raw = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
               | TaskCardSeenRecord
               | undefined;
-            if (raw !== undefined) {
-              setTaskCardSeen(raw);
-              return;
-            }
-            const [ackV, taskMap] = await Promise.all([
-              chrome.storage.local.get(KEYS.taskAckAt),
-              getTasks(),
-            ]);
-            const { record, migrated } = migrateTaskCardSeen(
-              Object.values(taskMap),
-              ackV[KEYS.taskAckAt] as number | undefined,
-              undefined,
-            );
-            if (migrated) await chrome.storage.local.set({ [KEYS.taskCardSeen]: record });
-            setTaskCardSeen(record);
+            setTaskCardSeen(raw && typeof raw === 'object' ? raw : {});
           } catch {
             // 存储异常时保持未读回状态（R8 口径），不阻塞挂载其余流程
           }
@@ -2852,13 +2853,45 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => {
     if (layer) layerRef.current?.focus({ preventScroll: true });
   }, [layer]);
-  // 浮窗内「后台任务」层沿用旧 ack 行为：打开即发 task.ackDone 写 ps.taskAckAt，层保持打开
-  // 期间任务列表有变化重发（消息与口径均与 popup 任务台一致，见 src/popup/App.tsx）。统一按
+  // D8 任务层「本次未读」快照（声明在 ack effect 之前：同一提交内先拍快照、后发 ack，
+  // 快照拿到的是 ack 落盘前的未看集合）。打开时把当时的全部未看 ready/failed 记入快照，
+  // 层开着期间新转入 ready/failed 的也并入（基线比对与已看表竞速兜底）；关层即清
+  useEffect(() => {
+    if (layer !== 'tasks') {
+      paneOpenStatusRef.current = null;
+      setPaneUnreadIds((s) => (s.size > 0 ? new Set<string>() : s));
+      return;
+    }
+    if (paneOpenStatusRef.current === null) {
+      paneOpenStatusRef.current = new Map(tasks.map((t) => [t.id, t.status]));
+      const snap = new Set<string>();
+      for (const t of tasks) {
+        if (t.status !== 'ready' && t.status !== 'failed') continue;
+        // seen 未读回（null）时按全部 ready/failed 处理：ack 同样会全量落盘，标记口径一致
+        if (taskCardSeen === null || isTaskUnseen(t, taskCardSeen)) snap.add(t.id);
+      }
+      setPaneUnreadIds(snap);
+      return;
+    }
+    const baseline = paneOpenStatusRef.current;
+    setPaneUnreadIds((s) => {
+      let next: Set<string> | null = null;
+      const ensure = () => (next ??= new Set(s));
+      for (const t of tasks) {
+        if (t.status !== 'ready' && t.status !== 'failed') continue;
+        if ((baseline.get(t.id) !== t.status || isTaskUnseen(t, taskCardSeen)) && !s.has(t.id)) {
+          ensure().add(t.id);
+        }
+      }
+      return next ?? s;
+    });
+  }, [layer, tasks, taskCardSeen]);
+
+  // 进入后台任务＝记为已看（D2 入口①）：打开任务层即发 task.ackDone，后台把当前全部
+  // ready/failed 任务批量落盘「已看」；层保持打开期间任务列表有变化重发（消息与口径均与
+  // popup 任务台一致，见 src/popup/App.tsx），页面开着期间新完成/新失败的也算看过。统一按
   // layer==='tasks' 处理，菜单「后台任务」与 locateTaskCard 无 taskId 兜底两个入口都被覆盖。
-  // 它现在只清工具栏角标的「新完成 ✓」（refreshBadge 以 ps.taskAckAt 为界）；面板自己的
-  // 「未读转写卡片」提醒不再消费 ps.taskAckAt，改由逐任务已读表 ps.taskCardSeen 决定
-  // （卡片被读到才清除，见下方 IntersectionObserver effect 与 task-reminder.ts），
-  // 因此打开任务层不清面板提醒（R5）
+  // 面板状态点/计数、悬浮球红点与工具栏角标都随已看表落盘消除（判定见 task-reminder.ts）
   useEffect(() => {
     if (layer !== 'tasks') return;
     void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
@@ -2867,6 +2900,27 @@ export function App({ setHostPos, drainPending }: Props) {
         void chrome.runtime.sendMessage({ type: 'task.ackDone' }).catch(() => undefined);
       }
     });
+  }, [layer]);
+
+  // D8：从「更多」菜单的「后台任务」进入时滚到第一条未读（无未读回顶部）。未读标记由
+  // 快照驱动，DOM 在快照 setState 后的重渲染落定，短轮询等标记出现再滚
+  useEffect(() => {
+    if (layer !== 'tasks' || !openTasksScrollUnreadRef.current) return;
+    openTasksScrollUnreadRef.current = false;
+    let tries = 0;
+    const timer = setInterval(() => {
+      tries++;
+      const content = panelRef.current?.querySelector<HTMLElement>('[data-testid="ps-tasks-layer"] .layer-content');
+      if (!content) {
+        if (tries >= 10) clearInterval(timer);
+        return;
+      }
+      const first = content.querySelector<HTMLElement>('[data-unread="1"]');
+      if (first) first.scrollIntoView({ block: 'center' });
+      else content.scrollTop = 0;
+      clearInterval(timer);
+    }, 60);
+    return () => clearInterval(timer);
   }, [layer]);
   useEffect(() => {
     if (askConfirm || editConfirm) askCancelRef.current?.focus();
@@ -2881,18 +2935,19 @@ export function App({ setHostPos, drainPending }: Props) {
     () => (sessionsReady ? findUnsurfaceableReadyIds(tasks, sessions) : EMPTY_TASK_SET),
     [sessionsReady, tasks, sessions],
   );
-  /** 面板内更多按钮状态点与「后台任务」计数：运行中、失败待重试与未读的转写卡片，
-   *  判定收敛在 task-reminder.ts（状态点与计数共用）。与旧口径的区别：旧版「新完成」按
-   *  ps.taskAckAt 时间界、打开任务层即清除；新版按逐任务已读表，必须在对话里读到笔记卡片
-   *  才清除（R2-R5）。面板有意只算 ready 不算 done——用户把卡片存入笔记后不应被再次提醒 */
+  /** 面板内更多按钮状态点与「后台任务」计数（D1）：只统计「没看过」的转写结果（ready）
+   *  与失败（failed）——运行中一律不算，done/cancelled 不算；两个清除入口是进入后台任务
+   *  与在对话里读到笔记卡片（D2）。判定收敛在 task-reminder.ts（状态点、计数、悬浮球红点
+   *  与工具栏角标共用）。面板有意只算 ready 不算 done——用户把卡片存入笔记后不应被提醒 */
   const menuTaskCount = taskReminderCount(tasks, { seen: taskCardSeen, unsurfaceable: unsurfaceableCards });
   const hasPendingDot = menuTaskCount > 0;
   /** 当前使用的模型配置（输入区切换入口按钮文字；脱敏条目） */
   const activeModelEntry = modelInfo?.profiles.find((p) => p.id === modelInfo.activeId);
   /** D6 两态（仅收起态 launcher）：活动中 = 回答生成中或后台任务运行中（光晕呼吸，不渲染红点差异） */
   const ballActive = streaming || hasRunning;
-  /** D6 两态：有新事项 = 尚未读到的回答（红点常亮，读到主对话底部清除） */
-  const hasBallDot = unread;
+  /** D5：红点 = 有未读回答 **或** 有没看过的转写结果/失败；进行中只呼吸不亮点。
+   *  点球只展开面板不算看过——要进后台任务或读到卡片才灭 */
+  const hasBallDot = unread || menuTaskCount > 0;
 
   if (!anchorReady) {
     // 球位锚点未就绪（新标签页/存储禁用/旧格式纯 '1' 镜像的首帧）：chrome.storage 只能异步读，
@@ -2916,7 +2971,8 @@ export function App({ setHostPos, drainPending }: Props) {
           onClick={onBallClick}
         >
           <Logo class="logo" size={20} />
-          {/* D6：有新事项（尚未读到的回答）→ 红点常亮，读到主对话底部清除（无脉动）；
+          {/* D5：红点 = 尚未读到的回答（读到主对话底部清除）或没看过的转写结果/失败
+              （进入后台任务或读到卡片才清除；点球只展开面板不算看过，无脉动）；
               E8：活动中（生成中或任务运行中）→ is-generating 光晕呼吸（reduced-motion 下 CSS 降级为常态） */}
           {hasBallDot && <span class="ball-dot" data-testid="ball-dot" />}
         </button>
@@ -3344,9 +3400,17 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }
 
-  /** 当前任务完整保留，最近完成只展示最近 30 项。 */
-  const taskPaneList = tasks.filter((t) => RUNNING_STAGES.includes(t.status) || t.status === 'failed').sort((a, b) => b.createdAt - a.createdAt);
-  const completedTasks = tasks.filter((t) => !RUNNING_STAGES.includes(t.status) && t.status !== 'failed').sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
+  /** 当前任务完整保留，最近完成只展示最近 30 项。
+   *  D8：本次未看（快照）的任务排到所在分区最前，其余保持原排序；30 条上限先保未看项——
+   *  未看的完成项比 30 条新的已完成更旧时也要可见（否则「⋯」亮着、点菜单却滚不到它）。 */
+  const paneUnreadFirst = (list: Task[]): Task[] => {
+    const head = list.filter((t) => paneUnreadIds.has(t.id));
+    return head.length > 0 ? [...head, ...list.filter((t) => !paneUnreadIds.has(t.id))] : list;
+  };
+  const taskPaneList = paneUnreadFirst(tasks.filter((t) => RUNNING_STAGES.includes(t.status) || t.status === 'failed').sort((a, b) => b.createdAt - a.createdAt));
+  const completedBase = tasks.filter((t) => !RUNNING_STAGES.includes(t.status) && t.status !== 'failed').sort((a, b) => b.updatedAt - a.updatedAt);
+  const completedUnread = completedBase.filter((t) => paneUnreadIds.has(t.id));
+  const completedTasks = [...completedUnread, ...completedBase.filter((t) => !paneUnreadIds.has(t.id)).slice(0, Math.max(0, 30 - completedUnread.length))];
 
   // ---- 渲染 ----
 
@@ -3395,7 +3459,7 @@ export function App({ setHostPos, drainPending }: Props) {
             class={`icon-button more-button${hasPendingDot ? ' has-pending' : ''}`}
             ref={moreBtnRef}
             data-testid="btn-menu"
-            aria-label={hasPendingDot ? `更多，有${menuTaskCount}项后台任务进行中、失败或有未读的转写卡片` : '更多'}
+            aria-label={hasPendingDot ? `更多，有${menuTaskCount}项没看过的后台任务` : '更多'}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-controls="ps-menu"
@@ -3419,7 +3483,15 @@ export function App({ setHostPos, drainPending }: Props) {
       {/* 更多菜单：后台任务 / 设置 */}
       {menuOpen && (
         <div class="more-menu" id="ps-menu" data-testid="ps-menu" role="menu" aria-label="更多操作">
-          <button role="menuitem" data-testid="btn-tasks" onClick={() => openLayer('tasks')}>
+          {/* D8：从菜单进入任务层时滚到第一条未读 */}
+          <button
+            role="menuitem"
+            data-testid="btn-tasks"
+            onClick={() => {
+              openTasksScrollUnreadRef.current = true;
+              openLayer('tasks');
+            }}
+          >
             <span>后台任务</span>
             {menuTaskCount > 0 && <span class="menu-count">{menuTaskCount}</span>}
           </button>
@@ -3432,7 +3504,6 @@ export function App({ setHostPos, drainPending }: Props) {
             }}
           >
             <span>设置</span>
-            <span aria-hidden="true">↗</span>
           </button>
         </div>
       )}
@@ -4207,6 +4278,7 @@ export function App({ setHostPos, drainPending }: Props) {
                   onDelete={() => onCardDelete(t)}
                   onStop={(id) => void stopTask(id)}
                   stopping={stoppingIds.has(t.id)}
+                  unreadMark={paneUnreadIds.has(t.id)}
                 />
               ))}
               {completedTasks.length > 0 && <h3>最近完成</h3>}
@@ -4219,6 +4291,7 @@ export function App({ setHostPos, drainPending }: Props) {
                   onLocate={() => void locateTaskCard(t.id)}
                   onOpenNote={(p) => void openNote(p)}
                   onDelete={() => onCardDelete(t)}
+                  unreadMark={paneUnreadIds.has(t.id)}
                 />
               ))}
             </div>
@@ -4897,7 +4970,9 @@ function TaskSteps({ task }: { task: Task }) {
 
 /** R4/A3 任务卡（对话流按 D2 锚点插入 + tasks layer 列表共用）：整卡 task-open 覆盖按钮
  *  点击定位对应会话内的笔记卡片；删除右上角 32px（与停止/重新转写/打开笔记同级不嵌套）；
- *  「轨迹 ▾」可展开审计轨迹。运行中任务在所属对话与后台任务列表中均可停止。 */
+ *  「轨迹 ▾」可展开审计轨迹。运行中任务在所属对话与后台任务列表中均可停止。
+ *  unreadMark 仅任务层传入（D8「本次未读」快照）：渲染「未读」徽标并落 data-unread 供
+ *  菜单入口滚动定位；对话流里的任务卡不受影响。 */
 function TaskCard({
   task,
   auditOpen,
@@ -4908,6 +4983,7 @@ function TaskCard({
   onDelete,
   onStop,
   stopping = false,
+  unreadMark = false,
 }: {
   task: Task;
   auditOpen: boolean;
@@ -4919,6 +4995,8 @@ function TaskCard({
   /** 停止运行中的任务 */
   onStop?: (taskId: string) => void;
   stopping?: boolean;
+  /** D8：任务层「本次未读」标记（关层即清，由快照而非已看表驱动） */
+  unreadMark?: boolean;
 }) {
   const t = task;
   const running = RUNNING_STAGES.includes(t.status);
@@ -4939,7 +5017,13 @@ function TaskCard({
             ? `失败：${t.error ?? '未知原因'}`
             : taskStageDesc(t);
   return (
-    <article class="task-card" data-testid="task-card" data-task-id={t.id} data-status={t.status}>
+    <article
+      class="task-card"
+      data-testid="task-card"
+      data-task-id={t.id}
+      data-status={t.status}
+      {...(unreadMark ? { 'data-unread': '1' } : {})}
+    >
       <button
         class="task-open"
         aria-label={`${hint}：${t.title}`}
@@ -4948,6 +5032,7 @@ function TaskCard({
       />
       <div class="task-header">
         <span>{t.title}</span>
+        {unreadMark && <span class="task-unread" data-testid="task-unread">未读</span>}
         <span class={`task-status ${t.status}`}>{TASK_STATUS_LABEL[t.status]}</span>
       </div>
       <p>

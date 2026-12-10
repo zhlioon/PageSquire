@@ -13,11 +13,14 @@ export const KEYS = {
   tasks: 'ps.tasks',
   ui: 'ps.ui',
   quickCommands: 'ps.quickCommands',
-  /** 用户最近一次查看任务台的时间（角标"新完成 ✓"以此为界） */
-  taskAckAt: 'ps.taskAckAt',
-  /** 任务笔记卡片已读表（Record<taskId, number>）：面板「未读转写卡片」提醒读到才清除的
-   *  逐任务落盘（与 taskAckAt 互不影响——后者只服务工具栏角标，不再被面板消费） */
+  /** 任务「已看」表（Record<taskId, number>）：提醒（面板状态点/计数、悬浮球红点、工具栏角标）
+   *  的逐任务落盘——ready（转写完成）与 failed（失败）只有「进入后台任务」或在对话里读到
+   *  笔记卡片才算看过（D2）；重新排队清条目（D3）。旧时间界键 ps.taskAckAt 已退役 */
   taskCardSeen: 'ps.taskCardSeen',
+  /** 「已看」表口径的一次性升级标记（D4）：首次以新版运行时把当时全部 ready/failed 任务记为
+   *  已看，只提醒之后新出现的。用户机器上 ps.taskCardSeen 键已存在（可能为空表），不能拿键
+   *  的存在性当标记，须用本键（写 true 即迁移完成，多标签页并发写同值幂等） */
+  taskSeenMigrated: 'ps.taskCardSeenMigrated',
   /** F3：连接验证状态（llm/rest 各自 {at, ok, baseUrl?, model?, apiKeyFp?}；apiKeyFp 为 key 指纹非明文），
    *  修改字段（含 API Key）后转"待重新验证" */
   verifyState: 'ps.verifyState',

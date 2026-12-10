@@ -28,7 +28,8 @@ export function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [doneCapped, setDoneCapped] = useState(false);
 
-  // 队列刷新（每次刷新顺带 ack：任务台开着时用户正看着队列，不算"未读完成"）
+  // 队列刷新（每次刷新顺带 ack：任务台开着时用户正看着队列，ackDone 把全部 ready/failed
+  // 任务记为已看——面板状态点/计数、悬浮球红点与工具栏角标随之消除，D2 入口①）
   // R5：任务索引（ps.tasks）与任意任务记录键（ps.t.<id>）变化都刷新；挂载时做一次孤儿调和
   useEffect(() => {
     void sweepOrphans().catch(() => undefined);

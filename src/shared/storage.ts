@@ -367,7 +367,7 @@ export async function deleteTask(id: string): Promise<void> {
   await removeTaskCardSeenEntries([id]).catch(() => undefined);
 }
 
-// ===================== 任务卡片已读表（ps.taskCardSeen） =====================
+// ===================== 任务「已看」表（ps.taskCardSeen） =====================
 
 // 本上下文内对该表的整表写共用一条串行队列：逐个排队执行、互不重叠——标记与标记、
 // 标记与删除清理之间都不会交错出「过期读取的整表写互相覆盖」的丢条目窗口。操作抛错
@@ -379,9 +379,9 @@ function enqueueSeenWrite<T>(op: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** 标记某任务卡片已读。幂等（已有条目直接返回，保留第一次的时刻）。
+/** 标记某任务卡片已看（读到笔记卡片路径，D2 入口②）。幂等（已有条目直接返回，保留第一次的时刻）。
  *  并发保证分两层：
- *  - 同一上下文内：所有对已读表的写经串行队列逐个执行，不重叠、不丢（白盒单测覆盖
+ *  - 同一上下文内：所有对已看表的写经串行队列逐个执行，不重叠、不丢（白盒单测覆盖
  *    ≥8 路并发标记、标记与删除并发）；
  *  - 跨上下文（多标签页同时整表写）的极端时序：对方基于过期读取的整表写在本方回读校验
  *    通过之后才落盘，可能丢一条，回读校验防不住该窗口。面板一侧自愈：卡片此时仍在视野内，
@@ -407,8 +407,34 @@ export async function markTaskCardSeen(taskId: string, at = Date.now()): Promise
   });
 }
 
-/** 从已读表移除条目（读-改-写；键不存在或无命中时不写）。与标记共用同一串行队列 */
-async function removeTaskCardSeenEntries(ids: string[]): Promise<void> {
+/** 批量记为已看：一次读-改-写把多个 taskId 补齐（进入后台任务的 ackDone 用——一次开层
+ *  可能把全部 ready/failed 任务记为已看，逐条调用会放大读-改-写次数）。幂等（已有条目
+ *  保留原时刻）。并发保证与 markTaskCardSeen 相同：同上下文走同一条串行队列；跨上下文
+ *  的极端时序用有界重试的回读校验兜底（见 markTaskCardSeen 注释） */
+export async function markTaskCardsSeen(taskIds: string[], at = Date.now()): Promise<void> {
+  if (taskIds.length === 0) return;
+  return enqueueSeenWrite(async () => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const cur = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
+        | TaskCardSeenRecord
+        | undefined;
+      const record: TaskCardSeenRecord = cur && typeof cur === 'object' ? { ...cur } : {};
+      const missing = taskIds.filter((id) => record[id] === undefined);
+      if (missing.length === 0) return;
+      for (const id of missing) record[id] = at;
+      await chrome.storage.local.set({ [KEYS.taskCardSeen]: record });
+      const back = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
+        | TaskCardSeenRecord
+        | undefined;
+      if (back && typeof back === 'object' && taskIds.every((id) => back[id] !== undefined)) return;
+    }
+  });
+}
+
+/** 从已看表移除条目（读-改-写；键不存在或无命中时不写）。与标记共用同一串行队列。
+ *  两个调用方：任务删除顺带清条目（R10，条目只增无益）、任务重新排队清条目（D3：
+ *  重试/续跑之后再失败或再完成重新算没看过） */
+export async function removeTaskCardSeenEntries(ids: string[]): Promise<void> {
   return enqueueSeenWrite(async () => {
     const cur = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
       | TaskCardSeenRecord
@@ -424,6 +450,29 @@ async function removeTaskCardSeenEntries(ids: string[]): Promise<void> {
       next[k] = v;
     }
     if (changed) await chrome.storage.local.set({ [KEYS.taskCardSeen]: next });
+  });
+}
+
+/** D4 一次性升级迁移：首次以「按已看表判定提醒」的新版运行时，把当时全部 ready/failed
+ *  任务记为已看（只提醒之后新出现的），以 KEYS.taskSeenMigrated 为版本标记。ps.taskCardSeen
+ *  键在存量用户机器上已存在（可能为空表），键的存在性不再是迁移依据。同一上下文内经串行
+ *  队列执行；多标签页并发也幂等——记已看是单调合并、标记写入同值，交错只会多写一次等价内容。
+ *  顺带尽力清除退役的 ps.taskAckAt（失败不阻塞）。返回是否本次执行了迁移 */
+export async function ensureTaskCardSeenMigrated(): Promise<boolean> {
+  return enqueueSeenWrite(async () => {
+    const flag = (await chrome.storage.local.get(KEYS.taskSeenMigrated))[KEYS.taskSeenMigrated];
+    if (flag === true) return false;
+    const tasks = Object.values(await getTasks());
+    const ids = tasks.filter((t) => t.status === 'ready' || t.status === 'failed').map((t) => t.id);
+    const cur = (await chrome.storage.local.get(KEYS.taskCardSeen))[KEYS.taskCardSeen] as
+      | TaskCardSeenRecord
+      | undefined;
+    const record: TaskCardSeenRecord = cur && typeof cur === 'object' ? { ...cur } : {};
+    const at = Date.now();
+    for (const id of ids) if (record[id] === undefined) record[id] = at;
+    await chrome.storage.local.set({ [KEYS.taskSeenMigrated]: true, [KEYS.taskCardSeen]: record });
+    await chrome.storage.local.remove('ps.taskAckAt').catch(() => undefined);
+    return true;
   });
 }
 
