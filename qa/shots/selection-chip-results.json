@@ -1,0 +1,57 @@
+[
+  {
+    "id": "S1-chip-4-chars",
+    "pass": false,
+    "detail": "chip=null"
+  },
+  {
+    "id": "S1-stamp-selection",
+    "pass": false,
+    "detail": "stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8540/\"}"
+  },
+  {
+    "id": "S8-chip-count-updates",
+    "pass": false,
+    "detail": "afterA=null afterB=null"
+  },
+  {
+    "id": "S2-cancel-clears-focus-and-page-mode",
+    "pass": false,
+    "detail": "chip=null gone=true focusComposer=true stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8540/\"}"
+  },
+  {
+    "id": "S3-panel-answer-selection-ignored",
+    "pass": false,
+    "detail": "answer=true picked=\"专门用来在书童面板内部划选验证面板内划选不会被记成网页框选\" chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8540/\"}"
+  },
+  {
+    "id": "S4-composer-selection-ignored",
+    "pass": false,
+    "detail": "chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8540/\"}"
+  },
+  {
+    "id": "S5-copy-fallback-not-tracked",
+    "pass": false,
+    "detail": "patched=1 toast=\"已复制\" chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8540/\"}"
+  },
+  {
+    "id": "S6-ttl-expiry-hides-chip-and-page-mode",
+    "pass": false,
+    "detail": "chip=null gone=false stamp=null"
+  },
+  {
+    "id": "S9-oversize-selection-truncated",
+    "pass": false,
+    "detail": "chip=null textLen=null stamp=null"
+  },
+  {
+    "id": "S7-layout-wide",
+    "pass": false,
+    "detail": "chip=null layout={\"present\":false}"
+  },
+  {
+    "id": "S7-layout-narrow",
+    "pass": false,
+    "detail": "layout={\"present\":false}"
+  }
+]
