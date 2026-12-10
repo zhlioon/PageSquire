@@ -20,6 +20,8 @@ interface VideoIdentity {
   duration: number;
   page: number;
   title: string;
+  /** view 接口 stat 中通过校验的站点计数，缺失或非法时整体不写入。 */
+  stat?: { reply?: number; danmaku?: number };
 }
 
 interface FetchBudget {
@@ -98,19 +100,31 @@ async function jsonGet<T>(url: string, budget: FetchBudget): Promise<T> {
   return parseResponse<T>(await fetchBytes(url, budget));
 }
 
+function finiteCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 async function resolveVideo(request: VideoFeedbackRequest, budget: FetchBudget): Promise<VideoIdentity> {
   const ref = request.ref;
   if (!ref.bvid && !ref.aid) throw new Error('弹幕和评论读取目前支持 B站普通视频页');
   const query = ref.bvid ? `bvid=${encodeURIComponent(ref.bvid)}` : `aid=${ref.aid}`;
   const data = await jsonGet<{
     aid?: number; bvid?: string; title?: string; pages?: Array<{ page: number; cid: number; duration: number }>;
+    stat?: { reply?: unknown; danmaku?: unknown };
   }>(`${API}/x/web-interface/view?${query}`, budget);
   const page = Math.max(1, Math.floor(ref.page ?? 1));
   const part = data.pages?.find((item) => item.page === page);
   if (!data.aid || !data.bvid || !part?.cid || !Number.isFinite(part.duration) || part.duration <= 0) {
     throw new Error('未能确认当前视频的分P与时长，已停止读取，避免混入其他视频的内容');
   }
-  return { aid: data.aid, bvid: data.bvid, cid: part.cid, duration: part.duration, page, title: data.title ?? request.title };
+  const stat = data.stat && typeof data.stat === 'object'
+    ? { reply: finiteCount(data.stat.reply), danmaku: finiteCount(data.stat.danmaku) }
+    : undefined;
+  const validStat = stat && (stat.reply !== undefined || stat.danmaku !== undefined) ? stat : undefined;
+  return {
+    aid: data.aid, bvid: data.bvid, cid: part.cid, duration: part.duration, page, title: data.title ?? request.title,
+    ...(validStat ? { stat: validStat } : {}),
+  };
 }
 
 function messageOf(error: unknown): string {
@@ -135,7 +149,11 @@ function timeLabel(seconds: number): string {
 }
 
 function snapshotBase(request: VideoFeedbackRequest, video: VideoIdentity): Pick<VideoFeedbackSnapshot,
-  'kind' | 'title' | 'url' | 'bvid' | 'aid' | 'cid' | 'page' | 'fetchedAt' | 'keyword' | 'includeAuthor' | 'includeStyle'> {
+  'kind' | 'title' | 'url' | 'bvid' | 'aid' | 'cid' | 'page' | 'fetchedAt' | 'keyword' | 'includeAuthor' | 'includeStyle' | 'totals'> {
+  const totals: VideoFeedbackSnapshot['totals'] = video.stat ? {
+    ...(video.stat.reply !== undefined ? { comments: video.stat.reply } : {}),
+    ...(video.stat.danmaku !== undefined ? { danmaku: video.stat.danmaku } : {}),
+  } : undefined;
   return {
     kind: request.kind,
     title: video.title,
@@ -148,6 +166,7 @@ function snapshotBase(request: VideoFeedbackRequest, video: VideoIdentity): Pick
     keyword: request.keyword?.trim().slice(0, 100) || undefined,
     includeAuthor: !!request.includeAuthor,
     includeStyle: !!request.includeStyle || request.color !== undefined || request.fontSize !== undefined || request.mode !== undefined,
+    ...(totals ? { totals } : {}),
   };
 }
 
@@ -213,7 +232,8 @@ async function readDanmaku(request: VideoFeedbackRequest, video: VideoIdentity, 
     const index = Math.min(timeBins.length - 1, Math.floor(((record.position ?? 0) - range.from) / binSize));
     if (timeBins[index]) timeBins[index].count++;
   }
-  const coverage = `第 ${video.page} 分P ${timeLabel(range.from)}–${timeLabel(range.to)}；` +
+  const coverage = `第 ${video.page} 分P ${timeLabel(range.from)}–${timeLabel(range.to)}` +
+    `${base.totals?.danmaku !== undefined ? `，该视频共 ${base.totals.danmaku} 条弹幕` : ''}；` +
     `扫描 ${succeeded}/${needed.length} 个时间分段、${found.size} 条弹幕，范围内匹配 ${matching.length} 条，保留 ${records.length} 条原文` +
     `${sampled ? '（按时间均匀取样）' : ''}。已覆盖 ${covered.map((part) => `${timeLabel(part.from)}–${timeLabel(part.to)}`).join('、')}。统计仅针对实际扫描到的当前弹幕池。`;
   return {
@@ -390,6 +410,7 @@ async function readComments(request: VideoFeedbackRequest, video: VideoIdentity,
   if (added < count && !complete && !warnings.length) warnings.push('本次已达到读取预算，可继续读取下一批。');
   const coverage = `按${order === 'mixed' ? '热门与近期混合' : order === 'hot' ? '热门' : '近期'}排序，本批新增 ${added} 条主评论，累计去重读取 ${seen.size} 条` +
     `${keyword ? `，本地保留主评论中匹配“${keyword}” ${matched.length} 条` : ''}。` +
+    `${base.totals?.comments !== undefined ? `该视频共 ${base.totals.comments} 条评论（含楼中楼）。` : ''}` +
     `${complete ? '已到达本次排序接口的可读末尾。' : '尚未遍历全部评论，可继续读取。'}` +
     `主评论与楼中楼分别计数，统计仅针对实际读取范围。`;
   return {

@@ -84,6 +84,8 @@ export interface VideoFeedbackSnapshot {
   latestBatchIds?: string[];
   repeated?: Array<{ text: string; count: number }>;
   timeBins?: Array<{ from: number; to: number; count: number }>;
+  /** 视频信息接口的站点计数：comments 为评论总数（含楼中楼），danmaku 为弹幕总数。缺失或非法时不写入对应字段。 */
+  totals?: { comments?: number; danmaku?: number };
   keyword?: string;
   includeAuthor?: boolean;
   /** 仅按请求展示的弹幕样式字段。 */

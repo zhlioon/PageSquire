@@ -573,8 +573,11 @@ export function readArticleSource(
 export function videoFeedbackCatalog(snapshot: VideoFeedbackSnapshot): string {
   const type = snapshot.kind === 'danmaku' ? `P${snapshot.page} 弹幕` : '视频评论';
   const range = snapshot.range ? `，${timeLabel(snapshot.range.from)}–${timeLabel(snapshot.range.to)}` : '';
+  const total = snapshot.kind === 'danmaku'
+    ? snapshot.totals?.danmaku !== undefined ? `，视频共 ${snapshot.totals.danmaku} 条弹幕` : ''
+    : snapshot.totals?.comments !== undefined ? `，视频共 ${snapshot.totals.comments} 条评论（含楼中楼）` : '';
   const partial = !snapshot.complete || snapshot.truncated || snapshot.sampled ? '，可读范围和已存原文有限' : '';
-  return `${snapshot.title.slice(0, 180)}（${snapshot.bvid} / ${type}）已存 ${snapshot.records.length} 条原文，匹配 ${snapshot.matchedCount} 条${range}${partial}。`;
+  return `${snapshot.title.slice(0, 180)}（${snapshot.bvid} / ${type}）已存 ${snapshot.records.length} 条原文，匹配 ${snapshot.matchedCount} 条${total}${range}${partial}。`;
 }
 
 function orderCommentRecordsByThread(records: VideoFeedbackRecord[]): Array<{ record: VideoFeedbackRecord; threadId: string }> {
