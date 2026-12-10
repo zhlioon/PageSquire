@@ -232,10 +232,21 @@ async function readDanmaku(request: VideoFeedbackRequest, video: VideoIdentity, 
     const index = Math.min(timeBins.length - 1, Math.floor(((record.position ?? 0) - range.from) / binSize));
     if (timeBins[index]) timeBins[index].count++;
   }
+  // 抽样时如实交代读法与上限：整片读取的范围就是本分P，自定义时间段须与本分P分段总数分开表述。
+  const totalSegments = Math.ceil(video.duration / SEGMENT_SECONDS);
+  const scopeNote = scope === 'range'
+    ? `本次请求的时间范围共 ${needed.length} 个 6 分钟分段（本分P共 ${totalSegments} 个）`
+    : `本分P共 ${needed.length} 个 6 分钟分段`;
+  const samplingNote = needed.length > MAX_SEGMENTS
+    ? `分段抽样说明：${scopeNote}，本次均匀扫描了其中 ${segments.length} 个；` +
+      `可指定起止时间按时间段读取，每次最多覆盖 ${MAX_SEGMENTS} 个分段（${MAX_SEGMENTS * SEGMENT_SECONDS / 60} 分钟），逐段读取可以覆盖全部时间段。` +
+      `单次最多保留 ${limit} 条原文，范围内超出时按时间均匀取样，缩小时间范围可读全；会话只保留最近 4 次读取结果，读完一批先用一批。`
+    : '';
   const coverage = `第 ${video.page} 分P ${timeLabel(range.from)}–${timeLabel(range.to)}` +
     `${base.totals?.danmaku !== undefined ? `，该视频共 ${base.totals.danmaku} 条弹幕` : ''}；` +
     `扫描 ${succeeded}/${needed.length} 个时间分段、${found.size} 条弹幕，范围内匹配 ${matching.length} 条，保留 ${records.length} 条原文` +
-    `${sampled ? '（按时间均匀取样）' : ''}。已覆盖 ${covered.map((part) => `${timeLabel(part.from)}–${timeLabel(part.to)}`).join('、')}。统计仅针对实际扫描到的当前弹幕池。`;
+    `${sampled ? '（按时间均匀取样）' : ''}。已覆盖 ${covered.map((part) => `${timeLabel(part.from)}–${timeLabel(part.to)}`).join('、')}。统计仅针对实际扫描到的当前弹幕池。` +
+    samplingNote;
   return {
     ...base, key: `danmaku:${video.cid}:${scope}:${range.from}:${range.to}:${base.keyword ?? ''}:${request.color ?? ''}:${request.fontSize ?? ''}:${request.mode ?? ''}`,
     range, requestedCount: limit, readCount: records.length, scannedCount: found.size, matchedCount: matching.length,

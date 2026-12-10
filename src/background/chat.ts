@@ -138,15 +138,15 @@ export const CHAT_TOOLS: LlmToolDef[] = [
     type: 'function',
     function: {
       name: 'read_video_feedback',
-      description: '读取当前B站视频的弹幕或评论。弹幕局部问题用window（提问播放点前后30秒），整分P用all。评论默认mixed热门与近期各半100条；续读用append=true，count=100或200且沿用原排序。关键词在实际加载范围内筛选。查楼中楼用已读取主评论的rootId。取得内容后继续作答。',
+      description: '读取当前B站视频的弹幕或评论。弹幕局部问题用window（提问播放点前后30秒），整分P用all；长视频整分P弹幕是均匀抽样，要覆盖全部时间段用startSec/endSec按时间段分段读取。评论默认mixed热门与近期各半100条；续读用append=true，count=100或200且沿用原排序。关键词在实际加载范围内筛选。查楼中楼用已读取主评论的rootId。取得内容后继续作答。',
       parameters: {
         type: 'object',
         properties: {
           kind: { type: 'string', enum: ['danmaku', 'comments'] },
           scope: { type: 'string', enum: ['window', 'all'] },
           position: { type: 'number', description: '仅用户明确指定视频时间时填写秒数，默认取提问时播放点。' },
-          startSec: { type: 'number', description: '弹幕读取起点，单位秒。' },
-          endSec: { type: 'number', description: '弹幕读取终点，单位秒。' },
+          startSec: { type: 'number', description: '弹幕读取起点，单位秒。整分P超长时按时间段分段读取，每次最多覆盖12个分段（72分钟），逐段读取可以覆盖全部时间段。' },
+          endSec: { type: 'number', description: '弹幕读取终点，单位秒。整分P超长时按时间段分段读取，每次最多覆盖12个分段（72分钟），逐段读取可以覆盖全部时间段。' },
           cursor: { type: 'string', description: '上一结果的 next_cursor，续读本地已读取的一批原文。' },
           count: { type: 'integer', enum: [100, 200], description: '本批主评论数量，默认100，弹幕自动按范围设上限。' },
           order: { type: 'string', enum: ['mixed', 'hot', 'time'], description: '评论排序，续读缺省沿用上一批。' },
