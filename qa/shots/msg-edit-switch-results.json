@@ -1,0 +1,22 @@
+[
+  {
+    "id": "W1a-switch-to-b-no-edit-box",
+    "pass": true,
+    "detail": "bShown=true editInB=0 questions=[\"乙第一问\",\"乙第二问\"]"
+  },
+  {
+    "id": "W1b-back-to-a-edit-exited",
+    "pass": true,
+    "detail": "aShown=true editInA=0 first=\"甲第一问\""
+  },
+  {
+    "id": "W2-delete-current-session-clears-edit",
+    "pass": true,
+    "detail": "deleted=true bShown=true editBox=0 editOverlay=0 questions=[\"乙第一问\",\"乙第二问\"]"
+  },
+  {
+    "id": "W3-new-chat-and-first-question-no-edit-box",
+    "pass": true,
+    "detail": "editOnEmpty=0 answered=true editAfterSend=0 first=\"新对话首问\""
+  }
+]
