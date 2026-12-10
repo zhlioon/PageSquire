@@ -1,6 +1,9 @@
 // 验证 Agent A（白盒自动断言）：0.5.0「对话上下文按需加载」结构级断言。
 // 纯 Node、不联网、不开浏览器：esbuild 内存打包真实 TS 模块，经真实 chat Port 与
-// buildLlmMessages 重建每一轮请求体，锁定 S1-S5 结构规则；例外①~⑤只量不断言。
+// buildLlmMessages 重建每一轮请求体，锁定 S1-S5 结构规则；例外①~④只量不断言。
+// 原例外⑤（搜索 output 跨轮回放）已按 0.5.x「搜索记录按需加载」移除：S1R 升级为
+// 「新轮次请求无 web_search_call / reasoning / function_call 痕迹」的硬断言，⑤a/⑤b 改为
+// 「联网搜索结果清单」块的量测（清单合计预算 SEARCH_LIST_BUDGET=36000，超出降级薄摘要）。
 // 用法：node qa/harness/chat-on-demand-verify-qa.mjs [--self-check]
 //   默认      正向断言 + 反向验证一并执行
 //   --self-check 仅执行反向验证（需先跑过一次默认模式留下的正向请求夹具 → 实际实现为同进程内先跑正向采集）
@@ -437,7 +440,6 @@ function runPositiveAssertions() {
     t4Sent.length === 150 && new Set(t4Sent).size === 150 && t4NoRefetch,
     `T4#1 工具输出哨兵数=${t4Sent.length}（唯一 ${new Set(t4Sent).size}，期望 150）；T4 期间 B 站网络请求数=${turns.T4.newBiliHits}（期望 0，即命中会话缓存 subtitleSource 而非重新抓取）`);
 
-  // S5：历史问答主干保留（预算内全量重发）
   const s5Bad = [];
   const t3Text = allMessageText(t3);
   for (const marker of ['读一下这个视频的字幕', 'T1_SUMMARY', '嘉宾最终定稿的方案是什么？', 'T2_ANSWER']) {
@@ -454,13 +456,6 @@ function runPositiveAssertions() {
   record('S5-history-qa-retained',
     s5Bad.length === 0,
     s5Bad.length ? s5Bad.join(' | ') : `T3 请求含 T1、T2 的提问与回答全文；T5a/T5b 请求含此前各轮问答全文（T5b 纳入 ${userMsgCount(t5b)} 个历史提问组）`);
-
-  // S1R：responses 协议形态下新轮次请求无 function_call / function_call_output（web_search_call 属例外⑤允许）
-  record('S1R-responses-form-no-stale-tool-items',
-    ex5aViolations.length === 0,
-    ex5aViolations.length
-      ? `responses 形态违规：${ex5aViolations.join('; ')}`
-      : 'EX5a 第二轮（新轮次）请求 input 中无 function_call / function_call_output 项（web_search_call 原样回放属已知例外⑤，不计入）');
 }
 
 // ============================================================================
@@ -599,7 +594,9 @@ async function measureExceptions() {
     };
   }
 
-  // 例外⑤a：Responses 协议同服务同模型，search.output 全额跨轮回放（预算内）
+  // 原「例外⑤a」：search.output 跨轮回放已移除（N1）。改为量测新行为：历史搜索轮 = 回答原文 +
+  // 「联网搜索结果清单」块；第 2 轮（新轮次）请求 input 中不得再出现 web_search_call / reasoning /
+  // function_call / function_call_output（S1R 硬断言在此处记录，量测与断言用同一份请求）。
   {
     setupEnv({ protocol: 'responses', sessionId: 'qa5', baseUrl: 'http://127.0.0.1:47893/v1' });
     onBiliRequest = null;
@@ -618,25 +615,36 @@ async function measureExceptions() {
       stamp: { title: '搜索页', url: 'https://example.invalid/news', text: '', mode: 'failed' },
     });
     const body = res2.requests[0];
-    const replayed = body.input.filter((it) => it.type === 'web_search_call' || (it.type === 'message' && JSON.stringify(it).includes('EX5A_T1_ANSWER')));
-    const replayedChars = JSON.stringify(replayed).length;
+    const replayed = body.input.filter((it) => it.type === 'web_search_call' || it.type === 'reasoning' || it.type === 'function_call' || it.type === 'function_call_output' || (it.type === 'message' && JSON.stringify(it).includes('EX5A_T1_ANSWER')));
+    const replayedCount = replayed.length;
     ex5aViolations = toolTraceViolations(body, []);
+    // S1R（在量测后记录，保证使用真实计算出的违规；新增 web_search_call / reasoning 维度）
+    const staleSearch = body.input.filter((it) => it.type === 'web_search_call' || it.type === 'reasoning').length;
+    const s1rOk = ex5aViolations.length === 0 && staleSearch === 0;
+    record('S1R-responses-form-no-stale-tool-items',
+      s1rOk,
+      s1rOk
+        ? 'EX5a 第二轮（新轮次）请求 input 中无 function_call / function_call_output / web_search_call / reasoning 项（0.5.x 起搜索轮历史不再回放原始 output，改为清单块）'
+        : `responses 形态违规：${[...ex5aViolations, ...(staleSearch ? [`web_search_call/reasoning 项 ${staleSearch} 个`] : [])].join('; ')}`);
+    const historyAssistant = body.input.find((it) => it.role === 'assistant' && typeof it.content === 'string' && it.content.includes('【第 1 轮联网搜索结果清单】'));
+    const listStart = historyAssistant ? historyAssistant.content.indexOf('\n\n【第 1 轮联网搜索结果清单】') : -1;
+    const listBlockChars = historyAssistant && listStart >= 0 ? historyAssistant.content.length - listStart : 0;
     exceptions.ex5a = {
       turn: '第 2 轮请求',
       protocol: 'responses',
       storedOutputJsonChars,
-      replayedChars,
-      replayBudget: 36000,
-      withinBudget: true,
+      replayedItems: replayedCount,
+      replayRemoved: replayedCount === 0,
       requestTotalChars: JSON.stringify(body).length,
-      ratio: replayedChars / JSON.stringify(body).length,
-      replayCondition: '同服务同模型（canReplaySearchOutput）时 responsesOutput 原样回放',
-      messageItemsReplayed: replayed.filter((it) => it.type === 'message').length,
-      searchCallItemsReplayed: replayed.filter((it) => it.type === 'web_search_call').length,
+      answerTextPreserved: !!historyAssistant && historyAssistant.content.startsWith('EX5A_T1_ANSWER'),
+      newListBlockChars: listBlockChars,
+      ratio: listBlockChars / JSON.stringify(body).length,
+      listHeader: '【第 1 轮联网搜索结果清单】',
+      searchCallItemsReplayed: body.input.filter((it) => it.type === 'web_search_call').length,
     };
   }
 
-  // 例外⑤b：search.output 超出 36000 字符预算 → 降级为【先前搜索摘要】
+  // 原「例外⑤b」：清单块合计超出 SEARCH_LIST_BUDGET=36000 → 该轮降级为【先前搜索摘要】
   {
     setupEnv({ protocol: 'responses', sessionId: 'qa6', baseUrl: 'http://127.0.0.1:47893/v1' });
     onBiliRequest = null;
@@ -660,15 +668,15 @@ async function measureExceptions() {
     });
     const body = res2.requests[0];
     const raw = JSON.stringify(body);
-    const degraded = !raw.includes('EX5B_BIG_MARKER');
+    // 单轮清单本身超预算 → 整轮降级：既无原始 output 痕迹（搜索词/大块片段），也无清单块，只剩薄摘要
+    const degraded = !raw.includes('EX5B_BIG_MARKER') && !raw.includes('【第 1 轮联网搜索结果清单】');
     const summaryTurn = body.input.find((it) => it.role === 'assistant' && typeof it.content === 'string' && it.content.includes('【先前搜索摘要'));
     const summaryChars = summaryTurn ? summaryTurn.content.length : 0;
     exceptions.ex5b = {
       turn: '第 2 轮请求',
       protocol: 'responses',
       storedOutputJsonChars: storedChars,
-      overBudget: storedChars > 36000,
-      replayBudget: 36000,
+      listBudget: 36000,
       degradedToSummary: degraded,
       summaryChars,
       requestTotalChars: JSON.stringify(body).length,
@@ -703,7 +711,7 @@ async function main() {
       subtitleSentinelsInReceipt: sentinels(txToolMsg?.content ?? '').length,
       receiptChars: (txToolMsg?.content ?? '').length,
       receiptPreview: (txToolMsg?.content ?? '').slice(0, 120),
-      note: '字幕正文不在 read_chat_reference 可读范围（chat.ts:645-681：仅页面快照与旧问答文本；旧问答组由 conversationGroups 产出，不含工具消息），字幕的回查工具是 import_subtitle 命中会话缓存（见 S4）',
+      note: '字幕正文不在 read_chat_reference 可读范围（chat.ts:645-681：仅页面快照与旧问答文本；旧问答组由 conversationEntries 产出，不含工具消息），字幕的回查工具是 import_subtitle 命中会话缓存（见 S4）',
     };
   }
   const selfChecks = runSelfChecks();

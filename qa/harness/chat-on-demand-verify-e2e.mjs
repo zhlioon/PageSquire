@@ -481,14 +481,22 @@ try {
       for (const r of captured) n += (reqRaw(r).match(/【用户在页面选中的文字】/g) ?? []).length;
       rec.record('EX4-quote-followup-replay', true, n === 0 ? '本对话未触发（未使用引用追问/选区；全部请求 0 处）' : `出现 ${n} 处`);
     }
-    // 例外⑤：做过联网搜索的轮次 search.output 跨轮回放
+    // 原「例外⑤」：search.output 跨轮回放已移除（0.5.x「搜索记录按需加载」）。
+    // 量测口径改为：请求中的【先前搜索摘要】（预算降级薄摘要）、【第 N 轮联网搜索结果清单】块
+    // 与 web_search_call 协议项的出现次数；本对话协议为 chat-completions 且未联网搜索，应全部为 0。
     {
-      let n = 0;
+      let summary = 0;
+      let listBlocks = 0;
+      let searchCalls = 0;
       for (const r of captured) {
-        n += (reqRaw(r).match(/【先前搜索摘要/g) ?? []).length;
-        if (Array.isArray(r.body?.input)) n += r.body.input.filter((x) => x?.type === 'web_search_call').length;
+        summary += (reqRaw(r).match(/【先前搜索摘要/g) ?? []).length;
+        listBlocks += (reqRaw(r).match(/【第 \d+ 轮联网搜索结果清单】/g) ?? []).length;
+        if (Array.isArray(r.body?.input)) searchCalls += r.body.input.filter((x) => x?.type === 'web_search_call').length;
       }
-      rec.record('EX5-search-output-replay', true, n === 0 ? '本对话未触发（协议为 chat-completions 且未联网搜索；全部请求 0 处）' : `出现 ${n} 处`);
+      const n = summary + listBlocks + searchCalls;
+      rec.record('EX5-search-output-replay', true, n === 0
+        ? '本对话未触发（协议为 chat-completions 且未联网搜索；全部请求 0 处薄摘要/清单块/web_search_call）'
+        : `薄摘要 ${summary} 处、清单块 ${listBlocks} 处、web_search_call ${searchCalls} 处`);
     }
   } catch (e) {
     rec.record('METRICS-error', false, String(e).slice(0, 120));

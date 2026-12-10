@@ -72,7 +72,7 @@
   {
     "id": "METRICS-turn-chars-groups",
     "pass": true,
-    "detail": "每轮请求[字符数/哨兵数/历史组数]={\"T1\":[{\"idx\":0,\"chars\":6076,\"sentinels\":0,\"historyGroups\":0},{\"idx\":1,\"chars\":9963,\"sentinels\":60,\"historyGroups\":0}],\"T2\":[{\"idx\":0,\"chars\":6246,\"sentinels\":0,\"historyGroups\":1}],\"T3\":[{\"idx\":0,\"chars\":6369,\"sentinels\":0,\"historyGroups\":2}],\"T4\":[{\"idx\":0,\"chars\":6486,\"sentinels\":0,\"historyGroups\":3},{\"idx\":1,\"chars\":6797,\"sentinels\":0,\"historyGroups\":3},{\"idx\":2,\"chars\":7170,\"sentinels\":2,\"historyGroups\":3}],\"T5\":[{\"idx\":0,\"chars\":6598,\"sentinels\":0,\"historyGroups\":4}],\"T6\":[{\"idx\":0,\"chars\":7227,\"sentinels\":0,\"historyGroups\":5}],\"T7\":[{\"idx\":0,\"chars\":7349,\"sentinels\":0,\"historyGroups\":6}]}"
+    "detail": "每轮请求[字符数/哨兵数/历史组数]={\"T1\":[{\"idx\":0,\"chars\":6111,\"sentinels\":0,\"historyGroups\":0},{\"idx\":1,\"chars\":9998,\"sentinels\":60,\"historyGroups\":0}],\"T2\":[{\"idx\":0,\"chars\":6281,\"sentinels\":0,\"historyGroups\":1}],\"T3\":[{\"idx\":0,\"chars\":6404,\"sentinels\":0,\"historyGroups\":2}],\"T4\":[{\"idx\":0,\"chars\":6521,\"sentinels\":0,\"historyGroups\":3},{\"idx\":1,\"chars\":6832,\"sentinels\":0,\"historyGroups\":3},{\"idx\":2,\"chars\":7205,\"sentinels\":2,\"historyGroups\":3}],\"T5\":[{\"idx\":0,\"chars\":6633,\"sentinels\":0,\"historyGroups\":4}],\"T6\":[{\"idx\":0,\"chars\":7262,\"sentinels\":0,\"historyGroups\":5}],\"T7\":[{\"idx\":0,\"chars\":7384,\"sentinels\":0,\"historyGroups\":6}]}"
   },
   {
     "id": "EX1-tool-receipt-replay",
@@ -97,31 +97,6 @@
   {
     "id": "EX5-search-output-replay",
     "pass": true,
-    "detail": "本对话未触发（协议为 chat-completions 且未联网搜索；全部请求 0 处）"
-  },
-  {
-    "id": "SC-S1",
-    "pass": true,
-    "detail": "注入上一轮工具消息后 S1 判定=FAIL（反向验证通过）：发现历史工具消息：T3#0"
-  },
-  {
-    "id": "SC-S2",
-    "pass": true,
-    "detail": "注入工具回执后 S2 判定=FAIL（反向验证通过）：注入后 T3 哨兵数=3"
-  },
-  {
-    "id": "SC-S3",
-    "pass": true,
-    "detail": "目录塞入资料全文后 S3 判定=FAIL（反向验证通过）：T3#0 目录条目数=2"
-  },
-  {
-    "id": "SC-S5",
-    "pass": true,
-    "detail": "抹掉 T1/T2 历史后 S5 判定=FAIL（反向验证通过）：T3 缺历史: 请先通读这份长资料，读完后告诉我…; T3 缺历史: 已通读《哨兵资料验证集》全部 6…; T3 缺历史: 这份资料第 42 行附近的结论是…; T3 缺历史: 第"
-  },
-  {
-    "id": "SC-U2",
-    "pass": true,
-    "detail": "刷新后请求注入历史工具消息，S1 判定=FAIL（反向验证通过）：发现历史工具消息：T7#0"
+    "detail": "本对话未触发（协议为 chat-completions 且未联网搜索；全部请求 0 处薄摘要/清单块/web_search_call）"
   }
 ]

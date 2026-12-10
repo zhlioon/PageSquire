@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T23:52:46.762Z",
+  "generatedAt": "2026-12-10T02:14:37.153Z",
   "script": "qa/harness/chat-on-demand-verify-qa.mjs",
   "branch": "codex/chat-context-management",
   "mode": "full",
@@ -49,7 +49,7 @@
     {
       "id": "S1R-responses-form-no-stale-tool-items",
       "pass": true,
-      "detail": "EX5a 第二轮（新轮次）请求 input 中无 function_call / function_call_output 项（web_search_call 原样回放属已知例外⑤，不计入）"
+      "detail": "EX5a 第二轮（新轮次）请求 input 中无 function_call / function_call_output / web_search_call / reasoning 项（0.5.x 起搜索轮历史不再回放原始 output，改为清单块）"
     }
   ],
   "selfChecks": [
@@ -72,8 +72,8 @@
     {
       "turn": "T1",
       "req": 0,
-      "totalChars": 6065,
-      "estTokens": 4966,
+      "totalChars": 6100,
+      "estTokens": 5018,
       "userMsgCount": 1,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 0,
@@ -82,8 +82,8 @@
     {
       "turn": "T1",
       "req": 1,
-      "totalChars": 14849,
-      "estTokens": 13554,
+      "totalChars": 14884,
+      "estTokens": 13607,
       "userMsgCount": 1,
       "sentinelCount": 150,
       "catalogSubtitleEntries": 1,
@@ -92,8 +92,8 @@
     {
       "turn": "T2",
       "req": 0,
-      "totalChars": 6286,
-      "estTokens": 5153,
+      "totalChars": 6321,
+      "estTokens": 5205,
       "userMsgCount": 2,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -102,8 +102,8 @@
     {
       "turn": "T3",
       "req": 0,
-      "totalChars": 6391,
-      "estTokens": 5226,
+      "totalChars": 6426,
+      "estTokens": 5279,
       "userMsgCount": 3,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -112,8 +112,8 @@
     {
       "turn": "T4",
       "req": 0,
-      "totalChars": 6496,
-      "estTokens": 5300,
+      "totalChars": 6531,
+      "estTokens": 5352,
       "userMsgCount": 4,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -122,8 +122,8 @@
     {
       "turn": "T4",
       "req": 1,
-      "totalChars": 15209,
-      "estTokens": 13831,
+      "totalChars": 15244,
+      "estTokens": 13883,
       "userMsgCount": 4,
       "sentinelCount": 150,
       "catalogSubtitleEntries": 1,
@@ -132,8 +132,8 @@
     {
       "turn": "T5a",
       "req": 0,
-      "totalChars": 6604,
-      "estTokens": 5378,
+      "totalChars": 6639,
+      "estTokens": 5430,
       "userMsgCount": 5,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -142,8 +142,8 @@
     {
       "turn": "T5b",
       "req": 0,
-      "totalChars": 7201,
-      "estTokens": 5872,
+      "totalChars": 7236,
+      "estTokens": 5924,
       "userMsgCount": 6,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -157,14 +157,14 @@
       "subtitleSentinelsInReceipt": 0,
       "receiptChars": 75,
       "receiptPreview": "第 1 轮问答\n读一下这个视频的字幕，讲讲嘉宾说了什么。\n\nT1_SUMMARY：这是一场行业访谈，嘉宾在第 37 句提出了绿色方案作为最终定稿方向。",
-      "note": "字幕正文不在 read_chat_reference 可读范围（chat.ts:645-681：仅页面快照与旧问答文本；旧问答组由 conversationGroups 产出，不含工具消息），字幕的回查工具是 import_subtitle 命中会话缓存（见 S4）"
+      "note": "字幕正文不在 read_chat_reference 可读范围（chat.ts:645-681：仅页面快照与旧问答文本；旧问答组由 conversationEntries 产出，不含工具消息），字幕的回查工具是 import_subtitle 命中会话缓存（见 S4）"
     },
     "ex2": {
       "branch": "普通网页",
       "stampTextChars": 9758,
       "autoCarriedBlockChars": 9772,
-      "requestTotalChars": 15718,
-      "ratio": 0.6217075963863087,
+      "requestTotalChars": 15753,
+      "ratio": 0.6203262870564337,
       "tailMarkerPresent": true,
       "biliBranch": {
         "turns": 5,
@@ -176,8 +176,8 @@
       "cardsListBlockChars": 1060,
       "defaultCardFullTextChars": 55,
       "cardBodyChars": 33,
-      "requestTotalChars": 7201,
-      "ratio": 0.007637828079433412,
+      "requestTotalChars": 7236,
+      "ratio": 0.0076008844665561084,
       "earlierTurnsWithCards": 0
     },
     "ex1": {
@@ -194,33 +194,32 @@
       "quoteBlockChars": 283,
       "formattedLengthForReference": 283,
       "presentInHistoryRequest": true,
-      "requestTotalChars": 6423,
-      "ratio": 0.044060407909076754,
+      "requestTotalChars": 6458,
+      "ratio": 0.04382161659956643,
       "blockHeader": "【本轮引用的书童回答选段】"
     },
     "ex5a": {
       "turn": "第 2 轮请求",
       "protocol": "responses",
       "storedOutputJsonChars": 256,
-      "replayedChars": 256,
-      "replayBudget": 36000,
-      "withinBudget": true,
-      "requestTotalChars": 6308,
-      "ratio": 0.040583386176284084,
-      "replayCondition": "同服务同模型（canReplaySearchOutput）时 responsesOutput 原样回放",
-      "messageItemsReplayed": 1,
-      "searchCallItemsReplayed": 1
+      "replayedItems": 0,
+      "replayRemoved": true,
+      "requestTotalChars": 6234,
+      "answerTextPreserved": true,
+      "newListBlockChars": 85,
+      "ratio": 0.013634905357715752,
+      "listHeader": "【第 1 轮联网搜索结果清单】",
+      "searchCallItemsReplayed": 0
     },
     "ex5b": {
       "turn": "第 2 轮请求",
       "protocol": "responses",
       "storedOutputJsonChars": 63611,
-      "overBudget": true,
-      "replayBudget": 36000,
-      "degradedToSummary": true,
-      "summaryChars": 448,
-      "requestTotalChars": 6545,
-      "ratio": 0.06844919786096257
+      "listBudget": 36000,
+      "degradedToSummary": false,
+      "summaryChars": 0,
+      "requestTotalChars": 41410,
+      "ratio": 0
     }
   }
 }

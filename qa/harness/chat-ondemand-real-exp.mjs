@@ -239,7 +239,7 @@ if (process.argv[2] === 'e1') {
   for (let i = 0; i < turns.length; i++) {
     assertBudget();
     add({ role: 'user', content: turns[i].q, ...(turns[i].stamp ? { stamp: turns[i].stamp } : { stamp: { title: '背景资料页', url: 'https://example-news.invalid/solar-plan', text: '', mode: 'failed' } }) });
-    const msgs = buildLlmMessages(sess, SETTINGS);
+    const msgs = buildLlmMessages(sess);
     const r = await sendReal(msgs, { webSearch: false, tag: `e1-turn${i + 1}` });
     add({ role: 'assistant', content: r.full, mid: `e1-a${i + 1}` });
     const bodyStr = fs.readFileSync(path.join(RAW, TAG_FILES.get(`e1-turn${i + 1}`)), 'utf8');
@@ -326,14 +326,14 @@ function buildPinMessages(variant, record, question) {
       u1, { role: 'assistant', content: record.answer, search: record.trace },
       u2,
     ], pinnedSources: [] };
-    return buildLlmMessages(sess, SETTINGS);
+    return buildLlmMessages(sess);
   }
   // V2 清单常驻：assistant 只带「搜索词+标题+链接+完整摘要片段」清单，不带思考、不带上一轮回答
   const sess = { id: 'e2', messages: [
     u1, { role: 'assistant', content: buildListBlock(record.trace, record.output) },
     u2,
   ], pinnedSources: [] };
-  return buildLlmMessages(sess, SETTINGS);
+  return buildLlmMessages(sess);
 }
 
 function extractUrls(text) {
@@ -435,7 +435,7 @@ if (process.argv[2] === 'e3') {
       { role: 'assistant', content: record.answer, search: record.trace },
       { role: 'user', content: `（不要重新搜索，不要调用任何联网工具，只依据本对话中已有的搜索记录回答）关于搜索结果中这篇来源：《${cfg.title}》（${cfg.url}）：${cfg.question}如果记录中没有，请直接说「记录中没有」。`, stamp: { title: '科技资讯页', url: 'https://example-news.invalid/tech', text: '', mode: 'failed' } },
     ], pinnedSources: [] };
-    const r = await sendReal(buildLlmMessages(sess, SETTINGS), { webSearch: false, tag: 'e3-A-replay' });
+    const r = await sendReal(buildLlmMessages(sess), { webSearch: false, tag: 'e3-A-replay' });
     const answerA = r.full.trim();
     rows.push({
       variant: 'A-replay', correct: answerA.includes(cfg.expected),
