@@ -1,7 +1,7 @@
 {
   "name": "pagesquire",
   "displayName": "书童 PageSquire",
-  "version": "0.5.1",
+  "version": "0.5.3",
   "private": true,
   "type": "module",
   "description": "网页 AI 问答 · B站字幕转笔记 · 一键存入 Obsidian",
