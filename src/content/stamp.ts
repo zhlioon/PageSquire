@@ -44,11 +44,13 @@ function insideCopyHelper(node: Node | null): boolean {
 
 /** 面板内文本控件（底部输入框/消息编辑框/引用追问输入等 textarea/input）的划选：
  *  表单控件的内部选区不进 document 选区模型，window.getSelection() 的
- *  anchorNode/focusNode 不一定落在控件里——改看当前聚焦控件是否为面板内
- *  textarea/input 且有非折叠选区。（宿主页自己的输入框划选维持原状，不在本规则内。） */
+ *  anchorNode/focusNode 不一定落在控件里——改看面板 shadowRoot 当前聚焦控件是否为
+ *  textarea/input 且有非折叠选区。只取 shadowRoot.activeElement：在 root 里取得到的
+ *  元素本身就在面板内；取不到（焦点在宿主页、面板未开）本规则直接不适用——
+ *  宿主页自己输入框里的划选维持既有行为（会被当作网页框选记录），不得以
+ *  document.activeElement 回退代替（宿主页控件并非面板内，回退会把它的划选误判掉）。 */
 function selectionInPanelTextControl(): boolean {
-  const active =
-    document.getElementById(HOST_ID)?.shadowRoot?.activeElement ?? document.activeElement;
+  const active = document.getElementById(HOST_ID)?.shadowRoot?.activeElement;
   if (!(active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement)) return false;
   return active.selectionStart !== active.selectionEnd;
 }
