@@ -42,6 +42,14 @@
 .opt-save-state.dirty {
   color: var(--ps-status-warning-strong);
 }
+/* 版本号：辅助文字角色，弱于品牌名（间距在品牌 gap 之外再加 4px 光学校正） */
+.opt-version {
+  font-size: var(--ps-font-caption);
+  font-weight: var(--ps-weight-regular);
+  color: var(--ps-text-secondary);
+  margin-left: var(--ps-space-1);
+  white-space: nowrap;
+}
 
 /* ===== 布局：左侧分类导航 + 右侧字段区 ===== */
 .settings-layout {

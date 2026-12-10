@@ -1525,6 +1525,7 @@ export function App() {
         <div class="opt-brand">
           <Logo size={22} />
           <span>书童 PageSquire</span>
+          <span class="opt-version" data-testid="opt-version">{chrome.runtime.getManifest().version}</span>
         </div>
         <span class={`opt-save-state${dirty ? ' dirty' : ''}`} role="status" data-testid="opt-save-state">
           {topSaveText}
