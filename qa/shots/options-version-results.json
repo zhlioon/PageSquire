@@ -1,0 +1,22 @@
+[
+  {
+    "id": "V1-version-shown-matches-manifest",
+    "pass": true,
+    "detail": "text=\"0.5.1\" manifest=0.5.1"
+  },
+  {
+    "id": "V2-version-inline-with-brand",
+    "pass": true,
+    "detail": "layout={\"visible\":true,\"inTopbar\":true,\"sameRow\":true,\"onRight\":true}"
+  },
+  {
+    "id": "V3-narrow-no-overflow-save-visible",
+    "pass": true,
+    "detail": "overflow=false verVisible=true saveVisible=true"
+  },
+  {
+    "id": "V4-no-v-in-text",
+    "pass": true,
+    "detail": "text=\"0.5.1\""
+  }
+]
