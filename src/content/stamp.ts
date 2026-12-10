@@ -1,39 +1,176 @@
 // 页面邮戳：发送时提取当前页快照（标题/URL/正文或选区）
 // C3：如实记录提取方式（page/selection/failed）、实际字符数、是否截断；
-// C4：发送时若页面存在非平凡选区（≥SELECTION_MIN_CHARS），正文以选区为主；
+// C4：发送时若页面存在有效选区（去首尾空白后非空，任意长度都算），正文以选区为主；
 // B 站观看页正文取焦点视频内容（标题/UP/简介），播放清单不进正文（见 biliFocusBodyText）。
 import { Readability } from '@mozilla/readability';
 import type { BiliStampState, PageStamp } from '../shared/types';
-import { STAMP_TEXT_LIMIT, SELECTION_MIN_CHARS, SELECTION_TTL_MS } from '../shared/constants';
+import { STAMP_TEXT_LIMIT, SELECTION_TTL_MS } from '../shared/constants';
 import { clampText } from '../shared/util';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 
 /** 浮窗宿主 id（选区跟踪时用于排除面板内文本选择） */
 const HOST_ID = '__pagesquire_host__';
 
-let lastSelection: { text: string; at: number } | null = null;
+/** 书童自身动作（复制兜底的临时 textarea 选区等）之后忽略 selectionchange 的窗口（毫秒） */
+const SUPPRESS_TRACK_MS = 1000;
 
+let lastSelection: { text: string; at: number } | null = null;
+/** >Date.now() 期间忽略 selectionchange（复制兜底等书童自身动作的屏蔽窗） */
+let suppressTrackUntil = 0;
+
+/** 复制兜底（App.copyText 的 textarea+execCommand 路径）专用：该路径会临时插入 textarea
+ *  并全选来复制，是书童自己的动作；走兜底前调用，屏蔽随后约 1 秒内的选区跟踪，
+ *  防止程序选区被记成网页框选。 */
+export function suppressSelectionTracking(): void {
+  suppressTrackUntil = Date.now() + SUPPRESS_TRACK_MS;
+}
+
+/** 沿 composed tree 向上找宿主：普通节点沿 parentNode，到 ShadowRoot 改走 .host。
+ *  面板内容在开放 Shadow DOM 里，只沿 parentNode 到片段根即断、永远到不了宿主元素。 */
 function selectionInsidePanel(node: Node | null): boolean {
   let cur: Node | null = node;
   while (cur) {
     if (cur instanceof Element && cur.id === HOST_ID) return true;
-    cur = cur.parentNode;
+    cur = cur instanceof ShadowRoot ? cur.host : cur.parentNode;
   }
   return false;
 }
 
-/** 初始化选区跟踪：记录页面上最近一次非平凡选区（面板内选择不算）。
+/** 选区端点落在复制兜底的临时 textarea（data-ps-copy-helper 标记）里 */
+function insideCopyHelper(node: Node | null): boolean {
+  const el = node instanceof Element ? node : node?.parentElement;
+  return !!el?.closest('[data-ps-copy-helper]');
+}
+
+/** 面板内文本控件（底部输入框/消息编辑框/引用追问输入等 textarea/input）的划选：
+ *  表单控件的内部选区不进 document 选区模型，window.getSelection() 的
+ *  anchorNode/focusNode 不一定落在控件里——改看当前聚焦控件是否为面板内
+ *  textarea/input 且有非折叠选区。（宿主页自己的输入框划选维持原状，不在本规则内。） */
+function selectionInPanelTextControl(): boolean {
+  const active =
+    document.getElementById(HOST_ID)?.shadowRoot?.activeElement ?? document.activeElement;
+  if (!(active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement)) return false;
+  return active.selectionStart !== active.selectionEnd;
+}
+
+/** getComposedRanges 形状（较新 Chromium 才有；缺失时退回端点沿树判定） */
+type ComposedSelection = Selection & {
+  getComposedRanges?: (options?: { shadowRoots?: ShadowRoot[] }) => Range[];
+};
+
+/** 节点是否在 root 的树内（沿 composed tree 上溯到 root 即真；出根到文档即假） */
+function nodeUnderRoot(node: Node | null, root: ShadowRoot): boolean {
+  let cur: Node | null = node;
+  while (cur) {
+    if (cur === root) return true;
+    cur = cur instanceof ShadowRoot ? cur.host : cur.parentNode;
+  }
+  return false;
+}
+
+/** 该 document 选区是否属于面板内部。三层判定：
+ *  1) 端点沿 composed tree 落在面板内（部分引擎/形态下 anchorNode 直落 Shadow DOM）；
+ *  2) 当前聚焦控件是面板内 textarea/input 且有非折叠选区；
+ *  3) Chromium 对面板内（Shadow DOM 内）划选会把 document 选区端点重定向到文档根
+ *     （anchorNode=<html>，两端的 parentNode 都是 null），但 String(sel) 仍返回面板文字——
+ *     必须经 getComposedRanges 拿真实端点，才能判定制选点是否在面板内。 */
+function isPanelSelection(sel: Selection | null): boolean {
+  if (!sel) return false;
+  if (selectionInsidePanel(sel.anchorNode) || selectionInsidePanel(sel.focusNode)) return true;
+  if (selectionInPanelTextControl()) return true;
+  const root = document.getElementById(HOST_ID)?.shadowRoot;
+  if (!root) return false;
+  const range = (sel as ComposedSelection).getComposedRanges?.({ shadowRoots: [root] })?.[0];
+  if (!range) return false;
+  return nodeUnderRoot(range.startContainer, root) && nodeUnderRoot(range.endContainer, root);
+}
+
+type SelectionListener = (text: string | null) => void;
+
+const selectionListeners = new Set<SelectionListener>();
+let notifyRaf = 0;
+let ttlTimer: ReturnType<typeof setTimeout> | null = null;
+/** 上次通知给订阅者的文本；undefined = 尚未通知过任何值 */
+let lastNotified: string | null | undefined;
+
+/** 通知订阅者当前有效选区（含 TTL 过期变 null）；文本没变不通知 */
+function notifySelectionListeners(): void {
+  const text = effectiveSelection();
+  if (lastNotified !== undefined && lastNotified === text) return;
+  lastNotified = text;
+  for (const l of selectionListeners) l(text);
+}
+
+/** 拖动划选会连发 selectionchange：requestAnimationFrame 合并到一帧，一次计算一次通知 */
+function scheduleSelectionNotify(): void {
+  if (notifyRaf) return;
+  notifyRaf = requestAnimationFrame(() => {
+    notifyRaf = 0;
+    notifySelectionListeners();
+  });
+}
+
+/** 按 lastSelection 的 TTL 到点主动通知订阅者（到期后 effectiveSelection 变 null，
+ *  界面提示随之消失）。定时器实现可能略早于到期触发，未到期就补一拍再查。 */
+function armSelectionTtlTimer(): void {
+  if (ttlTimer) clearTimeout(ttlTimer);
+  ttlTimer = null;
+  if (!lastSelection) return;
+  const remaining = lastSelection.at + selectionTtlMs() - Date.now();
+  ttlTimer = setTimeout(() => {
+    ttlTimer = null;
+    if (lastSelection && Date.now() - lastSelection.at < selectionTtlMs()) {
+      armSelectionTtlTimer(); // 定时器早于到期：再补一拍
+      return;
+    }
+    notifySelectionListeners();
+  }, Math.max(0, remaining) + 15);
+}
+
+/** 订阅"当前有效选区"变化：文本变化即通知（含 TTL 过期变 null），立即回放一次当前值。
+ *  供界面「已框选 N 字」提示使用；stamp 本身不引入界面代码。返回退订函数。 */
+export function subscribeEffectiveSelection(cb: SelectionListener): () => void {
+  selectionListeners.add(cb);
+  cb(effectiveSelection());
+  armSelectionTtlTimer();
+  return () => {
+    selectionListeners.delete(cb);
+  };
+}
+
+/** 取消使用框选的文字：清掉记住的选区并清掉实时选区（removeAllRanges），
+ *  之后发送按整页（mode='page'）。 */
+export function clearTrackedSelection(): void {
+  lastSelection = null;
+  if (ttlTimer) {
+    clearTimeout(ttlTimer);
+    ttlTimer = null;
+  }
+  try {
+    window.getSelection()?.removeAllRanges();
+  } catch { /* ignore */ }
+  notifySelectionListeners();
+}
+
+/** 初始化选区跟踪：记录页面上最近一次页面选区（面板内选择不算，任意长度都记）。
  *  背景：用户选中正文后再点击浮窗输入框，document 选区会被移到输入框内——
  *  发送时 window.getSelection() 拿不到原选区，因此持续跟踪最近一次页面选区。 */
 export function initSelectionTracker(): void {
   document.addEventListener('selectionchange', () => {
+    if (Date.now() < suppressTrackUntil) return; // 复制兜底等书童自身动作的屏蔽窗
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
-    if (selectionInsidePanel(sel.anchorNode) || selectionInsidePanel(sel.focusNode)) return;
-    const text = String(sel);
-    if (text.trim().length >= SELECTION_MIN_CHARS) {
-      lastSelection = { text: text.trim(), at: Date.now() };
+    if (!sel || sel.rangeCount === 0 || isPanelSelection(sel) || insideCopyHelper(sel.anchorNode) || insideCopyHelper(sel.focusNode)) {
+      // 面板内划选/选区清空也可能改变"当前有效选区"（如实时选区消失回落到记住的选区），仍要通知
+      scheduleSelectionNotify();
+      return;
     }
+    const text = String(sel).trim();
+    // 去首尾空白后非空即算（任意长度生效）；全是空白/换行的选区忽略
+    if (text) {
+      lastSelection = { text, at: Date.now() };
+      armSelectionTtlTimer();
+    }
+    scheduleSelectionNotify();
   });
 }
 
@@ -47,19 +184,20 @@ function selectionTtlMs(): number {
   return Number.isFinite(v) && v >= 0 ? v : SELECTION_TTL_MS;
 }
 
-/** 当前有效选区：实时选区（面板外，不设 TTL——它就是"此刻"的）优先；
+/** 当前有效选区：实时选区（面板外，不设 TTL——它就是"此刻"的；面板内划选不算）优先；
  *  其次最近跟踪到的页面选区，但仅在 TTL 内生效（陈旧选区不得永远覆盖整页正文）。 */
 function effectiveSelection(): string | null {
   const sel = window.getSelection();
-  if (sel && !selectionInsidePanel(sel.anchorNode)) {
-    const live = String(sel).trim();
-    if (live.length >= SELECTION_MIN_CHARS) return live;
-  }
   if (
-    lastSelection &&
-    lastSelection.text.length >= SELECTION_MIN_CHARS &&
-    Date.now() - lastSelection.at <= selectionTtlMs()
+    sel &&
+    !isPanelSelection(sel) &&
+    !insideCopyHelper(sel.anchorNode) &&
+    !insideCopyHelper(sel.focusNode)
   ) {
+    const live = String(sel).trim();
+    if (live) return live;
+  }
+  if (lastSelection && Date.now() - lastSelection.at <= selectionTtlMs()) {
     return lastSelection.text;
   }
   return null;

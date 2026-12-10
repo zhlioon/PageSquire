@@ -628,6 +628,20 @@ const SHELL_CSS = `
 }
 .quote-summary:hover { color: var(--ps-action-text); }
 .quote-summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 框选提示（composer-box 第一个子元素，输入框上方、「N 处引用」之上）：
+   胶囊外观复用 .quote-summary 的视觉与共享变量，本类只补布局与间距（共享 token） */
+.selection-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ps-space-2);
+  min-width: 0;
+  margin-bottom: var(--ps-space-2);
+}
+.selection-chip .quote-summary { min-width: 0; flex: 0 1 auto; }
+/* 提示是纯展示不是按钮，不使用 .quote-summary 的悬停强调 */
+.selection-chip .quote-summary:hover { color: var(--ps-text-secondary); }
+.selection-chip > .text-button { flex: none; }
 .quote-popover, .quote-editor {
   position: absolute;
   z-index: 7;

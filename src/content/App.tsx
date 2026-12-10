@@ -20,6 +20,8 @@ import { TASK_STATUS_LABEL } from '../shared/types';
 import {
   BLANK_DRAFT_SESSION_ID,
   QUICK_COMMANDS,
+  SELECTION_TTL_MS,
+  STAMP_TEXT_LIMIT,
   taskKey,
   TOOL_STATUS_LABELS,
   TOOL_STATUS_FALLBACK,
@@ -63,7 +65,15 @@ import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecords } from '../shared/video-feedback';
 import { formatQuoteQuestionBody, hasQuoteQuestion } from '../shared/quote-followups';
 import { normalizeNoteTags } from '../shared/note-tags';
-import { captureStamp, initSelectionTracker, inspectPlaylist, inspectVideoStats } from './stamp';
+import {
+  captureStamp,
+  clearTrackedSelection,
+  initSelectionTracker,
+  inspectPlaylist,
+  inspectVideoStats,
+  subscribeEffectiveSelection,
+  suppressSelectionTracking,
+} from './stamp';
 import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups, useQuoteSelection, type QuoteAnchor } from './QuoteFollowups';
 import { renderMarkdown } from '../lib/md';
 import { appendSearchSources, safeSearchSources } from '../shared/search-format';
@@ -195,6 +205,10 @@ export function App({ setHostPos, drainPending }: Props) {
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
   const [cmdForm, setCmdForm] = useState(false);
   const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
+  // 框选提示：数据源必须是 captureStamp() 将采用的选区（stamp.ts 的 effectiveSelection 订阅，
+  // 含 TTL 过期变 null）。null = 当前没有生效的框选文字
+  const [selChipText, setSelChipText] = useState<string | null>(null);
+  useEffect(() => subscribeEffectiveSelection(setSelChipText), []);
   /** A3 layer：顶栏标题→history；source-trigger/引用管理→sources；字幕→transcript；
    *  页面全文→pagefull；更多菜单→tasks；任务卡→note。null=主对话 */
   const [layer, setLayer] = useState<LayerName | null>(null);
@@ -689,8 +703,10 @@ export function App({ setHostPos, drainPending }: Props) {
       try {
         const ta = document.createElement('textarea');
         ta.value = text;
+        ta.dataset.psCopyHelper = '1'; // 标记书童自己的兜底控件（选区跟踪据此排除）
         ta.style.position = 'fixed';
         ta.style.opacity = '0';
+        suppressSelectionTracking(); // 兜底的程序选区是书童自己的动作，不得被记成网页框选
         document.body.appendChild(ta);
         ta.select();
         const ok = document.execCommand('copy');
@@ -1105,12 +1121,12 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  // 内容变化（输入/粘贴/删除/失败回填/发送清空）与弹层开合（＋弹出层/自定义指令表单改变
-  // extra→上限）立即重测；面板尺寸变化（拖宽/调窗口/浏览器缩放）经 ResizeObserver 重算夹紧
+  // 内容变化（输入/粘贴/删除/失败回填/发送清空）与弹层开合（＋弹出层/自定义指令表单/框选提示
+  // 改变 extra→上限）立即重测；面板尺寸变化（拖宽/调窗口/浏览器缩放）经 ResizeObserver 重算夹紧
   useEffect(() => {
     if (!visible) return;
     syncComposerHeight();
-  }, [visible, input, quoteDrafts, plusOpen, cmdForm]);
+  }, [visible, input, quoteDrafts, plusOpen, cmdForm, selChipText]);
 
   useEffect(() => {
     if (!visible) return;
@@ -3739,6 +3755,31 @@ export function App({ setHostPos, drainPending }: Props) {
             </div>
           )}
           <div class="composer-box">
+            {selChipText && (
+              <div
+                class="selection-chip"
+                data-testid="selection-chip"
+                title={`${selChipText.length > 120 ? `${selChipText.slice(0, 120)}…` : selChipText}\n发送时会带上这段文字（不带整页内容），${Math.round(SELECTION_TTL_MS / 60000)} 分钟内有效；点「取消」可改用整页内容。`}
+              >
+                <span class="quote-summary selection-chip-label">
+                  <span data-testid="selection-chip-text">
+                    已框选 {selChipText.length} 字
+                    {selChipText.length > STAMP_TEXT_LIMIT && `（超出上限，只带前 ${STAMP_TEXT_LIMIT} 字）`}
+                  </span>
+                </span>
+                <button
+                  class="text-button"
+                  data-testid="selection-chip-cancel"
+                  aria-label="取消使用框选的文字"
+                  onClick={() => {
+                    clearTrackedSelection(); // 提示随之消失；之后发送按整页（mode='page'）
+                    inputRef.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  取消
+                </button>
+              </div>
+            )}
             <ComposerQuoteFollowups
               key={active?.id ?? BLANK_DRAFT_SESSION_ID}
               quotes={quoteDrafts}
