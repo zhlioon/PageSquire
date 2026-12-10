@@ -90,7 +90,7 @@ export interface PageStamp {
   biliState?: BiliStampState;
 }
 
-/** 联网结果的可展示信息；原始协议项仅用于同服务的历史回放。 */
+/** 联网结果的可展示信息（标题/链接/摘要片段），用于来源清单与按需回查。 */
 export interface SearchSource {
   url: string;
   title?: string;
@@ -110,6 +110,8 @@ export interface SearchTrace {
   model: string;
   sources: SearchSource[];
   citations: SearchCitation[];
+  /** 原始协议项（web_search_call/reasoning/message/function_call 等）：供同轮工具衔接、
+   *  read_chat_reference 按需读取完整记录及提取搜索词；不跨轮回放给模型。 */
   output: Array<Record<string, unknown>>;
   searched: boolean;
 }
@@ -135,7 +137,7 @@ export interface ChatMessage {
   error?: string;
   /** 回复不完整标志：stopped=用户主动停止（保留已生成部分）；truncated=模型输出被 max_tokens 截断 */
   incomplete?: 'stopped' | 'truncated';
-  /** 本轮联网来源及服务商续聊所需的原始输出。旧消息没有此字段。 */
+  /** 本轮联网来源与原始搜索记录（供同轮工具衔接、历史清单与 read_chat_reference 按需回查；不跨轮回放）。旧消息没有此字段。 */
   search?: SearchTrace;
   /** 已归档到 Obsidian：taskId 在入队时写入，notePath 在任务台确认写入成功后回填 */
   archived?: { taskId: string; notePath?: string };

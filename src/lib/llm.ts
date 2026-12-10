@@ -10,7 +10,7 @@ export interface LlmChatMessage {
   /** Anthropic 思考块原样回传，仅存在于单次工具循环内。 */
   anthropicThinking?: Array<Record<string, unknown>>;
   responsesReasoning?: Array<Record<string, unknown>>;
-  /** Responses 原生工具输出，须按同一服务商原样回传。 */
+  /** Responses 原生工具输出：仅同一轮工具循环内原样回传；跨轮历史改为「联网搜索结果清单」，不回放。 */
   responsesOutput?: Array<Record<string, unknown>>;
   /** role='assistant'：模型本轮发起的工具调用（回喂轮原样带回，供模型衔接） */
   tool_calls?: Array<{

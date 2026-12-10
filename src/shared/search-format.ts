@@ -1,15 +1,20 @@
 import type { SearchSource, SearchTrace } from './types';
 
-/** 返回可安全打开的网络来源；同一 URL 只显示一次。 */
+/** 返回可安全打开的网络来源；同一 URL 只显示一次。
+ *  会话数据按不可信输入处理：citations/sources 须为数组、每条须为对象且 url 是字符串，
+ *  畸形时按缺失处理（不抛错——调用方包括每轮请求的薄摘要路径）。 */
 export function safeSearchSources(search?: SearchTrace): SearchSource[] {
   if (!search) return [];
-  const all = [...(search.citations ?? []), ...(search.sources ?? [])];
+  const all = [
+    ...(Array.isArray(search.citations) ? search.citations : []),
+    ...(Array.isArray(search.sources) ? search.sources : []),
+  ];
   const seen = new Set<string>();
   const out: SearchSource[] = [];
   for (const source of all) {
-    if (typeof source.url !== 'string') continue;
+    if (!source || typeof source !== 'object' || typeof (source as { url?: unknown }).url !== 'string') continue;
     let url: URL;
-    try { url = new URL(source.url); } catch { continue; }
+    try { url = new URL((source as { url: string }).url); } catch { continue; }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
     // Markdown 的链接语法不允许括号原样出现在地址中。
     const href = url.href.replace(/\(/g, '%28').replace(/\)/g, '%29');

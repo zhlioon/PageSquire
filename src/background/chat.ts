@@ -2,7 +2,7 @@
 // 含 SW 存活心跳：流式期间定期调用扩展 API 重置 idle 计时
 // 模型通道：请求携带 tools；模型走工具路径时执行工具——终态动作类（转笔记/存笔记）回执即
 // 本轮回复；取资料类工具的原文仅在本次回答的工具续答中发送。
-import type { BiliStampState, ChatMessage, NoteCardData, SearchTrace, Session, Settings } from '../shared/types';
+import type { BiliStampState, ChatMessage, NoteCardData, SearchSource, SearchTrace, Session, Settings } from '../shared/types';
 import { safeSearchSources } from '../shared/search-format';
 import { formatQuoteFollowups } from '../shared/quote-followups';
 import { getSettings } from '../shared/storage';
@@ -123,7 +123,7 @@ export const CHAT_TOOLS: LlmToolDef[] = [
     type: 'function',
     function: {
       name: 'read_chat_reference',
-      description: '按目录编号读会话内保存的页面快照（支持按段落续读、关键词筛选或全文分段分析），或按发问顺序读旧问答。',
+      description: '按目录编号读会话内保存的页面快照（支持按段落续读、关键词筛选或全文分段分析），或按发问顺序读旧问答；联网搜索轮可读到该轮完整搜索记录（搜索词、来源、引用标注与思考过程）。',
       parameters: { type: 'object', properties: {
         source: { type: 'integer', description: '资料目录中的页面编号。' },
         turn: { type: 'integer', description: '旧问答按提问顺序从 1 计数。' },
@@ -648,8 +648,18 @@ async function executeChatTool(
     const session = ctx.session ?? { messages: [] };
     const fits = ctx.fitsResult;
     if (typeof turn === 'number' && Number.isSafeInteger(turn) && turn > 0) {
-      const group = conversationGroups(session)[turn - 1];
-      if (group) return { receipt: fitReferenceText(`第 ${turn} 轮问答`, group.map((message) => message.content).join('\n\n'), start, fits), continue: true };
+      const group = conversationEntries(session)[turn - 1];
+      if (group) {
+        // turn=N 读该轮问答文字（与请求历史同一格式化口径）；联网搜索消息逐条追加完整搜索记录
+        // （清单之外的按需回查入口；一轮至多落一条带 search 的 assistant 消息，多条时全部渲染）
+        const text = group.map((entry) => entry.msg.content).join('\n\n');
+        const records = group
+          .map((entry) => entry.source)
+          .filter((m) => m?.search)
+          .map((m) => formatSearchFullRecord(turn, m!.search!));
+        const full = records.length ? `${text}\n\n${records.join('\n\n')}` : text;
+        return { receipt: fitReferenceText(`第 ${turn} 轮问答`, full, start, fits), continue: true };
+      }
     } else if (typeof source === 'number' && Number.isSafeInteger(source) && source > 0) {
       const page = pageReferences(session)[source - 1];
       if (page) {
@@ -798,17 +808,9 @@ function pageReferences(session: ChatStartSession) {
   return collectSources(session.messages, session.pinnedSources, undefined, Infinity);
 }
 
-const SEARCH_REPLAY_BUDGET = 36000;
-
-function normalizeProviderKey(url?: string): string {
-  if (!url) return '';
-  try {
-    const parsed = new URL(url.trim());
-    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
-  } catch {
-    return url.trim().replace(/\/+$/, '');
-  }
-}
+/** 同一请求里全部「联网搜索结果清单」块的合计字符预算：从最近一轮往前保留；清单放不下时截断来源条目，
+ *  连表头＋搜索词＋指引都放不下才降级薄摘要。 */
+const SEARCH_LIST_BUDGET = 36000;
 
 function formatSearchSummary(search?: SearchTrace): string {
   if (!search) return '';
@@ -818,57 +820,177 @@ function formatSearchSummary(search?: SearchTrace): string {
   return `\n\n【先前搜索摘要，仅供参考】\n${lines.join('\n')}`;
 }
 
-function canReplaySearchOutput(
-  message: ChatMessage,
-  settings?: Pick<Settings, 'llmBaseUrl' | 'llmModel' | 'llmProtocol'>,
-): boolean {
-  if (!settings || settings.llmProtocol !== 'responses') return false;
-  if (message.incomplete || message.error || !message.search?.output?.length) return false;
-  if (settings.llmModel !== message.search.model) return false;
-  return normalizeProviderKey(settings.llmBaseUrl) === normalizeProviderKey(message.search.provider);
+/** 从 output 的 web_search_call 条目提取搜索词：去重、按出现顺序；output 缺失（旧会话）时为空。
+ *  会话数据按不可信输入处理：output 须为数组、条目须为对象（畸形时返回空，不抛错）。 */
+function searchQueriesFromOutput(output?: unknown): string[] {
+  if (!Array.isArray(output)) return [];
+  const queries: string[] = [];
+  for (const item of output) {
+    if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'web_search_call') continue;
+    const action = (item as { action?: unknown }).action as { query?: unknown } | undefined;
+    if (typeof action?.query === 'string' && action.query.trim() && !queries.includes(action.query.trim())) {
+      queries.push(action.query.trim());
+    }
+  }
+  return queries;
 }
 
-function conversationGroups(
-  session: ChatStartSession,
-  settings?: Pick<Settings, 'llmBaseUrl' | 'llmModel' | 'llmProtocol'>,
-): LlmChatMessage[][] {
+/** 清单与完整记录共用的来源列表：按 trace.sources、按链接去重（顺序保留）。
+ *  会话数据按不可信输入处理：sources 须为数组，每条须为对象且 url 为 http(s) 字符串。 */
+function listSearchSources(search: SearchTrace): SearchSource[] {
+  const raw = Array.isArray(search.sources) ? search.sources : [];
+  const seen = new Set<string>();
+  const out: SearchSource[] = [];
+  for (const source of raw) {
+    if (!source || typeof source !== 'object') continue;
+    const url = (source as { url?: unknown }).url;
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    out.push(source as SearchSource);
+  }
+  return out;
+}
+
+/** 清单/完整记录的来源行：标题与片段只在是字符串时才带出（畸形字段不抛错）。 */
+function searchSourceLines(sources: SearchSource[]): string[] {
+  const lines: string[] = [];
+  for (const [i, s] of sources.entries()) {
+    const title = typeof s.title === 'string' ? s.title.replace(/[\r\n]+/g, ' ').trim() : '';
+    const snippet = typeof s.snippet === 'string' ? s.snippet.replace(/[\r\n]+/g, ' ') : '';
+    lines.push(`${i + 1}. ${title ? `${title}｜` : ''}${s.url}`);
+    lines.push(`摘要片段：${snippet || '（无）'}`);
+  }
+  return lines;
+}
+
+/** 按可用额度构建第 turn 轮历史消息的「联网搜索结果清单」块（回答原文之外给模型一份
+ *  搜索词 + 来源标题/链接/完整摘要片段；不跨轮回放原始 output，完整记录经 read_chat_reference 按需读取）。
+ *  返回 null = 连表头＋搜索词＋指引都放不下（调用方降级薄摘要）；返回 '' = 无可列内容。
+ *  完整块放不下时按来源顺序保留前 N 条：截断块以说明行收尾（已含读取指引，不重复通用指引）；
+ *  一条都放不下时不留空的「来源：」表，换成一行说明。说明行长度均计入额度。 */
+function buildSearchList(turn: number, search: SearchTrace, avail: number): string | null {
+  const queries = searchQueriesFromOutput(search.output);
+  const sources = listSearchSources(search);
+  if (!queries.length && !sources.length) return '';
+  const header = `【第 ${turn} 轮联网搜索结果清单】`;
+  const queryLine = queries.length ? `搜索词：${queries.join(' / ')}` : '';
+  const guide = `需要更完整的记录时，用 read_chat_reference 的 turn=${turn} 读取。`;
+  const noteKept = (kept: number) => `来源较多，清单只列出前 ${kept}／共 ${sources.length} 条；完整记录用 read_chat_reference 的 turn=${turn} 读取。`;
+  const noteNone = `来源较多，当前额度放不下任何一条；完整记录用 read_chat_reference 的 turn=${turn} 读取。`;
+  const render = (kept: number): string => {
+    if (kept >= sources.length) {
+      // 完整块（sources 为空时是不带条目的平凡块）：维持通用指引
+      return `\n\n${[header, queryLine, '来源：', ...searchSourceLines(sources), guide].filter(Boolean).join('\n')}`;
+    }
+    if (kept > 0) {
+      // 截断块：说明行替代通用指引，已含读取指引
+      return `\n\n${[
+        header,
+        queryLine,
+        '来源：',
+        ...searchSourceLines(sources).slice(0, kept * 2),
+        noteKept(kept),
+      ].filter(Boolean).join('\n')}`;
+    }
+    // 一条都放不下：不留空「来源：」表，用一行说明
+    return `\n\n${[header, queryLine, noteNone].filter(Boolean).join('\n')}`;
+  };
+  const minimal = `\n\n${[header, queryLine, guide].filter(Boolean).join('\n')}`;
+  if (minimal.length > avail) return null;
+  const full = render(sources.length);
+  if (full.length <= avail) return full;
+  let kept = 0;
+  while (kept < sources.length && render(kept + 1).length <= avail) kept++;
+  const truncated = render(kept);
+  return truncated.length <= avail ? truncated : minimal;
+}
+
+/** output 里 reasoning 条目的思考文字（content / summary 两种承载都取）；无则空。
+ *  会话数据按不可信输入处理：output 须为数组、条目须为对象。 */
+function reasoningTextFromOutput(output?: unknown): string[] {
+  if (!Array.isArray(output)) return [];
+  const texts: string[] = [];
+  for (const item of output) {
+    if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'reasoning') continue;
+    const parts = [
+      ...(Array.isArray((item as { content?: unknown }).content) ? (item as { content: unknown[] }).content : []),
+      ...(Array.isArray((item as { summary?: unknown }).summary) ? (item as { summary: unknown[] }).summary : []),
+    ];
+    for (const part of parts) {
+      const text = part && typeof part === 'object' ? (part as { text?: unknown }).text : undefined;
+      if (typeof text === 'string' && text.trim()) texts.push(text);
+    }
+  }
+  return texts;
+}
+
+/** read_chat_reference(turn=N) 追加的「该轮完整搜索记录」：搜索词、全部来源（标题/链接/完整片段）、
+ *  引用标注（如有）与思考过程文字（如有）。output 里书童本地工具调用条目（function_call /
+ *  function_call_output）不属于搜索记录，不渲染；citations 等字段按不可信输入处理。 */
+function formatSearchFullRecord(turn: number, search: SearchTrace): string {
+  const lines = [`【第 ${turn} 轮完整搜索记录】`];
+  const queries = searchQueriesFromOutput(search.output);
+  if (queries.length) lines.push(`搜索词：${queries.join(' / ')}`);
+  const sources = listSearchSources(search);
+  if (sources.length) lines.push('来源：', ...searchSourceLines(sources));
+  if (Array.isArray(search.citations)) {
+    const citationLines: string[] = [];
+    for (const c of search.citations) {
+      if (!c || typeof c !== 'object') continue;
+      const url = (c as { url?: unknown }).url;
+      if (typeof url !== 'string') continue;
+      const title = typeof (c as { title?: unknown }).title === 'string' ? (c as { title: string }).title.replace(/[\r\n]+/g, ' ').trim() : '';
+      citationLines.push(`- ${title ? `${title}｜` : ''}${url}`);
+    }
+    if (citationLines.length) lines.push('引用标注：', ...citationLines);
+  }
+  const reasoning = reasoningTextFromOutput(search.output);
+  if (reasoning.length) lines.push(`思考过程：${reasoning.join('\n')}`);
+  return lines.join('\n');
+}
+
+/** 会话按提问分组：每个 user 消息开启一轮（turn = 组序号，与 read_chat_reference 的 turn 编号一致），
+ *  该轮的 assistant 消息附到同组。返回原始条目，供请求历史（含清单预算）与 turn=N 全文读取共用。 */
+function conversationEntries(session: ChatStartSession): Array<Array<{ msg: LlmChatMessage; source?: ChatMessage; listTurn: number }>> {
   const latest = latestQuestion(session);
-  const rawGroups: Array<Array<{ msg: LlmChatMessage; source?: ChatMessage; replayEligible?: boolean }>> = [];
+  const rawGroups: Array<Array<{ msg: LlmChatMessage; source?: ChatMessage; listTurn: number }>> = [];
   for (const message of session.messages) {
     if (message.role === 'user') {
       const selection = message.stamp?.mode === 'selection' && message.stamp.text
         ? `【用户在页面选中的文字】\n${message.stamp.text}` : '';
       const isLatest = message === latest;
       const content = [message.content, formatQuoteFollowups(message.quotes), isLatest ? selection : ''].filter(Boolean).join('\n\n');
-      rawGroups.push([{ msg: { role: 'user', content }, source: message }]);
+      rawGroups.push([{ msg: { role: 'user', content }, source: message, listTurn: 0 }]);
     } else if (!message.error && (message.content.trim() || message.search?.sources?.length)) {
-      const replayEligible = canReplaySearchOutput(message, settings);
-      const summary = !replayEligible ? formatSearchSummary(message.search) : '';
-      const assistantMsg: LlmChatMessage = {
-        role: 'assistant',
-        content: message.content + summary,
-        ...(replayEligible ? { responsesOutput: message.search!.output } : {}),
-      };
+      const turn = rawGroups.length || 1;
+      const listTurn = message.search ? turn : 0;
       if (rawGroups.length) {
-        rawGroups[rawGroups.length - 1]!.push({ msg: assistantMsg, source: message, replayEligible });
+        rawGroups[rawGroups.length - 1]!.push({ msg: { role: 'assistant', content: message.content }, source: message, listTurn });
       } else {
-        rawGroups.push([{ msg: assistantMsg, source: message, replayEligible }]);
+        rawGroups.push([{ msg: { role: 'assistant', content: message.content }, source: message, listTurn }]);
       }
     }
   }
-  // 从最近一轮往前按局部预算（36000 字符）保留 responsesOutput，超出预算的旧轮降级为可读来源摘要
-  let replayUsed = 0;
+  return rawGroups;
+}
+
+function conversationGroups(session: ChatStartSession): LlmChatMessage[][] {
+  const rawGroups = conversationEntries(session);
+  // 从最近一轮往前按清单预算（SEARCH_LIST_BUDGET 字符）保留「联网搜索结果清单」块：
+  // 当前轮放不下完整清单就按来源顺序截断（表头/搜索词/指引保留并说明保留条数），
+  // 连表头＋搜索词＋指引都放不下才降级薄摘要；原始 output（思考/协议条目）不跨轮回放
+  let listUsed = 0;
   for (let g = rawGroups.length - 1; g >= 0; g--) {
     const group = rawGroups[g]!;
     for (let i = group.length - 1; i >= 0; i--) {
       const entry = group[i]!;
-      if (!entry.replayEligible || !entry.msg.responsesOutput) continue;
-      const size = JSON.stringify(entry.msg.responsesOutput).length;
-      if (replayUsed + size <= SEARCH_REPLAY_BUDGET) {
-        replayUsed += size;
-      } else {
-        const { responsesOutput: _dropped, ...rest } = entry.msg;
-        entry.msg = { ...rest, content: rest.content + formatSearchSummary(entry.source?.search) };
+      if (!entry.listTurn || !entry.source?.search) continue;
+      const block = buildSearchList(entry.listTurn, entry.source.search, SEARCH_LIST_BUDGET - listUsed);
+      if (block === null) {
+        entry.msg = { ...entry.msg, content: entry.msg.content + formatSearchSummary(entry.source.search) };
+      } else if (block) {
+        listUsed += block.length;
+        entry.msg = { ...entry.msg, content: entry.msg.content + block };
       }
     }
   }
@@ -884,7 +1006,6 @@ interface BuildChatOptions {
 /** 问答只重发对话原文。页面和媒体保留查阅入口，工具数据只通过本轮的 tail 续答。 */
 export function buildLlmMessages(
   session: ChatStartSession,
-  settings?: Pick<Settings, 'llmBaseUrl' | 'llmModel' | 'llmProtocol'>,
   options: BuildChatOptions = {},
 ): LlmChatMessage[] {
   const fits = options.fits ?? (() => true);
@@ -892,7 +1013,7 @@ export function buildLlmMessages(
   const pages = pageReferences(session);
   const current = latestQuestion(session);
   const stamp = current?.stamp;
-  const groups = conversationGroups(session, settings);
+  const groups = conversationGroups(session);
   const date = new Date();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区';
   const currentDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -1119,8 +1240,9 @@ export function registerChatPort(): void {
       const finishWithReceipt = (receipt: string, noteDraft?: NoteCardData, text?: string): void => {
         finalized = true;
         stop();
-        // 终态工具没有下一次模型回喂，原始 function_call 尚无配对结果，不用于历史协议回放。
-        if (search) search = {...search, output: []};
+        // 终态工具轮不再回喂模型；search.output 原样保留，供历史清单（搜索词）与
+        // read_chat_reference 完整记录（思考过程）使用——渲染时 function_call /
+        // function_call_output 条目会被跳过，无需在此清理。
         if (noteDraft) {
           // 卡片与同轮模型文字并存（文字在上、卡片在下由前端渲染）；无文字则 content/full 为 ''
           if (detached) {
@@ -1152,7 +1274,7 @@ export function registerChatPort(): void {
               send({ type: 'error', message: errMsg, ...(search ? { search } : {}) });
             }
           };
-          // E5 agent loop：每轮 buildLlmMessages(effectiveBase, settings, { tail, fits }) 重建上下文，
+          // E5 agent loop：每轮 buildLlmMessages(effectiveBase, { tail, fits }) 重建上下文，
           // 确保首轮与每次工具续答都在当前模型预算内，且 tool_calls 与 role:'tool' 严格配对。
           let base = session;
           let tail: LlmChatMessage[] = [];
@@ -1184,12 +1306,12 @@ export function registerChatPort(): void {
 
             if (tail.length > 0) {
               // 1. 先尝试在保护最新一轮工具结果的前提下，压缩同轮更早的旧工具原文，以优先保住最近一组完整问答
-              const prevGroups = conversationGroups(effectiveBase, settings);
+              const prevGroups = conversationGroups(effectiveBase);
               prevGroups.pop();
               const latestComplete = prevGroups[prevGroups.length - 1];
               const latestAssistant = latestComplete?.find((m) => m.role === 'assistant');
               const fitsWithRecent = (candidateTail: LlmChatMessage[]) => {
-                const built = buildLlmMessages(effectiveBase, settings, { tail: candidateTail, fits: fitsMessages });
+                const built = buildLlmMessages(effectiveBase, { tail: candidateTail, fits: fitsMessages });
                 if (!fitsMessages(built)) return false;
                 if (!latestAssistant) return true;
                 return built.some((m) => m.role === 'assistant' && m.content === latestAssistant.content);
@@ -1197,7 +1319,7 @@ export function registerChatPort(): void {
               tail = fitToolTail(tail, fitsWithRecent, lastExchangeCount);
               // 2. 若连最小上下文都放不下，先保护最新一轮工具结果压旧 tail；仍放不下再允许降级压 tail（始终保持配对）
               const fitsMinimal = (candidateTail: LlmChatMessage[]) =>
-                fitsMessages(buildLlmMessages(effectiveBase, settings, { tail: candidateTail, fits: fitsMessages, minimal: true }));
+                fitsMessages(buildLlmMessages(effectiveBase, { tail: candidateTail, fits: fitsMessages, minimal: true }));
               if (!fitsMinimal(tail)) {
                 tail = fitToolTail(tail, fitsMinimal, lastExchangeCount);
               }
@@ -1205,7 +1327,7 @@ export function registerChatPort(): void {
                 tail = fitToolTail(tail, fitsMinimal, 0);
               }
             }
-            let messages = buildLlmMessages(effectiveBase, settings, { tail, fits: fitsMessages });
+            let messages = buildLlmMessages(effectiveBase, { tail, fits: fitsMessages });
 
             if (!fitsMessages(messages)) {
               const minimalProbe: LlmChatMessage[] = [
@@ -1231,7 +1353,7 @@ export function registerChatPort(): void {
                   messages: effectiveBase.messages.map((m) =>
                     m === current ? { ...m, stamp: { ...m.stamp!, text: '' } } : m,
                   ),
-                }, settings, { fits: fitsMessages }))
+                }, { fits: fitsMessages }))
               );
               const quotesText = current.quotes?.length ? formatQuoteFollowups(current.quotes) : '';
               const quotesOversized = !selectionOversized && !!quotesText && (
@@ -1241,7 +1363,7 @@ export function registerChatPort(): void {
                   messages: effectiveBase.messages.map((m) =>
                     m === current ? { ...m, quotes: undefined } : m,
                   ),
-                }, settings, { fits: fitsMessages }))
+                }, { fits: fitsMessages }))
               );
 
               const classified = selectionOversized
@@ -1278,7 +1400,7 @@ export function registerChatPort(): void {
               };
 
               const buildOversizedMessages = (evidence: string): LlmChatMessage[] =>
-                buildLlmMessages(makeSessionOverride(evidence)(effectiveBase), settings, { fits: fitsMessages });
+                buildLlmMessages(makeSessionOverride(evidence)(effectiveBase), { fits: fitsMessages });
 
               // 提前阻断：若替换为空摘要后，系统提示 + 工具定义 + 短问题仍放不进预算，直接报错（0 次网络请求）
               if (!fitsMessages(buildOversizedMessages(''))) {
@@ -1474,10 +1596,10 @@ export function registerChatPort(): void {
                   const exchange = toolExchange(calls, candidateReceipts);
                   const compactedTail = fitToolTail(
                     [...tail, ...exchange],
-                    (cand) => fitsMessages(buildLlmMessages(effectiveBase, settings, { tail: cand, fits: fitsMessages, minimal: true })),
+                    (cand) => fitsMessages(buildLlmMessages(effectiveBase, { tail: cand, fits: fitsMessages, minimal: true })),
                     exchange.length,
                   );
-                  return fitsMessages(buildLlmMessages(effectiveBase, settings, { tail: compactedTail, fits: fitsMessages, minimal: true }));
+                  return fitsMessages(buildLlmMessages(effectiveBase, { tail: compactedTail, fits: fitsMessages, minimal: true }));
                 };
                 try {
                   outcomes.push(
