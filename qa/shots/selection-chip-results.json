@@ -7,7 +7,7 @@
   {
     "id": "S1-stamp-selection",
     "pass": false,
-    "detail": "stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8540/\"}"
+    "detail": "stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:3345/\"}"
   },
   {
     "id": "S8-chip-count-updates",
@@ -17,27 +17,67 @@
   {
     "id": "S2-cancel-clears-focus-and-page-mode",
     "pass": false,
-    "detail": "chip=null gone=true focusComposer=true stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8540/\"}"
+    "detail": "chip=null gone=true focusComposer=true stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:3345/\"}"
+  },
+  {
+    "id": "S10-ta-short-by-build",
+    "pass": true,
+    "detail": "chip=null stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:3345/\"} expect=\"宿主页输\""
+  },
+  {
+    "id": "S11-input-short-by-build",
+    "pass": true,
+    "detail": "chip=null stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:3345/\"} expect=\"页单行输\""
   },
   {
     "id": "S3-panel-answer-selection-ignored",
     "pass": false,
-    "detail": "answer=true picked=\"专门用来在书童面板内部划选验证面板内划选不会被记成网页框选\" chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8540/\"}"
+    "detail": "answer=true picked=\"专门用来在书童面板内部划选验证面板内划选不会被记成网页框选\" chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"}"
   },
   {
     "id": "S4-composer-selection-ignored",
     "pass": false,
-    "detail": "chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8540/\"}"
+    "detail": "chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"}"
   },
   {
     "id": "S5-copy-fallback-not-tracked",
     "pass": false,
-    "detail": "patched=1 toast=\"已复制\" chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8540/\"}"
+    "detail": "patched=1 toast=\"已复制\" chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"}"
   },
   {
     "id": "S6-ttl-expiry-hides-chip-and-page-mode",
     "pass": false,
     "detail": "chip=null gone=false stamp=null"
+  },
+  {
+    "id": "S10-ta-long-chip",
+    "pass": false,
+    "detail": "chip=null"
+  },
+  {
+    "id": "S10-ta-long-stamp-status-quo",
+    "pass": true,
+    "detail": "stamp={\"chars\":30,\"mode\":\"selection\",\"text\":\"30字:宿主页输入框里的一段足够\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"} expect=\"宿主页输入框里的一段足够长的文字内容，用来验证宿主输入框划选\""
+  },
+  {
+    "id": "S11-input-long-chip",
+    "pass": false,
+    "detail": "chip=null"
+  },
+  {
+    "id": "S11-input-long-stamp-status-quo",
+    "pass": true,
+    "detail": "stamp={\"chars\":30,\"mode\":\"selection\",\"text\":\"30字:页单行输入框里的另一段足\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"} expect=\"页单行输入框里的另一段足够长的文字，用于验证输入框划选既有行\""
+  },
+  {
+    "id": "S12-chip-kept",
+    "pass": false,
+    "detail": "chipBefore=null chipAfter=null"
+  },
+  {
+    "id": "S12-stamp-keeps-page-selection",
+    "pass": false,
+    "detail": "stamp={\"chars\":24,\"mode\":\"selection\",\"text\":\"24字:面板内草稿划选不应遮掉已\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"}"
   },
   {
     "id": "S9-oversize-selection-truncated",
