@@ -2,6 +2,10 @@
 // 含 SW 存活心跳：流式期间定期调用扩展 API 重置 idle 计时
 // 模型通道：请求携带 tools；模型走工具路径时执行工具——终态动作类（转笔记/存笔记）回执即
 // 本轮回复；取资料类工具的原文仅在本次回答的工具续答中发送。
+// 达到工具轮上限且仍有可继续结果时（2026-12-09 事故），回喂后进入一次收尾轮：请求不带任何
+// 工具、不启用联网搜索，仅本次追加收尾指示让模型直接作答；收尾轮响应带凭空工具调用一律
+// 不执行（否则会无限循环烧请求），有文字按文字收尾、零文字回落回执；收尾失败回落为回执即
+// 最终回复。DeepSeek 路由下达上限保持基线行为（回执即回复），不进收尾轮。
 import type { BiliStampState, ChatMessage, NoteCardData, SearchSource, SearchTrace, Session, Settings } from '../shared/types';
 import { safeSearchSources } from '../shared/search-format';
 import { formatQuoteFollowups } from '../shared/quote-followups';
@@ -1176,6 +1180,12 @@ export function missingQuoteQuestions(session: ChatStartSession, messages: LlmCh
   return questions.filter((q) => !String(finalUser.content).includes(q));
 }
 
+/** 收尾轮指示（仅随收尾请求发送、以 user 角色追加在工具结果之后，不落盘成历史消息；
+ *  导出供白盒单测逐字断言）。达到工具轮上限后不再把原始回执当最终回复，而是让模型
+ *  依据已回喂的资料直接作答并说明覆盖范围。 */
+export const TOOL_LOOP_CLOSING_PROMPT =
+  '【收尾指示】本轮工具调用已达次数上限，本次请求没有提供任何工具。请直接依据上面已经获得的资料回答用户的问题：说明已读取资料覆盖的范围，没有读到或无法确认的部分如实说明，不要推测。';
+
 export function registerChatPort(): void {
   chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'ps-chat') return;
@@ -1249,6 +1259,15 @@ export function registerChatPort(): void {
       // 工具轮的模型文字完整累积（onDone 工具路径记录）：present_note_draft 同轮说明文字取此值，
       // 每轮循环开头重置——回喂类工具（import_subtitle 等）之后出卡片时只含最后一轮文字
       let toolTurnFull: string | null = null;
+      // 收尾轮状态（2026-12-09 事故：达到工具轮上限时把原始回执当最终回复，用户要求取评论
+      // 却收到 50 条评论原文，且这份回执落盘后被当作历史文字反复重发）：非 null = 下一轮
+      // 请求为收尾轮——不带任何工具、不启用联网搜索，仅本次请求追加收尾指示，让模型依据
+      // 已回喂的资料直接作答。收尾轮响应带凭空工具调用一律不执行（本次请求本就未提供
+      // 工具；执行并回喂会一轮接一轮停不下来，实测 30 秒可发出 865 次请求）：有文字按
+      // 文字正常收尾，零文字回落回执，此后绝不再进入下一轮。receipt 是收尾轮失败（请求
+      // 失败/空返重试后仍空/预算放不下）时的兜底回执——回落为「回执即最终回复」，绝不
+      // 让用户拿不到数据，也不向用户报错。DeepSeek 路由不进收尾轮（保持基线行为）。
+      let closing: { receipt: string } | null = null;
 
       abort?.abort(); // 同端口重复 start：先中止旧流
       const gen = ++generation;
@@ -1296,6 +1315,7 @@ export function registerChatPort(): void {
           await ensureLlmPermission(settings.llmBaseUrl);
           const budget = resolveChatBudget(settings);
           const failRequest = (errMsg: string): void => {
+            if (closing) { finishWithReceipt(closing.receipt); return; } // 收尾轮失败兜底：回落回执，不向用户报错
             finalized = true;
             stop();
             if (detached) {
@@ -1327,10 +1347,13 @@ export function registerChatPort(): void {
             let effectiveBase = currentInputOverride ? currentInputOverride(rawBase) : rawBase;
             const hasCards = (effectiveBase.messages ?? []).some((m) => !!m.note);
             const activeTools = hasCards ? [...CHAT_TOOLS, SAVE_NOTE_TOOL] : CHAT_TOOLS;
-            const requestTools = deepSeekRoute
-              ? (deepSeekStage === 'search' ? [] : deepSeekStage === 'route' ? [...activeTools, SEARCH_ROUTE_TOOL] : activeTools)
-              : activeTools;
-            const webSearch = !deepSeekRoute || deepSeekStage === 'search';
+            // 收尾轮：不带任何工具、不启用联网搜索——模型只能依据已回喂的工具结果作答
+            const requestTools: LlmToolDef[] | undefined = closing
+              ? undefined
+              : deepSeekRoute
+                ? (deepSeekStage === 'search' ? [] : deepSeekStage === 'route' ? [...activeTools, SEARCH_ROUTE_TOOL] : activeTools)
+                : activeTools;
+            const webSearch = !closing && (!deepSeekRoute || deepSeekStage === 'search');
             const fitsMessages = (msgs: LlmChatMessage[]) =>
               fitsLlmRequest(settings, msgs, requestTools, { webSearch, budget });
 
@@ -1498,6 +1521,26 @@ export function registerChatPort(): void {
               return;
             }
 
+            // 收尾轮指示：只追加进本次请求，不进入 tail / 会话历史（后续轮次不会重发）。
+            // 放在追问自检之后追加——自检针对用户问题本身，收尾指示只增不减，不影响其判定；
+            // 以 user 角色追加在工具结果之后，三种协议（chat-completions 直传、Responses 的
+            // input 项、Messages 合并进同一 user 轮）均合法。
+            if (closing) {
+              const closingMsg: LlmChatMessage = { role: 'user', content: TOOL_LOOP_CLOSING_PROMPT };
+              if (fitsMessages([...messages, closingMsg])) {
+                messages = [...messages, closingMsg];
+              } else {
+                // 预算放不下：先降级最小形态再试；连最小形态都放不下 → 回落回执，不让用户拿不到数据
+                const minimalClosing = [...buildLlmMessages(effectiveBase, { tail, fits: fitsMessages, minimal: true }), closingMsg];
+                if (fitsMessages(minimalClosing)) {
+                  messages = minimalClosing;
+                } else {
+                  finishWithReceipt(closing.receipt);
+                  return;
+                }
+              }
+            }
+
             await streamChat(
               settings,
               messages,
@@ -1522,10 +1565,12 @@ export function registerChatPort(): void {
                     search = {...search, output:JSON.stringify(output).length <= 120000 ? output : []};
                   }
                   if (search && !detached) send({type:'search.meta',search});
-                  if (toolCalls && toolCalls.length > 0) {
+                  if (toolCalls && toolCalls.length > 0 && !closing) {
                     toolTurnFull = full; // 记录工具轮模型文字完整累积（卡片同轮说明文字用）
                     return; // 工具路径：外层执行完再收尾
                   }
+                  // 收尾轮带凭空工具调用也走文字路径（doneMeta 照常赋值）：文字照常收尾，
+                  // 调用本身在下方循环入口处丢弃、绝不执行
                   doneMeta = { full, meta };
                 },
                 onError: (m) => {
@@ -1544,7 +1589,10 @@ export function registerChatPort(): void {
             );
             // 模型走了工具路径：丢弃同流文字增量，执行工具。
             // （toolCalls/doneMeta 在回调里赋值，TS 的控制流不跨回调追踪，显式还原类型）
-            const calls = toolCalls as LlmToolCall[] | null;
+            // 收尾轮的 calls 一律置空：本次请求未提供任何工具，模型凭空返回的调用绝不执行
+            // （响应带文字时 doneMeta 已照常赋值，走下方文字路径收尾；零文字回落回执），
+            // 否则会一轮接一轮执行并回喂、停不下来。
+            const calls = (closing ? null : toolCalls) as LlmToolCall[] | null;
             const outcome = doneMeta as { full: string; meta: StreamDoneMeta } | null;
             if (deepSeekRoute && deepSeekStage === 'route' && calls?.some(c => c.function.name === SEARCH_ROUTE_TOOL.function.name) && gen === generation) {
               const routeCall = calls.find(c => c.function.name === SEARCH_ROUTE_TOOL.function.name)!;
@@ -1578,7 +1626,11 @@ export function registerChatPort(): void {
                 }
                 const bodyWithoutNotice = (s: string) => s.startsWith(unavailableNotice) ? s.slice(unavailableNotice.length) : s;
                 const emptyBody = !bodyWithoutNotice(outcome.full).trim() && !bodyWithoutNotice(acc).trim();
-                if (emptyBody && outcome.meta.finishReason !== 'length' && !emptyRetried) {
+                // 收尾轮带凭空工具调用的空响应不重试——请求数严格停在上限轮 + 1，直接回落回执；
+                // 纯空返（无凭空调用）仍按既有守卫重试一次。toolCalls 为回调赋值，TS 控制流不可见，
+                // 显式还原类型（同上方 calls 的口径）
+                const closingVoidCalls = !!closing && ((toolCalls as LlmToolCall[] | null)?.length ?? 0) > 0;
+                if (emptyBody && outcome.meta.finishReason !== 'length' && !emptyRetried && !closingVoidCalls) {
                   emptyRetried = true;
                   round -= 1; // 重试不占工具轮预算；本轮零文字增量，UI 无残留
                   continue;
@@ -1586,6 +1638,8 @@ export function registerChatPort(): void {
                 finalized = true;
                 stop();
                 if (emptyBody) {
+                  // 收尾轮空返（自动重试一次后仍空，含 length 空返）：回落回执，不让用户拿不到数据
+                  if (closing) { finishWithReceipt(closing.receipt); return; }
                   // 额度数字取本次实际生效的输出上限（服务端 400 指名上限被拒降档后为降档值），元信息缺失时兜底预算值
                   const errMsg = emptyReplyError(outcome.meta.finishReason, emptyRetried, outcome.meta.outputCap ?? budget.outputTokens);
                   if (detached) {
@@ -1681,9 +1735,11 @@ export function registerChatPort(): void {
             }
             if (calls.some((call) => DATA_TOOLS.has(call.function.name))) lastToolRound = 4;
             const cont = outcomes.find((o) => o.continue);
-            if (!cont || round >= lastToolRound) {
-              // 终态动作类（转笔记/存入卡片），或回喂轮后模型仍要工具（达循环上限）：回执即本轮最终回复
-              finishWithReceipt(`${deepSeekRoute && deepSeekStage === 'action' ? searchAnswer + '\n\n' : ''}${outcomes.map((o) => o.receipt).join('\n')}`);
+            const receiptsText = `${deepSeekRoute && deepSeekStage === 'action' ? searchAnswer + '\n\n' : ''}${outcomes.map((o) => o.receipt).join('\n')}`;
+            if (!cont || (round >= lastToolRound && deepSeekRoute)) {
+              // 终态动作类（转笔记/存入卡片）回执即本轮最终回复；DeepSeek 路由下达循环上限
+              // 同样保持基线行为：回执即回复、不再回喂（不进收尾轮，也不多发请求）
+              finishWithReceipt(receiptsText);
               return;
             }
             // 取上下文类成功：结果通过配对的 assistant tool_calls + role:'tool' 回喂模型续答
@@ -1696,10 +1752,19 @@ export function registerChatPort(): void {
             lastExchangeCount = exchange.length;
             acc = ''; // 工具轮的文字增量不带入回喂轮的落盘累积
             if (!detached) send({type:'stream.reset'});
+            if (round >= lastToolRound) {
+              // 达循环上限且仍有可继续的工具结果（DeepSeek 路由除外——上面已按基线回执收尾）：
+              // 不再把原始回执当最终回复（2026-12-09 事故）。回喂本轮结果后进入一次收尾轮——
+              // 请求不带任何工具、不启用联网搜索，仅本次请求追加收尾指示，让模型依据已获得的
+              // 资料直接作答；收尾轮失败（请求失败/空返重试后仍空/预算放不下）时回落为该回执
+              // 即最终回复，不向用户报错；收尾轮响应带凭空工具调用一律不执行（见上方 calls）。
+              closing = { receipt: receiptsText };
+            }
           }
         } catch (e) {
           stop();
           if (gen !== generation) return;
+          if (closing) { finishWithReceipt(closing.receipt); return; } // 收尾轮请求异常：回落回执，不向用户报错
           finalized = true;
           const message =
             e instanceof LlmConfigError || e instanceof LlmInputBudgetError
