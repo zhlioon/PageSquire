@@ -1146,6 +1146,36 @@ export function emptyReplyError(finishReason: StreamDoneMeta['finishReason'], re
   return `模型未返回内容${retried ? '（已自动重试一次）' : ''}，请重发或换个问法`;
 }
 
+/** 发送前兜底自检（2026-12-08 事故）：只填引用追问、主输入框为空的提问，曾连续出现模型回答
+ *  「这条消息是空的」——存储数据完整、事后重放未能复现，根因未查明。这里在请求发出前比对一次：
+ *  最新用户消息里的追问必须真的出现在最终请求的用户消息里，否则不发给模型、直接报明确错误。
+ *  收集追问用原始 quotes 而非 readQuoteFollowups 过滤后的结果：缺 id/text 的畸形条目带问题时，
+ *  真实拼装（formatQuoteFollowups）会把它丢掉，而用户在界面上看得到自己输入的问题——
+ *  这正是「问题出在书童这一侧」的形态，更要拦下提示，而不是把一条空消息发给模型。
+ *  返回丢失的追问列表；空数组 = 通过。 */
+export function missingQuoteQuestions(session: ChatStartSession, messages: LlmChatMessage[]): string[] {
+  const latest = latestQuestion(session);
+  if (!latest) return [];
+  const questions: string[] = [];
+  for (const entry of Array.isArray(latest.quotes) ? latest.quotes : []) {
+    // 会话数据按不可信输入处理：条目须为对象且 question 为非空白字符串
+    const question = entry && typeof entry === 'object' && typeof (entry as { question?: unknown }).question === 'string'
+      ? ((entry as { question?: unknown }).question as string).trim()
+      : '';
+    if (question) questions.push(question);
+  }
+  if (!questions.length) return [];
+  if (latest.content.trim()) return []; // 主问题还在（正文非空）：不属于「只填追问」场景，不检查
+  // 这是最终要发给模型的数组：工具续答轮里用户消息后面还会跟着 assistant/tool 消息，仍以它为准
+  let lastUser: LlmChatMessage | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === 'user') { lastUser = messages[i]; break; }
+  }
+  if (!lastUser) return questions; // 请求里没有用户消息：全部追问都算丢失
+  const finalUser = lastUser;
+  return questions.filter((q) => !String(finalUser.content).includes(q));
+}
+
 export function registerChatPort(): void {
   chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'ps-chat') return;
@@ -1457,6 +1487,15 @@ export function registerChatPort(): void {
               currentInputOverride = makeSessionOverride(resolvedEvidence!);
               effectiveBase = currentInputOverride(rawBase);
               messages = resolvedMessages;
+            }
+
+            // 发送前兜底自检（2026-12-08 事故：只填追问的提问模型称消息为空、根因未查明）：
+            // 此刻 messages 已是最终版本（含上面超长输入分支替换后的结果），追问没进最终请求
+            // 就不发给模型、直接报错收尾。循环每轮都重建 messages，检查必须每轮都过一遍。
+            const missing = missingQuoteQuestions(effectiveBase, messages);
+            if (missing.length) {
+              failRequest('追问没有随请求发出，本次已在发送前拦下（没有发给模型）。请把问题直接输入到下方输入框重新发送；如果再次出现，请保留这场对话并反馈。');
+              return;
             }
 
             await streamChat(
