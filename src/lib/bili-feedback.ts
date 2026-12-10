@@ -294,7 +294,8 @@ async function refillLane(lane: CommentLaneCursor, order: Exclude<CommentOrder, 
   if (!page.cursor || !Array.isArray(page.replies) && !page.cursor.is_end) throw new Error('评论分页数据缺失，可稍后重试');
   const raw = [...(page.top_replies ?? []), ...(page.replies ?? [])];
   const next = page.cursor.pagination_reply?.next_offset;
-  if (!page.cursor.is_end && (!next || next === lane.offset)) throw new Error('评论分页游标没有前进，可稍后重试');
+  // 部分排序到头时 is_end 仍为 false 且游标不再前进：视为该通道可读末尾，本页记录照常收下，不算失败。
+  const stalled = !page.cursor.is_end && (!next || next === lane.offset);
   const records: VideoFeedbackRecord[] = [];
   for (const comment of raw) {
     const record = commentRecord(comment);
@@ -307,8 +308,8 @@ async function refillLane(lane: CommentLaneCursor, order: Exclude<CommentOrder, 
     }
   }
   lane.buffer.push(...records);
-  lane.done = !!page.cursor.is_end;
-  if (next) lane.offset = next;
+  lane.done = !!page.cursor.is_end || stalled;
+  if (next && next !== lane.offset) lane.offset = next;
 }
 
 function retainCommentRecords(records: VideoFeedbackRecord[]): { records: VideoFeedbackRecord[]; truncated: boolean } {
