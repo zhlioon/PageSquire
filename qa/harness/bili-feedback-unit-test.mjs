@@ -252,6 +252,53 @@ try {
     assert.equal(resumed.readCount, 120);
     assert(resumed.records.some(r => r.id === '21'));
   });
+  await check('热门与近期通道游标不前进视为到头，读取完成不再误报可继续读取', async () => {
+    const laneCalls = new Map();
+    route = async (url) => {
+      const mode = url.searchParams.get('mode');
+      const offset = JSON.parse(url.searchParams.get('pagination_str')).offset;
+      const page = Number(offset || 0);
+      const called = laneCalls.get(mode) ?? 0;
+      laneCalls.set(mode, called + 1);
+      const start = page * 20 + (mode === '3' ? 1 : 501);
+      // 第二次翻页起游标原地踏步且 is_end 仍为 false，模拟真实热门通道到头的返回。
+      const next = called >= 1 ? offset : String(page + 1);
+      return json({ cursor: { is_end: false, pagination_reply: { next_offset: next } }, replies: Array.from({ length: 20 }, (_, i) => comment(start + i)) });
+    };
+    const stalled = await readBiliFeedback({ ...base, kind: 'comments' });
+    assert.equal(stalled.complete, true);
+    assert.equal(stalled.readCount, 80);
+    assert(stalled.coverage.includes('已到达本次排序接口的可读末尾'));
+    assert(!stalled.coverage.includes('尚未遍历'));
+    assert(!stalled.coverage.includes('可继续读取'));
+    assert(!stalled.warnings.some((text) => text.includes('读取未完成')));
+    assert(stalled.records.some(r => r.id === '21') && stalled.records.some(r => r.id === '521'));
+    assert.equal(stalled.sampled, false);
+    assert.equal(stalled.truncated, false);
+    const again = await readBiliFeedback({ ...base, kind: 'comments', append: true }, stalled);
+    assert.equal(again.readCount, 80);
+    assert(again.coverage.includes('已到达本次排序接口的可读末尾'));
+    assert(!again.coverage.includes('可继续读取'));
+    assert.equal(again.warnings.length, 0);
+  });
+  await check('单条热门通道返回缺失 next_offset 同样判到头', async () => {
+    route = async () => json({ cursor: { is_end: false }, replies: Array.from({ length: 5 }, (_, i) => comment(700 + i)) });
+    const ended = await readBiliFeedback({ ...base, kind: 'comments', order: 'hot', count: 10 });
+    assert.equal(ended.complete, true);
+    assert.equal(ended.readCount, 5);
+    assert(ended.coverage.includes('已到达本次排序接口的可读末尾'));
+    assert(!ended.coverage.includes('可继续读取'));
+    assert(!ended.warnings.some((text) => text.includes('读取未完成')));
+  });
+  await check('近期通道 is_end 正常到头路径保持不变', async () => {
+    route = async () => json({ cursor: { is_end: true, pagination_reply: { next_offset: '9' } }, replies: [comment(800, '唯一一条')] });
+    const ended = await readBiliFeedback({ ...base, kind: 'comments', order: 'time', count: 10 });
+    assert.equal(ended.complete, true);
+    assert.equal(ended.warnings.length, 0);
+    assert.equal(ended.comments.time.done, true);
+    assert(ended.coverage.includes('已到达本次排序接口的可读末尾'));
+    assert(!ended.coverage.includes('可继续读取'));
+  });
   await check('楼中楼带主评论与回复对象，默认隐去昵称，显式请求后输出', async () => {
     route = async (url) => {
       if (url.pathname.endsWith('/reply/reply')) return json({ replies: [{ ...comment(900, '反驳这条观点'), root_str: '1', parent_str: '1' }] });
