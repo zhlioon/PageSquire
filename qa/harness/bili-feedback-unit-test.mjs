@@ -155,8 +155,64 @@ try {
       assert.equal(calls.filter(url => url.pathname.endsWith('seg.so')).length, 12);
       assert.equal(sampled.complete, false);
       assert(sampled.coverage.includes('12/20'));
+      assert(sampled.coverage.includes('本分P共 20 个 6 分钟分段'));
+      assert(sampled.coverage.includes('均匀扫描了其中 12 个'));
+      assert(sampled.coverage.includes('可指定起止时间按时间段读取'));
+      assert(sampled.coverage.includes('每次最多覆盖 12 个分段（72 分钟）'));
+      assert(sampled.coverage.includes('3000 条原文'));
+      assert(sampled.coverage.includes('最近 4 次'));
+      assert(!sampled.coverage.includes('已完整'));
+      assert(!sampled.coverage.includes('startSec'));
+      assert(!sampled.coverage.includes('endSec'));
+      assert(!sampled.coverage.includes('本次请求的时间范围共'));
       assert.equal(sampled.records[0].position, 10);
       assert.equal(sampled.records.at(-1).position, 6850);
+    } finally {
+      video.pages[0].duration = originalDuration;
+    }
+  });
+  await check('超长视频整片抽样在覆盖说明里交代分段读法与上限，未抽样时不出现', async () => {
+    const originalDuration = video.pages[0].duration;
+    video.pages[0].duration = 68 * 360;
+    try {
+      route = async (url) => new Response(packet([dm(Number(url.searchParams.get('segment_index')), 10, '分段原文')]));
+      const long = await readBiliFeedback({ ...base, kind: 'danmaku', scope: 'all' });
+      assert(long.coverage.includes('本分P共 68 个 6 分钟分段'));
+      assert(long.coverage.includes('均匀扫描了其中 12 个'));
+      assert(long.coverage.includes('每次最多覆盖 12 个分段（72 分钟）'));
+      assert(long.coverage.includes('逐段读取可以覆盖全部时间段'));
+      assert(long.coverage.includes('缩小时间范围可读全'));
+      assert(long.coverage.includes('会话只保留最近 4 次读取结果'));
+      assert(!long.coverage.includes('本次请求的时间范围共'));
+      assert(!long.coverage.includes('startSec'));
+      assert(!long.coverage.includes('endSec'));
+    } finally {
+      video.pages[0].duration = originalDuration;
+    }
+    route = async () => new Response(packet([dm(1, 10, '短视频原文')]));
+    const short = await readBiliFeedback({ ...base, kind: 'danmaku', scope: 'all' });
+    assert(!short.coverage.includes('均匀扫描了其中'));
+    assert(!short.coverage.includes('分段抽样说明'));
+  });
+  await check('自定义时间范围超过12段时说明请求范围与本分P分段总数，不混淆两者', async () => {
+    const originalDuration = video.pages[0].duration;
+    video.pages[0].duration = 68 * 360;
+    try {
+      route = async (url) => {
+        const segment = Number(url.searchParams.get('segment_index'));
+        return new Response(packet([dm(segment, (segment - 1) * 360 + 10, '分段原文')]));
+      };
+      const ranged = await readBiliFeedback({ ...base, kind: 'danmaku', startSec: 0, endSec: 10800 });
+      assert(ranged.coverage.includes('本次请求的时间范围共 30 个 6 分钟分段（本分P共 68 个）'));
+      assert(ranged.coverage.includes('均匀扫描了其中 12 个'));
+      assert(!ranged.coverage.includes('本分P共 30 个'));
+      assert(ranged.coverage.includes('可指定起止时间按时间段读取'));
+      assert(ranged.coverage.includes('每次最多覆盖 12 个分段（72 分钟）'));
+      assert(ranged.coverage.includes('3000 条原文'));
+      assert(ranged.coverage.includes('会话只保留最近 4 次读取结果'));
+      assert(!ranged.coverage.includes('startSec'));
+      assert(!ranged.coverage.includes('endSec'));
+      assert.equal(ranged.complete, false);
     } finally {
       video.pages[0].duration = originalDuration;
     }
