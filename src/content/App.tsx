@@ -2089,6 +2089,9 @@ export function App({ setHostPos, drainPending }: Props) {
     setRestoredNoteDraft(null);
     pendingNoteEditRef.current = null;
     setSubPreview(null); // 字幕预览是打开时会话的快照，切会话即关（防展示错字幕）
+    // 原位编辑按下标定位消息、丢弃确认的 onOk 直接作用于"当前会话"：不随切换清掉会改到新会话的消息上
+    setEditingMsg(null);
+    setEditConfirm(null);
     setPlusOpen(false);
     setCmdForm(false);
     setMenuOpen(false);
@@ -2125,6 +2128,9 @@ export function App({ setHostPos, drainPending }: Props) {
       setRestoredNoteDraft(null);
       pendingNoteEditRef.current = null;
       setSubPreview(null); // 字幕预览随会话关（快照属于原会话）
+      // 原位编辑按下标定位消息、丢弃确认的 onOk 直接作用于"当前会话"：不随切换清掉会改到新会话的消息上
+      setEditingMsg(null);
+      setEditConfirm(null);
       await setActiveSessionId(id);
       const s = sessions.find((x) => x.id === id) ?? null;
       activeRef.current = s;
@@ -2208,6 +2214,9 @@ export function App({ setHostPos, drainPending }: Props) {
       pendingNoteEditRef.current = null;
       setRestoredNoteDraft(null);
       setEditingNoteKey(null);
+      // 删的是当前会话：原位编辑/丢弃确认按下标定位，留着会作用到刷新后显示的新会话上
+      setEditingMsg(null);
+      setEditConfirm(null);
     }
     await deleteSession(id);
     // perTab 开且删的正是本页绑定的会话 → 清掉本页的绑定，本页回空白新鲜态
