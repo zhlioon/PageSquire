@@ -25,6 +25,8 @@ export interface VideoFeedbackRequest {
   includeStyle?: boolean;
   /** 已读取主评论的 ID。指定后补读该评论的楼中楼。 */
   rootId?: string;
+  /** 仅当用户明确要求读取全部弹幕时为 true：按顺序读全当前分P所有分段，忽略时间范围与筛选参数，可跨多次调用续读。 */
+  full?: boolean;
 }
 
 export interface VideoFeedbackRecord {
@@ -53,6 +55,39 @@ export interface CommentLaneCursor {
   done: boolean;
   /** 接口一次返回的主评论可能多于本批需求，余项保留到下次。 */
   buffer: VideoFeedbackRecord[];
+}
+
+/** 读全进度（与反馈种类无关的通用骨架）：unit 是读全的最小推进单位——
+ *  弹幕为一个 6 分钟分段；后续评论读全为一栋含回复的楼（totalUnits=有回复的楼总数、
+ *  doneUnits=已读完的楼、readCount=累计读到的回复条数）。 */
+export interface FeedbackFullProgress {
+  /** 全部单元数：弹幕=当前分P的 6 分钟分段总数。 */
+  totalUnits: number;
+  /** 下一个待读单元（1-based）。大于 totalUnits 表示全部单元已尝试完毕。 */
+  nextUnit: number;
+  /** 已成功读取的单元序号。 */
+  doneUnits: number[];
+  /** 读取失败的单元及其原因。retried=true 表示续读补读已试过一轮仍失败，不再自动重试；
+   *  noResponse=true 表示请求没有收到任何服务器应答（如断网），不算分段本身有问题。 */
+  failedUnits: Array<{ unit: number; message: string; retried: boolean; noResponse: boolean }>;
+  /** 被限流未读的单元序号（可从断点续读）。 */
+  blockedUnits: number[];
+  /** 最近一批一个分段都没读成功（典型为断网）：断点未前进，等待恢复后续读。 */
+  interrupted?: boolean;
+  /** 最近一次读取是否被 B 站限流中断。 */
+  throttled: boolean;
+  /** 已完成摘要的批次数（每批对应一次工具调用）。 */
+  batches: number;
+  /** 每批一条笔记；text 为 null 表示该批笔记未能生成。 */
+  notes: Array<{ batch: number; label: string; text: string | null; error?: string }>;
+  /** 累计读取的记录条数（去重，不随原文丢弃减少）。 */
+  readCount: number;
+  /** 全片时间分布（6 等分）累计计数，原文丢弃后统计仍保留。 */
+  timeBins?: Array<{ from: number; to: number; count: number }>;
+  /** 最近一批实际尝试的单元区间与结果。 */
+  lastBatch?: { from: number; to: number; throttled: boolean };
+  /** 首次发起读全时的用户问题；后续批次（含新一轮对话里的「继续」）的摘要沿用它。 */
+  question?: string;
 }
 
 export interface VideoFeedbackSnapshot {
@@ -91,6 +126,8 @@ export interface VideoFeedbackSnapshot {
   /** 仅按请求展示的弹幕样式字段。 */
   includeStyle?: boolean;
   warnings: string[];
+  /** 读全模式（request.full=true）的进度与每批笔记；普通抽样/范围读取不写入。 */
+  full?: FeedbackFullProgress;
   comments?: {
     order: CommentOrder;
     hot: CommentLaneCursor;
@@ -104,6 +141,8 @@ function timeLabel(seconds: number): string {
   const value = Math.max(0, Math.floor(seconds));
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
 }
+
+export { timeLabel };
 
 export function formatFeedbackRecord(record: VideoFeedbackRecord, snapshot: VideoFeedbackSnapshot, preview = false): string {
   if (snapshot.kind === 'danmaku') {

@@ -1,0 +1,336 @@
+import { resolveChatBudget } from './chat-budget';
+import { readBiliFeedbackFull } from './bili-feedback-full';
+import { SEGMENT_OUTPUT_TOKENS, reduceNotesToFit, runSummarize, summarizeMessages } from './chat-long-read';
+import { getSession, setSessionVideoFeedback, withSessionLock } from './sessions';
+import { fitsLlmRequest } from './llm';
+import { formatFeedbackRecord, timeLabel, type FeedbackFullProgress, type VideoFeedbackRecord, type VideoFeedbackRequest, type VideoFeedbackSnapshot } from '../shared/video-feedback';
+import type { Settings } from '../shared/types';
+import type { ChatStartSession } from '../background/chat';
+
+// 读全模式的工具编排层（chat.ts 只做薄分发）：弹幕与评论各一个步骤函数。
+// runDanmakuFullRead 已实现（读取层在 bili-feedback-full.ts，逐批分块摘要与最终归并在此）；
+// runCommentsFullRead 是给后续「楼中楼读全」的占位，只需实现那一个函数。
+
+export interface FullFeedbackReadDeps {
+  sessionId: string;
+  bili: { bvid?: string; aid?: number; page?: number };
+  url: string;
+  title: string;
+  settings: Settings;
+  fitsResult: (text: string) => boolean;
+  signal?: AbortSignal;
+  /** 本轮用户提问，作为逐批摘要的问题。 */
+  question: string;
+  /** append=true 从断点续读；false 从头开始（替换同视频同分P的读全快照）。 */
+  append: boolean;
+}
+
+export interface FullFeedbackReadResult {
+  receipt: string;
+  continue: true;
+  session?: ChatStartSession;
+}
+
+/** 评论读全尚未实现：收到 kind=comments 且 full=true 时的占位回执。 */
+export async function runCommentsFullRead(_deps: FullFeedbackReadDeps): Promise<FullFeedbackReadResult> {
+  // 楼中楼读全将复用 feedback-full-read.ts 的公共骨架与 runDanmakuFullRead 的编排骨架，
+  // 后续只需实现此函数：定位各楼、按楼推进 runFullUnits、逐批摘要并在完成时归并。
+  return { receipt: '评论读全尚未实现，请不带 full 读取。', continue: true };
+}
+
+const SEGMENT_SPAN = 360;
+
+function segmentOf(position: number | undefined): number {
+  return Math.max(1, Math.floor((position ?? 0) / SEGMENT_SPAN) + 1);
+}
+
+interface SummaryEntry {
+  record: VideoFeedbackRecord;
+  count: number;
+}
+
+interface SummaryChunkPlan {
+  from: number;
+  to: number;
+  segFrom: number;
+  segTo: number;
+  /** 该块放不进任何一次模型请求：不调用摘要，如实记为未能生成。 */
+  overflow: boolean;
+}
+
+/** 批内摘要原文行：相同原文合并计数（保留重复次数与首次出现的时间点）。 */
+function summaryLines(records: VideoFeedbackRecord[]): SummaryEntry[] {
+  const sorted = [...records].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const counts = new Map<string, SummaryEntry>();
+  for (const record of sorted) {
+    const entry = counts.get(record.text);
+    if (entry) entry.count += 1;
+    else counts.set(record.text, { record, count: 1 });
+  }
+  return [...counts.values()];
+}
+
+function summaryText(entries: SummaryEntry[], snapshot: VideoFeedbackSnapshot, from: number, to: number): string {
+  return entries.slice(from, to).map(({ record, count }) => {
+    const row = formatFeedbackRecord(record, snapshot, false);
+    return count > 1 ? `${row}（本批相同原文共 ${count} 条）` : row;
+  }).join('\n');
+}
+
+/**
+ * A1：一批原文按预算分块，每块一次摘要请求，直到本批全部记录都被处理过；
+ * 放不下任何一块的剩余部分明确记为「未能生成」，绝不静默丢弃。
+ */
+function planSummaryChunks(entries: SummaryEntry[], snapshot: VideoFeedbackSnapshot,
+  fits: (text: string) => boolean): SummaryChunkPlan[] {
+  const plan: SummaryChunkPlan[] = [];
+  const segRange = (from: number, to: number) => ({
+    segFrom: segmentOf(entries[from]!.record.position),
+    segTo: segmentOf(entries[to - 1]!.record.position),
+  });
+  if (entries.length && fits(summaryText(entries, snapshot, 0, entries.length))) {
+    return [{ from: 0, to: entries.length, ...segRange(0, entries.length), overflow: false }];
+  }
+  let offset = 0;
+  while (offset < entries.length) {
+    let low = offset;
+    let high = entries.length + 1;
+    while (low + 1 < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (fits(summaryText(entries, snapshot, offset, middle))) low = middle;
+      else high = middle;
+    }
+    if (low === offset) {
+      plan.push({ from: offset, to: entries.length, ...segRange(offset, entries.length), overflow: true });
+      break;
+    }
+    plan.push({ from: offset, to: low, ...segRange(offset, low), overflow: false });
+    offset = low;
+  }
+  return plan;
+}
+
+function totalsText(snapshot: VideoFeedbackSnapshot): string {
+  return snapshot.totals?.danmaku !== undefined ? `（站点统计该视频共 ${snapshot.totals.danmaku} 条弹幕）` : '';
+}
+
+function batchRangeLabel(state: FeedbackFullProgress, duration: number): string {
+  const batch = state.lastBatch;
+  if (!batch || batch.to < batch.from) return '';
+  const from = (batch.from - 1) * SEGMENT_SPAN;
+  const to = Math.min(batch.to * SEGMENT_SPAN, duration);
+  return `第 ${batch.from}${batch.to > batch.from ? `–${batch.to}` : ''} 段（${timeLabel(from)}–${timeLabel(to)}）`;
+}
+
+function unitSpanLabel(from: number, to: number, duration: number): string {
+  const fromSec = (from - 1) * SEGMENT_SPAN;
+  const toSec = Math.min(to * SEGMENT_SPAN, duration);
+  return `第 ${from}${to > from ? `–${to}` : ''} 段（${timeLabel(fromSec)}–${timeLabel(toSec)}）`;
+}
+
+function listOfUnits(units: number[]): string {
+  const sorted = [...units].sort((a, b) => a - b);
+  const runs: string[] = [];
+  let runStart = sorted[0]!;
+  let runEnd = sorted[0]!;
+  for (const unit of sorted.slice(1)) {
+    if (unit === runEnd + 1) runEnd = unit;
+    else {
+      runs.push(`第 ${runStart}${runEnd > runStart ? `–${runEnd}` : ''} 段`);
+      runStart = unit;
+      runEnd = unit;
+    }
+  }
+  runs.push(`第 ${runStart}${runEnd > runStart ? `–${runEnd}` : ''} 段`);
+  return runs.join('、');
+}
+
+function failureSentence(state: FeedbackFullProgress): string {
+  if (!state.failedUnits.length) return '';
+  const all = state.failedUnits.map((item) => item.unit);
+  const retried = state.failedUnits.filter((item) => item.retried).map((item) => item.unit);
+  return `失败分段：${listOfUnits(all)}${retried.length ? `（${listOfUnits(retried)}已重试仍失败）` : ''}。`;
+}
+
+/** 进度回执分节：给人看的进度说明在前，参数提示单独放最后（收尾轮可能原样展示给用户）。 */
+function progressSections(snapshot: VideoFeedbackSnapshot, state: FeedbackFullProgress):
+  { heading: string; body: string[]; hint: string } {
+  const duration = snapshot.range?.to ?? 0;
+  const failedAll = state.failedUnits.map((item) => item.unit);
+  const readUnits = new Set([...state.doneUnits, ...failedAll, ...state.blockedUnits]);
+  const unread: number[] = [];
+  for (let unit = 1; unit <= state.totalUnits; unit++) {
+    if (!readUnits.has(unit)) unread.push(unit);
+  }
+  const heading = state.throttled
+    ? '【弹幕全量读取｜被B站限流暂停】'
+    : state.interrupted
+      ? '【弹幕全量读取｜本批未读入内容】'
+      : '【弹幕全量读取｜进行中】';
+  const span = `本分P共 ${state.totalUnits} 个 6 分钟分段${snapshot.range ? `（${timeLabel(0)}–${timeLabel(duration)}）` : ''}`;
+  const counts = `累计已读完 ${state.doneUnits.length}/${state.totalUnits} 段、共 ${state.readCount} 条弹幕${totalsText(snapshot)}`;
+  const statusLine = state.throttled
+    ? `B站暂时限制了读取，已立即停止本批，之后没有再发出请求。已读到${batchRangeLabel(state, duration) || '起点'}被拒绝；${counts}。`
+    : state.interrupted
+      ? `本批一个分段都没读成功（可能是网络中断），断点未前进，进度已保存。${span}，${counts}。`
+      : `${span}。本次读到${batchRangeLabel(state, duration) || '起点'}；${counts}。`;
+  const body = [statusLine];
+  if (failedAll.length) body.push(failureSentence(state));
+  if (state.blockedUnits.length) body.push(`被限流未读分段：${listOfUnits(state.blockedUnits)}。`);
+  if (!state.interrupted && unread.length) {
+    body.push(`尚未读取${unitSpanLabel(unread[0]!, unread[unread.length - 1]!, duration)}；进度已保存。`);
+  }
+  const hint = state.throttled
+    ? '请不要立刻重试，短时间内可能仍被限制；等用户稍后要求继续时再从断点读取，此刻请基于已读取的内容回应用户并如实说明暂停位置。（续读参数：kind=danmaku、full=true、append=true）'
+    : state.interrupted
+      ? '请向用户说明读取遇到网络问题；稍后用户要求继续时，再调用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读。'
+      : '请立刻再次调用 read_video_feedback（kind=danmaku、full=true、append=true）继续读取下一段区间；全部读完后再向用户作答，不要把部分结果当作完整结论。';
+  return { heading, body, hint };
+}
+
+/** 按批次归并笔记条目；缺失或失败的块如实标注，绝不让一条原文「没进过笔记且没人知道」。 */
+function annotateNotes(state: FeedbackFullProgress): Array<{ label: string; text: string }> {
+  const items: Array<{ label: string; text: string }> = [];
+  for (let batch = 1; batch <= state.batches; batch++) {
+    const entries = state.notes.filter((note) => note.batch === batch);
+    if (!entries.length) {
+      items.push({ label: `第 ${batch} 批`, text: `[第 ${batch} 批]（本批笔记未能生成）` });
+      continue;
+    }
+    for (const entry of entries) {
+      const label = `第 ${batch} 批｜${entry.label}`;
+      items.push({
+        label,
+        text: entry.text === null
+          ? `[${label}]（该块笔记未能生成${entry.error ? `：${entry.error}` : ''}）`
+          : `[${label}] ${entry.text}`,
+      });
+    }
+  }
+  return items;
+}
+
+/** 读完全部后的最终证据：归并各批笔记；归并失败或放不下时按顺序回落，并说明未能带入的批次。 */
+async function finalEvidence(deps: FullFeedbackReadDeps, snapshot: VideoFeedbackSnapshot,
+  state: FeedbackFullProgress, budget: ReturnType<typeof resolveChatBudget>, fits: (text: string, merge: boolean) => boolean): Promise<string> {
+  const duration = snapshot.range?.to ?? 0;
+  const failedAll = state.failedUnits.map((item) => item.unit);
+  const completeAll = !failedAll.length && state.doneUnits.length === state.totalUnits;
+  const headRange = completeAll
+    ? `已按顺序读完本分P全部 ${state.totalUnits} 个 6 分钟分段（${timeLabel(0)}–${timeLabel(duration)}）`
+    : `已尝试本分P全部 ${state.totalUnits} 个 6 分钟分段（${timeLabel(0)}–${timeLabel(duration)}），读完 ${state.doneUnits.length} 段`;
+  const failureText = failedAll.length
+    ? `另有 ${listOfUnits(failedAll)} 读取失败且已重试仍失败，这些分段没有读到的原文存在缺口；请基于已读内容作答并如实说明缺口，不要继续要求读取。`
+    : '';
+  const heading = `【弹幕全量读取｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】${headRange}，` +
+    `累计读取 ${state.readCount} 条弹幕${totalsText(snapshot)}。${failureText}` +
+    `读全指读完弹幕接口当前返回的全部时间段，不保证等于站点统计的总数。以下为全部批次笔记归并的证据；核对原话可读取已保存的原文。`;
+  const result = (body: string) => `${heading}\n${body}`;
+  const annotated = annotateNotes(state);
+  try {
+    const reduced = await reduceNotesToFit(
+      annotated.map((item) => item.text),
+      (joined) => result(joined),
+      deps.fitsResult,
+      (chunk) => fits(chunk, true),
+      (chunk) => runSummarize(deps.settings, summarizeMessages('feedback', deps.question, chunk, true), budget, deps.signal),
+    );
+    return result(reduced.join('\n\n'));
+  } catch (error) {
+    if (deps.signal?.aborted) throw error;
+    // 回落：按顺序带入放得下的笔记，并说明有哪几批没能带入。
+    const kept: string[] = [];
+    const droppedLabels: string[] = [];
+    for (const item of annotated) {
+      const candidate = [...kept, item.text].join('\n\n');
+      if (deps.fitsResult(result(candidate))) kept.push(item.text);
+      else droppedLabels.push(item.label);
+    }
+    const body = kept.length
+      ? `${kept.join('\n\n')}${droppedLabels.length ? `\n\n（以下批次的笔记因剩余预算未能带入：${droppedLabels.join('、')}）` : ''}`
+      : '当前剩余预算不足以带入任何批次笔记，请结合覆盖说明直接回答。';
+    return result(body);
+  }
+}
+
+/** 弹幕读全步骤：定位断点 → 读取一批 → 分块摘要 → 保存进度 → 回执（进度＋本批笔记，或最终证据）。 */
+export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<FullFeedbackReadResult> {
+  const page = Math.max(1, Math.floor(deps.bili.page ?? 1));
+  // 与普通读取相同的锁键：读全与抽样/范围读取在同一会话内顺序执行。
+  return await withSessionLock(`${deps.sessionId}:feedback:danmaku`, async () => {
+    deps.signal?.throwIfAborted();
+    const latest = await getSession(deps.sessionId);
+    if (!latest) return { receipt: '读取失败：对话已被删除', continue: true as const };
+    const previousFull = [...(latest.videoFeedback ?? [])].reverse().find((item) =>
+      item.kind === 'danmaku' && !!item.full && item.page === page &&
+      (deps.bili.bvid ? item.bvid === deps.bili.bvid : item.aid === deps.bili.aid));
+    if (deps.append && !previousFull) {
+      return {
+        receipt: '没有可继续的弹幕读全进度（找不到同视频、同分P的读全记录），请重新读取：不带续读参数重新发起读取全部弹幕。',
+        continue: true as const,
+      };
+    }
+    const request: VideoFeedbackRequest = {
+      ref: deps.bili, url: deps.url, title: deps.title, kind: 'danmaku', full: true, append: deps.append,
+    };
+    const { snapshot, addedRecords } = await readBiliFeedbackFull(request, deps.append ? previousFull : undefined, deps.signal);
+    deps.signal?.throwIfAborted();
+    const state = snapshot.full!;
+    // S1：读全状态记住首次读全时的问题；后续批次（含新一轮对话里的「继续」）沿用，
+    // 避免续读批次的摘要以「继续」为题。
+    const fallbackQuestion = deps.question.trim() || '总结当前视频的全部弹幕';
+    const question = state.question?.trim() || fallbackQuestion;
+    if (!state.question) state.question = fallbackQuestion;
+    const budget = resolveChatBudget(deps.settings, SEGMENT_OUTPUT_TOKENS);
+    const options = { budget };
+    const fits = (chunk: string, merge: boolean) =>
+      fitsLlmRequest(deps.settings, summarizeMessages('feedback', question, chunk, merge), undefined, options);
+
+    // 先保存进度（用户中途停止也不丢），再分块摘要，摘要完成后补存一次。
+    const savedOnce = await setSessionVideoFeedback(deps.sessionId, snapshot);
+    // M1：摘要基于本批完整新增记录（原文留存裁剪之前），被裁掉的原文也必须进过笔记。
+    const batchRecords = addedRecords;
+    let noteSaved = false;
+    if (batchRecords.length) {
+      // A1：按预算分块，每块一次摘要，直到本批全部记录处理过；失败的块如实记录。
+      const entries = summaryLines(batchRecords);
+      const chunks = planSummaryChunks(entries, snapshot, (chunk) => fits(chunk, false));
+      const rangeLabel = batchRangeLabel(state, snapshot.range?.to ?? 0) || '分段范围未记录';
+      for (const [index, chunk] of chunks.entries()) {
+        const chunkSuffix = chunks.length > 1 ? `（第 ${index + 1}/${chunks.length} 块）` : '';
+        const label = `${rangeLabel}｜${chunk.segFrom === chunk.segTo ? `分段 ${chunk.segFrom}` : `分段 ${chunk.segFrom}–${chunk.segTo}`}${chunkSuffix}`;
+        if (chunk.overflow) {
+          state.notes = [...state.notes, { batch: state.batches, label, text: null, error: '该块原文超出模型输入预算，未能生成笔记' }];
+          continue;
+        }
+        let text: string | null = null;
+        let error: string | undefined;
+        try {
+          text = await runSummarize(deps.settings, summarizeMessages('feedback', question, summaryText(entries, snapshot, chunk.from, chunk.to), false), budget, deps.signal);
+        } catch (e) {
+          if (deps.signal?.aborted) throw e;
+          error = e instanceof Error ? e.message : String(e);
+        }
+        // 摘要失败不中断：记一条「未能生成」，继续后面的块与批次，最终证据如实标注。
+        state.notes = [...state.notes, { batch: state.batches, label, text, ...(error ? { error } : {}) }];
+      }
+      noteSaved = true;
+    }
+    const updated = noteSaved ? await setSessionVideoFeedback(deps.sessionId, snapshot) : savedOnce;
+    if (!updated) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
+    if (!snapshot.complete) {
+      // A3/C6：进度说明在前，预算内尽量带上本批笔记，参数提示固定放最后。
+      const sections = progressSections(snapshot, state);
+      const batchNotes = state.notes.filter((note) => note.batch === state.batches && note.text !== null)
+        .map((note) => `[第 ${note.batch} 批｜${note.label}] ${note.text}`);
+      let parts: string[] = [sections.heading, ...sections.body];
+      for (const note of batchNotes) {
+        const candidate = [...parts, note, sections.hint].join('\n\n');
+        if (!deps.fitsResult(candidate)) break;
+        parts = [...parts, note];
+      }
+      return { receipt: [...parts, sections.hint].join('\n\n'), continue: true, session: updated };
+    }
+    return { receipt: await finalEvidence(deps, snapshot, state, budget, fits), continue: true, session: updated };
+  });
+}

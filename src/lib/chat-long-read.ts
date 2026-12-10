@@ -15,9 +15,9 @@ import type { VideoFeedbackSnapshot } from '../shared/video-feedback';
 // 极易被两者合计撞满（撞到即按该段失败处理，见 runSummarize 对 finishReason === 'length'
 // 的判定）。8_192 保证单段笔记有足够余量；小窗口模型由 resolveChatBudget 的「窗口 1/8」
 // 约束自动下调。
-const SEGMENT_OUTPUT_TOKENS = 8_192;
+export const SEGMENT_OUTPUT_TOKENS = 8_192;
 
-function summarizeMessages(
+export function summarizeMessages(
   kind: 'subtitle' | 'article' | 'feedback',
   question: string,
   text: string,
@@ -56,7 +56,7 @@ function blockRange(result: SourceReadResult): string {
     : `第 ${result.fromBlock}–${result.toBlock} 段`;
 }
 
-async function runSummarize(
+export async function runSummarize(
   settings: Settings,
   messages: LlmChatMessage[],
   budget: ReturnType<typeof resolveChatBudget>,
@@ -87,7 +87,7 @@ async function runSummarize(
   return body;
 }
 
-async function reduceNotesToFit(
+export async function reduceNotesToFit(
   notes: string[],
   renderResult: (joined: string) => string,
   fitsResult: (text: string) => boolean,

@@ -1,11 +1,10 @@
 import { wbiSign } from './wbi';
 import { decodeDanmaku } from './bili-feedback-proto';
-import type {
-  CommentLaneCursor, CommentOrder, VideoFeedbackRecord, VideoFeedbackRequest, VideoFeedbackSnapshot,
-} from '../shared/video-feedback';
+import { NetworkUnreachableError, RateLimitedError, capRetainedRecords } from './feedback-full-read';
+import { timeLabel, type CommentLaneCursor, type CommentOrder, type VideoFeedbackRecord, type VideoFeedbackRequest, type VideoFeedbackSnapshot } from '../shared/video-feedback';
 
 const API = 'https://api.bilibili.com';
-const SEGMENT_SECONDS = 360;
+export const SEGMENT_SECONDS = 360;
 const MAX_SEGMENTS = 12;
 const MAX_REQUESTS = 26;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -13,7 +12,7 @@ const MAX_COMMENT_ROWS = 800;
 const MAX_COMMENT_CHARS = 180000;
 const MAX_SEEN_COMMENTS = 5000;
 
-interface VideoIdentity {
+export interface VideoIdentity {
   aid: number;
   bvid: string;
   cid: number;
@@ -24,7 +23,7 @@ interface VideoIdentity {
   stat?: { reply?: number; danmaku?: number };
 }
 
-interface FetchBudget {
+export interface FetchBudget {
   signal: AbortSignal;
   requests: number;
 }
@@ -45,16 +44,27 @@ async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T
   }
 }
 
-async function signedUrl(path: string, params: Record<string, string | number>, budget: FetchBudget): Promise<string> {
+export async function signedUrl(path: string, params: Record<string, string | number>, budget: FetchBudget): Promise<string> {
   return `${API}${path}?${await abortable(wbiSign(params), budget.signal)}`;
 }
 
 /** 从流读取并限制响应体，避免大页面或异常弹幕包无限占用内存。 */
-async function fetchBytes(url: string, budget: FetchBudget): Promise<Uint8Array> {
+export async function fetchBytes(url: string, budget: FetchBudget): Promise<Uint8Array> {
   budget.signal.throwIfAborted();
   if (++budget.requests > MAX_REQUESTS) throw new Error('本次读取达到请求上限，可继续读取下一批');
-  const response = await fetch(url, { credentials: 'include', signal: budget.signal });
-  if (!response.ok) throw new Error(`B站读取失败（HTTP ${response.status}），请稍后重试`);
+  let response: Response;
+  try {
+    response = await fetch(url, { credentials: 'include', signal: budget.signal });
+  } catch (error) {
+    // fetch 本身失败（断网、DNS 失败等，没有收到任何服务器应答）：打标供读全循环区分
+    // 「请求发不出去」与「服务器应答了但出错」；message 沿用原始错误，普通路径文案不变。
+    if (budget.signal.aborted) throw error;
+    throw new NetworkUnreachableError(error);
+  }
+  if (!response.ok) {
+    if (response.status === 412 || response.status === 429) throw new RateLimitedError();
+    throw new Error(`B站读取失败（HTTP ${response.status}），请稍后重试`);
+  }
   if (Number(response.headers.get('content-length')) > MAX_RESPONSE_BYTES) throw new Error('B站响应过大，已停止读取');
   if (!response.body) return new Uint8Array();
   const reader = response.body.getReader();
@@ -81,7 +91,7 @@ async function fetchBytes(url: string, budget: FetchBudget): Promise<Uint8Array>
   return bytes;
 }
 
-function parseResponse<T>(bytes: Uint8Array): T {
+export function parseResponse<T>(bytes: Uint8Array): T {
   let data: { code?: number; message?: string; data?: T };
   try {
     data = JSON.parse(new TextDecoder().decode(bytes));
@@ -90,7 +100,7 @@ function parseResponse<T>(bytes: Uint8Array): T {
   }
   if (data.code !== 0 || data.data === undefined || data.data === null) {
     if (data.code === -101) throw new Error('需要先在浏览器登录 B站后读取评论');
-    if (data.code === -352 || data.code === -412) throw new Error('B站暂时限制了读取，请稍后重试');
+    if (data.code === -352 || data.code === -412) throw new RateLimitedError();
     throw new Error(`B站未返回可读数据（${data.code ?? '未知'}）：${data.message ?? '请稍后重试'}`);
   }
   return data.data;
@@ -104,7 +114,7 @@ function finiteCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-async function resolveVideo(request: VideoFeedbackRequest, budget: FetchBudget): Promise<VideoIdentity> {
+export async function resolveVideo(request: VideoFeedbackRequest, budget: FetchBudget): Promise<VideoIdentity> {
   const ref = request.ref;
   if (!ref.bvid && !ref.aid) throw new Error('弹幕和评论读取目前支持 B站普通视频页');
   const query = ref.bvid ? `bvid=${encodeURIComponent(ref.bvid)}` : `aid=${ref.aid}`;
@@ -127,7 +137,7 @@ async function resolveVideo(request: VideoFeedbackRequest, budget: FetchBudget):
   };
 }
 
-function messageOf(error: unknown): string {
+export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : '读取未完成';
 }
 
@@ -136,19 +146,14 @@ function evenlySpaced<T>(items: T[], limit: number): T[] {
   return Array.from({ length: limit }, (_, i) => items[Math.floor(i * (items.length - 1) / (limit - 1))]);
 }
 
-function repeatedTexts(records: VideoFeedbackRecord[]): Array<{ text: string; count: number }> {
+export function repeatedTexts(records: VideoFeedbackRecord[]): Array<{ text: string; count: number }> {
   const counts = new Map<string, number>();
   for (const record of records) counts.set(record.text, (counts.get(record.text) ?? 0) + 1);
   return [...counts].filter(([, count]) => count > 1).sort((a, b) => b[1] - a[1])
     .slice(0, 8).map(([text, count]) => ({ text: text.slice(0, 200), count }));
 }
 
-function timeLabel(seconds: number): string {
-  const value = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
-}
-
-function snapshotBase(request: VideoFeedbackRequest, video: VideoIdentity): Pick<VideoFeedbackSnapshot,
+export function snapshotBase(request: VideoFeedbackRequest, video: VideoIdentity): Pick<VideoFeedbackSnapshot,
   'kind' | 'title' | 'url' | 'bvid' | 'aid' | 'cid' | 'page' | 'fetchedAt' | 'keyword' | 'includeAuthor' | 'includeStyle' | 'totals'> {
   const totals: VideoFeedbackSnapshot['totals'] = video.stat ? {
     ...(video.stat.reply !== undefined ? { comments: video.stat.reply } : {}),
@@ -324,14 +329,9 @@ async function refillLane(lane: CommentLaneCursor, order: Exclude<CommentOrder, 
 }
 
 function retainCommentRecords(records: VideoFeedbackRecord[]): { records: VideoFeedbackRecord[]; truncated: boolean } {
-  let chars = 0;
-  const retained: VideoFeedbackRecord[] = [];
-  for (const record of attachRelations(records).reverse()) {
-    if (retained.length >= MAX_COMMENT_ROWS || chars + record.text.length > MAX_COMMENT_CHARS) break;
-    retained.push(record);
-    chars += record.text.length;
-  }
-  return { records: attachRelations(retained.reverse()), truncated: retained.length < records.length };
+  // 复用与种类无关的原文留存上限：按给定顺序保留末尾放得下的记录，较早的丢弃。
+  const capped = capRetainedRecords(attachRelations(records), { records: MAX_COMMENT_ROWS, chars: MAX_COMMENT_CHARS });
+  return { records: attachRelations(capped.records), truncated: capped.dropped > 0 };
 }
 
 async function addThread(request: VideoFeedbackRequest, video: VideoIdentity, previous: VideoFeedbackSnapshot | undefined,

@@ -32,6 +32,7 @@ import {
   subtitleRange,
 } from '../lib/chat-long-read';
 import { llmOrigin } from '../lib/origin';
+import { runDanmakuFullRead, runCommentsFullRead } from '../lib/chat-feedback-full';
 import { collectSources, normalizeSourceUrl } from '../lib/context';
 import { replaceMessageByMid, setSessionSubtitle, setSessionVideoFeedback, withSessionLock, renameSession, getSession, findDefaultNoteCard } from '../lib/sessions';
 import { enqueueTask, saveNoteCard } from '../lib/pipeline';
@@ -142,19 +143,20 @@ export const CHAT_TOOLS: LlmToolDef[] = [
     type: 'function',
     function: {
       name: 'read_video_feedback',
-      description: '读取当前B站视频的弹幕或评论。弹幕局部问题用window（提问播放点前后30秒），整分P用all；长视频整分P弹幕是均匀抽样，要覆盖全部时间段用startSec/endSec按时间段分段读取。评论默认mixed热门与近期各半100条；续读用append=true，count=100或200且沿用原排序。关键词在实际加载范围内筛选。查楼中楼用已读取主评论的rootId。取得内容后继续作答。',
+      description: '读取当前B站视频的弹幕或评论。弹幕局部问题用window（提问播放点前后30秒），整分P概览用all（长视频均匀抽样）。评论默认mixed热门与近期各半100条；续读用append=true，count=100或200且沿用原排序。用户明确要求读全部弹幕时用full=true按顺序读全当前分P，未读完按回执提示续读，读完才作答。关键词在实际加载范围内筛选。查楼中楼用已读取主评论的rootId。取得内容后继续作答。',
       parameters: {
         type: 'object',
         properties: {
           kind: { type: 'string', enum: ['danmaku', 'comments'] },
           scope: { type: 'string', enum: ['window', 'all'] },
           position: { type: 'number', description: '仅用户明确指定视频时间时填写秒数，默认取提问时播放点。' },
-          startSec: { type: 'number', description: '弹幕读取起点，单位秒。整分P超长时按时间段分段读取，每次最多覆盖12个分段（72分钟），逐段读取可以覆盖全部时间段。' },
-          endSec: { type: 'number', description: '弹幕读取终点，单位秒。整分P超长时按时间段分段读取，每次最多覆盖12个分段（72分钟），逐段读取可以覆盖全部时间段。' },
+          startSec: { type: 'number', description: '弹幕读取起点，单位秒。按时间段分段读取，每次最多覆盖12个分段（72分钟）。' },
+          endSec: { type: 'number', description: '弹幕读取终点，单位秒。按时间段分段读取，每次最多覆盖12个分段（72分钟）。' },
+          full: { type: 'boolean', description: '仅当用户明确要求读取全部弹幕时传true：从第一段起顺序读全当前分P，忽略时间范围与筛选；未读完按回执提示带append=true续读。' },
           cursor: { type: 'string', description: '上一结果的 next_cursor，续读本地已读取的一批原文。' },
           count: { type: 'integer', enum: [100, 200], description: '本批主评论数量，默认100，弹幕自动按范围设上限。' },
           order: { type: 'string', enum: ['mixed', 'hot', 'time'], description: '评论排序，续读缺省沿用上一批。' },
-          append: { type: 'boolean', description: '继续读取后续评论。' },
+          append: { type: 'boolean', description: '继续读取后续评论或读全断点。' },
           keyword: { type: 'string', description: '可选，要找的弹幕或评论关键词。' },
           color: { type: 'integer', description: '按颜色筛弹幕，RGB整数，如红色16711680。' },
           fontSize: { type: 'integer', description: '按字号筛选弹幕。' },
@@ -365,6 +367,25 @@ async function executeChatTool(
       if (args.scope && args.scope !== 'all' && args.scope !== 'window') throw new Error('scope无效');
     } catch {
       return { receipt: '弹幕评论读取失败：参数无效，请明确要读取弹幕还是评论', continue: true };
+    }
+    // 读全模式（用户明确要求读取全部弹幕）走独立步骤：进度与逐批摘要存读全快照，可断点续读。
+    if (args.full === true) {
+      const deps = {
+        sessionId, bili: pc.bili, url: pc.url, title: cleanBiliTitle(pc.title),
+        settings: ctx.settings, fitsResult: ctx.fitsResult, signal: ctx.signal,
+        question: latestQuestion(ctx.session)?.content ?? '', append: args.append === true,
+      };
+      try {
+        return args.kind === 'comments'
+          ? await runCommentsFullRead(deps)
+          : await runDanmakuFullRead(deps);
+      } catch (error) {
+        ctx.signal?.throwIfAborted();
+        return {
+          receipt: `弹幕评论读取失败：${error instanceof Error ? error.message : String(error)}。若此前已有读取进度则已保存，稍后可继续读取。（续读参数：full=true、append=true）`,
+          continue: true,
+        };
+      }
     }
     try {
       // 续读在同会话内顺序执行，网络等待使用独立队列，消息写入仍可进行。
