@@ -1,17 +1,24 @@
 // 观众反馈进入真实上下文预算与会话写入路径，使用独立内存存储。
 import assert from 'node:assert/strict';
-import { build } from '../../node_modules/esbuild/lib/main.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const require = createRequire(path.join(root, 'package.json'));
+const { build } = require('esbuild');
 
 const bundle = await build({
   stdin: {
     contents: `export { buildLlmMessages } from './src/background/chat';
 export { collectSources } from './src/lib/context';
+export { videoFeedbackCatalog, readVideoFeedbackSource } from './src/lib/chat-sources';
 export * as sessions from './src/lib/sessions';`,
     resolveDir: process.cwd(), loader: 'ts',
   },
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
-const { buildLlmMessages, collectSources, sessions } = await import(
+const { buildLlmMessages, collectSources, videoFeedbackCatalog, readVideoFeedbackSource, sessions } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 const records = new Map();
@@ -83,6 +90,30 @@ await test('最多四份来源且不复活已删除会话', async () => {
   records.delete('ps.s.s');
   assert.equal(await sessions.setSessionVideoFeedback('s', snapshot()), null);
   assert(!records.has('ps.s.s'));
+});
+
+await test('目录行带视频总数（有则带、无则不带），complete 且未截断时不再标注可读范围有限', () => {
+  const withTotals = snapshot();
+  withTotals.totals = { comments: 590, danmaku: 1613 };
+  assert(videoFeedbackCatalog(withTotals).includes('，视频共 590 条评论（含楼中楼）'));
+  const danmakuSnapshot = snapshot();
+  danmakuSnapshot.kind = 'danmaku';
+  danmakuSnapshot.totals = { danmaku: 1613 };
+  assert(videoFeedbackCatalog(danmakuSnapshot).includes('，视频共 1613 条弹幕'));
+  const withoutTotals = snapshot();
+  delete withoutTotals.totals;
+  assert(!videoFeedbackCatalog(withoutTotals).includes('视频共'));
+  const doneSource = snapshot();
+  doneSource.sampled = false;
+  doneSource.truncated = false;
+  doneSource.complete = true;
+  const doneLine = videoFeedbackCatalog(doneSource);
+  assert(!doneLine.includes('可读范围和已存原文有限'));
+  assert.equal(readVideoFeedbackSource(doneSource, {}, () => true).partialSource, false);
+  const keptLimited = snapshot();
+  keptLimited.sampled = false;
+  keptLimited.complete = true;
+  assert(videoFeedbackCatalog(keptLimited).includes('可读范围和已存原文有限'));
 });
 
 console.log(`RESULT ${passed}/${passed} PASS`);

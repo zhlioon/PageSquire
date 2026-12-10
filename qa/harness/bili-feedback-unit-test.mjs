@@ -161,6 +161,48 @@ try {
       video.pages[0].duration = originalDuration;
     }
   });
+  await check('view stat 带入总数：快照 totals、覆盖文案与楼中楼沿用', async () => {
+    video.stat = { reply: 590, danmaku: 1613 };
+    try {
+      route = async () => new Response(packet([dm(1, 100, '弹幕原文')]));
+      const dan = await readBiliFeedback({ ...base, kind: 'danmaku', scope: 'window', position: 100 });
+      assert.deepEqual(dan.totals, { comments: 590, danmaku: 1613 });
+      assert(dan.coverage.includes('该视频共 1613 条弹幕'));
+      assert(!dan.coverage.includes('条评论（含楼中楼）'));
+      route = async () => json({ cursor: { is_end: true }, replies: [comment(1, '主评论观点')] });
+      const cmt = await readBiliFeedback({ ...base, kind: 'comments', order: 'hot' });
+      assert.deepEqual(cmt.totals, { comments: 590, danmaku: 1613 });
+      assert(cmt.coverage.includes('该视频共 590 条评论（含楼中楼）'));
+      assert(!cmt.coverage.includes('该视频共 1613 条弹幕'));
+      route = async (url) => {
+        if (url.pathname.endsWith('/reply/reply')) return json({ replies: [{ ...comment(900, '楼中楼回复'), root_str: '1', parent_str: '1' }] });
+        return json({ cursor: { is_end: true }, replies: [comment(1, '主评论观点')] });
+      };
+      const thread = await readBiliFeedback({ ...base, kind: 'comments', rootId: '1' }, cmt);
+      assert.deepEqual(thread.totals, { comments: 590, danmaku: 1613 });
+    } finally {
+      delete video.stat;
+    }
+  });
+  await check('stat 缺失或非法时不写 totals、文案不带总数且不报错', async () => {
+    route = async () => new Response(packet([dm(1, 100, '弹幕原文')]));
+    const missing = await readBiliFeedback({ ...base, kind: 'danmaku', scope: 'window', position: 100 });
+    assert.equal(missing.totals, undefined);
+    assert(!missing.coverage.includes('该视频共'));
+    video.stat = { reply: '590', danmaku: -3 };
+    try {
+      const invalid = await readBiliFeedback({ ...base, kind: 'danmaku', scope: 'window', position: 100 });
+      assert.equal(invalid.totals, undefined);
+      assert(!invalid.coverage.includes('该视频共'));
+      video.stat = { reply: 590, danmaku: Number.NaN };
+      route = async () => json({ cursor: { is_end: true }, replies: [comment(1)] });
+      const half = await readBiliFeedback({ ...base, kind: 'comments', order: 'hot' });
+      assert.deepEqual(half.totals, { comments: 590 });
+      assert(half.coverage.includes('该视频共 590 条评论（含楼中楼）'));
+    } finally {
+      delete video.stat;
+    }
+  });
 
   const offsets = [];
   route = async (url) => {
