@@ -17,7 +17,7 @@
   {
     "id": "T1d-new-tab-blank-with-chips",
     "pass": true,
-    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 12-09 21:592026-12-09 21:59更多 →"
+    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 12-10 13:482026-12-10 13:48更多 →"
   },
   {
     "id": "T1e-no-session-before-send",
@@ -42,7 +42,7 @@
   {
     "id": "T2a-chip0-is-most-recent",
     "pass": true,
-    "detail": "blank=true chip0=QA-P2-跨源页 · 12-09 21:592026-12-09 21:59"
+    "detail": "blank=true chip0=QA-P2-跨源页 · 12-10 13:482026-12-10 13:48"
   },
   {
     "id": "T2b-chip-click-continues",
@@ -87,7 +87,7 @@
   {
     "id": "T8b-B-unaffected-by-A",
     "pass": true,
-    "detail": "A2发送=true sessions=3 全局active=s_mxg72xoo24（≠S_B=s_mxg72vul7f） B显示T8B1=true B混入A消息=false B msgs=2"
+    "detail": "A2发送=true sessions=3 全局active=s_mxh4z50jsj（≠S_B=s_mxh4z35huh） B显示T8B1=true B混入A消息=false B msgs=2"
   },
   {
     "id": "T6a-off-follows-global-active",
@@ -105,9 +105,9 @@
     "detail": "task-cards容器=0 task-card=0 msgs=0 chips=1（四形态任务一张都不入空白对话流，空白新鲜态成立）"
   },
   {
-    "id": "T9a-reminder-before-layer-includes-unread-cards",
+    "id": "T9a-reminder-before-layer-includes-unseen",
     "pass": true,
-    "detail": "开层前 count=4/4 dot=true aria=更多，有4项后台任务进行中、失败或有未读的转写卡片（提醒=运行中+失败+未读转写卡片：ready①④ 无已读条目计入）"
+    "detail": "开层前 count=4/4 dot=true aria=更多，有4项没看过的后台任务（提醒=没看过的ready①④+failed②；queued③运行中不计入）"
   },
   {
     "id": "T9a-tasks-layer-lists-all",
@@ -115,14 +115,14 @@
     "detail": "rows=[t9_nullborn:failed,t9_sid:failed,t9_orphan:ready,t9_born:ready]（四任务全列出，不受收养门槛影响；遗留 review 读取时归一为 ready 显示）"
   },
   {
-    "id": "T9a-layer-open-keeps-panel-reminder",
+    "id": "T9a-layer-open-marks-seen-clears-reminder",
     "pass": true,
-    "detail": "返回后 count=4/4 dot=true ackAt=1796824786668>=1796824786584（开层不清面板提醒：ready①④ 仍未读到继续计入；ackAt 照旧落盘只清绿✓角标）"
+    "detail": "返回后 count=/0 dot=false seen={orphan:1796881717837, nullborn:1796881717837, born:1796881717837}（开层记已看：ready①④+failed② 消除；queued③ 不在 ack 范围，层开着被 ack 记为已看时期望=0，读数为空串）"
   },
   {
     "id": "T9b-live-flip-still-excluded",
     "pass": true,
-    "detail": "flip=cancelled→failed task-cards容器=0 task-card=0 count=4/4 dot=true（实时翻转帧仍不入流；失败/运行中与已读表无关，未读 ready①④ 继续计入）"
+    "detail": "flip=cancelled→failed task-cards容器=0 task-card=0 count=1/1（要求恰为1） dot=true（实时翻转帧仍不入流；③新失败且已清已看条目 → 必计入）"
   },
   {
     "id": "T10-no-null-birth-stamping",
@@ -142,27 +142,12 @@
   {
     "id": "T9d-1-unread-card-reminds",
     "pass": true,
-    "detail": "dot=true count=1 aria=更多，有1项后台任务进行中、失败或有未读的转写卡片 badge=\"✓\"（仅一条未读 ready：卡片停在视野上方未读到 → 点亮/计数1/aria含数字/绿✓）"
-  },
-  {
-    "id": "T9d-2-layer-clears-badge-only",
-    "pass": true,
-    "detail": "返回后 dot=true count=1 ackAt=1796824794190>=1796824794108 badge=\"\" seen条目={}（开层只清绿✓角标；面板点/计数仍在，已读表无 t9d_r1 条目）"
-  },
-  {
-    "id": "T9d-3-menu-open-no-clear",
-    "pass": true,
-    "detail": "开/关菜单后 dot=true count=1 seen {}→{}（只开菜单不清除）"
-  },
-  {
-    "id": "T9d-4-task-done-while-layer-open-still-reminded",
-    "pass": true,
-    "detail": "开层前 dot=true count=2 → 层开着完成一条 → 返回后 dot=true count=3（层开着时完成仍计入，面板提醒不清）"
+    "detail": "dot=true count=1 aria=更多，有1项没看过的后台任务 badge=\"✓\"（仅一条没看过的 ready：卡片停在视野上方没看过 → 点亮/计数1/aria含数字/绿✓）"
   },
   {
     "id": "T9d-5-scroll-card-read-clears-and-persists",
     "pass": true,
-    "detail": "滚入视野后 dot=false count= seen[t9d_r1]=1796824797295（卡片露出达标 → 落盘已读并清提醒；刷新/重载后保持）"
+    "detail": "滚入视野后 dot=false count= seen[t9d_r1]=1796881727016（卡片露出达标 → 落盘已读并清提醒；刷新/重载后保持）"
   },
   {
     "id": "T9d-5b-below-viewport-still-reminded",
@@ -172,12 +157,32 @@
   {
     "id": "T9d-5c-scrolled-down-reads",
     "pass": true,
-    "detail": "滚到下方卡片后 dot=false count= seen[t9d_r6]=1796824799328（滚入视野读到 → 清除并落盘）"
+    "detail": "滚到下方卡片后 dot=false count= seen[t9d_r6]=1796881729131（滚入视野读到 → 清除并落盘）"
   },
   {
     "id": "T9d-6-switch-session-read-clears",
     "pass": true,
-    "detail": "切换前 dot=true count=1 → 切到 T9d2 并看到卡片后 dot=false count= seen[t9d_s1]=1796824801122（其它会话的未读卡片持续提醒直到读到）"
+    "detail": "切换前 dot=true count=1 → 切到 T9d2 并看到卡片后 dot=false count= seen[t9d_s1]=1796881730963（其它会话的未读卡片持续提醒直到读到）"
+  },
+  {
+    "id": "T9d-2-layer-open-marks-seen-clears-all",
+    "pass": true,
+    "detail": "开层前 dot=true count=1 → 返回后 dot=false count= badge=\"\" seen[t9d_r2]=1796881733465（开层记已看：面板点/计数/绿✓全消）"
+  },
+  {
+    "id": "T9d-3-menu-open-no-clear",
+    "pass": true,
+    "detail": "开/关菜单前后 dot=true/true count=1/1 seen {\"t9d_r1\":1796881727016,\"t9d_r2\":1796881733465,\"t9d_r6\":1796881729131,\"t9d_s1\":1796881730963}→{\"t9d_r1\":1796881727016,\"t9d_r2\":1796881733465,\"t9d_r6\":1796881729131,\"t9d_s1\":1796881730963}（只开菜单不清除）"
+  },
+  {
+    "id": "T9d-4-pane-unread-mark-and-first",
+    "pass": true,
+    "detail": "u1带标记=true 且排到已看 u0 之前=true；层开着完成的 u2 带标记=true 且未读组整体在 u0 前=true（D8：本次未读快照驱动标记与分区置顶，层开着新出现的也并入）"
+  },
+  {
+    "id": "T9d-4b-layer-open-acks-while-open-completions",
+    "pass": true,
+    "detail": "关层后 dot=false count= seen={u1:1796881738052, u2:1796881738337}（层开着期间新完成的也算看过，D2）"
   },
   {
     "id": "T9d-7-done-not-reminded",
@@ -185,9 +190,9 @@
     "detail": "存入前 dot=true count=1 → r7 写成 done → dot=false count=（done=已存入笔记不再提醒，与已读表无关）"
   },
   {
-    "id": "T9d-8-failed-still-counts",
+    "id": "T9d-8-failed-unseen-semantics",
     "pass": true,
-    "detail": "种 updatedAt 很旧的 failed → dot=true count=1（失败照旧计入）"
+    "detail": "新失败 dot=true/1 → 落盘已看 dot=false/ → 清条目 dot=true/1（失败与已看表相关：没看过才计）"
   },
   {
     "id": "T9d-9-read-syncs-across-tabs",
@@ -195,14 +200,14 @@
     "detail": "A/B 两页 dot=true/true → A 切会话读到卡片后 A dot=false count=，B dot=false count=（已读表经 storage 同步到所有浮窗）"
   },
   {
-    "id": "T9d-10-upgrade-migration",
+    "id": "T9d-10-upgrade-migration-v2",
     "pass": true,
-    "detail": "升级挂载后 count=1 dot=true seen={old:1796824808535, new:无}（旧口径已清除的不亮并落盘已读；未清除的仍亮）"
+    "detail": "升级挂载后 count= dot=false seen={old:1796881755721, new:1796881755721} marker=true taskAckAt=removed（存量 ready 全部记为已看：升级首帧不亮，只提醒之后新出现的；标记落盘、退役键清除）"
   },
   {
-    "id": "T9d-10b-ack-at-no-longer-affects-panel",
+    "id": "T9d-10b-migration-marker-runs-once",
     "pass": true,
-    "detail": "开任务层 ack 后 dot=true count=1（ackAt 只清工具栏角标，面板不再消费）"
+    "detail": "标记保留、已看表清空并重载后 dot=true count=2（迁移只做一次：不再把存量任务重新记为已看）"
   },
   {
     "id": "T9d-11-unsurfaceable-not-reminded",

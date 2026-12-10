@@ -1,7 +1,8 @@
 // fix6 真机验证：
 // 1) 页面胶囊已移除（B 站页收起/展开均无），浮窗 header 按钮保留
 // 2) toast 屏幕居中
-// 3) 图标角标状态化：进行中数字 / 失败红! / 待确认绿数字 / 新完成绿✓ / 打开任务台 ack 后清除
+// 3) 图标角标状态化（D6 现行口径）：没看过的失败红! / 进行中数字 / 没看过的完成绿✓；
+//    打开任务台即 ack（记为已看）后看过即消。旧的时间界 ps.taskAckAt 与「待确认绿数字」退役
 // 4) 任务台以标签页打开时居中卡片布局
 // 5) 预览确认流：review 停留 → 任务台编辑正文/标签 → 确认写入（文件内容=编辑后）→ 放弃不落盘
 import { spawn } from 'node:child_process';
@@ -55,7 +56,7 @@ try {
   rec.record('toast-centered', true, `SKIP：btn-bili-convert 顶栏入口 1c 起已移除（转笔记走对话指令，intent-layer F1 覆盖）（toast 居中样式沿用，触发入口改对话指令）`);
 
   // ============ 3. 角标状态化 ============
-  // 3a. 失败 → 红 !（原为按钮入队的失败任务；入口移除后改 storage 直接种 failed 任务）
+  // 3a. 失败 → 红 !（D6：没看过的失败「!」；新种任务无已看条目算没看过）
   await L.clearTaskStorage(ctrl);
   const tFail = 't_fail_' + Date.now();
   await L.writeTaskRecord(ctrl, {
@@ -65,7 +66,8 @@ try {
   await new Promise((r) => setTimeout(r, 1500));
   const badgeFailed = await badge();
   rec.record('badge-failed-exclam', badgeFailed === '!', `badge="${badgeFailed}"`);
-  // 清掉失败任务，种 review 任务 → 绿数字（原语义：清场后仅剩 review 任务；记录级键清空）
+  // 3b. 清掉失败任务，种 ready 任务（遗留 review 读取时归一）→ 没看过的完成「✓」
+  //（D6：旧的时间界 ps.taskAckAt 与「待确认绿数字」已退役，完成一律「✓」）
   await L.clearTaskStorage(ctrl);
   const t1 = 't_rev1_' + Date.now();
   await L.writeTaskRecord(ctrl, {
@@ -74,12 +76,9 @@ try {
     noteBody: '# 预览确认流测试\n\n这是可编辑的草稿正文。FIX6EDIT。',
     draftTags: ['B站', 'AI'], draftLinks: [],
   });
-  await ctrl.evaluate(async () => {
-    await chrome.storage.local.set({ 'ps.taskAckAt': Date.now() });
-  });
   await new Promise((r) => setTimeout(r, 1200));
   const badgeReview = await badge();
-  rec.record('badge-review-green-count', badgeReview === '1', `badge="${badgeReview}"`);
+  rec.record('badge-review-unseen-check', badgeReview === '✓', `badge="${badgeReview}"`);
 
   // ============ 4+5. 任务台（标签页）：布局居中 + 预览编辑 + 确认/放弃 ============
   const console1 = await ctx.newPage();
@@ -94,9 +93,9 @@ try {
   const centeredLayout = !!layout && layout.vw >= 900 && layout.left > (layout.vw - layout.w) / 2 - 40 && layout.left > 100;
   rec.record('console-tab-centered', centeredLayout, JSON.stringify(layout));
   await L.shot(console1, 'fix6-02-console-tab.png');
-  // 5a. 打开任务台已 ack：review 数字仍在（ack 只清"新完成 ✓"）
+  // 5a. 打开任务台已 ack（D2：进入后台任务＝记为已看）：没看过的「✓」立即消除
   const badgeAfterAck = await badge();
-  rec.record('badge-review-after-ack', badgeAfterAck === '1', `badge="${badgeAfterAck}"`);
+  rec.record('badge-unseen-cleared-after-ack', badgeAfterAck === '', `badge="${badgeAfterAck}"`);
   // 5b. 预览编辑器：点开 → 正文/标签可编辑 → 修改后确认写入
   await console1.getByTestId('btn-review').first().click();
   await console1.waitForTimeout(400);

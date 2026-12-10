@@ -1,0 +1,92 @@
+[
+  {
+    "id": "D1a-running-no-dot-no-count",
+    "pass": true,
+    "detail": "dot=false menuCount=\"\" aria=\"更多\" ballGenerating=面板展开（运行中不算提醒：状态点不亮、菜单无数字、aria 无计数；收起态已观察呼吸）"
+  },
+  {
+    "id": "D1b-unseen-failed-lights-dot-and-count",
+    "pass": true,
+    "detail": "dot=true menuCount=\"1\" aria=\"更多，有1项没看过的后台任务\"（没看过的失败计入；运行中已移除 → 恰为 1）"
+  },
+  {
+    "id": "D2-tasks-layer-open-marks-seen-clears",
+    "pass": true,
+    "detail": "seen[r4_fail]=true dot=false menuCount=\"\" badge=\"\"（打开任务层 = 记为已看：面板点/计数/角标一并消）"
+  },
+  {
+    "id": "D5a-ball-dot-for-unseen-transcription",
+    "pass": true,
+    "detail": "collapsed=true dot=true（没看过的转写结果 → 球红点）"
+  },
+  {
+    "id": "D5b-expand-only-does-not-clear",
+    "pass": true,
+    "detail": "展开态菜单点=true 再收起球点=true（点球只展开面板不算看过）"
+  },
+  {
+    "id": "D5c-tasks-layer-clears-ball-dot",
+    "pass": true,
+    "detail": "进任务层后球点=false（进入后台任务记已看 → 红点灭）"
+  },
+  {
+    "id": "D5d-running-breathes-without-dot",
+    "pass": true,
+    "detail": "data-generating=1 dot=false（进行中只呼吸、不亮点）"
+  },
+  {
+    "id": "D6a-badge-failed-highest",
+    "pass": true,
+    "detail": "badge=\"!\"（没看过的失败「!」优先级最高）"
+  },
+  {
+    "id": "D6b-badge-running-count",
+    "pass": true,
+    "detail": "badge=\"1\"（进行中数字优先于没看过的完成「✓」）"
+  },
+  {
+    "id": "D6c-badge-unseen-ready-check",
+    "pass": true,
+    "detail": "badge=\"✓\"（只剩没看过的完成 →「✓」）"
+  },
+  {
+    "id": "D6d-badge-cleared-by-tasks-console-ack",
+    "pass": true,
+    "detail": "badge=\"\" seen[r4_b_done]=true（任务台 ackDone 把 ready/failed 记为已看 →「✓」消）"
+  },
+  {
+    "id": "D6e-badge-cleared-by-seen-write",
+    "pass": true,
+    "detail": "badge ✓→\"\"=true（已看表落盘 → 角标「✓」看过即消；与面板读到卡片同一落盘键）"
+  },
+  {
+    "id": "D7-chat-card-no-task-and-normal-ball-rule",
+    "pass": true,
+    "detail": "tasks=0 笔记卡片=1 收起态收尾球红点=亮 → 展开读到卡片再收起后=灭 任务层空态=true（对话内直出卡片不产生后台任务；球红点按普通回答未读规则，读到即灭）"
+  },
+  {
+    "id": "D8-menu-entry-scrolls-to-first-unread",
+    "pass": true,
+    "detail": "menuCount=1 未读标记=true 分区置顶（未读旧>已看新）=true 可见/已滚动=true（点菜单「后台任务」打开层并定位第一条未读；未读排分区最前）"
+  },
+  {
+    "id": "D8b-unread-mark-cleared-on-reopen",
+    "pass": true,
+    "detail": "重开层后带标记卡片数=0（标记只保留到这次关闭该层）"
+  },
+  {
+    "id": "D8c-unread-survives-30-cap",
+    "pass": true,
+    "detail": "未看最旧卡带标记=true 且层内第一张=r4_cap_unread 总数=30（30 条名额先保未看项：已看新完成截到 29 条，未看不被截掉）"
+  },
+  {
+    "id": "D9-settings-arrow-removed-and-dot-7px",
+    "pass": true,
+    "detail": "设置项文本=\"设置\" 状态点={\"w\":\"7px\",\"h\":\"7px\",\"radius\":\"50%\"}（D9：「↗」删除；直径 5px→7px）"
+  },
+  {
+    "id": "D10-aria-labels-new-semantics",
+    "pass": true,
+    "detail": "无提醒 aria=\"更多\" count=\"\" → 有提醒 aria=\"更多，有1项没看过的后台任务\"（D10：文案按「没看过」新语义，不留过时说法）"
+  }
+]

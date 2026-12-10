@@ -47,11 +47,14 @@ globalThis.chrome = {
   },
   runtime: { getManifest: () => ({ version: '0.0.0' }), id: 'test', sendMessage: async () => undefined, lastError: undefined },
 };
-const { markTaskCardSeen, deleteTask, putTaskRecord } = await import(
+const { markTaskCardSeen, markTaskCardsSeen, removeTaskCardSeenEntries, ensureTaskCardSeenMigrated, deleteTask, putTaskRecord } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
 const seenOf = () => store['ps.taskCardSeen'] ?? {};
+const seedTask = async (id, status) => {
+  await putTaskRecord({ id, bvid: 'BV1', page: 1, title: 't', status, createdAt: 1, updatedAt: 1, attempts: 1 });
+};
 const checks = [
   ['重复标记同一任务：保留第一次的时刻（幂等）', async () => {
     store = {};
@@ -101,6 +104,71 @@ const checks = [
     assert.equal(seen.k2, 7, 'k2 条目应保留');
     assert.ok(!('k1' in seen), 'k1 条目应被清除');
     assert.ok(!('ps.t.k1' in store), '任务记录键应被删除');
+  }],
+  // ---- D 规则新增：批量记已看（markTaskCardsSeen）----
+  ['批量记已看：一次调用补齐全部缺失条目，已有条目保留原时刻', async () => {
+    store = {};
+    await markTaskCardSeen('k1', 5);
+    await markTaskCardsSeen(['k1', 'k2', 'k3'], 77);
+    const seen = seenOf();
+    assert.equal(seen.k1, 5, '已有条目保留第一次的时刻');
+    assert.equal(seen.k2, 77);
+    assert.equal(seen.k3, 77);
+  }],
+  ['批量记已看：空列表不写存储（键不产生）', async () => {
+    store = {};
+    await markTaskCardsSeen([], 1);
+    assert.ok(!('ps.taskCardSeen' in store), '不应创建键');
+  }],
+  ['批量记已看与单条标记并发（同一队列串行）：条目互不覆盖', async () => {
+    store = {};
+    await Promise.all([markTaskCardSeen('s1', 11), markTaskCardsSeen(['s1', 's2'], 22), markTaskCardSeen('s3', 33)]);
+    const seen = seenOf();
+    assert.equal(seen.s1, 11, '先入队的单条标记保留自己的时刻');
+    assert.equal(seen.s2, 22);
+    assert.equal(seen.s3, 33);
+  }],
+  // ---- D3：重新排队清条目 ----
+  ['重新排队清条目：移除指定条目，其余保留；无命中不写', async () => {
+    store = {};
+    await markTaskCardsSeen(['r1', 'r2'], 9);
+    await removeTaskCardSeenEntries(['r1']);
+    let seen = seenOf();
+    assert.ok(!('r1' in seen), 'r1 条目应被清除');
+    assert.equal(seen.r2, 9, 'r2 条目应保留');
+    await removeTaskCardSeenEntries(['r1']); // 无命中：幂等不崩
+    assert.deepEqual(seenOf(), seen);
+  }],
+  // ---- D4：一次性升级迁移 ----
+  ['D4 迁移：键已存在但无标记 → 仍执行迁移（旧键存在性不是标记）', async () => {
+    store = { 'ps.taskCardSeen': { keep: 123 } };
+    await seedTask('m-ready', 'ready');
+    await seedTask('m-failed', 'failed');
+    await seedTask('m-done', 'done');
+    const migrated = await ensureTaskCardSeenMigrated();
+    assert.equal(migrated, true);
+    const seen = seenOf();
+    assert.equal(seen.keep, 123, '既有条目保留');
+    assert.ok(seen['m-ready'] !== undefined && seen['m-failed'] !== undefined, 'ready/failed 记为已看');
+    assert.ok(!('m-done' in seen), 'done 不迁移');
+    assert.equal(store['ps.taskCardSeenMigrated'], true, '版本标记写入');
+    assert.ok(!('ps.taskAckAt' in store), '退役键尽力清除');
+  }],
+  ['D4 迁移：标记已写 → 幂等跳过，不重复写已看', async () => {
+    store = { 'ps.taskCardSeenMigrated': true, 'ps.taskCardSeen': {} };
+    await seedTask('m2', 'ready');
+    const migrated = await ensureTaskCardSeenMigrated();
+    assert.equal(migrated, false);
+    assert.deepEqual(seenOf(), {}, '不补条目（之后新出现的才算没看过）');
+  }],
+  ['D4 迁移：多标签页并发执行也幂等（交错写同值合并）', async () => {
+    store = {};
+    await seedTask('m3', 'failed');
+    await Promise.all([ensureTaskCardSeenMigrated(), ensureTaskCardSeenMigrated(), ensureTaskCardSeenMigrated()]);
+    const seen = seenOf();
+    assert.ok(seen.m3 !== undefined, '条目在');
+    assert.equal(store['ps.taskCardSeenMigrated'], true);
+    assert.equal(Object.keys(seen).length, 1, '不产生重复条目');
   }],
 ];
 

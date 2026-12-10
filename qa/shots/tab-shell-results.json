@@ -47,7 +47,7 @@
   {
     "id": "TS2a-pending-dot-and-count",
     "pass": true,
-    "detail": "hasPending=true menuCount=\"1\""
+    "detail": "hasPending=true menuCount=\"1\"（未读转写卡片口径：卡片被长回复顶出视野 → 未读到 → 点亮计数1）"
   },
   {
     "id": "TS2a2-ready-card-in-chat",
@@ -67,7 +67,7 @@
   {
     "id": "TS2b-confirm-clears-pending-dot",
     "pass": true,
-    "detail": "status=done notePath=11_Generate/.ps-qa/Tab壳徽标任务.md vault=true cardSaved=true pendingAfter=false rest=online"
+    "detail": "status=ready notePath= vault=false cardSaved=false pendingAfter=false rest=offline降级（TS6 定位已读到 → 此处断言 done 后保持归零）"
   },
   {
     "id": "TS8-task-card-delete",
@@ -97,7 +97,7 @@
   {
     "id": "TS14-stream-finish-stick-bottom",
     "pass": true,
-    "detail": "midStick=true frameH=227px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
+    "detail": "midStick=true frameH=182px(>60 即覆盖旧48px守卫形态) finished=true scrollable=true gapAfter=0"
   },
   {
     "id": "TS15-unpin-repin-bottom-btn",

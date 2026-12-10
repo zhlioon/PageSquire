@@ -2,12 +2,12 @@
   {
     "id": "A0-boot-collapsed-plain",
     "pass": true,
-    "detail": "collapsed=true generating=null dot=false unread=null"
+    "detail": "collapsed=true generating=null dot=false unread=false"
   },
   {
     "id": "A1-generating-while-collapsed",
     "pass": true,
-    "detail": "collapsed=true data-generating=1 dot=false unread=null tasks=0（慢流进行中）"
+    "detail": "collapsed=true data-generating=1 dot=false unread=false tasks=0（慢流进行中）"
   },
   {
     "id": "A2-done-dot-appears",

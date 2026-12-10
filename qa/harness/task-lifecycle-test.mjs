@@ -121,8 +121,21 @@ console.log('PASS 显式存入后更新路径与已存入状态，同卡并发�
 
 const failed = { ...legacy, id: 'failed-task', status: 'failed', error: '测试错误' };
 await storage.putTaskRecord(failed);
+// D3：失败任务上一轮的「已看」条目在重新排队时被清掉——之后再失败/完成要重新算没看过
+await storage.markTaskCardSeen(failed.id, 42);
+assert.notEqual((JSON.parse(JSON.stringify(localStore.get('ps.taskCardSeen'))) ?? {})[failed.id], undefined);
 assert.equal(await pipeline.retryTask(failed.id), true);
 assert.equal((await storage.getTaskRecord(failed.id)).status, 'queued');
+assert.equal((localStore.get('ps.taskCardSeen') ?? {})[failed.id], undefined, '重试清已看条目（D3）');
 assert.equal(await pipeline.stopRunningTask(failed.id), true);
 assert.equal((await storage.getTaskRecord(failed.id)).status, 'cancelled');
-console.log('PASS 失败任务仍可重试，排队任务仍可停止');
+console.log('PASS 失败任务仍可重试，排队任务仍可停止；重试清「已看」条目（D3）');
+
+// D3 续跑路径：崩溃复位（在制 → queued）同样清「已看」条目
+const stale = { id: 'stale-task', bvid: 'BVstale', page: 1, title: '崩溃续跑', status: 'transcribing', createdAt: 1, updatedAt: 2, attempts: 1 };
+await storage.putTaskRecord(stale);
+await storage.markTaskCardSeen(stale.id, 43);
+await pipeline.recoverStaleTasks();
+assert.equal((await storage.getTaskRecord(stale.id)).status, 'queued');
+assert.equal((localStore.get('ps.taskCardSeen') ?? {})[stale.id], undefined, '续跑复位清已看条目（D3）');
+console.log('PASS 崩溃复位重新排队同样清「已看」条目（D3 续跑）');

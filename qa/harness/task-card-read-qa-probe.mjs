@@ -1,10 +1,12 @@
-// 独立 QA 探针（主控最终 QA 用，2026-12-09；非开发者套件，不改产品代码）：转写完成提醒
-// 「在对话里读到笔记卡片才清除」（ps.taskCardSeen 逐任务已读表）。
+// 独立 QA 探针（主控最终 QA 用，2026-12-09；非开发者套件，不改产品代码）：任务提醒
+// 「读过才算看过」语义（ps.taskCardSeen 逐任务已看表；D2 两个清除入口 = 在对话里读到笔记
+// 卡片 / 打开后台任务层）。
 // 与开发者套件 session-per-tab-test.mjs 的 T9d 组互为独立实现：本探针自己造数据、自己读状态，
-// 不复用其选择器与断言。覆盖 R1-R11：读到即清并落盘、刷新保持、已读条目丢失后自愈（C16）、
-// 未读到持续提醒、露出阈值、开任务层只清工具栏角标、只开菜单不清、多卡逐张清、跨会话定位清除、
-// 跨标签页同步、升级兼容迁移、done/cancelled 不提醒、无卡片且无正文的 ready 不提醒（防死提醒）、
-// 删除任务清已读记录、浮窗收起/覆盖层开着不算读到。
+// 不复用其选择器与断言。覆盖：读到即清并落盘、刷新保持、已看条目丢失后自愈（C16）、
+// 未读到持续提醒、露出阈值、开任务层批量记已看（面板与角标一并消）、只开菜单不清、
+// 多卡逐张清、跨会话定位清除、跨标签页同步、D4 升级兼容迁移（版本标记只跑一次）、
+// done/cancelled 不提醒、没看过的 failed 计入且看过即消、无卡片且无正文的 ready 不提醒
+// （防死提醒）、删除任务清已看记录、浮窗收起/覆盖层开着不算读到。
 // 运行：PS_DIST=<被测构建> PS_QA_PROFILE=<独立 profile> node qa/harness/task-card-read-qa-probe.mjs
 // 只读被测构建；结果写 qa/shots/task-card-read-probe-results.json，失败截图写 qa/shots/（仅失败时）。
 // 可选环境变量（反向验证旧构建用）：PROBE_SEEN_KEY / PROBE_FIRST_RUN_KEYS / PROBE_R11_REMIND。
@@ -90,7 +92,6 @@ async function menuCount(p) {
 }
 const badge = () => ctrl.evaluate(() => new Promise((res) => chrome.action.getBadgeText({}, (r) => res(typeof r === 'string' ? r : r?.text ?? ''))));
 const seen = () => ctrl.evaluate(async (k) => (await chrome.storage.local.get(k))[k] ?? {}, SEEN_KEY);
-const ackAt = () => ctrl.evaluate(async () => (await chrome.storage.local.get('ps.taskAckAt'))['ps.taskAckAt'] ?? 0);
 
 // ---------- 卡片几何与滚动 ----------
 const cardLoc = (p, id) => p.locator(`[data-testid="note-card"][data-note-task-id="${id}"]`);
@@ -135,7 +136,13 @@ async function reset() {
   await sleep(400);
   await clearTaskStorage(ctrl);
   await clearSessionStorage(ctrl);
-  await ctrl.evaluate(async (keys) => { await chrome.storage.local.remove(['ps.taskAckAt', ...keys]); }, FIRST_RUN_KEYS);
+  // D4 版本标记保持已写、只清已看表：此后播种的任务才是「之后新出现的」（没看过）。
+  // 标记缺失会让下一次面板挂载把种子当作存量旧账迁移为已看；升级形态由 C9 自行清标记构造。
+  // ps.taskAckAt 已退役，顺带清残留
+  await ctrl.evaluate(async (keys) => {
+    await chrome.storage.local.set({ ['ps.taskCardSeenMigrated']: true });
+    await chrome.storage.local.remove(['ps.taskAckAt', ...keys]);
+  }, FIRST_RUN_KEYS);
   await sleep(400);
 }
 async function openTab(url, expanded = true) {
@@ -200,7 +207,7 @@ try {
     info('aria-label 样例（无提醒）', r.aria);
   }
 
-  // ---------- C1：打开就在视野里的卡片 → 立即算读到并落盘；工具栏 ✓ 规则不变；刷新后保持 ----------
+  // ---------- C1：打开就在视野里的卡片 → 立即算读过并落盘；工具栏 ✓ 随已看落盘消除；刷新后保持 ----------
   await reset();
   {
     await seedSession('s1', [
@@ -217,7 +224,9 @@ try {
     const r = await reminder(p);
     await check('C1-card-visible-on-open-is-read', ok && r.dot === false && r.n === 0, p, `seen=${JSON.stringify(await seen())} dot=${r.dot} n=${r.n}`);
     info('aria-label 样例（已读后）', r.aria);
-    await check('C1-toolbar-badge-rule-unchanged-ready-shows-check', (await badge()) === '✓', p, `badge=${JSON.stringify(await badge())} ackAt=${await ackAt()}`);
+    // D6：在面板里读到卡片也要让「✓」消失——已看表落盘 → 角标清空
+    const badgeCleared = await until(async () => (await badge()) === '', 4000);
+    await check('C1-toolbar-check-clears-after-in-panel-read', badgeCleared, p, `badge=${JSON.stringify(await badge())}`);
     await p.reload({ waitUntil: 'load' });
     await p.waitForTimeout(1500);
     await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
@@ -251,8 +260,13 @@ try {
     await check('C2-unseen-card-keeps-reminder', r.dot === true && r.n === 1 && cnt === '1' && !(await seen()).t2, p,
       `dot=${r.dot} n=${r.n} menuCount=${cnt} seen=${JSON.stringify(await seen())} aria=${r.aria}`);
     info('aria-label 样例（未读）', r.aria);
-    const a0 = await ackAt();
-    await check('C5-menu-open-close-does-not-ack', (await ackAt()) === a0 && (await dot(p)) === true, p, `ackAt ${a0}→${await ackAt()}`);
+    // D6：没看过的完成 → 工具栏「✓」；只开菜单不 ack（已看表不变、✓ 保留）
+    const seenBeforeMenu = JSON.stringify(await seen());
+    const badgeBeforeMenu = await badge();
+    await check('C5-unseen-ready-shows-toolbar-check', badgeBeforeMenu === '✓', p, `badge=${JSON.stringify(badgeBeforeMenu)}`);
+    await menuCount(p); // 完整开-关菜单周期
+    await check('C5-menu-open-close-does-not-ack', JSON.stringify(await seen()) === seenBeforeMenu && (await dot(p)) === true && (await badge()) === '✓', p,
+      `seen ${seenBeforeMenu}→${JSON.stringify(await seen())} badge=${JSON.stringify(await badge())}`);
     await setScroll(p, 0);
     const ok = await until(async () => !!(await seen()).t2, 4000);
     const r2 = await reminder(p);
@@ -283,7 +297,7 @@ try {
     await check('C3c-above-threshold-is-read', ok && (await dot(p)) === false, p, `visible=${threshold + 30} seen=${!!ok}`);
   }
 
-  // ---------- C4：打开「后台任务」层 → 工具栏 ✓ 清除，面板提醒不清除 ----------
+  // ---------- C4：打开「后台任务」层 = 记为已看（D2 入口①）→ 面板提醒与工具栏 ✓ 一并消除 ----------
   await reset();
   {
     await seedSession('s4', [cardMsg('t4'), ...fillerPairs(8, 40)]);
@@ -293,10 +307,10 @@ try {
     await sleep(1200);
     await check('C4-pre-reminder-and-badge', (await dot(p)) === true && (await badge()) === '✓', p, `dot=${await dot(p)} badge=${JSON.stringify(await badge())}`);
     await openTasksLayer(p);
-    await check('C4-tasks-layer-clears-toolbar-badge-only', (await badge()) === '', p, `badge=${JSON.stringify(await badge())} ackAt=${await ackAt()}`);
+    await check('C4-tasks-layer-clears-toolbar-badge', (await badge()) === '', p, `badge=${JSON.stringify(await badge())}`);
     await closeTasksLayer(p);
     const r = await reminder(p);
-    await check('C4-tasks-layer-does-not-clear-panel-reminder', r.dot === true && r.n === 1 && !(await seen()).t4, p, `dot=${r.dot} n=${r.n} seen=${JSON.stringify(await seen())}`);
+    await check('C4-tasks-layer-marks-seen-clears-panel-reminder', r.dot === false && r.n === 0 && !!(await seen()).t4, p, `dot=${r.dot} n=${r.n} seen=${JSON.stringify(await seen())}`);
   }
 
   // ---------- C6：两张未读卡片，只看到一张 → 计数剩 1；再看到另一张 → 全清 ----------
@@ -352,30 +366,41 @@ try {
     await check('C8-cross-tab-sync', da === true && db === true && both, pa, `before A/B=${da}/${db} after both cleared=${both} seen=${JSON.stringify(await seen())}`);
   }
 
-  // ---------- C9：升级兼容。旧规则已清除过的记为已读，未清除的仍提醒；此后 ackAt 不再影响面板 ----------
+  // ---------- C9：升级兼容（D4 一次性）。存量形态 = 已看表键已存在（空表）+ 无版本标记：
+  // 首帧把当时全部 ready/failed 记为已看（升级不亮旧账），标记落盘、退役键清除；
+  // 标记保留、条目清空再重载 → 迁移不重跑，任务重新算没看过 ----------
   await reset();
   {
-    const T0 = Date.now() - 100e3;
     await seedSession('s9', [cardMsg('t9old'), ...fillerPairs(4, 100), cardMsg('t9new'), ...fillerPairs(4, 104)]);
-    await seedReady('t9old', 's9', { updatedAt: T0 - 50e3 });
-    await seedReady('t9new', 's9', { updatedAt: T0 + 50e3 });
-    await ctrl.evaluate(async (t) => chrome.storage.local.set({ 'ps.taskAckAt': t }), T0);
+    await seedReady('t9old', 's9', { updatedAt: Date.now() - 100e3 });
+    await seedReady('t9new', 's9', { updatedAt: Date.now() });
+    // 升级形态：已看表键已存在（空表）+ D4 版本标记缺失（bootstrap/挂载迁移以此为界）
+    await ctrl.evaluate(async (k) => {
+      await chrome.storage.local.set({ [k]: {} });
+      await chrome.storage.local.remove('ps.taskCardSeenMigrated');
+    }, SEEN_KEY);
     await reloadExtension(extId);
     ctrl = await openExtPage(ctx, extId, 'options.html'); // 扩展重载会关掉旧的扩展页，重开控制页
     await ctrl.waitForTimeout(1000);
     const p = await openTab(URL_A);
     await sleep(2500);
     const s = await seen();
-    await check('C9-upgrade-old-acked-counts-as-read', !!s.t9old && !s.t9new, p, `seen=${JSON.stringify(s)} firstRunKeys=${FIRST_RUN_KEYS.join(',')}`);
+    const markerOk = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.taskCardSeenMigrated'))['ps.taskCardSeenMigrated'] === true);
+    const ackGone = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.taskAckAt'))['ps.taskAckAt'] === undefined);
+    await check('C9-upgrade-marks-all-existing-seen', !!s.t9old && !!s.t9new && markerOk && ackGone, p,
+      `seen=${JSON.stringify(s)} marker=${markerOk} taskAckAt=${ackGone} firstRunKeys=${FIRST_RUN_KEYS.join(',')}`);
     const r = await reminder(p);
-    await check('C9-upgrade-new-still-reminds', r.dot === true && r.n === 1, p, `dot=${r.dot} n=${r.n}`);
-    await ctrl.evaluate(async () => chrome.storage.local.set({ 'ps.taskAckAt': Date.now() }));
-    await sleep(1000);
+    await check('C9-upgrade-no-stale-reminder', r.dot === false && r.n === 0, p, `dot=${r.dot} n=${r.n}`);
+    // 标记只写一次：清掉已看条目（保留标记）再重载 → 迁移不重跑，任务重新算没看过
+    await ctrl.evaluate(async (k) => chrome.storage.local.remove(k), SEEN_KEY);
+    await p.reload({ waitUntil: 'load' });
+    await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    await p.waitForTimeout(1500);
     const r2 = await reminder(p);
-    await check('C9-ackAt-no-longer-affects-panel', r2.dot === true && r2.n === 1, p, `dot=${r2.dot} n=${r2.n}`);
+    await check('C9-migration-marker-runs-once', r2.dot === true && r2.n === 2, p, `dot=${r2.dot} n=${r2.n}（标记保留 → 不再把存量任务重新记为已看）`);
   }
 
-  // ---------- C10：failed 计入；done / cancelled 不计入 ----------
+  // ---------- C10：没看过的 failed 计入（看过即消）；done / cancelled 不计入 ----------
   await reset();
   {
     await seedSession('s10', [{ role: 'user', content: '问题', ts: ts() }, { role: 'assistant', content: '回答', ts: ts(), mid: 'm_10' }]);
@@ -385,13 +410,25 @@ try {
     const p = await openTab(URL_A);
     await sleep(1800);
     const r = await reminder(p);
-    await check('C10-failed-counts-done-cancelled-not', r.dot === true && r.n === 1, p, `dot=${r.dot} n=${r.n} aria=${r.aria}`);
-    // R11：ready 但没有卡片也没有正文（补不出卡片）
+    await check('C10-unseen-failed-counts-done-cancelled-not', r.dot === true && r.n === 1, p, `dot=${r.dot} n=${r.n} aria=${r.aria}`);
+    // D1：failed 落盘已看后不再计入（等价 ackDone/重试后重新出现前的已看形态）。
+    // PROBE_R11_REMIND=1（旧构建反向验证）：旧口径失败与已看表无关，跳过落盘步，t10f 照旧计入
+    if (!R11_EXPECT_REMIND) {
+      await ctrl.evaluate(async (k) => {
+        const all = (await chrome.storage.local.get(k))[k] ?? {};
+        all.t10f = Date.now();
+        await chrome.storage.local.set({ [k]: all });
+      }, SEEN_KEY);
+      const seenFailed = await until(async () => (await reminder(p)).n === 0, 4000);
+      await check('C10-seen-failed-stops-counting', seenFailed, p, `dot=${await dot(p)} n=${(await reminder(p)).n}`);
+    }
+    // R11：ready 但没有卡片也没有正文（补不出卡片）。新口径：t10f 已看过不计 + t11 被 R11
+    // 排除 → n=0；PROBE_R11_REMIND=1（旧构建）：t10f 照旧计入、t11 仍被 R11 排除 → n=1
     await writeTask({ id: 't11', title: '无卡片无正文的ready', status: 'ready', sessionId: 's10', noteBody: undefined });
     await sleep(1500);
     const r2 = await reminder(p);
     const id = R11_EXPECT_REMIND ? 'C11-ready-without-card-reminds' : 'C11-ready-without-card-does-not-remind';
-    await check(id, R11_EXPECT_REMIND ? r2.n === 2 : r2.n === 1, p, `dot=${r2.dot} n=${r2.n}`);
+    await check(id, R11_EXPECT_REMIND ? r2.n === 1 : r2.n === 0, p, `dot=${r2.dot} n=${r2.n}（t10f=${R11_EXPECT_REMIND ? '旧口径计入' : '已看过不计'}，t11 R11 排除）`);
   }
 
   // ---------- C12：删除任务时清掉它的已读记录 ----------
