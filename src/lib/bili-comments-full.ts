@@ -1,5 +1,5 @@
 import {
-  GUEST_COMMENTS_FACT, GUEST_COMMENTS_INSTRUCTION, MAX_SEEN_COMMENTS, attachRelations, commentRecord,
+  MAX_SEEN_COMMENTS, attachRelations, commentRecord,
   freshLane, jsonGet, messageOf, refillLane, repeatedTexts, resolveVideo, snapshotBase,
   type ApiComment, type FetchBudget, type VideoIdentity,
 } from './bili-feedback';
@@ -9,6 +9,7 @@ import {
 } from './feedback-full-read';
 import { applyBatch, FULL_RETENTION_LIMITS } from './bili-feedback-full';
 import { beginBiliFeedbackRead, ensureBiliLoginState, ensureWbiKey } from './wbi';
+import { GUEST_COMMENTS_FACT } from '../shared/video-feedback';
 import type {
   FeedbackFullProgress, VideoFeedbackRecord, VideoFeedbackRequest, VideoFeedbackSnapshot,
 } from '../shared/video-feedback';
@@ -222,9 +223,8 @@ function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, curs
     warnings.push(`主评论读取已达 ${MAX_SEEN_COMMENTS} 条上限，未能读完剩余评论，其后的楼中楼也未读`);
   }
   // 未登录：事实说明追加在 coverage 末尾（界面「参考资料」显示 coverage 全文，只写事实）；
-  // 转述指令放 warnings（只进工具回执、不进界面；读全回执不自动携带 warnings，
-  // 编排层会把事实与指令一并写进读全回执与最终证据）。
-  if (login === false) warnings.push(GUEST_COMMENTS_INSTRUCTION);
+  // 转述指令不进快照（warnings 会显示给用户），由模型侧入口按快照 guest 标记追加，
+  // 读全回执与最终证据由编排层显式写入事实与指令。
   return {
     ...base,
     key: `comments-full:${video.aid}`,
@@ -243,6 +243,7 @@ function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, curs
     warnings,
     full: state,
     comments: cursors,
+    ...(login === false ? { guest: true as const } : {}),
   };
 }
 

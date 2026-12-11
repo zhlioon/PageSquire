@@ -7,6 +7,7 @@
 // 不执行（否则会无限循环烧请求），有文字按文字收尾、零文字回落回执；收尾失败回落为回执即
 // 最终回复。DeepSeek 路由下达上限保持基线行为（回执即回复），不进收尾轮。
 import type { BiliStampState, ChatMessage, NoteCardData, SearchSource, SearchTrace, Session, Settings } from '../shared/types';
+import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
 import { formatQuoteFollowups } from '../shared/quote-followups';
 import { getSettings } from '../shared/storage';
@@ -451,7 +452,9 @@ async function executeChatTool(
         }
         const name = snapshot.kind === 'comments' ? '视频评论' : '视频弹幕';
         const label = `【${name}｜${snapshot.title.slice(0, 180)}｜${snapshot.bvid}${snapshot.kind === 'danmaku' ? ` P${snapshot.page}` : ''}】`;
-        const coverage = [snapshot.coverage, ...snapshot.warnings].join('\n');
+        // 未登录评论快照（guest=true）：转述指令不进快照（快照 coverage/warnings 会显示给用户），
+        // 回执在此按标记追加；指令固定在 coverage 段末尾，与改前 warnings 携带指令时的行序一致。
+        const coverage = [snapshot.coverage, ...snapshot.warnings, ...(snapshot.guest ? [GUEST_COMMENTS_INSTRUCTION] : [])].join('\n');
         const result = readVideoFeedbackSource(
           snapshot,
           {

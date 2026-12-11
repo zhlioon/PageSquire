@@ -114,6 +114,15 @@ export interface FeedbackFullProgress {
   laneAbandoned?: Array<'hot' | 'time'>;
 }
 
+/** B 站评论未登录时的事实说明（普通读取与评论读全共用）：追加在快照 coverage 末尾。
+ *  界面「参考资料」会显示 coverage 全文（formatFeedbackRecords），故只写用户也能读的事实。 */
+export const GUEST_COMMENTS_FACT =
+  'B站当前未登录，未登录状态下无法获取全部评论（只开放极少量主评论），登录 B 站后可读取全部。';
+/** 面向模型的转述指令：绝不写入快照（coverage/warnings 会显示给用户），由模型侧入口
+ *  （工具回执、长文分批分析回执）按快照 guest 标记追加；评论读全的回执由编排层显式写入
+ *  事实与指令。 */
+export const GUEST_COMMENTS_INSTRUCTION = '请向用户明确说明这一点。';
+
 export interface VideoFeedbackSnapshot {
   key: string;
   kind: VideoFeedbackKind;
@@ -149,6 +158,10 @@ export interface VideoFeedbackSnapshot {
   includeAuthor?: boolean;
   /** 仅按请求展示的弹幕样式字段。 */
   includeStyle?: boolean;
+  /** 仅评论快照：本次读取确认 B 站未登录（login === false）时为 true。给模型的内容据此追加
+   *  转述指令（GUEST_COMMENTS_INSTRUCTION），指令本身不进快照；升级前旧快照无此字段按
+   *  「不带指令」处理（未登录的事实说明仍在 coverage 里）。 */
+  guest?: boolean;
   warnings: string[];
   /** 读全模式（request.full=true）的进度与每批笔记；普通抽样/范围读取不写入。 */
   full?: FeedbackFullProgress;

@@ -1,11 +1,10 @@
 import { resolveChatBudget } from './chat-budget';
 import { readBiliFeedbackFull } from './bili-feedback-full';
-import { GUEST_COMMENTS_FACT, GUEST_COMMENTS_INSTRUCTION } from './bili-feedback';
 import { readCommentsFull } from './bili-comments-full';
 import { SEGMENT_OUTPUT_TOKENS, reduceNotesToFit, runSummarize, summarizeMessages } from './chat-long-read';
 import { getSession, setSessionVideoFeedback, withSessionLock } from './sessions';
 import { fitsLlmRequest } from './llm';
-import { formatFeedbackRecord, timeLabel, type FeedbackFullProgress, type VideoFeedbackRecord, type VideoFeedbackRequest, type VideoFeedbackSnapshot } from '../shared/video-feedback';
+import { GUEST_COMMENTS_FACT, GUEST_COMMENTS_INSTRUCTION, formatFeedbackRecord, timeLabel, type FeedbackFullProgress, type VideoFeedbackRecord, type VideoFeedbackRequest, type VideoFeedbackSnapshot } from '../shared/video-feedback';
 import type { Settings } from '../shared/types';
 import type { ChatStartSession } from '../background/chat';
 

@@ -9,7 +9,7 @@ import {
 } from './chat-sources';
 import { fitsLlmRequest, streamChat, type LlmChatMessage } from './llm';
 import type { SessionSubtitleSource, Settings } from '../shared/types';
-import type { VideoFeedbackSnapshot } from '../shared/video-feedback';
+import { GUEST_COMMENTS_INSTRUCTION, type VideoFeedbackSnapshot } from '../shared/video-feedback';
 
 // 分段笔记单次请求的输出预留：思考型模型的思考与笔记正文共用输出上限，原先的 1_024
 // 极易被两者合计撞满（撞到即按该段失败处理，见 runSummarize 对 finishReason === 'length'
@@ -266,7 +266,9 @@ export async function analyzeLongFeedback(
   let readCount = 0;
   let totalRows = snapshot.records.length;
   const join = (items: string[]) => items.join('\n\n');
-  const coverage = [snapshot.coverage, ...snapshot.warnings].filter(Boolean).join('\n');
+  // 未登录评论快照：指令不进快照，分批分析回执按 guest 标记追加（与工具回执口径一致）。
+  const coverage = [snapshot.coverage, ...snapshot.warnings, ...(snapshot.guest ? [GUEST_COMMENTS_INSTRUCTION] : [])]
+    .filter(Boolean).join('\n');
   const result = (body: string) =>
     `【${kindName}分批分析｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid}】已逐批处理 ${readCount} / ${totalRows} 条原文。\n${coverage}\n以下为按完整记录与楼层关系归并的证据；核对原话可按关键词或游标回查。\n${body}`;
   try {
