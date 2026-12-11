@@ -120,6 +120,10 @@ globalThis.fetch = async (address, options = {}) => {
     if (url.pathname.endsWith('/view')) {
       return jsonOk({ aid: 300, bvid: BV, title: '读全白盒视频', pages: [{ page: 1, cid: CID, duration: bilibiliSegments * 360 }] });
     }
+    if (url.pathname.endsWith('/reply/wbi/main')) {
+      // 评论读全（kind=comments 且 full=true）的最小夹具：两通道一次到头、无楼中楼。
+      return jsonOk({ cursor: { is_end: true, pagination_reply: { next_offset: '' } }, replies: [] });
+    }
     if (url.pathname.endsWith('seg.so')) {
       const segment = Number(url.searchParams.get('segment_index'));
       segCalls.push(segment);
@@ -384,7 +388,7 @@ async function test(id, fn) {
   });
 }
 
-// ---- 用例 5：comments + full=true 占位回执 ----
+// ---- 用例 5：comments + full=true 走真实评论读全路径（分发到 runCommentsFullRead）----
 {
   const sessionId = 'ff5';
   setupSession(sessionId, '把全部评论都读一遍');
@@ -401,13 +405,19 @@ async function test(id, fn) {
     return chatAnswer('FF5_DONE');
   };
   requestIdx = 0;
-  await test('comments-full-占位回执且不发任何B站请求', async () => {
+  await test('comments-full-分发到评论读全并返回最终证据', async () => {
     requireCapable();
     const res = await runTurn(sessionId, pageCtx);
     assert.equal(res.terminal.type, 'done');
-    assert.equal(seenReceipt, '评论读全尚未实现，请不带 full 读取。', `占位回执应逐字一致，实际：${seenReceipt}`);
-    assert.equal(biliCalls, 0, `不应发出任何B站请求，实际 ${biliCalls}`);
-    assert.equal(localStore.get(`ps.s.${sessionId}`).videoFeedback?.length ?? 0, 0, '不保存快照');
+    assert.ok(seenReceipt.includes('【评论全量读取｜读全白盒视频'), `评论读全证据抬头：${seenReceipt.slice(0, 200)}`);
+    assert(seenReceipt.includes('已读完主评论热门与近期两路（共 0 条）'), `夹具两通道一次到头：${seenReceipt.slice(0, 300)}`);
+    assert(seenReceipt.includes('不保证等于站点统计的总数'), '证据应交代读全口径');
+    assert.ok(biliCalls > 0, `应发出B站请求（view/nav/主评论两通道），实际 ${biliCalls}`);
+    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback?.at(-1);
+    assert.ok(snapshot, '评论读全快照应落盘');
+    assert.equal(snapshot.key, 'comments-full:300');
+    assert.equal(snapshot.complete, true);
+    assert.equal(snapshot.kind, 'comments');
   });
 }
 

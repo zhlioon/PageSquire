@@ -333,6 +333,10 @@ try {
       assert.equal(snapshot.full.nextUnit, 1, '第 ' + (turn + 1) + ' 次调用断点不动');
       assert.equal(snapshot.readCount, 0);
       assert(snapshot.full.failedUnits.every((item) => item.noResponse && !item.retried), '第 ' + (turn + 1) + ' 次调用后补读机会不消耗');
+      assert(!snapshot.coverage.includes('失败分段') && !snapshot.coverage.includes('读取失败'),
+        '第 ' + (turn + 1) + ' 次调用整批断网，coverage 不把断网分段写成「失败」');
+      assert(!snapshot.coverage.includes('本次读到'), '整批零读入时不写「本次读到」');
+      assert(snapshot.coverage.includes('全量读取中断'));
       previous = snapshot;
     }
     assert.equal(segCalls.length, 96, '4 次调用各 24 次请求（12 段 × 2 次）');
@@ -377,6 +381,11 @@ try {
     assert.equal(broken.full.nextUnit, 25, '断点不前进，第 25–36 段不会被标成永久失败');
     assert(broken.full.failedUnits.every((item) => item.noResponse && !item.retried));
     assert.equal(broken.readCount, 24);
+    assert(!broken.coverage.includes('失败分段') && !broken.coverage.includes('另有 6 段读取失败'),
+      '途中断网：coverage 不把断网分段写成「失败」');
+    assert(broken.coverage.includes('全量读取中断'), '本批没有读成功任何分段，按中断口径');
+    assert(!broken.coverage.includes('本次读到'), '中断批次不写「本次读到」');
+    assert(broken.warnings.every((text) => !text.includes('未读完：')), '中断批次 warnings 不列失败清单');
 
     down = false;
     const { snapshot: recovered } = await requireFull()({ ...fullRequest, append: true }, broken, undefined, { timings: timings() });
@@ -400,6 +409,31 @@ try {
     assert.deepEqual(snapshot.full.lastBatch, { from: 1, to: 5, throttled: false });
     assert(snapshot.coverage.includes('本次读到第 1–5 段'));
     assert(snapshot.coverage.includes('尚未读取第 6–40 段'));
+  });
+
+  await check('途中断网（前3段成功、第4段起断网）：「本次读到」只到第3段、不列失败清单、不催促立刻继续', async () => {
+    reset(6 * 360);
+    let down = true;
+    route = async (url) => {
+      const segment = Number(url.searchParams.get('segment_index'));
+      if (down && segment >= 4) return networkDown();
+      return healthyRoute(url);
+    };
+    const { snapshot: first } = await requireFull()(fullRequest, undefined, undefined, { timings: timings() });
+    assert.deepEqual(first.full.doneUnits, [1, 2, 3]);
+    assert.equal(first.complete, false);
+    assert(!first.coverage.includes('失败分段') && !first.coverage.includes('读取失败'),
+      '请求发不出去的分段不写成「失败」');
+    assert(first.coverage.includes('本次读到第 1–3 段'), '「本次读到」只统计读成功的分段');
+    assert(first.coverage.includes('第 4–6 段这次没读到（可能是网络问题），继续读取时会先补读'));
+    assert(!first.coverage.includes('这些分段没有读到的原文存在缺口'), '没拿到应答的缺口不按「读取失败」口径写');
+
+    down = false;
+    const { snapshot: recovered } = await requireFull()({ ...fullRequest, append: true }, first, undefined, { timings: timings() });
+    assert.equal(recovered.complete, true);
+    assert.deepEqual(recovered.full.failedUnits, []);
+    assert.equal(recovered.readCount, 6);
+    assert(recovered.coverage.includes('全量读取完成'));
   });
 
   await check('原文留存上限：超出后丢最早原文，累计读取数与时间分布保留且coverage说明', async () => {
