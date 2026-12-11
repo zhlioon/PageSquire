@@ -13,24 +13,49 @@ export function md5Hex(s: string): string {
   return md5(s);
 }
 
-let cached: { key: string; at: number } | null = null;
+let cached: { key: string; at: number; login?: boolean } | null = null;
+/** 最近一次 nav 请求的失败结果：同一次弹幕/评论读取内复用（登录态检查与签名共用同一次请求，
+ *  失败后不重发、直接复用同一错误）。每次读取开始时由读取入口调用 beginBiliFeedbackRead 清除，
+ *  nav 成功时同样清除；TTL 只兜底读取链路之外的使用方（如字幕列表签名），避免陈旧失败长期生效。 */
+let lastNavFailure: { at: number; error: unknown } | null = null;
+const NAV_FAILURE_REUSE_MS = 10_000;
+
+/** 开始一次新的弹幕/评论读取：丢弃上次读取遗留的 nav 失败结果，使本次读取重新确认。
+ *  三个读取入口（readBiliFeedback／readCommentsFull／readBiliFeedbackFull）进入时调用。 */
+export function beginBiliFeedbackRead(): void {
+  lastNavFailure = null;
+}
+
+/** 请求一次 nav 接口：刷新签名密钥缓存并返回本次登录态（未知时为 null）。
+ *  登录态仅在已登录时随密钥缓存（未登录不缓存，调用方每次读取重新确认，登录后即可发现）。 */
+async function fetchNav(): Promise<{ key: string; login: boolean | null }> {
+  if (lastNavFailure && Date.now() - lastNavFailure.at < NAV_FAILURE_REUSE_MS) throw lastNavFailure.error;
+  try {
+    const r = await fetch('https://api.bilibili.com/x/web-interface/nav', {
+      credentials: 'include',
+    });
+    const j = (await r.json()) as {
+      code: number;
+      data?: { isLogin?: unknown; wbi_img?: { img_url?: string; sub_url?: string } };
+    };
+    const img = (j.data?.wbi_img?.img_url ?? '').split('/').pop()?.split('.')[0] ?? '';
+    const sub = (j.data?.wbi_img?.sub_url ?? '').split('/').pop()?.split('.')[0] ?? '';
+    const raw = img + sub;
+    if (raw.length < 32) throw new Error('wbi keys unavailable');
+    const key = TAB.map((i) => raw[i]).join('').slice(0, 32);
+    const login = j.data?.isLogin === true ? true : j.data?.isLogin === false ? false : null;
+    cached = { key, at: Date.now(), ...(login === true ? { login: true } : {}) };
+    lastNavFailure = null;
+    return { key, login };
+  } catch (error) {
+    lastNavFailure = { at: Date.now(), error };
+    throw error;
+  }
+}
 
 async function fetchMixinKey(): Promise<string> {
   if (cached && Date.now() - cached.at < 30 * 60 * 1000) return cached.key;
-  const r = await fetch('https://api.bilibili.com/x/web-interface/nav', {
-    credentials: 'include',
-  });
-  const j = (await r.json()) as {
-    code: number;
-    data?: { wbi_img?: { img_url?: string; sub_url?: string } };
-  };
-  const img = (j.data?.wbi_img?.img_url ?? '').split('/').pop()?.split('.')[0] ?? '';
-  const sub = (j.data?.wbi_img?.sub_url ?? '').split('/').pop()?.split('.')[0] ?? '';
-  const raw = img + sub;
-  if (raw.length < 32) throw new Error('wbi keys unavailable');
-  const key = TAB.map((i) => raw[i]).join('').slice(0, 32);
-  cached = { key, at: Date.now() };
-  return key;
+  return (await fetchNav()).key;
 }
 
 /** 读全模式的前置条件：开始读任何单元之前先确认签名密钥可用（一次即可，命中 30 分钟缓存时
@@ -42,6 +67,19 @@ export async function ensureWbiKey(): Promise<void> {
     await fetchMixinKey();
   } catch (error) {
     throw new Error(`暂时无法取得B站签名信息，请稍后重试（${error instanceof Error ? error.message : String(error)}）`);
+  }
+}
+
+/** 评论读取前置：确认 B 站登录态。已登录时登录态随签名密钥缓存 30 分钟（命中即零额外请求）；
+ *  未登录不缓存（每次评论读取重新确认，用户登录后下一次读取即可发现）。取不到时返回 null
+ *  而不是抛错（网络失败、响应异常均按「未知」处理），调用方照常读取、不加未登录提示，
+ *  绝不让评论读取因登录态获取失败而失败。 */
+export async function ensureBiliLoginState(): Promise<boolean | null> {
+  try {
+    if (cached && Date.now() - cached.at < 30 * 60 * 1000 && cached.login === true) return true;
+    return (await fetchNav()).login;
+  } catch {
+    return null;
   }
 }
 

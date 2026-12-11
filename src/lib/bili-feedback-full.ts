@@ -2,7 +2,7 @@ import {
   SEGMENT_SECONDS, fetchBytes, parseResponse, repeatedTexts, resolveVideo, signedUrl, snapshotBase,
   type FetchBudget, type VideoIdentity,
 } from './bili-feedback';
-import { ensureWbiKey } from './wbi';
+import { beginBiliFeedbackRead, ensureWbiKey } from './wbi';
 import {
   capRetainedRecords, resolveFullReadTimings, runFullUnits, type FullReadTimings, type FullUnitBatch,
 } from './feedback-full-read';
@@ -290,6 +290,8 @@ async function readDanmakuFull(request: VideoFeedbackRequest, video: VideoIdenti
  */
 export async function readBiliFeedbackFull(request: VideoFeedbackRequest, previous: VideoFeedbackSnapshot | undefined,
   signal?: AbortSignal, options?: DanmakuFullReadOptions): Promise<DanmakuFullReadResult> {
+  // 新读取开始：上次读取遗留的 nav 失败结果不再复用（与普通读取、评论读全入口一致）。
+  beginBiliFeedbackRead();
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason ?? new DOMException('读取已停止', 'AbortError'));
   const timer = setTimeout(() => controller.abort(new FullReadTimeoutError()), options?.timerMs ?? FULL_TIMER_MS);

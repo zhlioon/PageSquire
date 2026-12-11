@@ -1,5 +1,6 @@
 import { resolveChatBudget } from './chat-budget';
 import { readBiliFeedbackFull } from './bili-feedback-full';
+import { GUEST_COMMENTS_FACT, GUEST_COMMENTS_INSTRUCTION } from './bili-feedback';
 import { readCommentsFull } from './bili-comments-full';
 import { SEGMENT_OUTPUT_TOKENS, reduceNotesToFit, runSummarize, summarizeMessages } from './chat-long-read';
 import { getSession, setSessionVideoFeedback, withSessionLock } from './sessions';
@@ -425,8 +426,10 @@ function threadFailureSentence(hardFailed: Array<{ unit: number; message: string
   return `失败楼中楼：${listOfThreads(all)}${retried.length ? `（${listOfThreads(retried)}已重试仍失败）` : ''}。`;
 }
 
-/** 评论读全进度回执分节：主评论/楼中楼累计进度与人读说明在前，参数提示固定放最后。 */
-function commentProgressSections(snapshot: VideoFeedbackSnapshot, state: FeedbackFullProgress):
+/** 评论读全进度回执分节：主评论/楼中楼累计进度与人读说明在前，参数提示固定放最后。
+ *  未登录时在说明末尾带上事实与转述指令（读全回执不自动携带快照 warnings，需在此显式写入；
+ *  登录态未知与已登录时逐字不变）。 */
+function commentProgressSections(snapshot: VideoFeedbackSnapshot, state: FeedbackFullProgress, login: boolean | null):
   { heading: string; body: string[]; hint: string } {
   const cursors = snapshot.comments;
   const mainCount = cursors?.seenIds.length ?? 0;
@@ -477,6 +480,7 @@ function commentProgressSections(snapshot: VideoFeedbackSnapshot, state: Feedbac
   if (!state.interrupted && unread.length) {
     body.push(`尚未读取第 ${unread[0]}${unread.length > 1 ? `–${unread[unread.length - 1]}` : ''} 个楼；进度已保存。`);
   }
+  if (login === false) body.push(`${GUEST_COMMENTS_FACT}${GUEST_COMMENTS_INSTRUCTION}`);
   const networkHint = '请向用户说明读取遇到网络问题；稍后用户要求继续时，再调用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读。';
   const hint = state.throttled
     ? '请不要立刻重试，短时间内可能仍被限制；等用户稍后要求继续时再从断点读取，此刻请基于已读取的内容回应用户并如实说明暂停位置。（续读参数：kind=comments、full=true、append=true）'
@@ -486,10 +490,12 @@ function commentProgressSections(snapshot: VideoFeedbackSnapshot, state: Feedbac
   return { heading, body, hint };
 }
 
-/** 评论读完全部后的最终证据：归并各批笔记；放不下时按顺序回落并说明未能带入的批次。 */
+/** 评论读完全部后的最终证据：归并各批笔记；放不下时按顺序回落并说明未能带入的批次。
+ *  未登录时抬头如实说明只读到未登录状态下可读的全部评论、不得暗示已读全整个视频
+ *  （登录态未知与已登录时逐字不变）。 */
 async function commentFinalEvidence(deps: FullFeedbackReadDeps, snapshot: VideoFeedbackSnapshot,
   state: FeedbackFullProgress, question: string, budget: ReturnType<typeof resolveChatBudget>,
-  fits: (text: string, merge: boolean) => boolean): Promise<string> {
+  fits: (text: string, merge: boolean) => boolean, login: boolean | null): Promise<string> {
   const cursors = snapshot.comments;
   const mainCount = cursors?.seenIds.length ?? 0;
   const replyCount = Math.max(0, state.readCount - mainCount);
@@ -512,15 +518,25 @@ async function commentFinalEvidence(deps: FullFeedbackReadDeps, snapshot: VideoF
     : abandoned.length
       ? `主评论未读完：${abandonedHead}${abandoned.length === 1 ? '，另一路已读到可读末尾' : ''}（累计读取 ${mainCount} 条）` +
         `；已读到的主评论下面的楼中楼已读完（累计 ${replyCount} 条回复）`
-      : `已读完主评论热门与近期两路（共 ${mainCount} 条）${threadsHead}`;
+      : login === false
+        ? `已读完未登录状态下可读的主评论热门与近期两路（共 ${mainCount} 条）${threadsHead}`
+        : `已读完主评论热门与近期两路（共 ${mainCount} 条）${threadsHead}`;
   const seenLimitText = state.seenLimitReached
     ? '主评论读取达到本地去重上限（5000 条），其后未读的主评论与楼中楼存在缺口；请基于已读内容作答并如实说明缺口，不要继续要求读取。'
     : '';
   const abandonedText = abandoned.length
     ? '放弃通道之后未读的主评论与它们下面的楼中楼存在缺口；请基于已读内容作答并如实说明缺口，不要继续要求读取。'
     : '';
-  const heading = `【评论全量读取｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】` +
-    `${mainHead}，合计读取 ${state.readCount} 条评论记录${totals}。${failureText}${seenLimitText}${abandonedText}` +
+  // 未登录：抬头写明只读到未登录状态下可读的全部评论（「已读完」只对未登录可读范围成立），
+  // 带上事实与转述指令，不得暗示已读全整个视频；登录态未知与已登录时保持原措辞。
+  const guestReadAll = login === false && !abandoned.length && !state.seenLimitReached && threadsDoneAll;
+  const headCore = guestReadAll
+    ? `B站当前未登录，只读到未登录状态下可读的全部评论（累计 ${state.readCount} 条：主评论 ${mainCount} 条、楼中楼回复 ${replyCount} 条）${totals}，无法获取全部评论；登录 B 站后可读取全部。${GUEST_COMMENTS_INSTRUCTION}`
+    : login === false
+      ? `${GUEST_COMMENTS_FACT}${GUEST_COMMENTS_INSTRUCTION}${mainHead}，合计读取 ${state.readCount} 条评论记录${totals}。`
+      : `${mainHead}，合计读取 ${state.readCount} 条评论记录${totals}。`;
+  const heading = `【评论全量读取｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】${headCore}` +
+    `${failureText}${seenLimitText}${abandonedText}` +
     `读全指读完评论接口当前可读范围内的主评论与楼中楼回复，评论接口可读范围不保证等于站点统计的总数。以下为全部批次笔记归并的证据；` +
     `${state.readCount > snapshot.records.length ? `最早的 ${state.readCount - snapshot.records.length} 条原文已丢弃，这些内容只见于各批笔记，无法核对原话。` : '核对原话可读取已保存的原文。'}`;
   const result = (body: string) => `${heading}\n${body}`;
@@ -570,7 +586,7 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
     const request: VideoFeedbackRequest = {
       ref: deps.bili, url: deps.url, title: deps.title, kind: 'comments', full: true, append: deps.append,
     };
-    const { snapshot, addedRecords } = await readCommentsFull(request, deps.append ? previousFull : undefined, deps.signal);
+    const { snapshot, addedRecords, login } = await readCommentsFull(request, deps.append ? previousFull : undefined, deps.signal);
     deps.signal?.throwIfAborted();
     const state = snapshot.full!;
     // 与弹幕读全一致：读全状态记住首次读全时的问题，后续批次（含新一轮对话里的「继续」）沿用。
@@ -613,7 +629,7 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
     if (!updated) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
     if (!snapshot.complete) {
       // 进度说明在前，预算内尽量带上本批笔记，参数提示固定放最后（收尾轮可能原样展示给用户）。
-      const sections = commentProgressSections(snapshot, state);
+      const sections = commentProgressSections(snapshot, state, login);
       const batchNotes = state.notes.filter((note) => note.batch === state.batches && note.text !== null)
         .map((note) => `[第 ${note.batch} 批｜${note.label}] ${note.text}`);
       let parts: string[] = [sections.heading, ...sections.body];
@@ -624,6 +640,6 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
       }
       return { receipt: [...parts, sections.hint].join('\n\n'), continue: true, session: updated };
     }
-    return { receipt: await commentFinalEvidence(deps, snapshot, state, question, budget, fits), continue: true, session: updated };
+    return { receipt: await commentFinalEvidence(deps, snapshot, state, question, budget, fits, login), continue: true, session: updated };
   });
 }

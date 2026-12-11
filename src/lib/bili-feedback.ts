@@ -1,4 +1,4 @@
-import { wbiSign } from './wbi';
+import { beginBiliFeedbackRead, ensureBiliLoginState, wbiSign } from './wbi';
 import { decodeDanmaku } from './bili-feedback-proto';
 import { NetworkUnreachableError, RateLimitedError, capRetainedRecords } from './feedback-full-read';
 import { timeLabel, type CommentLaneCursor, type CommentOrder, type VideoFeedbackRecord, type VideoFeedbackRequest, type VideoFeedbackSnapshot } from '../shared/video-feedback';
@@ -12,6 +12,14 @@ const MAX_COMMENT_ROWS = 800;
 const MAX_COMMENT_CHARS = 180000;
 /** 主评论的去重读取上限（读全与普通读取共用）；楼中楼回复不占该名额。 */
 export const MAX_SEEN_COMMENTS = 5000;
+
+/** B 站未登录时的事实说明（普通读取与评论读全共用）：coverage 末尾追加，界面「参考资料」
+ *  会显示 coverage 全文，故只写用户也能读的事实；给模型的转述指令放在 warnings（见下）。 */
+export const GUEST_COMMENTS_FACT =
+  'B站当前未登录，未登录状态下无法获取全部评论（只开放极少量主评论），登录 B 站后可读取全部。';
+/** 面向模型的转述指令：放在快照 warnings（只进工具回执、不进界面），与 coverage 的事实说明
+ *  相邻出现；读全路径的回执不自动携带 warnings，由编排层把事实与指令一并写进回执。 */
+export const GUEST_COMMENTS_INSTRUCTION = '请向用户明确说明这一点。';
 
 export interface VideoIdentity {
   aid: number;
@@ -393,6 +401,10 @@ async function readComments(request: VideoFeedbackRequest, video: VideoIdentity,
   const blocked = new Set<'hot' | 'time'>();
   let added = 0;
   let turn = 0;
+  // 未登录提示：在发出任何主评论请求之前确认登录态。已登录时登录态随签名密钥缓存，本处命中
+  // 即零额外请求（签名与登录态共用同一次 nav 响应）；未登录/未知按缓存策略各自处理，
+  // 取不到登录态（null）不影响读取，只是不加提示。
+  const login = await abortable(ensureBiliLoginState(), budget.signal);
   while (added < count && budget.requests < MAX_REQUESTS && seen.size < MAX_SEEN_COMMENTS) {
     budget.signal.throwIfAborted();
     const available = lanes.filter((name) => !blocked.has(name) && (!cursors[name].done || cursors[name].buffer.length > 0));
@@ -426,11 +438,13 @@ async function readComments(request: VideoFeedbackRequest, video: VideoIdentity,
   const matched = retained.records.filter((record) => !record.rootId && (!keyword || record.text.includes(keyword)));
   if (retained.truncated) warnings.push('较早原文已超出本地保存容量，累计读取数保留，参考资料仅展示仍保留的原文。');
   if (added < count && !complete && !warnings.length) warnings.push('本次已达到读取预算，可继续读取下一批。');
+  if (login === false) warnings.push(GUEST_COMMENTS_INSTRUCTION);
   const coverage = `按${order === 'mixed' ? '热门与近期混合' : order === 'hot' ? '热门' : '近期'}排序，本批新增 ${added} 条主评论，累计去重读取 ${seen.size} 条` +
     `${keyword ? `，本地保留主评论中匹配“${keyword}” ${matched.length} 条` : ''}。` +
     `${base.totals?.comments !== undefined ? `该视频共 ${base.totals.comments} 条评论（含楼中楼）。` : ''}` +
     `${complete ? '已到达本次排序接口的可读末尾。' : '尚未遍历全部评论，可继续读取。'}` +
-    `主评论与楼中楼分别计数，统计仅针对实际读取范围。`;
+    `主评论与楼中楼分别计数，统计仅针对实际读取范围。` +
+    `${login === false ? GUEST_COMMENTS_FACT : ''}`;
   return {
     ...base, keyword, key: `comments:${video.aid}:${order}`, requestedCount: count,
     readCount: seen.size, scannedCount: seen.size, matchedCount: matched.length,
@@ -441,6 +455,8 @@ async function readComments(request: VideoFeedbackRequest, video: VideoIdentity,
 
 /** 仅获取当前视频的观众反馈，调用方负责将结果存入对应会话。 */
 export async function readBiliFeedback(request: VideoFeedbackRequest, previous?: VideoFeedbackSnapshot, signal?: AbortSignal): Promise<VideoFeedbackSnapshot> {
+  // 新读取开始：上次读取遗留的 nav 失败结果不再复用，本次读取重新确认（登录态/签名只请求一次）。
+  beginBiliFeedbackRead();
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason ?? new DOMException('读取已停止', 'AbortError'));
   const timer = setTimeout(() => controller.abort(new Error('读取超时，请稍后重试')), 30000);

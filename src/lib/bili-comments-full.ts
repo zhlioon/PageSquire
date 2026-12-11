@@ -1,13 +1,14 @@
 import {
-  MAX_SEEN_COMMENTS, attachRelations, commentRecord, freshLane, jsonGet, messageOf, refillLane,
-  repeatedTexts, resolveVideo, snapshotBase, type ApiComment, type FetchBudget, type VideoIdentity,
+  GUEST_COMMENTS_FACT, GUEST_COMMENTS_INSTRUCTION, MAX_SEEN_COMMENTS, attachRelations, commentRecord,
+  freshLane, jsonGet, messageOf, refillLane, repeatedTexts, resolveVideo, snapshotBase,
+  type ApiComment, type FetchBudget, type VideoIdentity,
 } from './bili-feedback';
 import {
   capRetainedRecords, isNetworkUnreachableError, isRateLimitedError, resolveFullReadTimings,
   runFullUnits, UnitBudgetPausedError, type FullReadTimings, type FullUnitBatch, type UnitRequestSpend,
 } from './feedback-full-read';
 import { applyBatch, FULL_RETENTION_LIMITS } from './bili-feedback-full';
-import { ensureWbiKey } from './wbi';
+import { beginBiliFeedbackRead, ensureBiliLoginState, ensureWbiKey } from './wbi';
 import type {
   FeedbackFullProgress, VideoFeedbackRecord, VideoFeedbackRequest, VideoFeedbackSnapshot,
 } from '../shared/video-feedback';
@@ -47,6 +48,8 @@ export interface CommentsFullReadResult {
   /** 快照按留存上限裁剪后落盘；addedRecords 是本批完整新增记录（裁剪之前），供编排层逐块摘要。 */
   snapshot: VideoFeedbackSnapshot;
   addedRecords: VideoFeedbackRecord[];
+  /** 本次调用确认到的 B 站登录态：true 已登录／false 未登录／null 未知（编排层据此调整回执措辞）。 */
+  login: boolean | null;
 }
 
 function freshCommentsFullState(): FeedbackFullProgress {
@@ -93,7 +96,7 @@ function threadRangeLabel(from: number, to: number): string {
 
 function coverageOf(cursors: NonNullable<VideoFeedbackSnapshot['comments']>, state: FeedbackFullProgress,
   totals: VideoFeedbackSnapshot['totals'], complete: boolean, droppedTotal: number, timedOut: boolean,
-  stop: MainStop, lanesComplete: boolean): string {
+  stop: MainStop, lanesComplete: boolean, login: boolean | null): string {
   const mainCount = cursors.seenIds.length;
   const replyCount = Math.max(0, state.readCount - mainCount);
   const totalText = totals?.comments !== undefined ? `（站点统计该视频共 ${totals.comments} 条评论，含楼中楼）` : '';
@@ -142,6 +145,11 @@ function coverageOf(cursors: NonNullable<VideoFeedbackSnapshot['comments']>, sta
   } else {
     head = `全量读取进行中：${mainPart}，${threadsPart}${failuresText}${networkText}，合计 ${state.readCount} 条评论记录${totalText}。`;
   }
+  // 未登录时「全量读取完成／已到末尾」只对未登录可读范围成立：改写抬头避免暗示读全了整个视频
+  //（末尾的事实说明由 buildSnapshot 追加；登录态未知与已登录时逐字不变）。
+  if (login === false) {
+    head = head.replace('全量读取完成：', '未登录可读范围已读完：').replace('全量读取已到末尾：', '未登录可读范围已到末尾：');
+  }
   const coveredText = state.seenLimitReached ? '' : mergeThreadRuns(state.doneUnits).length
     ? `已读完的楼：${listThreadRuns(state.doneUnits)}。`
     : '';
@@ -187,7 +195,7 @@ function coverageOf(cursors: NonNullable<VideoFeedbackSnapshot['comments']>, sta
 function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, cursors: NonNullable<VideoFeedbackSnapshot['comments']>,
   state: FeedbackFullProgress, addedRecords: VideoFeedbackRecord[], retained: VideoFeedbackRecord[],
   droppedTotal: number, complete: boolean, timedOut: boolean, stop: MainStop, lanesComplete: boolean,
-  mainWarnings: string[]): VideoFeedbackSnapshot {
+  mainWarnings: string[], login: boolean | null): VideoFeedbackSnapshot {
   // 读全统一按无关键词、不反查作者的完整口径（与弹幕读全一致，忽略筛选参数）。
   const base = snapshotBase({ ...request, keyword: undefined, includeAuthor: undefined }, video);
   const warnings: string[] = [...mainWarnings];
@@ -213,6 +221,10 @@ function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, curs
   if (state.seenLimitReached) {
     warnings.push(`主评论读取已达 ${MAX_SEEN_COMMENTS} 条上限，未能读完剩余评论，其后的楼中楼也未读`);
   }
+  // 未登录：事实说明追加在 coverage 末尾（界面「参考资料」显示 coverage 全文，只写事实）；
+  // 转述指令放 warnings（只进工具回执、不进界面；读全回执不自动携带 warnings，
+  // 编排层会把事实与指令一并写进读全回执与最终证据）。
+  if (login === false) warnings.push(GUEST_COMMENTS_INSTRUCTION);
   return {
     ...base,
     key: `comments-full:${video.aid}`,
@@ -223,7 +235,8 @@ function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, curs
     sampled: false,
     truncated: !complete || droppedTotal > 0 || state.failedUnits.length > 0 || !!state.seenLimitReached || !!state.laneAbandoned?.length,
     complete,
-    coverage: coverageOf(cursors, state, base.totals, complete, droppedTotal, timedOut, stop, lanesComplete),
+    coverage: coverageOf(cursors, state, base.totals, complete, droppedTotal, timedOut, stop, lanesComplete, login) +
+      (login === false ? GUEST_COMMENTS_FACT : ''),
     records: retained,
     latestBatchIds: addedRecords.map((record) => record.id),
     repeated: repeatedTexts(retained),
@@ -234,7 +247,8 @@ function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, curs
 }
 
 async function readCommentsFullBatch(request: VideoFeedbackRequest, video: VideoIdentity,
-  previous: VideoFeedbackSnapshot | undefined, budget: FetchBudget, timings: FullReadTimings): Promise<CommentsFullReadResult> {
+  previous: VideoFeedbackSnapshot | undefined, budget: FetchBudget, timings: FullReadTimings,
+  login: boolean | null): Promise<CommentsFullReadResult> {
   const state: FeedbackFullProgress = previous?.full
     ? { ...structuredClone(previous.full) }
     : freshCommentsFullState();
@@ -466,8 +480,9 @@ async function readCommentsFullBatch(request: VideoFeedbackRequest, video: Video
   cursors.seenIds = [...seen];
   state.readReplyIds = [...readIds];
   return {
-    snapshot: buildSnapshot(request, video, cursors, state, addedRecords, retained, droppedTotal, complete, timedOut, stop, lanesComplete, mainWarnings),
+    snapshot: buildSnapshot(request, video, cursors, state, addedRecords, retained, droppedTotal, complete, timedOut, stop, lanesComplete, mainWarnings, login),
     addedRecords,
+    login,
   };
 }
 
@@ -479,6 +494,8 @@ async function readCommentsFullBatch(request: VideoFeedbackRequest, video: Video
  */
 export async function readCommentsFull(request: VideoFeedbackRequest, previous: VideoFeedbackSnapshot | undefined,
   signal?: AbortSignal, options?: CommentsFullReadOptions): Promise<CommentsFullReadResult> {
+  // 新读取开始：上次读取遗留的 nav 失败结果不再复用，本次读取重新确认（登录态/签名只请求一次）。
+  beginBiliFeedbackRead();
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason ?? new DOMException('读取已停止', 'AbortError'));
   const timer = setTimeout(() => controller.abort(new CommentsFullTimeoutError()), options?.timerMs ?? FULL_TIMER_MS);
@@ -487,10 +504,13 @@ export async function readCommentsFull(request: VideoFeedbackRequest, previous: 
   try {
     const budget: FetchBudget = { signal: controller.signal, requests: 0 };
     const video = await resolveVideo(request, budget);
+    // 登录态在发出任何主评论/楼中楼请求之前确认（未登录提示用）：已登录时与签名密钥共用同一次
+    // nav 响应、零额外请求；取不到按「未知」处理（null），不影响读取、只是不加未登录提示。
+    const login = await ensureBiliLoginState();
     // 前置条件：主评论与楼中楼请求之前先取得签名密钥；取不到让本次调用整体失败，
     // 不记录任何单元失败、不推进断点（签名失败不该被当成「单元本身有问题」）。
     await ensureWbiKey();
-    return await readCommentsFullBatch(request, video, previous, budget, resolveFullReadTimings(options?.timings));
+    return await readCommentsFullBatch(request, video, previous, budget, resolveFullReadTimings(options?.timings), login);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);
