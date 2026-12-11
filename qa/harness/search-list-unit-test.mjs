@@ -11,18 +11,28 @@
 //   R3 终态工具轮（present_note_draft）落盘 search.output 保留：清单带搜索词、完整记录带思考过程、
 //      function_call / function_call_output 不渲染；
 //   N4 read_chat_reference turn=N（真实执行路径）返回完整搜索记录，function_call 条目不渲染，超长可分页；
-//   N5 同轮搜索续答请求与改动前基线逐项一致（qa/harness/fixtures/ 下基线为改动前 e0b9249 实录）；
-//      没有搜索的会话请求与改动前逐字节一致（系统提示「当前日期」行随运行日变化，比对时掩码）。
-// 用法：node qa/harness/search-list-unit-test.mjs [--self-check]
-//   默认          正向断言 + 反向验证一并执行（两种模式都先完整采集正向夹具）
-//   --self-check  只记录反向验证结果（人为制造违规：重新挂回 responsesOutput / 截断片段 / 删回答 /
-//                 无视预算塞清单 / 模拟旧实现清空终态轮 output / 篡改请求体，对应断言必须失败）
+//   N5 同轮搜索续答请求与最近一次录制的基线逐项一致（qa/harness/fixtures/ 下基线由 --record-baseline
+//      按当前代码实录；上次录制基于 e0b9249，因系统提示词在其后随功能更新已过时，2026-12-11 于
+//      b9198cb 重录）；
+//      没有搜索的会话请求与最近一次录制的基线逐字节一致（系统提示「当前日期」行随运行日变化，比对时掩码）。
+// 用法：node qa/harness/search-list-unit-test.mjs [--self-check] [--record-baseline]
+//   默认              正向断言 + 反向验证一并执行（两种模式都先完整采集正向夹具），绝不写任何文件
+//   --self-check      只记录反向验证结果（人为制造违规：重新挂回 responsesOutput / 截断片段 / 删回答 /
+//                     无视预算塞清单 / 模拟旧实现清空终态轮 output / 篡改请求体，对应断言必须失败）
+//   --record-baseline 按当前代码重新采集两份基线并写回 qa/harness/fixtures/ 下两个 JSON
+//                     （UTF-8、LF、末尾一个换行、note 键在前，重复录制逐字节相同）；录制完成后
+//                     请再用默认方式运行一遍，确认全部断言与反向验证通过。
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
 const onlySelfCheck = process.argv.includes('--self-check');
+const recordBaseline = process.argv.includes('--record-baseline');
+if (recordBaseline && onlySelfCheck) {
+  console.error('--record-baseline 与 --self-check 不能同时使用');
+  process.exit(1);
+}
 const root = path.resolve(import.meta.dirname, '../..');
 const { build } = createRequire(path.join(root, 'package.json'))('esbuild');
 
@@ -218,10 +228,25 @@ const listBlock = (content) => {
   return i < 0 ? '' : content.slice(i);
 };
 
-// ---- 基线（改动前 e0b9249 实录）----
-const maskDate = (s) => String(s).replace(/当前日期：[^\n]*$/, '当前日期：DATE');
-const baselineNoSearch = JSON.parse(fs.readFileSync(path.join(root, 'qa/harness/fixtures/search-list-baseline-no-search.json'), 'utf8'));
-const baselineSameTurn = JSON.parse(fs.readFileSync(path.join(root, 'qa/harness/fixtures/search-list-baseline-same-turn.json'), 'utf8'));
+// ---- 基线（qa/harness/fixtures/ 下由 --record-baseline 按当时代码实录，比对即「与最近一次录制的
+//      基线逐项／逐字节一致」，用来钉住「同轮搜索续答请求」与「无搜索会话请求」不被后续改动意外
+//      改动；最近一次录制依据提交 b9198cb、日期 2026-12-11——上次基于 e0b9249 的录制因系统提示词
+//      在其后随功能更新已过时，故重录）----
+// 日期行掩码：系统提示含「当前日期：YYYY-MM-DD（时区）」，随运行日与本机时区变化。须整段掩掉
+// 且不误伤日期行之后的【资料目录】等后续内容——旧实现用 /当前日期：[^\n]*$/ 只能掩「字符串末尾」
+// 的日期行，无搜索场景日期行后面还有目录，掩码从未生效，旧基线把录制日硬编码了进去。
+const maskDate = (s) => String(s).replace(/当前日期：\d{4}-\d{2}-\d{2}（[^）]*）/g, '当前日期：DATE');
+const BASELINE_NO_SEARCH_FILE = 'qa/harness/fixtures/search-list-baseline-no-search.json';
+const BASELINE_SAME_TURN_FILE = 'qa/harness/fixtures/search-list-baseline-same-turn.json';
+const BASELINE_NOTE_TAIL = '录制依据：提交 b9198cb（2026-12-11），用 --record-baseline 按当前代码实录；系统提示词在 e0b9249 之后随功能更新，旧基线（e0b9249 实录）已过时，故重录。';
+const NOTE_SAME_TURN = `同轮搜索续答第 2 个请求的完整 input（responses 协议，经真实 chat Port；日期行掩码）。${BASELINE_NOTE_TAIL}`;
+const NOTE_NO_SEARCH = `buildLlmMessages 无搜索会话输出（JSON.stringify(messages, null, 1)），日期行掩码。${BASELINE_NOTE_TAIL}`;
+const baselineNoSearch = JSON.parse(fs.readFileSync(path.join(root, BASELINE_NO_SEARCH_FILE), 'utf8'));
+const baselineSameTurn = JSON.parse(fs.readFileSync(path.join(root, BASELINE_SAME_TURN_FILE), 'utf8'));
+/** 基线写盘：UTF-8、LF（JSON.stringify 不产生 CR）、文件末尾恰好一个换行、note 键在前（对象插入序）。 */
+function writeBaseline(relFile, doc) {
+  fs.writeFileSync(path.join(root, relFile), `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
+}
 
 // ---- 判定（正向与反向共用）----
 function checkProtocolClean(body, protocol) {
@@ -724,8 +749,8 @@ async function runPositive() {
       `终态工具轮 output 保留（${outTypes.join(',')}）；下一轮清单带搜索词（旧实现会清空 output 导致搜索词丢失）；turn=1 完整记录含思考过程、function_call/卡片参数不渲染（回执 ${capturedR3.receipt.length} 字）`);
   });
 
-  // N5：同轮搜索续答请求 = 改动前基线（逐项一致，日期行掩码）。
-  // 基线场景（与改动前实录一致）：空会话、不追加用户消息——搜索与工具调用全部由模型同轮发起。
+  // N5：同轮搜索续答请求 = 最近一次录制的基线（逐项一致，日期行掩码）。
+  // 基线场景（录制时同样构造）：空会话、不追加用户消息——搜索与工具调用全部由模型同轮发起。
   {
     setupEnv({ sessionId: 'n5', protocol: 'responses', messages: [] });
     const searchItem = { type: 'web_search_call', id: 'ws_base1', status: 'completed', action: { type: 'search', query: '基线搜索词', sources: [{ type: 'url', url: 'https://example.invalid/s1' }] } };
@@ -742,16 +767,27 @@ async function runPositive() {
     const input2 = structuredClone(body.input);
     for (const item of input2) if (item.role === 'system' && typeof item.content === 'string') item.content = maskDate(item.content);
     capturedN5.input2 = input2;
-    const expected = baselineSameTurn.input2;
-    let equal = true;
-    try { assert.deepEqual(input2, expected); } catch { equal = false; }
-    record('N5-same-turn-continuation-matches-pre-change-baseline', equal,
-      equal
-        ? `同轮续答请求 input 与改动前基线逐项一致（${input2.map((i) => i.type ?? i.role).join(',')}）——本轮搜索输出（web_search_call/message/function_call + function_call_output）仍随同轮回喂`
-        : `与基线不一致：实际=${JSON.stringify(input2).slice(0, 400)}…`);
+    if (recordBaseline) {
+      writeBaseline(BASELINE_SAME_TURN_FILE, { note: NOTE_SAME_TURN, input2 });
+      const reread = JSON.parse(fs.readFileSync(path.join(root, BASELINE_SAME_TURN_FILE), 'utf8'));
+      let ok = true;
+      try { assert.deepEqual(reread.input2, input2); } catch { ok = false; }
+      record('N5-same-turn-continuation-matches-pre-change-baseline', ok,
+        ok
+          ? `已按当前代码重录 same-turn 基线并回读校验一致（${input2.map((i) => i.type ?? i.role).join(',')}）`
+          : `重录异常：回读文件与采集结果不一致`);
+    } else {
+      const expected = baselineSameTurn.input2;
+      let equal = true;
+      try { assert.deepEqual(input2, expected); } catch { equal = false; }
+      record('N5-same-turn-continuation-matches-pre-change-baseline', equal,
+        equal
+          ? `同轮续答请求 input 与最近一次录制的基线逐项一致（${input2.map((i) => i.type ?? i.role).join(',')}）——本轮搜索输出（web_search_call/message/function_call + function_call_output）仍随同轮回喂`
+          : `与最近一次录制的基线不一致（若系统提示词等请求构建有合理变更，请用 --record-baseline 重录）：实际=${JSON.stringify(input2).slice(0, 400)}…`);
+    }
   }
 
-  // 无搜索会话：buildLlmMessages 与改动前逐字节一致（日期行掩码）
+  // 无搜索会话：buildLlmMessages 与最近一次录制的基线逐字节一致（日期行掩码）
   {
     const stamp = { title: '资料页', url: 'https://example.invalid/article', text: '第一段正文。'.repeat(40), mode: 'page', chars: 240, truncated: false };
     const sessA = { id: 'a', pinnedSources: [], messages: [
@@ -763,8 +799,15 @@ async function runPositive() {
     ] };
     const built = maskDate(JSON.stringify(buildLlmMessages(sessA), null, 1));
     capturedNoSearch = built;
-    record('no-search-request-byte-identical', built === baselineNoSearch.masked,
-      built === baselineNoSearch.masked ? '无搜索会话的 buildLlmMessages 输出与改动前基线逐字节一致（日期行掩码）' : '与改动前基线不一致——无搜索路径被意外改动');
+    if (recordBaseline) {
+      writeBaseline(BASELINE_NO_SEARCH_FILE, { note: NOTE_NO_SEARCH, masked: built });
+      const reread = JSON.parse(fs.readFileSync(path.join(root, BASELINE_NO_SEARCH_FILE), 'utf8'));
+      record('no-search-request-byte-identical', reread.masked === built,
+        reread.masked === built ? '已按当前代码重录 no-search 基线并回读校验一致' : '重录异常：回读文件与采集结果不一致');
+    } else {
+      record('no-search-request-byte-identical', built === baselineNoSearch.masked,
+        built === baselineNoSearch.masked ? '无搜索会话的 buildLlmMessages 输出与最近一次录制的基线逐字节一致（日期行掩码）' : '与最近一次录制的基线不一致——无搜索请求构建被意外改动（若属合理变更，请用 --record-baseline 重录）');
+    }
   }
 }
 
@@ -875,3 +918,7 @@ const scFailed = selfChecks.filter((s) => !s.pass);
 console.log(`\nASSERTIONS total=${assertions.length} pass=${assertions.length - failed.length} fail=${failed.length}`);
 console.log(`SELF-CHECKS total=${selfChecks.length} pass=${selfChecks.length - scFailed.length} fail=${scFailed.length}`);
 if (failed.length || scFailed.length) process.exitCode = 1;
+if (recordBaseline) {
+  console.log(`\n基线已按当前代码重录：${BASELINE_SAME_TURN_FILE}、${BASELINE_NO_SEARCH_FILE}`);
+  console.log('请再用默认方式运行一遍（node qa/harness/search-list-unit-test.mjs）确认全部断言与反向验证通过。');
+}
