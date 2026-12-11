@@ -417,16 +417,34 @@ async function executeChatTool(
         ctx.signal?.throwIfAborted();
         const latest = await getSession(sessionId);
         if (!latest) return { receipt: '读取失败：对话已被删除', continue: true };
-        const previous = [...(latest.videoFeedback ?? [])].reverse().find((item) =>
+        // 历史工具回执不随后续请求重发，模型跨轮带回的游标不可靠（可能为空串或编造值）：
+        // 空串/纯空白视同未携带；对不上的游标按 append 兜底处理（见下）。
+        if (typeof args.cursor === 'string' && !args.cursor.trim()) args.cursor = undefined;
+        const matchesSnapshot = (item: NonNullable<typeof latest.videoFeedback>[number]) =>
           item.kind === args.kind && (pc.bili?.bvid ? item.bvid === pc.bili.bvid : item.aid === pc.bili?.aid) &&
-          (item.kind === 'comments' || item.page === (pc.bili?.page ?? 1)) &&
+          (item.kind === 'comments' || item.page === (pc.bili?.page ?? 1));
+        let previous = [...(latest.videoFeedback ?? [])].reverse().find((item) =>
+          matchesSnapshot(item) &&
           (!args.cursor || args.cursor.startsWith(JSON.stringify([item.key, item.fetchedAt]).slice(0, -1) + ',')),
         );
+        if (args.cursor && !previous) {
+          if (args.append === true) {
+            // append=true 时对不上的游标一律忽略（下一轮模型看不到上一轮回执里的 next_cursor，
+            // 带回的常是编造值）：按「append=true、不带游标」的既有路径续读（评论先补送上次
+            // 未送完的，再提供本次新增；弹幕按重新读取处理），不再回「游标已失效」。
+            args.cursor = undefined;
+            previous = [...(latest.videoFeedback ?? [])].reverse().find(matchesSnapshot);
+          } else {
+            return {
+              receipt: '这批原文的游标已失效，请重新读取所需的弹幕或评论；要接着上次的进度读取，请以 append=true（不带游标）调用本工具。',
+              continue: true,
+            };
+          }
+        }
         const stamp = [...(ctx.session?.messages ?? [])].reverse().find((message) => message.role === 'user' && message.stamp)?.stamp;
         const position = stamp && normalizeSourceUrl(stamp.url) === normalizeSourceUrl(pc.url)
           ? stamp.biliState?.position
           : undefined;
-        if (args.cursor && !previous) return { receipt: '这批原文的游标已失效，请重新读取所需的弹幕或评论。', continue: true };
         const snapshot = args.cursor && previous ? previous : await readBiliFeedback({
           ...args,
           ref: pc.bili!,
