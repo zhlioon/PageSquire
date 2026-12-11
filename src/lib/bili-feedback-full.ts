@@ -2,6 +2,7 @@ import {
   SEGMENT_SECONDS, fetchBytes, parseResponse, repeatedTexts, resolveVideo, signedUrl, snapshotBase,
   type FetchBudget, type VideoIdentity,
 } from './bili-feedback';
+import { ensureWbiKey } from './wbi';
 import {
   capRetainedRecords, resolveFullReadTimings, runFullUnits, type FullReadTimings, type FullUnitBatch,
 } from './feedback-full-read';
@@ -68,11 +69,19 @@ function coverageOf(video: VideoIdentity, state: FeedbackFullProgress, totals: V
   complete: boolean, droppedTotal: number, timedOut: boolean): string {
   const totalText = totals?.danmaku !== undefined ? `（站点统计该视频共 ${totals.danmaku} 条弹幕）` : '';
   const span = `本分P共 ${state.totalUnits} 个 6 分钟分段（${timeLabel(0)}–${timeLabel(video.duration)}）`;
-  const failedAll = state.failedUnits.map((item) => item.unit);
-  const retriedFailed = state.failedUnits.filter((item) => item.retried).map((item) => item.unit);
+  // 「读取失败」只指拿到了服务器应答、补读仍失败的分段；请求发不出去（断网）的分段
+  // 如实说成「这次没读到（可能是网络问题），继续读取时会先补读」，整批中断时不列清单。
+  const hardFailed = state.failedUnits.filter((item) => !item.noResponse);
+  const networkUnread = state.failedUnits.filter((item) => item.noResponse);
+  const failedAll = hardFailed.map((item) => item.unit);
+  const allMissed = state.failedUnits.map((item) => item.unit);
+  const retriedFailed = hardFailed.filter((item) => item.retried).map((item) => item.unit);
   const failuresText = failedAll.length
     ? `，另有 ${failedAll.length} 段读取失败（${listUnitRuns(failedAll)}）` +
       `${retriedFailed.length ? `，${listUnitRuns(retriedFailed)}已重试仍失败` : ''}，这些分段没有读到的原文存在缺口`
+    : '';
+  const networkText = !state.interrupted && networkUnread.length
+    ? `，${listUnitRuns(networkUnread.map((item) => item.unit))}这次没读到（可能是网络问题），继续读取时会先补读`
     : '';
   let head: string;
   if (complete && !failedAll.length) {
@@ -82,7 +91,7 @@ function coverageOf(video: VideoIdentity, state: FeedbackFullProgress, totals: V
   } else if (state.interrupted) {
     head = `全量读取中断：${span}，本批一个分段都没读成功，断点未前进（从第 ${state.nextUnit} 段起），累计读取 ${state.readCount} 条弹幕${totalText}。`;
   } else {
-    head = `全量读取进行中：${span}，已按顺序读完 ${state.doneUnits.length}/${state.totalUnits} 段${failuresText}，累计读取 ${state.readCount} 条弹幕${totalText}。`;
+    head = `全量读取进行中：${span}，已按顺序读完 ${state.doneUnits.length}/${state.totalUnits} 段${failuresText}${networkText}，累计读取 ${state.readCount} 条弹幕${totalText}。`;
   }
   const covered = mergeUnitRuns(state.doneUnits);
   const coveredText = covered.length
@@ -92,9 +101,12 @@ function coverageOf(video: VideoIdentity, state: FeedbackFullProgress, totals: V
     ? `本次读到${unitRangeLabel(state.lastBatch.from, state.lastBatch.to, video.duration)}${state.lastBatch.throttled ? '，被限流中断' : ''}。`
     : '';
   const failedText = failedAll.length ? `失败分段：${listUnitRuns(failedAll)}。` : '';
+  const networkSentence = !state.interrupted && networkUnread.length
+    ? `${listUnitRuns(networkUnread.map((item) => item.unit))}这次没读到（可能是网络问题），继续读取时会先补读。`
+    : '';
   const blockedText = state.blockedUnits.length ? `被限流未读分段：${listUnitRuns(state.blockedUnits)}。` : '';
   // 「尚未读取」包含被限流未读的分段（它们会被断点续读重新尝试）。
-  const readUnits = new Set([...state.doneUnits, ...failedAll]);
+  const readUnits = new Set([...state.doneUnits, ...allMissed]);
   const unread: number[] = [];
   for (let unit = 1; unit <= state.totalUnits; unit++) {
     if (!readUnits.has(unit)) unread.push(unit);
@@ -107,7 +119,7 @@ function coverageOf(video: VideoIdentity, state: FeedbackFullProgress, totals: V
     : '';
   const timeoutText = timedOut ? '本次读取达到单批时间上限，进度已保存，可继续读取。' : '';
   const caliber = '统计仅针对实际读到的当前弹幕池；读全指读完弹幕接口当前返回的全部时间段，不保证等于站点统计的总数。';
-  return [head, coveredText, lastBatch, failedText, blockedText, unreadText, droppedText, timeoutText, caliber]
+  return [head, coveredText, lastBatch, failedText, networkSentence, blockedText, unreadText, droppedText, timeoutText, caliber]
     .filter(Boolean).join('');
 }
 
@@ -120,12 +132,14 @@ function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, stat
     includeAuthor: undefined, includeStyle: false,
   }, video);
   const warnings: string[] = [];
+  // 「读取失败」只指拿到了服务器应答的分段；请求发不出去（断网）的分段由后面的网络说明承担。
   for (const failure of [...state.failedUnits].sort((a, b) => a.unit - b.unit)) {
+    if (failure.noResponse) continue;
     warnings.push(`第 ${failure.unit} 个弹幕时间分段未读完：${failure.message}${failure.retried ? '（续读补读后仍失败）' : ''}`);
   }
   const noResponseLeft = state.failedUnits.filter((failure) => failure.noResponse && !failure.retried);
   if (!state.interrupted && noResponseLeft.length) {
-    warnings.push(`${listUnitRuns(noResponseLeft.map((failure) => failure.unit))}因网络未读到（未收到服务器应答），断点续读时会再次补读`);
+    warnings.push(`${listUnitRuns(noResponseLeft.map((failure) => failure.unit))}这次没读到（可能是网络问题），继续读取时会先补读`);
   }
   if (state.blockedUnits.length) {
     warnings.push(`${listUnitRuns(state.blockedUnits)}因B站暂时限制读取未读完，进度已保存，稍后可从断点继续`);
@@ -158,7 +172,8 @@ function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, stat
   };
 }
 
-function applyBatch(state: FeedbackFullProgress, batch: FullUnitBatch | null, prevNextUnit: number): void {
+/** 把骨架一批的结果写回读全状态（导出供评论读全复用同一套断点/失败/限流状态语义）。 */
+export function applyBatch(state: FeedbackFullProgress, batch: FullUnitBatch | null, prevNextUnit: number): void {
   if (!batch) return;
   const interrupted = batch.interrupted;
   for (const unit of batch.done) if (!state.doneUnits.includes(unit)) state.doneUnits.push(unit);
@@ -185,7 +200,17 @@ function applyBatch(state: FeedbackFullProgress, batch: FullUnitBatch | null, pr
   state.nextUnit = interrupted ? prevNextUnit : batch.nextUnit;
   state.throttled = batch.reason === 'throttled';
   state.interrupted = interrupted;
-  state.lastBatch = { from: batch.from, to: batch.to, throttled: batch.reason === 'throttled' };
+  // 「本次读到」只统计这一批真正读成功的单元：一批里一个都没读成功时不含该句，
+  // 避免把请求发不出去的单元误写进「读到」范围。
+  if (batch.done.length) {
+    state.lastBatch = {
+      from: Math.min(...batch.done),
+      to: Math.max(...batch.done),
+      throttled: batch.reason === 'throttled',
+    };
+  } else {
+    delete state.lastBatch;
+  }
 }
 
 /** 读全一次调用的结果：快照按留存上限裁剪后落盘；addedRecords 是本批完整新增记录
@@ -273,6 +298,9 @@ export async function readBiliFeedbackFull(request: VideoFeedbackRequest, previo
   try {
     const budget: FetchBudget = { signal: controller.signal, requests: 0 };
     const video = await resolveVideo(request, budget);
+    // 前置条件：任何分段请求之前先取得签名密钥；取不到让本次调用整体失败，
+    // 不记录任何分段失败、不推进断点（签名失败不该被当成「分段本身有问题」）。
+    await ensureWbiKey();
     return await readDanmakuFull(request, video, previous, budget, resolveFullReadTimings(options?.timings));
   } finally {
     clearTimeout(timer);

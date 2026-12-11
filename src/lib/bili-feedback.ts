@@ -10,7 +10,8 @@ const MAX_REQUESTS = 26;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_COMMENT_ROWS = 800;
 const MAX_COMMENT_CHARS = 180000;
-const MAX_SEEN_COMMENTS = 5000;
+/** 主评论的去重读取上限（读全与普通读取共用）；楼中楼回复不占该名额。 */
+export const MAX_SEEN_COMMENTS = 5000;
 
 export interface VideoIdentity {
   aid: number;
@@ -106,7 +107,8 @@ export function parseResponse<T>(bytes: Uint8Array): T {
   return data.data;
 }
 
-async function jsonGet<T>(url: string, budget: FetchBudget): Promise<T> {
+/** JSON GET（含限流与业务码判定）；导出供评论读全的楼中楼分页请求复用。 */
+export async function jsonGet<T>(url: string, budget: FetchBudget): Promise<T> {
   return parseResponse<T>(await fetchBytes(url, budget));
 }
 
@@ -259,7 +261,7 @@ async function readDanmaku(request: VideoFeedbackRequest, video: VideoIdentity, 
   };
 }
 
-interface ApiComment {
+export interface ApiComment {
   rpid?: number; rpid_str?: string; ctime?: number; like?: number; rcount?: number;
   root?: number; root_str?: string; parent?: number; parent_str?: string;
   member?: { uname?: string };
@@ -267,7 +269,8 @@ interface ApiComment {
   replies?: ApiComment[];
 }
 
-function commentRecord(comment: ApiComment): VideoFeedbackRecord | null {
+/** 评论接口条目 → 统一记录；导出供评论读全复用同一条目解析（含楼层字段）。 */
+export function commentRecord(comment: ApiComment): VideoFeedbackRecord | null {
   const id = comment.rpid_str || (Number.isSafeInteger(comment.rpid) ? String(comment.rpid) : '');
   if (!id || typeof comment.content?.message !== 'string') return null;
   const root = comment.root_str || String(comment.root ?? 0);
@@ -286,7 +289,8 @@ interface CommentPage {
   top_replies?: ApiComment[];
 }
 
-function attachRelations(records: VideoFeedbackRecord[]): VideoFeedbackRecord[] {
+/** 用当前记录集合固化回复的 rootText／parentText；导出供评论读全在原文留存裁剪前固化楼层关系。 */
+export function attachRelations(records: VideoFeedbackRecord[]): VideoFeedbackRecord[] {
   const byId = new Map(records.map((record) => [record.id, record]));
   return records.map((record) => record.rootId ? {
     ...record,
@@ -295,12 +299,14 @@ function attachRelations(records: VideoFeedbackRecord[]): VideoFeedbackRecord[] 
   } : record);
 }
 
-function freshLane(): CommentLaneCursor {
+/** 新建主评论通道游标；导出供评论读全（kind=comments 且 full=true）复用同一游标结构。 */
+export function freshLane(): CommentLaneCursor {
   return { offset: '', done: false, buffer: [] };
 }
 
-/** 每个排序独立保存 opaque offset 和剩余主评论，提交成功页后才推进游标。 */
-async function refillLane(lane: CommentLaneCursor, order: Exclude<CommentOrder, 'mixed'>, aid: number,
+/** 每个排序独立保存 opaque offset 和剩余主评论，提交成功页后才推进游标。
+ *  导出供评论读全复用：游标语义、到头判定与附带回复收集与普通读取完全一致。 */
+export async function refillLane(lane: CommentLaneCursor, order: Exclude<CommentOrder, 'mixed'>, aid: number,
   budget: FetchBudget, replies: Map<string, VideoFeedbackRecord>): Promise<void> {
   const url = await signedUrl('/x/v2/reply/wbi/main', {
     type: 1, oid: aid, mode: order === 'hot' ? 3 : 2,

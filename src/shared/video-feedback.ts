@@ -88,6 +88,30 @@ export interface FeedbackFullProgress {
   lastBatch?: { from: number; to: number; throttled: boolean };
   /** 首次发起读全时的用户问题；后续批次（含新一轮对话里的「继续」）的摘要沿用它。 */
   question?: string;
+  /** 仅评论读全：楼清单（单元序号 1..totalUnits → 主评论 ID），主评论两通道读完时按点赞从高到低确定并落盘，续读沿用。 */
+  threadIds?: string[];
+  /** 仅评论读全：主评论 ID → 已随主评论附带展示的回复条数（判断哪些楼的回复还没读全）。 */
+  threadPreviews?: Record<string, number>;
+  /**
+   * 仅评论读全：有回复、可能需要读楼中楼的主评论候选（主评论被消费时登记，与原文留存无关）。
+   * 主评论两通道读完时按点赞从高到低定成楼清单（threadIds）；被裁掉的主评论不影响其下的楼被读到。
+   */
+  threadCandidates?: Array<{ id: string; likes: number; replyCount: number; author?: string; text: string }>;
+  /** 仅评论读全：楼清单确定时固化的各楼主评论原话与作者（数量=楼数）。原文留存裁剪后仍可据此填回复的 rootText，并在文案中指认具体评论。 */
+  threadSources?: Record<string, { text: string; author?: string }>;
+  /** 仅评论读全：已读过的楼中楼回复 ID 集合。原文留存裁剪不影响「读过没有」的判断，被裁记录再次遇到不会重复计数。 */
+  readReplyIds?: string[];
+  /** 仅评论读全：主评论读取达到去重上限（5000 条），按「已到可读范围末尾」收尾，其后的楼中楼未读。 */
+  seenLimitReached?: boolean;
+  /** 仅评论读全：每条主评论通道已成功翻过的页数（失败页号的基准）。 */
+  laneReadPages?: { hot?: number; time?: number };
+  /**
+   * 仅评论读全：通道在同一页连续「拿到服务器应答但失败」的记录（页号、该页游标、连续次数）。
+   * 同一页连续 3 次失败即放弃该通道（按「已到可读范围末尾、其后读取失败」收尾）；翻页成功后记录失效。
+   */
+  laneFailures?: Partial<Record<'hot' | 'time', { page: number; offset: string; count: number }>>;
+  /** 仅评论读全：已按「其后读取失败」放弃的主评论通道；放弃后续读不再对它发请求。 */
+  laneAbandoned?: Array<'hot' | 'time'>;
 }
 
 export interface VideoFeedbackSnapshot {

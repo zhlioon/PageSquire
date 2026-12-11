@@ -33,6 +33,18 @@ async function fetchMixinKey(): Promise<string> {
   return key;
 }
 
+/** 读全模式的前置条件：开始读任何单元之前先确认签名密钥可用（一次即可，命中 30 分钟缓存时
+ *  不发请求）。取不到时抛出中文说明的整体错误，由调用方让这次读全调用直接失败——
+ *  不记录任何单元失败、不推进断点。仅供读全入口调用；普通读取路径保持原样
+ *  （signedUrl 内部签名失败按原有各单元错误处理）。 */
+export async function ensureWbiKey(): Promise<void> {
+  try {
+    await fetchMixinKey();
+  } catch (error) {
+    throw new Error(`暂时无法取得B站签名信息，请稍后重试（${error instanceof Error ? error.message : String(error)}）`);
+  }
+}
+
 /** 对参数做 wbi 签名，返回 querystring。
  *  注意：wts 与普通参数一起参与字母序排序（当前键集恰好排在最后）。 */
 export async function wbiSign(params: Record<string, string | number>): Promise<string> {

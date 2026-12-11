@@ -63,6 +63,19 @@ export function isNetworkUnreachableError(error: unknown): boolean {
   return error instanceof NetworkUnreachableError;
 }
 
+/** 单元内部的子请求预算句柄：一个单元可能需要多次请求（如评论读全的一栋楼要翻多页），
+ *  fetchUnit 在第一次请求之外，每发一次子请求前调用一次以消耗单批请求预算。 */
+export type UnitRequestSpend = () => boolean;
+
+/** fetchUnit 在单元读完前耗尽单批预算（请求上限或时间预算）时抛出：循环据此把该单元
+ *  停在中间（不算成功也不算失败），立即结束本批并保留断点，续读从同一单元接着读。 */
+export class UnitBudgetPausedError extends Error {
+  constructor(readonly reason: 'request-limit' | 'time-limit') {
+    super(reason === 'request-limit' ? '达到单批请求上限' : '达到单批时间预算');
+    this.name = 'UnitBudgetPausedError';
+  }
+}
+
 export interface FullUnitBatch {
   /** 循环停下的位置：被限流的单元本身，或第一个未尝试的单元；全部读完时为 totalUnits + 1。 */
   nextUnit: number;
@@ -96,10 +109,12 @@ export interface FullUnitPlan {
 }
 
 interface AttemptOutcome {
-  outcome: 'done' | 'failed' | 'blocked';
+  outcome: 'done' | 'failed' | 'blocked' | 'paused';
   message: string;
   /** true = fetch 本身失败，没有收到任何服务器应答（如断网）。 */
   noResponse: boolean;
+  /** outcome='paused' 时本批停止原因（请求上限或时间预算）。 */
+  pauseReason?: 'request-limit' | 'time-limit';
 }
 
 /**
@@ -107,10 +122,12 @@ interface AttemptOutcome {
  * 再从 startUnit 起逐个读取新单元，直到全部单元尝试完毕，或撞上请求上限／时间预算，
  * 或被限流中断。每个单元最多两次请求尝试：首次失败后，限流等约 2 秒、其他失败等常规间隔
  * 再试一次；仍被限流则立即停批。补读与新单元共用单批请求上限。
- * fetchUnit 由具体种类提供（弹幕=取一个分段，评论=取一栋楼的回复页），
- * 抛 RateLimitedError 表示限流，抛 NetworkUnreachableError 表示请求发不出去。
+ * fetchUnit 由具体种类提供（弹幕=取一个分段，评论=读完一栋楼的剩余回复页），
+ * 抛 RateLimitedError 表示限流，抛 NetworkUnreachableError 表示请求发不出去；
+ * 需要多次请求的单元通过 spend 消耗单批请求预算，预算用完时抛 UnitBudgetPausedError
+ * 把该单元停在中间（不算成功也不算失败），本批立即结束并保留断点。
  */
-export async function runFullUnits(plan: FullUnitPlan, fetchUnit: (unit: number) => Promise<void>,
+export async function runFullUnits(plan: FullUnitPlan, fetchUnit: (unit: number, spend: UnitRequestSpend) => Promise<void>,
   timings: FullReadTimings, signal: AbortSignal): Promise<FullUnitBatch> {
   const startedAt = timings.now();
   const outOfTime = () => timings.now() - startedAt >= timings.batchTimeBudgetMs;
@@ -118,6 +135,12 @@ export async function runFullUnits(plan: FullUnitPlan, fetchUnit: (unit: number)
   const batch: FullUnitBatch = {
     nextUnit: plan.startUnit, from: first, to: first - 1, done: [], failed: [], retryAttempted: [],
     blocked: null, requests: 0, reason: 'complete', interrupted: false,
+  };
+  /** 单元尝试的第一次请求已由 attemptUnit 计数，这里只服务该单元的后续子请求。 */
+  const spend: UnitRequestSpend = () => {
+    if (batch.requests >= timings.maxUnitRequests || outOfTime()) return false;
+    batch.requests++;
+    return true;
   };
   // 「本批中断」看这一批有没有拿到过服务器应答：整批零成功、未被限流，且失败全部是
   // 请求发不出去（断网）→ 一律按中断处理：断点不前进、补读机会不消耗，纯补读批次同样。
@@ -142,10 +165,13 @@ export async function runFullUnits(plan: FullUnitPlan, fetchUnit: (unit: number)
       batch.requests++;
       batch.to = unit;
       try {
-        await fetchUnit(unit);
+        await fetchUnit(unit, spend);
         return { outcome: 'done', message: '', noResponse: false };
       } catch (error) {
         if (signal.aborted) throw error;
+        if (error instanceof UnitBudgetPausedError) {
+          return { outcome: 'paused', message: '', noResponse: false, pauseReason: error.reason };
+        }
         throttled = isRateLimitedError(error);
         noResponse = noResponse || isNetworkUnreachableError(error);
         message = error instanceof Error ? error.message : String(error);
@@ -162,11 +188,15 @@ export async function runFullUnits(plan: FullUnitPlan, fetchUnit: (unit: number)
     }
     signal.throwIfAborted();
     batch.retryAttempted.push(unit);
-    const { outcome, message, noResponse } = await attemptUnit(unit);
+    const { outcome, message, noResponse, pauseReason } = await attemptUnit(unit);
     if (outcome === 'done') batch.done.push(unit);
     else if (outcome === 'blocked') {
       batch.blocked = unit;
       batch.reason = 'throttled';
+      batch.nextUnit = unit;
+      return batch;
+    } else if (outcome === 'paused') {
+      batch.reason = pauseReason!;
       batch.nextUnit = unit;
       return batch;
     } else batch.failed.push({ unit, message: `补读仍失败：${message}`, retried: true, noResponse });
@@ -188,11 +218,15 @@ export async function runFullUnits(plan: FullUnitPlan, fetchUnit: (unit: number)
       break;
     }
     signal.throwIfAborted();
-    const { outcome, message, noResponse } = await attemptUnit(unit);
+    const { outcome, message, noResponse, pauseReason } = await attemptUnit(unit);
     if (outcome === 'done') {
       batch.done.push(unit);
       unit++;
       continue;
+    }
+    if (outcome === 'paused') {
+      batch.reason = pauseReason!;
+      break;
     }
     if (outcome === 'blocked') {
       batch.blocked = unit;

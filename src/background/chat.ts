@@ -53,7 +53,7 @@ export const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入�
 用户想执行动作（视频转笔记、整理/修改笔记、把笔记卡片存入 Obsidian、引入字幕）时调用对应工具而非文字回答；用户只要求总结、概括或提炼视频、没有要求做笔记时属于提问：读取字幕后直接在对话里回答，不要转笔记；普通问答、闲聊或「不要了/放弃/算了吧」等普通对话与情绪表达时正常文字回复，不要误操作其他任务；拿不准是动作还是提问时，按提问回答。
 关于笔记卡片：当用户要求整理、生成、撰写或修改笔记时，必须调用 present_note_draft 工具将笔记输出为内嵌笔记卡片，禁止把笔记正文当普通聊天文字直接输出；用户要求修改已有笔记时，应基于系统提示末尾【笔记卡片清单】中的默认目标卡片全文，重新输出完整的新卡片（旧卡片会保留）；当用户说存入/保存/写入笔记（包括再次存入/另存）时，直接调用 save_note 工具。调用 present_note_draft 时，如需向用户说明依据、局限或修改要点，可在同一回复中用简短文字说明，这些文字会与卡片一并显示；不必客套，也不要在文字里重复卡片内容。
 当前页面是 B 站视频且问题涉及视频实际内容时调用 import_subtitle。总结整分 P 用 full，问「刚才」用 recent，有时间范围用 range，有明确词句用 search。原文在本轮工具结果里，字幕缺失或结果只覆盖部分时明确范围。需要核对分段摘要的冲突或原话时按时间回查。
-涉及实际弹幕与评论时调用 read_video_feedback。弹幕 window 取提问播放点前后各 30 秒，all 只查当前分 P。评论默认 mixed 读取 100 条；查下一批用 append=true，沿用原排序和指定数量。取得 next_cursor 后，使用 cursor 读取同一批剩余原文。只有需要时才查询作者、样式或楼中楼（rootId）。工具会说明接口读取、抽样和原文返回范围；结论限于实际证据。关键词只在本次读取范围内筛选。
+涉及实际弹幕与评论时调用 read_video_feedback。弹幕 window 取提问播放点前后各 30 秒，all 只查当前分 P。评论默认 mixed 读取 100 条；查下一批用 append=true，沿用原排序和指定数量。用户明确要求读全部评论（含楼中楼）时用 full=true 按顺序读全，未读完按回执提示续读。取得 next_cursor 后，使用 cursor 读取同一批剩余原文。只有需要时才查询作者、样式或楼中楼（rootId）。工具会说明接口读取、抽样和原文返回范围；结论限于实际证据。关键词只在本次读取范围内筛选。
 用户要求重新查看页面或已存正文缺失时调用 refresh_page。已有页面目录时可直接用 read_chat_reference 读取原快照。`;
 
 export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource' | 'videoFeedback'>;
@@ -143,7 +143,7 @@ export const CHAT_TOOLS: LlmToolDef[] = [
     type: 'function',
     function: {
       name: 'read_video_feedback',
-      description: '读取当前B站视频的弹幕或评论。弹幕局部问题用window（提问播放点前后30秒），整分P概览用all（长视频均匀抽样）。评论默认mixed热门与近期各半100条；续读用append=true，count=100或200且沿用原排序。用户明确要求读全部弹幕时用full=true按顺序读全当前分P，未读完按回执提示续读，读完才作答。关键词在实际加载范围内筛选。查楼中楼用已读取主评论的rootId。取得内容后继续作答。',
+      description: '读取当前B站视频的弹幕或评论。弹幕局部问题用window（提问播放点前后30秒），整分P概览用all（长视频均匀抽样）。评论默认mixed热门与近期各半100条；续读用append=true，count=100或200且沿用原排序。用户明确要求读全部弹幕或全部评论（含楼中楼）时用full=true按顺序读全，未读完按回执提示续读，读完才作答。关键词在实际加载范围内筛选。查楼中楼用已读取主评论的rootId。取得内容后继续作答。',
       parameters: {
         type: 'object',
         properties: {
@@ -152,7 +152,7 @@ export const CHAT_TOOLS: LlmToolDef[] = [
           position: { type: 'number', description: '仅用户明确指定视频时间时填写秒数，默认取提问时播放点。' },
           startSec: { type: 'number', description: '弹幕读取起点，单位秒。按时间段分段读取，每次最多覆盖12个分段（72分钟）。' },
           endSec: { type: 'number', description: '弹幕读取终点，单位秒。按时间段分段读取，每次最多覆盖12个分段（72分钟）。' },
-          full: { type: 'boolean', description: '仅当用户明确要求读取全部弹幕时传true：从第一段起顺序读全当前分P，忽略时间范围与筛选；未读完按回执提示带append=true续读。' },
+          full: { type: 'boolean', description: '仅当用户明确要求读取全部弹幕或全部评论（含楼中楼）时传true：读全弹幕从第一段起顺序读全当前分P；读全评论先读完热门与近期全部主评论再按点赞从高到低读全部楼中楼；忽略筛选；未读完按回执提示带append=true续读。' },
           cursor: { type: 'string', description: '上一结果的 next_cursor，续读本地已读取的一批原文。' },
           count: { type: 'integer', enum: [100, 200], description: '本批主评论数量，默认100，弹幕自动按范围设上限。' },
           order: { type: 'string', enum: ['mixed', 'hot', 'time'], description: '评论排序，续读缺省沿用上一批。' },
