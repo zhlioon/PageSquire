@@ -27,6 +27,7 @@
 //   j messages 协议：收尾请求同样不带任何工具
 //   k 收尾轮模型不听指示仍返回工具调用（无文字）→ 一律不执行、总请求数停在上限轮 + 1、回落回执
 //   l 收尾轮模型同时返回文字和工具调用 → 忽略调用按文字收尾，总请求数停在上限轮 + 1
+//   m 收尾指示末尾含「未读完且可续读」的续读指引：回答开头说明已读范围与剩余量、回复「继续」可从断点接着读
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -564,6 +565,24 @@ async function test(id, passDetail, fn) {
       assert.equal(res.requests[5].tools, undefined, '收尾请求本身不应带工具');
       assert.equal(res.events.filter((e) => e.type === 'error').length, 0, '不应发出任何错误');
     });
+}
+
+// ---- (m) 收尾指示写明「未读完且可续读」时须告知用户已读范围与剩余量、回复「继续」可续读 ----
+{
+  const sessionId = 'tl-m';
+  // 基线没有 TOOL_LOOP_CLOSING_PROMPT 导出（CLOSING_PROMPT 为 null）：本用例跳过，不影响基线口径
+  if (CLOSING_PROMPT) {
+    await test('m-收尾指示含「回复继续可从断点续读」的说明',
+      'TOOL_LOOP_CLOSING_PROMPT 末尾包含：未读完且可续读的内容、回答开头说明已读范围与剩余量、回复「继续」从断点接着读',
+      async () => {
+        assert.ok(CLOSING_PROMPT.includes('未读完'), `收尾指示应提到「未读完」，实际：${CLOSING_PROMPT}`);
+        assert.ok(CLOSING_PROMPT.includes('可续读'), '收尾指示应提到「可续读」');
+        assert.ok(CLOSING_PROMPT.includes('开头'), '收尾指示应要求在回答开头说明');
+        assert.ok(CLOSING_PROMPT.includes('剩余量'), '收尾指示应说明告知剩余量');
+        assert.ok(CLOSING_PROMPT.includes('「继续」'), `收尾指示应写明回复「继续」，实际：${CLOSING_PROMPT}`);
+        assert.ok(CLOSING_PROMPT.includes('断点'), '收尾指示应说明从断点接着读');
+      });
+  }
 }
 
 const failed = results.filter((r) => !r.pass);
