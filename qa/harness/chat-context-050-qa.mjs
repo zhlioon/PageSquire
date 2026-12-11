@@ -2425,8 +2425,163 @@ await test('D17-8-threads-not-split-when-segmented', '⑧带楼中楼的评论�
 });
 
 // ============================================================================
-// D18. 未登录普通评论读取的等价性用例（chat Port 白盒）。
+// D17-9..13 / D18. 下一轮续读时模型带回的游标不可靠（空串/编造）——兜底与钉住用例，
+// 以及未登录普通评论读取的「指令不进快照、回执与上下文按 guest 标记追加」等价性用例。
 // ============================================================================
+
+/** D17-9/10/11/12 共用的 18 条长评论池（紧预算下首批必不送完，与 D17-1 同构）。 */
+const d17CarryPool = () => Array.from({ length: 18 }, (_, i) => ({
+  rpid_str: `hh_${i + 1}`,
+  content: { message: `热评内容_${String(i + 1).padStart(3, '0')}_` + '评论观点论述。'.repeat(6) },
+  member: { uname: `作者${i + 1}` },
+  like: 500 - i,
+  rcount: 0,
+  ctime: 1700000000 + i,
+}));
+const FABRICATED_CURSOR = 'cmi6c1cpk000219lcmqrsqydz:0-100:mixed';
+const CURSOR_FAILURE_RE = /游标已失效|游标与本次资料/;
+
+await test('D17-9-append-fabricated-cursor', '⑨append=true 带编造游标：忽略游标按续读处理，第一次调用就从上次未送完的那条接着读，之后各轮能读完、各条恰好一次', async () => {
+  const pool = d17CarryPool();
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1681, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+
+  // 首轮读 12 条、预算只够前几条：不跟 cursor，直接结束（与 D17-1 同构的「未送完」场景）
+  const first = await runReadTurn('读一下评论', pageCtx, 'f1', { kind: 'comments', order: 'hot', count: 12 });
+  assert(first.ids.length >= 1 && first.ids.length < 12, `首批应部分送达，实际送达 ${first.ids.length} 条`);
+  assert(/next_cursor:/.test(first.receipts[0]), '首批应留下游标（模型下一轮看不到它）');
+
+  // 下一轮「继续」但模型带回编造游标：忽略该游标，第一次调用就从上次没送完的那条接着读
+  const t = await runReadTurn('继续', pageCtx, 'f1_c',
+    { kind: 'comments', append: true, count: 100, cursor: FABRICATED_CURSOR }, { maxSteps: 10 });
+  assert(!CURSOR_FAILURE_RE.test(t.receipts[0]), `编造游标 + append 不应回游标失效: ${t.receipts[0].slice(0, 300)}`);
+  assert(t.receipts[0].includes('先继续提供上次未送完的'), `应按续读先补送上次未送完的: ${t.receipts[0].slice(0, 300)}`);
+  assert.equal(t.ids[0], `hh_${first.ids.length + 1}`,
+    `续读第一条应是上次没送完的楼层 ${first.ids.length + 1}，实际 ${t.ids[0]}（不得重读已提供过的、也不得跳到新增）`);
+
+  // 之后再说续读能读完、各条恰好一次
+  const allIds = [...first.ids, ...t.ids];
+  const seen = new Set(allIds);
+  for (let turn = 0; turn < 6 && seen.size < 18; turn++) {
+    const more = await runAppendContinueTurn('继续', pageCtx, `f1_${turn}`, { maxSteps: 10 });
+    allIds.push(...more.ids);
+    for (const id of more.ids) seen.add(id);
+  }
+  assert(seen.size === 18, `续读后应把 18 条全部送达，实际 ${seen.size}`);
+  assertEachExactlyOnce(allIds, pool.map((c) => c.rpid_str), '编造游标续读');
+  assertMonotonicFirstAppearance(allIds, pool.map((c) => c.rpid_str), '编造游标续读');
+});
+
+await test('D17-10-blank-cursor-as-absent', '⑩append=true 带空串/纯空白游标：视同未携带，按续读先补送未送完，不报游标错误', async () => {
+  const pool = d17CarryPool();
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1682, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const first = await runReadTurn('读一下评论', pageCtx, 'f2', { kind: 'comments', order: 'hot', count: 12 });
+  assert(first.ids.length >= 1 && first.ids.length < 12, `首批应部分送达，实际送达 ${first.ids.length} 条`);
+
+  // 空串游标
+  const empty = await runReadTurn('继续', pageCtx, 'f2_a',
+    { kind: 'comments', append: true, count: 100, cursor: '' }, { maxSteps: 10 });
+  assert(!CURSOR_FAILURE_RE.test(empty.receipts[0]), `空串游标不应报「游标与本次资料或查询范围不符」: ${empty.receipts[0].slice(0, 300)}`);
+  assert(empty.receipts[0].includes('先继续提供上次未送完的'), `空串游标应按续读先补送: ${empty.receipts[0].slice(0, 300)}`);
+  assert.equal(empty.ids[0], `hh_${first.ids.length + 1}`, `空串游标续读第一条应是楼层 ${first.ids.length + 1}，实际 ${empty.ids[0]}`);
+
+  // 纯空白游标：同样视同未携带，继续接着读
+  const blank = await runReadTurn('继续', pageCtx, 'f2_b',
+    { kind: 'comments', append: true, count: 100, cursor: '   ' }, { maxSteps: 10 });
+  assert(!CURSOR_FAILURE_RE.test(blank.receipts[0]), `纯空白游标不应报游标错误: ${blank.receipts[0].slice(0, 300)}`);
+
+  const allIds = [...first.ids, ...empty.ids, ...blank.ids];
+  const seen = new Set(allIds);
+  for (let turn = 0; turn < 6 && seen.size < 18; turn++) {
+    const more = await runAppendContinueTurn('继续', pageCtx, `f2_${turn}`, { maxSteps: 10 });
+    allIds.push(...more.ids);
+    for (const id of more.ids) seen.add(id);
+  }
+  assert(seen.size === 18, `续读后应把 18 条全部送达，实际 ${seen.size}`);
+  assertEachExactlyOnce(allIds, pool.map((c) => c.rpid_str), '空串/空白游标续读');
+  assertMonotonicFirstAppearance(allIds, pool.map((c) => c.rpid_str), '空串/空白游标续读');
+});
+
+await test('D17-11-fabricated-cursor-no-append', '⑪只带编造游标（不带 append）：回执为失效＋append 续读指引、不取新批、快照不变；随后 append=true 从未送完处接着读', async () => {
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1683, d17CarryPool());
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const first = await runReadTurn('读一下评论', pageCtx, 'f3', { kind: 'comments', order: 'hot', count: 12 });
+  assert(first.ids.length >= 1 && first.ids.length < 12, `首批应部分送达，实际送达 ${first.ids.length} 条`);
+  const snapshotBefore = localStore.get('ps.s.qa').videoFeedback;
+  const requestsBefore = biliRequests.length;
+
+  const t = await runReadTurn('接着读', pageCtx, 'f3_c', { kind: 'comments', cursor: FABRICATED_CURSOR });
+  assert.equal(t.res.terminal.type, 'done', t.res.terminal.message);
+  assert(t.receipts[0].includes('这批原文的游标已失效，请重新读取所需的弹幕或评论；要接着上次的进度读取，请以 append=true（不带游标）调用本工具。'),
+    `回执应为失效＋续读指引的指定文案: ${t.receipts[0].slice(0, 300)}`);
+  assert.equal(t.receipts[0].trim(), '这批原文的游标已失效，请重新读取所需的弹幕或评论；要接着上次的进度读取，请以 append=true（不带游标）调用本工具。',
+    `失效回执应只含该句、不带原文与游标: ${t.receipts[0]}`);
+  assert.equal(biliRequests.length - requestsBefore, 0, '失效游标不取新批（本轮 B 站请求数为 0）');
+  assert.deepEqual(localStore.get('ps.s.qa').videoFeedback, snapshotBefore, '失效游标不改动快照');
+  assert.equal(t.ids.length, 0, '失效游标不提供任何原文');
+
+  // 随后 append=true 能从上次没送完处接着读
+  const resume = await runAppendContinueTurn('继续', pageCtx, 'f3_r', { maxSteps: 10 });
+  assert(!CURSOR_FAILURE_RE.test(resume.receipts[0]), `随后的续读不应报游标错误: ${resume.receipts[0].slice(0, 300)}`);
+  assert(resume.receipts[0].includes('先继续提供上次未送完的'), `随后的续读应先补送未送完的: ${resume.receipts[0].slice(0, 300)}`);
+  assert.equal(resume.ids[0], `hh_${first.ids.length + 1}`, `随后续读第一条应是楼层 ${first.ids.length + 1}，实际 ${resume.ids[0]}`);
+});
+
+await test('D17-12-append-valid-cursor-unchanged', '⑫钉住既有行为：append=true + 上一轮留下的有效游标，仍按游标读、不取新批、位置不错位', async () => {
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1684, d17CarryPool());
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const first = await runReadTurn('读评论', pageCtx, 'f4', { kind: 'comments', order: 'hot', count: 12 });
+  const cm = /^next_cursor:\s*(.+)$/m.exec(first.receipts[0]);
+  assert(cm, '首批应留下游标');
+  const requestsBefore = biliRequests.length;
+
+  const t = await runReadTurn('继续', pageCtx, 'f4_c',
+    { kind: 'comments', append: true, cursor: cm[1].trim() }, { maxSteps: 10 });
+  assert(!CURSOR_FAILURE_RE.test(t.receipts[0]), `有效游标 + append 不应报游标错误: ${t.receipts[0].slice(0, 300)}`);
+  assert.equal(biliRequests.length - requestsBefore, 0, 'append=true + 有效游标仍按游标读（不取新批、零 B 站请求）');
+  assert(t.ids.length > 0, '应按游标继续提供同批原文');
+  assert(!t.ids.some((id) => first.ids.includes(id)), '不得重复提供首轮已提供的评论');
+  assert.equal(t.ids[0], `hh_${first.ids.length + 1}`, `游标位置不错位：应从首轮送完的下一条（楼层 ${first.ids.length + 1}）接着读，实际 ${t.ids[0]}`);
+});
+
+await test('D17-13-danmaku-append-fabricated-cursor', '⑬弹幕 append=true 带编造游标：忽略游标按续读（重新读取）处理，不报游标失效', async () => {
+  let segCounter = 0;
+  onBiliRequest = (url) => {
+    if (url.pathname === '/x/web-interface/view') {
+      return Response.json({ code: 0, data: { aid: 1685, bvid: BV, title: '弹幕游标探针', cid: 1686, duration: 120, pages: [{ page: 1, cid: 1686, duration: 120 }] } });
+    }
+    if (url.pathname === '/x/v2/dm/wbi/web/seg.so') {
+      // 每次扫描弹幕池都变化（不同 ID）：模拟真实弹幕池的动态性，让「按续读处理」可观察
+      segCounter++;
+      return new Response(encodeDanmakuEntries([{ id: 1685 + segCounter, progressMs: 20_000, text: `游标探针弹幕_${segCounter}` }]));
+    }
+  };
+  const wideLimits = { contextWindow: 120_000, maxInputTokens: 90_000, maxOutputTokens: 2048 };
+  setupEnv({ limits: wideLimits });
+  const pageCtx = { isBili: true, title: '弹幕游标探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const first = await runTurn('读一下弹幕', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all' }, 'f5_0') : chatAnswer('第一批弹幕读完'), { pageCtx });
+  assert.equal(first.terminal.type, 'done', first.terminal.message);
+  assert.equal(segCounter, 1, '首轮应扫描 1 个弹幕分段');
+
+  const second = await runTurn('继续读弹幕', (b, i) => {
+    if (i === 0) return chatTool('read_video_feedback', { kind: 'danmaku', append: true, cursor: FABRICATED_CURSOR }, 'f5_1');
+    const txt = b.messages.find((m) => m.tool_call_id === 'f5_1').content;
+    assert(!CURSOR_FAILURE_RE.test(txt), `编造游标 + append 不应报游标失效: ${txt.slice(0, 300)}`);
+    assert(txt.includes('游标探针弹幕_2'), `应按续读重新读取并提供新弹幕原文: ${txt.slice(0, 300)}`);
+    return chatAnswer('弹幕续读完成');
+  }, { pageCtx });
+  assert.equal(second.terminal.type, 'done', second.terminal.message);
+  assert.equal(segCounter, 2, '编造游标按续读处理：重新读取了弹幕分段');
+});
 
 await test('D18-guest-note-not-in-snapshot', '未登录普通评论读取：当轮回执带事实与转述指令（与改前等价），快照 coverage/warnings 不含指令、guest=true，下一轮请求不再出现指令', async () => {
   // 登录态（已登录时随签名密钥缓存 30 分钟）是主实例里先前用例留下的模块级缓存，
