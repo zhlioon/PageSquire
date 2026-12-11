@@ -143,7 +143,7 @@ export const CHAT_TOOLS: LlmToolDef[] = [
     type: 'function',
     function: {
       name: 'read_video_feedback',
-      description: '读取当前B站视频的弹幕或评论。弹幕局部问题用window（提问播放点前后30秒），整分P概览用all（长视频均匀抽样）。评论默认mixed热门与近期各半100条；续读用append=true，count=100或200且沿用原排序。用户明确要求读全部弹幕或全部评论（含楼中楼）时用full=true按顺序读全，未读完按回执提示续读，读完才作答。关键词在实际加载范围内筛选。查楼中楼用已读取主评论的rootId。取得内容后继续作答。',
+      description: '读取当前B站视频的弹幕或评论。回执含评论总数（含楼中楼）与弹幕总数；问总数用本工具直接回答，不必读全。弹幕局部问题用window（提问播放点前后30秒），整分P概览用all（长视频均匀抽样）。评论默认mixed热门与近期各半100条；续读用append=true，count=100或200且沿用原排序。用户明确要求读全部弹幕或全部评论（含楼中楼）时用full=true按顺序读全，未读完按回执提示续读，读完才作答。关键词在实际加载范围内筛选。查楼中楼用已读取主评论的rootId。取得内容后继续作答。',
       parameters: {
         type: 'object',
         properties: {
@@ -183,7 +183,7 @@ export const CHAT_TOOLS: LlmToolDef[] = [
     function: {
       name: 'inspect_page',
       description:
-        '查询当前B站播放页的结构化信息。target=playlist 返回播放列表全部条目（标题+播放量，标记当前播放项）；target=stats 返回当前视频互动数据（播放/点赞/投币/收藏/转发）。回答涉及这些页面数据而上下文中没有时调用；当前页非B站播放页时不调用。',
+        '查询当前B站播放页的结构化信息。target=playlist 返回播放列表全部条目（标题+播放量，标记当前播放项）；target=stats 返回当前视频互动数据（播放/点赞/投币/收藏/转发），不含评论数与弹幕数，问这两项用 read_video_feedback。回答涉及这些页面数据而上下文中没有时调用；当前页非B站播放页时不调用。',
       parameters: {
         type: 'object',
         properties: {
