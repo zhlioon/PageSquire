@@ -1,6 +1,8 @@
 // 独立白盒验收（结构断言）：convert_video_to_note 的描述与系统提示必须把「只要求总结视频」
 // 排除在转笔记动作之外（2026-12-08 事故：用户说"为整个视频做总结"被误跳成后台转写）。
 // 工具的真实选择行为由真实模型决定，不在本套件范围。
+// 另覆盖：问评论/弹幕总数时的取数指引（2026-12-11 实测：模型只用 inspect_page 便答「查不到」，
+//   read_video_feedback 与 inspect_page 的描述必须写明总数来自 read_video_feedback 回执）。
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -24,6 +26,8 @@ const { SYSTEM_PROMPT, CHAT_TOOLS } =
 
 const noteTool = CHAT_TOOLS.find((t) => t.function?.name === 'convert_video_to_note');
 const subtitleTool = CHAT_TOOLS.find((t) => t.function?.name === 'import_subtitle');
+const feedbackTool = CHAT_TOOLS.find((t) => t.function?.name === 'read_video_feedback');
+const inspectTool = CHAT_TOOLS.find((t) => t.function?.name === 'inspect_page');
 const EMOJI = /\p{Extended_Pictographic}/u;
 
 let fails = 0;
@@ -58,6 +62,22 @@ await test('SYSTEM_PROMPT 写明「只总结=提问」规则且保留原有兜�
 await test('import_subtitle 描述仍保留总结全片用 full 的指引', () => {
   assert.ok(subtitleTool, 'CHAT_TOOLS 必须包含 import_subtitle');
   assert.match(subtitleTool.function.description, /full 用于总结全片/);
+});
+
+await test('read_video_feedback 描述写明回执含总数、问总数用本工具直接回答', () => {
+  // 0.5.5 实测缺口：用户问「有多少条评论/总弹幕数」，模型只用 inspect_page 后答「查不到」
+  assert.ok(feedbackTool, 'CHAT_TOOLS 必须包含 read_video_feedback');
+  const desc = feedbackTool.function.description;
+  assert.match(desc, /回执含评论总数（含楼中楼）与弹幕总数/, '回执应说明含评论总数（含楼中楼）与弹幕总数');
+  assert.match(desc, /问总数用本工具直接回答/, '应写明问总数时调用本工具直接回答');
+  assert.match(desc, /不必读全/, '取总数不必读全');
+});
+
+await test('inspect_page 描述写明互动数据不含评论数与弹幕数并指回 read_video_feedback', () => {
+  assert.ok(inspectTool, 'CHAT_TOOLS 必须包含 inspect_page');
+  const desc = inspectTool.function.description;
+  assert.match(desc, /不含评论数与弹幕数/, '应写明互动数据不含评论数与弹幕数');
+  assert.match(desc, /问这两项用 read_video_feedback/, '应指引用 read_video_feedback 获取');
 });
 
 await test('系统提示与工具定义不含 emoji', () => {
