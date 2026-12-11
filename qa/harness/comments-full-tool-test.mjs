@@ -3,10 +3,11 @@
 // 环境、桩 fetch（B站接口走夹具、LLM 走 127.0.0.1 桩 SSE），经真实的 chat Port 发 chat.start。
 // 覆盖：分批读全到完成（每批笔记覆盖本批全部新增记录、最终证据归并全部批次、快照 key 与份数）、
 // 单批新增超过留存上限时被裁掉的原文也进过摘要、窄预算分块且跨楼相同文字不合并、
-// 进度回执分段（人读在前、参数提示最后）、新一轮对话只说「继续」沿用首次问题、
+// 进度回执分段（人读在前、参数提示最后）、新一轮对话只说「继续」沿用首次读全的问题、
 // 限流停批后用户「继续」从断点续读、用户中途点停止后不再发事件与请求、
 // 工具轮达上限由收尾轮作答（最终回复是模型文字）、读完后普通方式按 rootId／cursor 仍可用、
-// 不带 full 的普通评论读取行为不变。
+// 不带 full 的普通评论读取行为不变、未登录（nav isLogin=false）读全的回执与最终证据
+// 带未登录事实与转述指令且「已读完」措辞限定到未登录可读范围（用例 11）。
 // 用法：node qa/harness/comments-full-tool-test.mjs
 //   PS_SRC_ROOT=<源码根目录>  指定要打包的源码根目录（默认本 worktree 根目录），
 //                             用于对改动前基线的反向验证（基线无评论读全模块且工具定义无 full 参数）。
@@ -95,6 +96,7 @@ let replyIntercept = null;
 let mainCalls = [];
 let threadCalls = [];
 let biliCalls = 0;
+let navIsLogin = null; // null = nav 响应不带 isLogin（登录态未知，用例 1–10 口径）；false = 未登录（用例 11）
 const resetBili = () => {
   hotPages = [];
   timePages = [];
@@ -104,6 +106,7 @@ const resetBili = () => {
   mainCalls = [];
   threadCalls = [];
   biliCalls = 0;
+  navIsLogin = null;
 };
 const mainComment = (id, likes, rcount, previewReplies = []) => ({ rpid_str: String(id), content: { message: `主评论${id}` }, member: { uname: `用户${id}` }, ctime: 1700000000 + id, like: likes, rcount, root: 0, parent: 0, replies: previewReplies });
 const replyComment = (id, rootId) => ({ rpid_str: String(id), content: { message: `回复${id}` }, member: { uname: `用户${id}` }, ctime: 1700000000 + id, like: 1, rcount: 0, root: rootId, root_str: String(rootId), parent: rootId, parent_str: String(rootId) });
@@ -114,7 +117,9 @@ globalThis.fetch = async (address, options = {}) => {
   if (url.hostname === 'api.bilibili.com') {
     biliCalls++;
     if (url.pathname.endsWith('/nav')) {
-      return jsonOk({ wbi_img: { img_url: 'https://example.com/abcdefghijklmnopqrstuvwxyzABCDEF.png', sub_url: 'https://example.com/GHIJKLMNOPQRSTUVWXYZ0123456789ab.png' } });
+      const data = { wbi_img: { img_url: 'https://example.com/abcdefghijklmnopqrstuvwxyzABCDEF.png', sub_url: 'https://example.com/GHIJKLMNOPQRSTUVWXYZ0123456789ab.png' } };
+      if (navIsLogin !== null) data.isLogin = navIsLogin;
+      return jsonOk(data);
     }
     if (url.pathname.endsWith('/view')) {
       return jsonOk({ aid: AID, bvid: BV, title: '评论读全白盒视频', pages: [{ page: 1, cid: CID, duration: 600 }], stat: { reply: 800 } });
@@ -743,6 +748,71 @@ async function test(id, fn) {
     assert.equal(snapshot.truncated, true);
     assert.deepEqual(snapshot.full.laneAbandoned, ['hot']);
     assert.deepEqual(threadCalls.map((call) => call.root).sort(), ['1', '2', '3', '4'], '放弃后照常读完 4 个楼');
+  });
+}
+
+// ---- 用例 11：未登录（nav isLogin=false）的读全回执与最终证据——带上未登录事实与转述指令，
+// 「已读完/全部读完」措辞限定到未登录可读范围，coverage 只写事实、转述指令只在 warnings ----
+{
+  const sessionId = 'cf11';
+  setupSession(sessionId, '把所有评论连楼中楼都读了');
+  resetBili();
+  navIsLogin = false;
+  hotPages = [{ is_end: true, next: '', replies: [mainComment(1, 100, 40), mainComment(2, 50, 0)] }];
+  timePages = [{ is_end: true, next: '', replies: [] }];
+  threadPages.set('1', [Array.from({ length: 20 }, (_, i) => replyComment(1001 + i, 1)),
+    Array.from({ length: 20 }, (_, i) => replyComment(1021 + i, 1))]);
+  replyIntercept = (url) => url.searchParams.get('root') === '1' && Number(url.searchParams.get('pn')) === 2 ? limited() : undefined;
+  let progressReceipt = '';
+  let evidenceReceipt = '';
+  turnHandler = (body) => {
+    if (isSummarizeRequest(body)) return chatAnswer('批笔记：本批正常。');
+    const msgs = body.messages ?? [];
+    const toolRounds = msgs.filter((m) => m.role === 'tool').length;
+    const userContinue = msgs.some((m) => m.role === 'user' && String(m.content ?? '').trim() === '继续');
+    if (toolRounds === 0) {
+      return chatTool('read_video_feedback',
+        { kind: 'comments', full: true, ...(userContinue ? { append: true } : {}) }, 'call_cf11_a');
+    }
+    if (toolRounds === 1) {
+      if (!progressReceipt) progressReceipt = lastToolReceipt(body);
+      else evidenceReceipt = lastToolReceipt(body);
+      return chatAnswer(userContinue ? 'CF11_DONE：已依据读到的评论作答。' : 'CF11_PAUSED：读取被暂停了。');
+    }
+    return chatAnswer('CF11_DONE');
+  };
+  requestIdx = 0;
+  const firstTurn = await runTurn(sessionId, pageCtx);
+  const stored = localStore.get(`ps.s.${sessionId}`);
+  stored.messages.push({ role: 'user', content: '继续', ts: 2000 }, { role: 'assistant', content: '', mid: 'mid_cf11_2', ts: 2001 });
+  localStore.set(`ps.s.${sessionId}`, stored);
+  requestIdx = 0;
+  replyIntercept = null;
+  const secondTurn = await runTurn(sessionId, pageCtx);
+  await test('cf11-未登录读全回执与最终证据带未登录事实且措辞限定范围', () => {
+    requireCapable();
+    assert.equal(firstTurn.terminal.type, 'done');
+    assert.equal(secondTurn.terminal.type, 'done', `续读应正常收尾：${secondTurn.terminal.message ?? ''}`);
+    // 进度回执（限流抬头）与最终证据都带事实与转述指令
+    for (const [label, receipt] of [['进度回执', progressReceipt], ['最终证据', evidenceReceipt]]) {
+      assert.ok(receipt.includes('B站当前未登录'), `${label}应带未登录事实：${receipt.slice(0, 200)}`);
+      assert.ok(receipt.includes('无法获取全部评论'), `${label}应说明无法获取全部评论`);
+      assert.ok(receipt.includes('登录 B 站后可读取全部'), `${label}应说明登录后可读取全部`);
+      assert.ok(receipt.includes('请向用户明确说明这一点'), `${label}应要求模型把这一点告诉用户`);
+    }
+    // 最终证据不得声称读全了整个视频
+    assert.ok(evidenceReceipt.includes('B站当前未登录，只读到未登录状态下可读的全部评论'), `最终证据抬头应限定到未登录可读范围：${evidenceReceipt.slice(0, 260)}`);
+    assert.ok(!evidenceReceipt.includes('已读完主评论热门与近期两路'), '未登录最终证据不得声称两路读完');
+    assert.ok(evidenceReceipt.includes('站点统计该视频共 800 条评论'), '最终证据保留站点统计总数');
+    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
+    assert.equal(snapshot.complete, true);
+    assert.equal(snapshot.readCount, 42);
+    // coverage 只写事实（界面显示），转述指令只在 warnings（只进回执）
+    assert.ok(snapshot.coverage.includes('B站当前未登录，未登录状态下无法获取全部评论'), `coverage 应含事实：${snapshot.coverage.slice(0, 200)}`);
+    assert.ok(!snapshot.coverage.includes('请向用户明确说明'), 'coverage 不得包含面向模型的指令句');
+    assert.ok(snapshot.warnings.some((text) => text.includes('请向用户明确说明这一点')), 'warnings 应携带转述指令');
+    assert.ok(snapshot.coverage.includes('未登录可读范围已读完'), '读全 coverage 抬头限定到未登录可读范围');
+    assert.ok(!snapshot.coverage.includes('全量读取完成'), '未登录 coverage 不得再以「全量读取完成」抬头');
   });
 }
 
