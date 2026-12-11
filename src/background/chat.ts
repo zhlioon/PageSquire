@@ -250,9 +250,32 @@ function presentSourceResult(label: string, coverage: string, result: SourceRead
   const blocks = result.fromBlock !== undefined && result.toBlock !== undefined
     ? (result.fromBlock === result.toBlock ? `第 ${result.fromBlock} 段` : `第 ${result.fromBlock}–${result.toBlock} 段`)
     : '';
+  // 评论主列表送达说明（其他资料无 delivery，回执不变）：append 续读先补送上次未送完的原文，
+  // 该说明只在周期第一次调用（不带 cursor）出现；预算不足的说明已并入 result.reason，此处不再重复。
+  // 范围内还有未提供的原文时，任何一行都不得说「没有新增」——「接口没有新增评论，已到可读末尾」
+  // 只出现在把范围内原文全部提供完的那份回执上。
+  const delivery = result.delivery;
+  const head = delivery && delivery.append && delivery.cycleStart && delivery.carried > 0
+    && (result.returned > 0 || delivery.blockedByBudget)
+    ? delivery.fresh > 0
+      ? `本次先继续提供上次未送完的 ${delivery.carried} 条，再提供本次新增的 ${delivery.fresh} 条。`
+      : `本次先继续提供上次未送完的 ${delivery.carried} 条。`
+    : '';
+  const tails: string[] = [];
+  if (delivery && !result.reason && result.returned > 0) {
+    if (delivery.pendingAfter > 0) {
+      tails.push(`还有 ${delivery.pendingAfter} 条未提供，可带 next_cursor 继续读取；本轮不再继续时，告诉用户回复「继续」可在下一轮接着读。`);
+    } else if (delivery.append && delivery.carried > 0) {
+      tails.push(delivery.freshFetched > 0
+        ? '上次未送完的与本次新增的原文已全部提供完。'
+        : `上次未送完的 ${delivery.carried} 条已全部提供完，接口没有新增评论，已到可读末尾。`);
+    }
+  }
   return [
     label, coverage,
+    head,
     result.reason || (result.returned ? `本批提供 ${result.returned} / ${result.total} 条匹配原文${range ? `，时间 ${range}` : ''}${blocks ? `，位置 ${blocks}` : ''}。` : '该读取范围没有匹配的原文。'),
+    ...tails,
     ...(result.partialSource ? ['原始资料本身只有部分覆盖，请据实说明。'] : []),
     ...(result.nextCursor ? [`next_cursor: ${result.nextCursor}`] : []),
     text,
@@ -415,13 +438,17 @@ async function executeChatTool(
         ctx.signal?.throwIfAborted();
         const isAppendBatch = !args.cursor && Boolean(args.append) && !args.rootId;
         if (isAppendBatch && previous) {
+          // 送达清单固化为「先上次未送完、后本次新增」：同一周期内带 cursor 续读沿用同一清单，
+          // 游标位置不会因送达状态推进而错位；「上次未送完」的边界同步固化到 carriedIds。
           const previousIds = new Set(previous.records.map((r) => r.id));
-          snapshot.latestBatchIds = snapshot.records
-            .filter((r) => !previousIds.has(r.id))
+          const previousPending = new Set(previous.comments?.pendingIds ?? []);
+          const carriedIds = snapshot.records.filter((r) => previousPending.has(r.id)).map((r) => r.id);
+          const freshIds = snapshot.records
+            .filter((r) => !previousIds.has(r.id) && !previousPending.has(r.id))
             .map((r) => r.id);
+          snapshot.latestBatchIds = [...carriedIds, ...freshIds];
+          if (snapshot.comments) snapshot.comments.carriedIds = carriedIds;
         }
-        const updated = args.cursor ? latest : await setSessionVideoFeedback(sessionId, snapshot);
-        if (!updated) return { receipt: '读取已结束，但对话已被删除', continue: true };
         const name = snapshot.kind === 'comments' ? '视频评论' : '视频弹幕';
         const label = `【${name}｜${snapshot.title.slice(0, 180)}｜${snapshot.bvid}${snapshot.kind === 'danmaku' ? ` P${snapshot.page}` : ''}】`;
         const coverage = [snapshot.coverage, ...snapshot.warnings].join('\n');
@@ -435,7 +462,34 @@ async function executeChatTool(
           },
           (text) => ctx.fitsResult(`${label}\n${coverage}\n${args.cursor ?? snapshot.key}\n${text}` + '范围和游标'.repeat(25)),
         );
-        if (args.scope === 'all' && !args.cursor && !args.keyword && (result.nextCursor || result.reason)) {
+        // 送达状态以快照为准（较早的工具回执会被 fitToolTail 压缩成标题+游标，不能靠消息反推）。
+        // 本批取回的记录先记入「未送完」，再剔除本次实际提供给模型的；用户已停止（回执不再回喂）
+        // 或改走长文分批摘要（模型没有见到原文）的读取不记为已提供。带 cursor 的读取同样落盘。
+        const summarized = args.scope === 'all' && !args.cursor && !args.keyword && Boolean(result.nextCursor || result.reason);
+        let updated: ChatStartSession | Session | null;
+        if (snapshot.kind === 'comments' && snapshot.comments && !args.rootId) {
+          const pending = new Set(snapshot.comments.pendingIds ?? []);
+          if (!args.cursor) {
+            const batchIds = isAppendBatch && snapshot.latestBatchIds ? snapshot.latestBatchIds : snapshot.records.map((r) => r.id);
+            for (const id of batchIds) pending.add(id);
+          }
+          if (!ctx.signal?.aborted && !summarized) {
+            for (const id of result.providedIds ?? []) pending.delete(id);
+          }
+          const pendingIds = [...pending];
+          // 游标读取里 pending 只减不增：长度不变即状态未变，不必多写一次会话。
+          const pendingChanged = pendingIds.length !== (snapshot.comments.pendingIds?.length ?? 0);
+          if (!args.cursor || pendingChanged) {
+            snapshot.comments = { ...snapshot.comments, pendingIds };
+            updated = await setSessionVideoFeedback(sessionId, snapshot);
+          } else {
+            updated = latest;
+          }
+        } else {
+          updated = args.cursor ? latest : await setSessionVideoFeedback(sessionId, snapshot);
+        }
+        if (!updated) return { receipt: '读取已结束，但对话已被删除', continue: true };
+        if (summarized) {
           const current = latestQuestion(ctx.session);
           const receipt = await analyzeLongFeedback(
             ctx.settings,

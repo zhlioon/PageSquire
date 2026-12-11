@@ -157,6 +157,10 @@ export interface VideoFeedbackSnapshot {
     hot: CommentLaneCursor;
     time: CommentLaneCursor;
     seenIds: string[];
+    /** 已取回但尚未提供给模型的记录 ID（原文分步送达被预算截断时留下）。续读经 structuredClone 自然继承，全新读取自然清空；旧快照无此字段按「没有已知的未送完」处理，只提供新增。 */
+    pendingIds?: string[];
+    /** 本轮 append 续读周期内「上次未送完」的记录 ID（发起续读时随送达清单固化落盘），供续读回执区分「未送完」与「本次新增」。 */
+    carriedIds?: string[];
     threads?: Record<string, { nextPage: number; done: boolean; readCount: number }>;
   };
 }

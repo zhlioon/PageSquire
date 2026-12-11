@@ -131,6 +131,31 @@ export interface SourceReadResult {
   fromBlock?: number;
   toBlock?: number;
   reason?: string;
+  /** 本次实际送达的记录 ID（仅评论主列表读取填写，供送达状态落盘）。 */
+  providedIds?: string[];
+  /** 评论主列表送达情况；其他资料与弹幕、楼中楼定向读取不填写，回执措辞不变。 */
+  delivery?: SourceDelivery;
+}
+
+/** 评论主列表送达情况：presentSourceResult 据此补充「未送完／继续」说明，
+ *  read_video_feedback 处理函数据此把送达状态落盘。 */
+export interface SourceDelivery {
+  /** 本次请求范围内（关键词过滤后）的原文条数。 */
+  scopeTotal: number;
+  /** 范围内属于上次未送完的条数。 */
+  carried: number;
+  /** 范围内属于本次新增的条数。 */
+  fresh: number;
+  /** 本次周期取回、不属于上次未送完的条数（关键词过滤前；判断接口侧是否有新增）。 */
+  freshFetched: number;
+  /** 提供后范围内仍未提供给模型的条数。 */
+  pendingAfter: number;
+  /** append=true 续读（含其游标延续）。 */
+  append: boolean;
+  /** 本周期的第一次调用（不带 cursor）；续读说明只在该次回执出现，后续步骤不重复。 */
+  cycleStart: boolean;
+  /** 因本轮剩余输入预算不足，一条完整原文都未能提供。 */
+  blockedByBudget: boolean;
 }
 
 interface SourceRow {
@@ -672,6 +697,8 @@ export function readVideoFeedbackSource(
           reason: '本批没有新增评论，已到可读末尾。',
         };
       }
+      // latestBatchIds 由 read_video_feedback 在发起续读时固化为「先上次未送完、后本次新增」的
+      // 送达清单；同一周期内带 cursor 续读沿用同一清单，游标位置不会因送达状态推进而错位。
       const idSet = new Set(latestIds);
       scopedRecords = snapshot.records.filter(
         (record) => idSet.has(record.id) || (record.rootId !== undefined && idSet.has(record.rootId)),
@@ -681,8 +708,15 @@ export function readVideoFeedbackSource(
 
   const filtered = scopedRecords.filter((record) => !keyword || record.text.toLowerCase().includes(keyword));
   let rows: SourceRow[];
+  let threaded: Array<{ record: VideoFeedbackRecord; threadId: string }> | undefined;
   if (snapshot.kind === 'comments') {
-    const threaded = orderCommentRecordsByThread(filtered);
+    // 先对快照全部记录做楼层排序、再按本次范围筛选并保持该顺序：主评论已提供过、范围里只剩
+    // 它的回复时，回复仍紧跟在主评论原位置接着读，不会被当孤儿排到整批末尾。
+    const scopeIds = new Set(scopedRecords.map((record) => record.id));
+    const inScope = (record: VideoFeedbackRecord) => scopeIds.has(record.id)
+      || (record.rootId !== undefined && scopeIds.has(record.rootId));
+    threaded = orderCommentRecordsByThread(snapshot.records)
+      .filter(({ record }) => inScope(record) && (!keyword || record.text.toLowerCase().includes(keyword)));
     rows = threaded.map(({ record, threadId }) => ({
       text: formatFeedbackRecord(record, snapshot),
       from: record.position,
@@ -700,7 +734,55 @@ export function readVideoFeedbackSource(
   const queryKey = mode === 'all'
     ? JSON.stringify([snapshot.key, snapshot.fetchedAt, keyword])
     : JSON.stringify([snapshot.key, snapshot.fetchedAt, keyword, mode]);
-  return readSourceRows(rows, '\n\n', queryKey, request.cursor, partial, fits, {
+  const cursorPrefix = `${queryKey}:`;
+  let startOffset = 0;
+  if (request.cursor !== undefined) {
+    startOffset = request.cursor.startsWith(cursorPrefix) ? Number(request.cursor.slice(cursorPrefix.length)) : NaN;
+  }
+  const result = readSourceRows(rows, '\n\n', queryKey, request.cursor, partial, fits, {
     mode: snapshot.kind === 'comments' ? 'thread' : 'plain',
   });
+
+  // 评论主列表（不含楼中楼定向读取）：登记送达情况与本次实际送达的记录 ID，
+  // 供回执说明「未送完／继续」与快照落盘。弹幕与其他资料不登记，回执不变。
+  if (snapshot.kind === 'comments' && threaded && (mode === 'all' || mode === 'latest')
+    && Number.isSafeInteger(startOffset) && startOffset >= 0 && startOffset <= rows.length) {
+    const blockedByBudget = result.reason === '下一条完整原文超出本次剩余输入预算。';
+    const providedIds = !result.reason && result.returned > 0
+      ? threaded.slice(startOffset, startOffset + result.returned).map(({ record }) => record.id)
+      : [];
+    const providedSet = new Set(providedIds);
+    // 未提供过的记录 = 落盘状态里的「上次未送完」，加上本周期新取回（全新读取=全部记录，续读=送达清单）。
+    const pendingNow = new Set(snapshot.comments?.pendingIds ?? []);
+    const newFetch = request.cursor === undefined
+      ? new Set(mode === 'latest' ? snapshot.latestBatchIds ?? [] : snapshot.records.map((record) => record.id))
+      : new Set<string>();
+    const neverProvided = (record: VideoFeedbackRecord) => pendingNow.has(record.id)
+      || newFetch.has(record.id)
+      || (record.rootId !== undefined && (pendingNow.has(record.rootId) || newFetch.has(record.rootId)));
+    const carriedSet = new Set(snapshot.comments?.carriedIds ?? []);
+    const inScope = threaded.map(({ record }) => record);
+    const carried = inScope.filter((record) => carriedSet.has(record.id)).length;
+    const freshFetched = request.cursor === undefined
+      ? (mode === 'latest'
+        ? (snapshot.latestBatchIds ?? []).filter((id) => !carriedSet.has(id)).length
+        : scopedRecords.length)
+      : 0;
+    result.providedIds = providedIds;
+    result.delivery = {
+      scopeTotal: rows.length,
+      carried,
+      fresh: inScope.length - carried,
+      freshFetched,
+      pendingAfter: inScope.filter((record) => !providedSet.has(record.id) && neverProvided(record)).length,
+      append: mode === 'latest',
+      cycleStart: request.cursor === undefined,
+      blockedByBudget,
+    };
+    if (blockedByBudget) {
+      // 数字自洽：本批 N = 已提供 P（本周期游标之前的行都已提供）+ 未提供 K。
+      result.reason = `本批共 ${rows.length} 条匹配原文，已提供 ${startOffset} 条，还有 ${rows.length - startOffset} 条因本轮剩余输入预算不足未能提供。请告知用户回复「继续」，下一轮请以 append=true（不带游标）调用本工具，会先提供上次未送完的原文。`;
+    }
+  }
+  return result;
 }
