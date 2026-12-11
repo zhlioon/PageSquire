@@ -1205,7 +1205,7 @@ export function missingQuoteQuestions(session: ChatStartSession, messages: LlmCh
  *  导出供白盒单测逐字断言）。达到工具轮上限后不再把原始回执当最终回复，而是让模型
  *  依据已回喂的资料直接作答并说明覆盖范围。 */
 export const TOOL_LOOP_CLOSING_PROMPT =
-  '【收尾指示】本轮工具调用已达次数上限，本次请求没有提供任何工具。请直接依据上面已经获得的资料回答用户的问题：说明已读取资料覆盖的范围，没有读到或无法确认的部分如实说明，不要推测。';
+  '【收尾指示】本轮工具调用已达次数上限，本次请求没有提供任何工具。请直接依据上面已经获得的资料回答用户的问题：说明已读取资料覆盖的范围，没有读到或无法确认的部分如实说明，不要推测。若工具回执说明还有未读完且可续读的内容，须在回答开头明确告诉用户本次读到的范围与剩余量，并说明回复「继续」即可从断点接着读。';
 
 export function registerChatPort(): void {
   chrome.runtime.onConnect.addListener((port) => {
