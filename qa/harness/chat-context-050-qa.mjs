@@ -1736,15 +1736,28 @@ await test('D16-part-switch-and-feedback-pagination', '切换分P不混入旧分
   assertAllRequestsWithinLimits(cursorRes.requests, tightCmtLimits);
 });
 
-await test('D16-bug-probe-append-under-tight-budget', 'P1-1 复测与挑刺：小预算下 append=true 送达新批、仅传 cursor 读完剩余新批、到末尾无新增不重吐旧评论', async () => {
-  const allHot = Array.from({ length: 108 }, (_, i) => ({
-    rpid_str: `hh_${i + 1}`,
-    content: { message: `超长热评编号_${String(i + 1).padStart(3, '0')}_` + '评论观点论述。'.repeat(12) },
-    member: { uname: `作者${i + 1}` },
-    like: 1000 - i,
-    rcount: i === 55 ? 3 : 0,
-    ctime: 1700000000 + i,
-  }));
+await test('D16-bug-probe-append-under-tight-budget', 'P1-1 复测与挑刺：小预算下首批一次送达、append 新批如实说明剩余并可用「继续」补完、到末尾无新增不重吐已提供评论', async () => {
+  // 前 16 条为短评论（首批一次就能全部提供完），新增的 17..24 为长评论（一轮读不完，
+  // 需带 cursor 分步并在下一轮「继续」时先补送未送完的）。6600 输入预算下系统指令+工具
+  // 定义约占大头，短评论条数按实测一次能装下校准。
+  const allHot = [
+    ...Array.from({ length: 16 }, (_, i) => ({
+      rpid_str: `hh_${i + 1}`,
+      content: { message: `短评编号_${String(i + 1).padStart(3, '0')}。` },
+      member: { uname: `作者${i + 1}` },
+      like: 900 - i,
+      rcount: 0,
+      ctime: 1700000000 + i,
+    })),
+    ...Array.from({ length: 8 }, (_, i) => ({
+      rpid_str: `hh_${17 + i}`,
+      content: { message: `超长热评编号_${String(17 + i).padStart(3, '0')}_` + '评论观点论述。'.repeat(12) },
+      member: { uname: `作者${17 + i}` },
+      like: 100 - i,
+      rcount: 0,
+      ctime: 1700000000 + 16 + i,
+    })),
+  ];
   onBiliRequest = (url) => {
     if (url.pathname === '/x/web-interface/view') {
       return Response.json({ code: 0, data: { aid: 1650, bvid: BV, title: '分页探针', cid: 1651, duration: 120, pages: [{ page: 1, cid: 1651, duration: 120 }] } });
@@ -1765,40 +1778,103 @@ await test('D16-bug-probe-append-under-tight-budget', 'P1-1 复测与挑刺：�
   const pageCtx = { isBili: true, title: '分页探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
   setupEnv({ limits: tightCmtLimits });
 
-  // 1) 先读第 1 批（100 条）
-  await runTurn('先读热评', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments', order: 'hot', count: 100 }, 'p_1') : chatAnswer('第一批读完'), { pageCtx });
-
-  // 2) append=true 拉取新增的 8 条（101..108），再仅传 { kind: 'comments', cursor } 续读完剩余新增评论
-  const collectedNewIds = new Set();
-  const seenOldLeak = [];
-  let cursorSteps = 0;
+  const firstIds = [];
+  const laterIds = [];
   let cursorError = '';
-  const appendRes = await runTurn('继续读下一批评论并读完本批新增', (b, i) => {
-    if (i === 0) return chatTool('read_video_feedback', { kind: 'comments', append: true, count: 100 }, 'p_append_0');
-    const lastTool = [...b.messages].reverse().find((m) => m.role === 'tool');
-    const txt = lastTool?.content ?? '';
-    if (txt.includes('游标与本次资料') || txt.includes('游标已失效')) cursorError = txt;
-    for (const m of txt.matchAll(/超长热评编号_(\d{3})/g)) {
-      const n = Number(m[1]);
-      if (n >= 101) collectedNewIds.add(n);
-      else seenOldLeak.push(n);
-    }
-    const cm = /^next_cursor:\s*(.+)$/m.exec(txt);
-    if (cm && cursorSteps < 4) {
-      cursorSteps++;
-      // 刻意仅传 { kind: 'comments', cursor }，不传 append
-      return chatTool('read_video_feedback', { kind: 'comments', cursor: cm[1].trim() }, `p_append_${cursorSteps}`);
-    }
-    return chatAnswer('本批新增评论全部读完');
-  }, { pageCtx });
-  assert.equal(appendRes.terminal.type, 'done', appendRes.terminal.message);
-  assert.equal(cursorError, '', `仅传 cursor 续读不应报游标不符: ${cursorError}`);
-  assert(cursorSteps >= 1, '小预算下 8 条长评论应拆成多步 cursor 续读');
-  assert.equal(seenOldLeak.length, 0, `append+cursor 续读不得回流旧批评论，泄漏了: ${seenOldLeak.join(',')}`);
-  assert.deepEqual([...collectedNewIds].sort((a, b) => a - b), [101, 102, 103, 104, 105, 106, 107, 108], `应完整读完 101..108 全部 8 条新增评论，实际: ${[...collectedNewIds]}`);
-  assertAllRequestsWithinLimits(appendRes.requests, tightCmtLimits);
 
-  // 3) 额外挑刺：接口已到末尾（is_end=true）后再次 append=true，不应重吐旧评论，应明确说明无新增/已到末尾
+  // 1) 首批 16 条短评论一次全部送达：回执为「本批提供 16 / 16 条匹配原文。」且无 next_cursor
+  const firstRes = await runTurn('先读热评', (b, i) => {
+    if (i === 0) return chatTool('read_video_feedback', { kind: 'comments', order: 'hot', count: 16 }, 'p_1');
+    const txt = b.messages.find((m) => m.tool_call_id === 'p_1').content;
+    for (const m of txt.matchAll(/短评编号_(\d{3})/g)) firstIds.push(Number(m[1]));
+    assert(txt.includes('本批提供 16 / 16 条匹配原文。'), `首批短评论应一次全部提供完，实际: ${txt.slice(0, 300)}`);
+    assert(!txt.includes('next_cursor:'), '首批一次提供完不应残留 next_cursor');
+    assert(!txt.includes('超长热评编号'), '首批不应包含尚未取回的新增长评论');
+    return chatAnswer('第一批读完');
+  }, { pageCtx });
+  assert.equal(firstRes.terminal.type, 'done', firstRes.terminal.message);
+  assert.deepEqual([...new Set(firstIds)].sort((a, b) => a - b), Array.from({ length: 16 }, (_, i) => i + 1), '首批应恰好提供 1..16 各一次');
+  assertAllRequestsWithinLimits(firstRes.requests, tightCmtLimits);
+
+  // 通用：append=true 发起续读，其后仅传 { kind: 'comments', cursor } 分步读完；
+  // 收集回执与送达的评论编号，断言不回流已提供过的旧评论。
+  const collectAppendTurn = async (text, tag, collected, onReceipt) => {
+    const receipts = [];
+    const cycleIds = [];
+    let steps = 0;
+    const res = await runTurn(text, (b, i) => {
+      if (i === 0) return chatTool('read_video_feedback', { kind: 'comments', append: true, count: 100 }, `${tag}_0`);
+      const lastTool = [...b.messages].reverse().find((m) => m.role === 'tool');
+      const txt = lastTool?.content ?? '';
+      receipts.push(txt);
+      if (txt.includes('游标与本次资料') || txt.includes('游标已失效')) cursorError = txt;
+      const providedBefore = cycleIds.length;
+      for (const m of txt.matchAll(/超长热评编号_(\d{3})/g)) {
+        const n = Number(m[1]);
+        collected.push(n);
+        cycleIds.push(n);
+      }
+      assert(!txt.includes('短评编号_'), `续读不得回流首批已提供过的旧评论: ${txt.slice(0, 200)}`);
+      // 受阻回执（预算不足一条也提供不了）：共 N = 已提供 P + 未提供 K 必须自洽，
+      // P 必须等于本周期此前实际送达的条数（含上一轮留下、这一轮已送的）。
+      const bm = /本批共 (\d+) 条匹配原文，已提供 (\d+) 条，还有 (\d+) 条因本轮剩余输入预算不足未能提供/.exec(txt);
+      if (bm) {
+        const [total, provided, remaining] = [Number(bm[1]), Number(bm[2]), Number(bm[3])];
+        assert.equal(total, provided + remaining, `受阻回执数字应自洽（共=已提供+未提供）: ${txt.slice(0, 300)}`);
+        assert.equal(provided, providedBefore, `受阻回执「已提供」应为 ${providedBefore}（本周期此前实际送达），实际 ${provided}: ${txt.slice(0, 300)}`);
+        assert(txt.includes('回复「继续」') && txt.includes('append=true'), `预算不足回执应指引「继续」续读: ${txt.slice(0, 300)}`);
+        assert(!txt.includes('没有新增') && !txt.includes('已到可读末尾'), `预算不足回执不得冒充已到末尾: ${txt.slice(0, 300)}`);
+        return chatAnswer('本轮预算不够了');
+      }
+      onReceipt?.(txt, receipts.length - 1, providedBefore);
+      if (/还有 \d+ 条未提供/.test(txt)) {
+        assert(/可带 next_cursor 继续读取/.test(txt) && txt.includes('「继续」'), `部分送达回执应写明两条续读路径: ${txt.slice(0, 300)}`);
+        assert(!txt.includes('没有新增') && !txt.includes('已到可读末尾'), `还有未提供时不得冒充已到末尾: ${txt.slice(0, 300)}`);
+      }
+      const cm = /^next_cursor:\s*(.+)$/m.exec(txt);
+      if (cm && steps < 8) {
+        steps++;
+        // 刻意仅传 { kind: 'comments', cursor }，不传 append
+        return chatTool('read_video_feedback', { kind: 'comments', cursor: cm[1].trim() }, `${tag}_${steps}`);
+      }
+      return chatAnswer('本轮读完');
+    }, { pageCtx });
+    assert.equal(res.terminal.type, 'done', res.terminal.message);
+    return { res, receipts };
+  };
+
+  // 2) append=true 拉取 8 条长评论（17..24）：一轮读不完，回执须说明还剩多少并提示「继续」
+  const appendTurn = await collectAppendTurn('继续读下一批评论并读完本批新增', 'p_append', laterIds, (txt) => {
+    assert(/还有 \d+ 条未提供/.test(txt) && txt.includes('「继续」'), `部分送达回执应说明剩余并提示继续: ${txt.slice(0, 300)}`);
+    assert(!txt.includes('没有新增') && !txt.includes('已到可读末尾'), `还有未提供时不得冒充已到末尾: ${txt.slice(0, 300)}`);
+  });
+  const appendReceipts = appendTurn.receipts;
+  assert(appendReceipts.length >= 2, '小预算下 8 条长评论应拆成多步送达');
+  assert(/next_cursor:/.test(appendReceipts[0]), '部分送达时应保留 next_cursor');
+  assert.equal(cursorError, '', `仅传 cursor 续读不应报游标不符: ${cursorError}`);
+  assertAllRequestsWithinLimits(appendTurn.res.requests, tightCmtLimits);
+
+  // 3) 用户回复「继续」，模型发 append=true（不带 cursor）：先补送上次未送完的，且不重复不跳过
+  const carryTurn = await collectAppendTurn('继续', 'p_carry', laterIds, (txt, idx) => {
+    if (idx === 0) {
+      // 周期内还有剩余时不出现「没有新增」；「接口没有新增评论」只出现在把范围内原文全部提供完的那份回执上
+      assert(txt.includes('先继续提供上次未送完的'), `续读回执应说明先补送未送完: ${txt.slice(0, 300)}`);
+      if (!txt.includes('已全部提供完')) {
+        assert(!txt.includes('没有新增'), `续读未完成时不得说「没有新增」: ${txt.slice(0, 300)}`);
+      }
+    }
+  });
+  const carryReceipts = carryTurn.receipts;
+  const finalReceipt = carryReceipts[carryReceipts.length - 1];
+  assert(finalReceipt.includes('已全部提供完') && finalReceipt.includes('接口没有新增评论') && finalReceipt.includes('已到可读末尾'), `补送完成回执应体现已全部提供完且此时才说明无新增: ${finalReceipt.slice(0, 300)}`);
+  assert.deepEqual(
+    [...laterIds].sort((a, b) => a - b).filter((v, i, a) => i === 0 || a[i - 1] !== v),
+    [17, 18, 19, 20, 21, 22, 23, 24],
+    `两轮合计应把 17..24 各恰好提供一次（不重复不跳过），实际: ${laterIds.join(',')}`,
+  );
+  assert.deepEqual([...new Set(laterIds)].sort((a, b) => a - b), [17, 18, 19, 20, 21, 22, 23, 24], '17..24 每条恰好一次');
+
+  // 4) 全部提供完后再 append=true：回执逐字不变（「本批没有新增评论，已到可读末尾。」）且不重吐任何评论
   let emptyAppendContent = '';
   const emptyAppendRes = await runTurn('再继续读还有新评论吗？', (b, i) => {
     if (i === 0) return chatTool('read_video_feedback', { kind: 'comments', append: true, count: 100 }, 'p_append_empty');
@@ -1806,9 +1882,9 @@ await test('D16-bug-probe-append-under-tight-budget', 'P1-1 复测与挑刺：�
     return chatAnswer('已到达末尾，没有更多新评论。');
   }, { pageCtx });
   assert.equal(emptyAppendRes.terminal.type, 'done');
-  assert(!emptyAppendContent.includes('超长热评编号_001'), `无新增时不得重吐旧评论，实际: ${emptyAppendContent.slice(0, 200)}`);
-  assert(!emptyAppendContent.includes('超长热评编号_101'), `无新增时不得重吐上一批评论，实际: ${emptyAppendContent.slice(0, 200)}`);
-  assert(/没有新增|可读末尾/.test(emptyAppendContent), `无新增时应明确提示无新增/已到末尾，实际: ${emptyAppendContent.slice(0, 200)}`);
+  assert(emptyAppendContent.includes('本批没有新增评论，已到可读末尾。'), `无新增时应保持原有回执: ${emptyAppendContent.slice(0, 300)}`);
+  assert(!emptyAppendContent.includes('短评编号_') && !emptyAppendContent.includes('超长热评编号_'), `无新增时不得重吐任何已提供评论: ${emptyAppendContent.slice(0, 300)}`);
+  assertAllRequestsWithinLimits(emptyAppendRes.requests, tightCmtLimits);
 });
 
 await test('D16-bug-probe-rootId-under-tight-budget', 'P1-2 复测与挑刺：小预算下 rootId 读楼中楼首批与带 cursor 续读均完整送达且不混入其他主评论', async () => {
@@ -1951,6 +2027,401 @@ await test('C9-bug-probe-article-cursor-varying-budget', 'P2-2 复测与挑刺�
   assert.equal(reconstructedB, pB, `段2在宽→窄→再宽续读拼接后须无重复无漏字\n期望: ${pB}\n实际: ${reconstructedB}`);
   assert.equal(stripTag(s4Parts[1]), pC);
   assert.equal(stripTag(s4Parts[2]), pD);
+});
+
+// ============================================================================
+// D17. 评论主列表「未送完补送」与送达回执（P1-1 行为修复的覆盖用例）
+// ============================================================================
+
+/** 单通道（hot）评论池通用 mock：按 pagination_str.offset 每 20 条一页。 */
+function setupHotCommentsMock(aid, pool) {
+  onBiliRequest = (url) => {
+    if (url.pathname === '/x/web-interface/view') {
+      return Response.json({ code: 0, data: { aid, bvid: BV, title: 'D17补送探针', cid: aid + 1, duration: 120, pages: [{ page: 1, cid: aid + 1, duration: 120 }] } });
+    }
+    if (url.pathname === '/x/v2/reply/wbi/main') {
+      const pag = JSON.parse(url.searchParams.get('pagination_str') || '{}');
+      const off = pag.offset ? Number(pag.offset) : 0;
+      const slice = pool.slice(off, off + 20);
+      const next = off + 20;
+      const isEnd = next >= pool.length;
+      return Response.json({ code: 0, data: { cursor: { is_end: isEnd, pagination_reply: { next_offset: isEnd ? '' : String(next) } }, replies: slice } });
+    }
+  };
+}
+
+const COMMENT_ID_RE = /\[评论 ([^\]｜]+)｜/g;
+
+/** 发起一轮读取：首轮用 args 调 read_video_feedback，其后按 next_cursor 仅传 cursor 分步（步数受 maxSteps 限制）。
+ *  返回本轮全部工具回执、送达的评论 ID（按出现顺序）与最后产生的游标。
+ *  内置校验：受阻回执「共 N = 已提供 P + 未提供 K」必须自洽（周期内首轮启动时还要求 P 等于本轮此前实际送达数），
+ *  且范围内还有未提供时任何回执不得出现「没有新增」。 */
+async function runReadTurn(text, pageCtx, tag, args, { maxSteps = 0, onReceipt } = {}) {
+  const receipts = [];
+  const ids = [];
+  let steps = 0;
+  let lastCursor;
+  const strictBlocked = args.append === true && !args.cursor;
+  const res = await runTurn(text, (b, i) => {
+    if (i === 0) return chatTool('read_video_feedback', args, `${tag}_0`);
+    const lastTool = [...b.messages].reverse().find((m) => m.role === 'tool');
+    const txt = lastTool?.content ?? '';
+    receipts.push(txt);
+    const providedBefore = ids.length;
+    for (const m of txt.matchAll(COMMENT_ID_RE)) ids.push(m[1]);
+    const bm = /本批共 (\d+) 条匹配原文，已提供 (\d+) 条，还有 (\d+) 条因本轮剩余输入预算不足未能提供/.exec(txt);
+    if (bm) {
+      const [total, provided, remaining] = [Number(bm[1]), Number(bm[2]), Number(bm[3])];
+      assert.equal(total, provided + remaining, `[${tag}] 受阻回执数字应自洽（共=已提供+未提供）: ${txt.slice(0, 300)}`);
+      if (strictBlocked) assert.equal(provided, providedBefore, `[${tag}] 受阻回执「已提供」应为 ${providedBefore}（本周期此前实际送达），实际 ${provided}: ${txt.slice(0, 300)}`);
+      assert(txt.includes('回复「继续」') && txt.includes('append=true'), `[${tag}] 受阻回执应指引「继续」续读: ${txt.slice(0, 300)}`);
+      assert(!txt.includes('没有新增') && !txt.includes('已到可读末尾'), `[${tag}] 受阻回执不得冒充已到末尾: ${txt.slice(0, 300)}`);
+    } else if (/还有 \d+ 条未提供/.test(txt)) {
+      assert(!txt.includes('没有新增'), `[${tag}] 还有未提供时不得说「没有新增」: ${txt.slice(0, 300)}`);
+    }
+    onReceipt?.(txt, receipts.length - 1, providedBefore);
+    const cm = /^next_cursor:\s*(.+)$/m.exec(txt);
+    if (cm && steps < maxSteps) {
+      steps++;
+      lastCursor = cm[1].trim();
+      return chatTool('read_video_feedback', { kind: 'comments', cursor: lastCursor }, `${tag}_${steps}`);
+    }
+    return chatAnswer('本轮读取结束');
+  }, { pageCtx });
+  assert.equal(res.terminal.type, 'done', res.terminal.message);
+  return { res, receipts, ids, lastCursor };
+}
+
+/** 「继续」轮：首轮 append=true（不带 cursor），其后仅传 cursor 分步。 */
+const runAppendContinueTurn = (text, pageCtx, tag, opts = {}) =>
+  runReadTurn(text, pageCtx, tag, { kind: 'comments', append: true, count: 100 }, opts);
+
+/** 断言各 ID 恰好出现一次且完整覆盖目标集合。 */
+function assertEachExactlyOnce(ids, expected, label) {
+  const counts = new Map();
+  for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const dups = [...counts].filter(([, c]) => c > 1).map(([id]) => `${id}×${counts.get(id)}`);
+  assert.deepEqual(dups, [], `${label} 不得重复提供已提供过的评论`);
+  assert.deepEqual([...counts.keys()].sort(), [...expected].sort(), `${label} 应恰好覆盖全部目标各一次`);
+}
+
+/** 断言 ID 的首次出现顺序严格等于楼层顺序（不跳过、不跳到后面批次）。 */
+function assertMonotonicFirstAppearance(ids, expectedOrder, label) {
+  const seen = new Set();
+  const order = [];
+  for (const id of ids) if (!seen.has(id)) { seen.add(id); order.push(id); }
+  assert.deepEqual(order, expectedOrder, `${label} 首次出现顺序应严格按楼层顺序（先未送完、后新增）`);
+}
+
+await test('D17-1-carry-resumes-from-unprovided', '①首批没送完就结束：下一轮「继续」先从未送完处接着提供，不跳到新增、不重复', async () => {
+  const pool = Array.from({ length: 18 }, (_, i) => ({
+    rpid_str: `hh_${i + 1}`,
+    content: { message: `热评内容_${String(i + 1).padStart(3, '0')}_` + '评论观点论述。'.repeat(6) },
+    member: { uname: `作者${i + 1}` },
+    like: 500 - i,
+    rcount: 0,
+    ctime: 1700000000 + i,
+  }));
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1671, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+
+  // 首轮读 12 条、预算只够前几条：不跟 cursor，直接结束
+  const first = await runReadTurn('读一下评论', pageCtx, 'c1', { kind: 'comments', order: 'hot', count: 12 });
+  assert(first.ids.length >= 1 && first.ids.length < 12, `首批应部分送达，实际送达 ${first.ids.length} 条`);
+  assert(/next_cursor:/.test(first.receipts[0]), '首批未送完应保留 next_cursor');
+  assert(/还有 \d+ 条未提供，可带 next_cursor 继续读取/.test(first.receipts[0]) && first.receipts[0].includes('「继续」'), `首批回执应写明剩余与两条续读路径: ${first.receipts[0].slice(0, 300)}`);
+  assert(!first.receipts[0].includes('没有新增'), '首批未送完不得说「没有新增」');
+
+  // 之后每轮用户说「继续」（append=true），直到 18 条全部送达
+  const allIds = [...first.ids];
+  const seen = new Set(allIds);
+  let carryHeadSeen = false;
+  for (let turn = 0; turn < 6 && seen.size < 18; turn++) {
+    const t = await runAppendContinueTurn('继续', pageCtx, `c1_${turn}`, { maxSteps: 10 });
+    if (t.receipts[0].includes('先继续提供上次未送完的')) carryHeadSeen = true;
+    allIds.push(...t.ids);
+    for (const id of t.ids) seen.add(id);
+  }
+  assert(seen.size === 18, `继续几轮后应把 18 条全部送达，实际 ${seen.size}`);
+  assert(carryHeadSeen, '续读回执应说明「先继续提供上次未送完的」');
+  assertEachExactlyOnce(allIds, pool.map((c) => c.rpid_str), '跨轮续读');
+  // 首次出现顺序 = 楼层顺序 1..18：证明从未送完处接着提供，没有跳到新增的 13..18
+  assertMonotonicFirstAppearance(allIds, pool.map((c) => c.rpid_str), '跨轮续读');
+});
+
+await test('D17-2-append-batch-continuation-two-budgets', '②append 批没送完→下一轮续读补完（紧预算 6600 与更紧 6300 两档）', async () => {
+  const buildScenario = async (aid, limits, label) => {
+    const shorts = Array.from({ length: 12 }, (_, i) => ({
+      rpid_str: `hh_${i + 1}`,
+      content: { message: `短评编号_${String(i + 1).padStart(3, '0')}。` },
+      member: { uname: `作者${i + 1}` },
+      like: 900 - i,
+      rcount: 0,
+      ctime: 1700000000 + i,
+    }));
+    const longs = Array.from({ length: 8 }, (_, i) => ({
+      rpid_str: `hh_${13 + i}`,
+      content: { message: `超长热评编号_${String(13 + i).padStart(3, '0')}_` + '评论观点论述。'.repeat(12) },
+      member: { uname: `作者${13 + i}` },
+      like: 100 - i,
+      rcount: 0,
+      ctime: 1700000000 + 12 + i,
+    }));
+    setupEnv({ limits });
+    setupHotCommentsMock(aid, [...shorts, ...longs]);
+    const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+    // 首批 12 条在小预算下往往一轮送不完；此后每轮「继续」（append=true），直到 20 条全部送达各一次
+    const first = await runReadTurn('先读热评', pageCtx, 's_a', { kind: 'comments', order: 'hot', count: 12 });
+    assert(first.ids.length >= 1, `${label} 首批应送达部分评论`);
+    assertAllRequestsWithinLimits(first.res.requests, limits);
+    const allIds = [...first.ids];
+    const seen = new Set(allIds);
+    let carryHeadSeen = false;
+    let completionSeen = false;
+    for (let turn = 0; turn < 8 && seen.size < 20; turn++) {
+      const t = await runAppendContinueTurn('继续', pageCtx, `s_${turn}`, { maxSteps: 10 });
+      assertAllRequestsWithinLimits(t.res.requests, limits);
+      if (t.receipts[0].includes('先继续提供上次未送完的')) carryHeadSeen = true;
+      for (const rc of t.receipts) if (rc.includes('已全部提供完')) completionSeen = true;
+      allIds.push(...t.ids);
+      for (const id of t.ids) seen.add(id);
+    }
+    assert(seen.size === 20, `${label} 续读后应把 12+8 条全部送达，实际 ${seen.size}`);
+    assert(carryHeadSeen, `${label} 续读回执应说明「先继续提供上次未送完的」`);
+    assert(completionSeen, `${label} 补送完成回执应体现「已全部提供完」`);
+    assertEachExactlyOnce(allIds, [...shorts, ...longs].map((c) => c.rpid_str), `${label} 跨轮续读`);
+    assertMonotonicFirstAppearance(allIds, [...shorts, ...longs].map((c) => c.rpid_str), `${label} 跨轮续读`);
+  };
+  await buildScenario(1672, { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 }, '6600 档');
+  await buildScenario(1673, { contextWindow: 18_000, maxInputTokens: 6300, maxOutputTokens: 1024 }, '6300 档');
+});
+
+await test('D17-3-wide-budget-single-call-unchanged', '③宽松预算（16000）一轮读完：请求序列与回执文字与改前相同', async () => {
+  const pool = Array.from({ length: 8 }, (_, i) => ({
+    rpid_str: `hh_${i + 1}`,
+    content: { message: `超长热评编号_${String(i + 1).padStart(3, '0')}_` + '评论观点论述。'.repeat(12) },
+    member: { uname: `作者${i + 1}` },
+    like: 100 - i,
+    rcount: 0,
+    ctime: 1700000000 + i,
+  }));
+  const wideLimits = { contextWindow: 30_000, maxInputTokens: 16000, maxOutputTokens: 2048 };
+  setupEnv({ limits: wideLimits });
+  setupHotCommentsMock(1674, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const { res, receipts, ids } = await runReadTurn('读一下全部评论', pageCtx, 'w1', { kind: 'comments', order: 'hot', count: 100 });
+  assert.equal(res.requests.length, 2, `宽松预算应一次工具调用加一次回答（请求序列与改前相同），实际 ${res.requests.length} 个请求`);
+  assert.equal(ids.length, 8, '应送达全部 8 条');
+  const txt = receipts[0];
+  assert(txt.includes('本批提供 8 / 8 条匹配原文。'), `全量送达回执应与改前逐字相同: ${txt.slice(0, 300)}`);
+  assert(!txt.includes('还有') && !txt.includes('未提供'), `一次读完不得出现「未送完」说明: ${txt.slice(0, 300)}`);
+  assert(!txt.includes('next_cursor:'), '一次读完不应有 next_cursor');
+});
+
+await test('D17-4-keyword-partial-then-carry', '④带关键词同样成立：范围数字自洽，续读只补送关键词范围内未送完的', async () => {
+  const pool = [
+    ...Array.from({ length: 12 }, (_, i) => ({
+      rpid_str: `m_${String(i + 1).padStart(2, '0')}`,
+      content: { message: `关键词命中评论_${String(i + 1).padStart(2, '0')}_` + '围绕该话题展开论述。'.repeat(8) },
+      member: { uname: `作者${i + 1}` },
+      like: 500 - i,
+      rcount: 0,
+      ctime: 1700000000 + i,
+    })),
+    ...Array.from({ length: 18 }, (_, i) => ({
+      rpid_str: `n_${String(i + 1).padStart(2, '0')}`,
+      content: { message: `普通闲聊评论_${String(i + 1).padStart(2, '0')}_与该话题无关的日常发言。` },
+      member: { uname: `路人${i + 1}` },
+      like: 5,
+      rcount: 0,
+      ctime: 1700000000 + 100 + i,
+    })),
+  ];
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1675, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const first = await runReadTurn('找提到关键词命中的评论', pageCtx, 'k1', { kind: 'comments', order: 'hot', count: 100, keyword: '关键词命中' }, { maxSteps: 2 });
+  const m1 = /本批提供 (\d+) \/ 12 条匹配原文。/.exec(first.receipts[0]);
+  assert(m1, `关键词范围内应按 12 条计: ${first.receipts[0].slice(0, 300)}`);
+  const p1 = /还有 (\d+) 条未提供，可带 next_cursor 继续读取/.exec(first.receipts[0]);
+  assert(p1 && Number(m1[1]) + Number(p1[1]) === 12, `数字应自洽（共 12 = 已提供 ${m1?.[1]} + 未提供 ${p1?.[1]}）`);
+
+  const allIds = [...first.ids];
+  const seen = new Set(allIds);
+  for (let turn = 0; turn < 6 && seen.size < 12; turn++) {
+    const t = await runAppendContinueTurn('继续', pageCtx, `k_${turn}`, { maxSteps: 10 });
+    if (turn === 0) assert(t.receipts[0].includes('先继续提供上次未送完的'), `续读回执应说明先补送未送完: ${t.receipts[0].slice(0, 300)}`);
+    allIds.push(...t.ids);
+    for (const id of t.ids) seen.add(id);
+  }
+  assert(seen.size === 12, `关键词范围内 12 条应全部送达，实际 ${seen.size}`);
+  assertEachExactlyOnce(allIds, pool.filter((c) => c.rpid_str.startsWith('m_')).map((c) => c.rpid_str), '关键词范围续读');
+  assert(!allIds.some((id) => id.startsWith('n_')), '不匹配关键词的评论不得送出');
+});
+
+await test('D17-5-legacy-cursor-cross-turn-still-works', '⑤上一轮留下的旧游标不带 append 跨轮仍有效；游标轮送达也落盘（读完后再 append 是「没有新增」）', async () => {
+  const pool = Array.from({ length: 12 }, (_, i) => ({
+    rpid_str: `hh_${i + 1}`,
+    content: { message: `超长热评编号_${String(i + 1).padStart(3, '0')}_` + '评论观点论述。'.repeat(10) },
+    member: { uname: `作者${i + 1}` },
+    like: 300 - i,
+    rcount: 0,
+    ctime: 1700000000 + i,
+  }));
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1676, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+
+  // 首轮只读一步并保存游标，不跟完
+  const first = await runReadTurn('读评论', pageCtx, 'g1', { kind: 'comments', order: 'hot', count: 12 });
+  const cm = /^next_cursor:\s*(.+)$/m.exec(first.receipts[0]);
+  assert(cm, '首批应留下游标');
+  const allIds = [...first.ids];
+  const seen = new Set(allIds);
+
+  // 之后各轮模型只带旧游标（不带 append），跨轮仍有效，直到 12 条全部送达
+  let cursor = cm[1].trim();
+  for (let turn = 0; turn < 6 && seen.size < 12; turn++) {
+    const t = await runReadTurn('接着读上次没读完的', pageCtx, `g_${turn}`, { kind: 'comments', cursor }, { maxSteps: 10 });
+    assert(!/游标与本次资料|游标已失效/.test(t.receipts[0]), `旧游标跨轮不应失效: ${t.receipts[0].slice(0, 200)}`);
+    allIds.push(...t.ids);
+    for (const id of t.ids) seen.add(id);
+    if (t.lastCursor) cursor = t.lastCursor;
+  }
+  assert(seen.size === 12, `游标续读应把 12 条全部送达，实际 ${seen.size}`);
+  assertEachExactlyOnce(allIds, pool.map((c) => c.rpid_str), '旧游标跨轮续读');
+  assertMonotonicFirstAppearance(allIds, pool.map((c) => c.rpid_str), '旧游标跨轮续读');
+
+  // 游标轮的送达已落盘：全部提供完之后再 append，应是「没有新增」且不重吐
+  const empty = await runAppendContinueTurn('还有更多吗', pageCtx, 'g_empty');
+  assert(empty.receipts[0].includes('本批没有新增评论，已到可读末尾。'), `全部送达后再 append 应保持原有回执: ${empty.receipts[0].slice(0, 300)}`);
+  assert.equal(empty.ids.length, 0, '无新增且无未送完时不得重吐任何评论');
+});
+
+await test('D17-6-legacy-snapshot-without-pending-field', '⑥升级前旧快照（无 pendingIds 字段）续读不重吐已提供评论，只提供新增', async () => {
+  const pool = Array.from({ length: 20 }, (_, i) => ({
+    rpid_str: `hh_${i + 1}`,
+    content: { message: `热评内容_${String(i + 1).padStart(3, '0')}_` + '评论观点论述。'.repeat(6) },
+    member: { uname: `作者${i + 1}` },
+    like: 500 - i,
+    rcount: 0,
+    ctime: 1700000000 + i,
+  }));
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1677, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const first = await runReadTurn('读评论', pageCtx, 'l1', { kind: 'comments', order: 'hot', count: 12 });
+  assert(first.ids.length >= 1, '首批应送达部分评论');
+
+  // 模拟升级前的旧快照：抹掉新字段
+  const sess = localStore.get('ps.s.qa');
+  assert(sess?.videoFeedback?.length, '快照应已落盘');
+  for (const item of sess.videoFeedback) if (item.comments) delete item.comments.pendingIds;
+  localStore.set('ps.s.qa', sess);
+
+  // 续读按「没有已知的未送完」处理：只提供新增（13..20），绝不能把已提供过的（乃至没提供过的旧条目）当成未送完重吐
+  const newIds = Array.from({ length: 8 }, (_, i) => `hh_${13 + i}`);
+  const allIds = [...first.ids];
+  const seen = new Set(allIds);
+  for (let turn = 0; turn < 6 && !newIds.every((id) => seen.has(id)); turn++) {
+    const t = await runAppendContinueTurn('继续', pageCtx, `l_${turn}`, { maxSteps: 10 });
+    assert(t.ids.every((id) => Number(id.slice(3)) >= 13), `旧快照续读只能提供新增（13..20），实际: ${t.ids.join(',')}`);
+    allIds.push(...t.ids);
+    for (const id of t.ids) seen.add(id);
+  }
+  assert(newIds.every((id) => seen.has(id)), `旧快照续读应送达本次新增的 8 条，实际: ${[...seen].join(',')}`);
+  // 每条至多一次：已提供过的 1..12（含未送完的 4..12）不得重吐；4..12 按旧口径被跳过，不在覆盖范围
+  const counts = new Map();
+  for (const id of allIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+  assert.deepEqual([...counts].filter(([, c]) => c > 1).map(([id]) => id), [], '旧快照续读不得重复提供任何评论');
+});
+
+await test('D17-7-no-new-no-pending-receipt-unchanged', '⑦没有新增、也没有未送完时回执逐字不变，且不重吐', async () => {
+  const pool = Array.from({ length: 12 }, (_, i) => ({
+    rpid_str: `hh_${i + 1}`,
+    content: { message: `短评编号_${String(i + 1).padStart(3, '0')}。` },
+    member: { uname: `作者${i + 1}` },
+    like: 900 - i,
+    rcount: 0,
+    ctime: 1700000000 + i,
+  }));
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1678, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const first = await runReadTurn('读评论', pageCtx, 'n1', { kind: 'comments', order: 'hot', count: 12 });
+  assert(first.receipts[0].includes('本批提供 12 / 12 条匹配原文。'), `首批应一次读完: ${first.receipts[0].slice(0, 200)}`);
+  const second = await runAppendContinueTurn('还有新评论吗', pageCtx, 'n2');
+  assert(second.receipts[0].includes('本批没有新增评论，已到可读末尾。'), `无新增回执应逐字不变: ${second.receipts[0].slice(0, 300)}`);
+  assert.equal(second.ids.length, 0, '不得重吐任何评论');
+});
+
+await test('D17-8-threads-not-split-when-segmented', '⑧带楼中楼的评论分步读取（跨轮用 append=true 续读、楼层被拆到两轮）：先接着读上次未送完的回复、楼层不被拆散，回复一条不丢不重', async () => {
+  const pool = Array.from({ length: 8 }, (_, i) => ({
+    rpid_str: `rt_${i + 1}`,
+    content: { message: `主楼论述_${String(i + 1).padStart(2, '0')}_` + '主楼观点阐述。'.repeat(6) },
+    member: { uname: `楼主${i + 1}` },
+    like: 800 - i,
+    rcount: 3,
+    ctime: 1700000000 + i,
+    replies: Array.from({ length: 3 }, (_, j) => ({
+      rpid_str: `rt_${i + 1}_r${j + 1}`,
+      root_str: `rt_${i + 1}`,
+      parent_str: `rt_${i + 1}`,
+      content: { message: `回复_${String(i + 1).padStart(2, '0')}_第${j + 1}条：回复观点补充。` },
+      member: { uname: `回复者${j + 1}` },
+      like: 10 - j,
+      ctime: 1700000100 + j,
+    })),
+  }));
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  setupEnv({ limits: tightLimits });
+  setupHotCommentsMock(1679, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+  const allExpected = pool.flatMap((root) => [root.rpid_str, ...root.replies.map((r) => r.rpid_str)]);
+  // 单个楼层放不进本轮剩余预算时按完整记录跨步切分（与 C10 一致）；因此逐条回执断言：
+  // 同一楼层的各行在同一回执内必须连续出现（不与其他楼层交错、不拆散），跨轮不丢不重由全局断言保证。
+  const checkThreadIntegrity = (txt, label) => {
+    const rowIds = [...txt.matchAll(COMMENT_ID_RE)].map((m) => m[1]);
+    const byThread = new Map();
+    rowIds.forEach((id, index) => {
+      const thread = id.includes('_r') ? id.split('_r')[0] : id;
+      if (!byThread.has(thread)) byThread.set(thread, []);
+      byThread.get(thread).push(index);
+    });
+    for (const [thread, indices] of byThread) {
+      assert(indices[indices.length - 1] - indices[0] + 1 === indices.length, `${label} 楼 ${thread} 的行被打散：位置 ${indices.join(',')}`);
+    }
+  };
+
+  const first = await runReadTurn('读带回复的热评', pageCtx, 't1', { kind: 'comments', order: 'hot', count: 8 }, {
+    maxSteps: 2,
+    onReceipt: (txt) => checkThreadIntegrity(txt, '首轮'),
+  });
+  const allIds = [...first.ids];
+  const seen = new Set(allIds);
+  // 跨轮一律用 append=true 续读（不带 cursor），且每轮最多跟 2 步 cursor：
+  // 让楼层（主评论与回复）必然被拆到不同轮次，验证下一轮先接着补送拆开的回复、顺序不乱。
+  for (let turn = 0; turn < 14 && seen.size < 32; turn++) {
+    const t = await runReadTurn('继续', pageCtx, `t_${turn}`, { kind: 'comments', append: true, count: 100 }, {
+      maxSteps: 2,
+      onReceipt: (txt) => checkThreadIntegrity(txt, `续读第 ${turn + 1} 轮`),
+    });
+    if (turn === 0 && first.ids.length < 32) {
+      assert(t.receipts[0].includes('先继续提供上次未送完的'), `拆楼的续读应先补送上次未送完的回复: ${t.receipts[0].slice(0, 300)}`);
+    }
+    allIds.push(...t.ids);
+    for (const id of t.ids) seen.add(id);
+  }
+  assert(seen.size === 32, `分步读取应把 8 楼 + 24 条回复全部送达，实际 ${seen.size}`);
+  assertEachExactlyOnce(allIds, allExpected, '楼中楼分步读取');
+  // 主评论先于其回复、回复按 r1→r3 顺序出现、下一主评论再其后：首次出现顺序严格等于楼层顺序
+  assertMonotonicFirstAppearance(allIds, allExpected, '楼中楼分步读取');
 });
 
 // ---- 汇总结果 ----
