@@ -694,10 +694,14 @@ async function test(id, fn) {
     assert.equal(threadCalls.length, 0, '普通读取不发楼中楼请求');
     assert(seenReceipt.includes('按热门与近期混合排序'), `回执保留基线覆盖文案：${seenReceipt.slice(0, 200)}`);
     assert(seenReceipt.includes('[评论 '), '回执带原文样本行');
+    assert(!seenReceipt.includes('未登录') && !seenReceipt.includes('请向用户明确说明'), `登录态未知时回执不带未登录事实或指令：${seenReceipt.slice(0, 200)}`);
     const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
     assert.equal(snapshot.key, `comments:${AID}:mixed`);
     assert.equal(snapshot.full, undefined, '普通读取不写读全状态');
     assert.equal(snapshot.readCount, 100);
+    assert.ok(snapshot.guest !== true, '登录态未知时 guest 标记不为 true');
+    assert.ok(!snapshot.coverage.includes('未登录') && !snapshot.coverage.includes('请向用户明确说明'), '登录态未知时 coverage 不含未登录事实');
+    assert.ok(snapshot.warnings.every((text) => !text.includes('请向用户明确说明')), '登录态未知时 warnings 不含指令');
   });
 }
 
@@ -807,10 +811,12 @@ async function test(id, fn) {
     const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.readCount, 42);
-    // coverage 只写事实（界面显示），转述指令只在 warnings（只进回执）
+    // coverage 只写事实（界面显示），转述指令不进快照（coverage/warnings 都会显示给用户），
+    // 由模型侧入口按 guest 标记追加；读全回执与最终证据已在前述断言中验证带事实与指令。
     assert.ok(snapshot.coverage.includes('B站当前未登录，未登录状态下无法获取全部评论'), `coverage 应含事实：${snapshot.coverage.slice(0, 200)}`);
     assert.ok(!snapshot.coverage.includes('请向用户明确说明'), 'coverage 不得包含面向模型的指令句');
-    assert.ok(snapshot.warnings.some((text) => text.includes('请向用户明确说明这一点')), 'warnings 应携带转述指令');
+    assert.ok(snapshot.warnings.every((text) => !text.includes('请向用户明确说明')), 'warnings 不得包含面向模型的指令句');
+    assert.equal(snapshot.guest, true, 'guest 标记应为 true（模型侧入口据此追加指令）');
     assert.ok(snapshot.coverage.includes('未登录可读范围已读完'), '读全 coverage 抬头限定到未登录可读范围');
     assert.ok(!snapshot.coverage.includes('全量读取完成'), '未登录 coverage 不得再以「全量读取完成」抬头');
   });

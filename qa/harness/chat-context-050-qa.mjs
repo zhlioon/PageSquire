@@ -2424,6 +2424,73 @@ await test('D17-8-threads-not-split-when-segmented', '⑧带楼中楼的评论�
   assertMonotonicFirstAppearance(allIds, allExpected, '楼中楼分步读取');
 });
 
+// ============================================================================
+// D18. 未登录普通评论读取的等价性用例（chat Port 白盒）。
+// ============================================================================
+
+await test('D18-guest-note-not-in-snapshot', '未登录普通评论读取：当轮回执带事实与转述指令（与改前等价），快照 coverage/warnings 不含指令、guest=true，下一轮请求不再出现指令', async () => {
+  // 登录态（已登录时随签名密钥缓存 30 分钟）是主实例里先前用例留下的模块级缓存，
+  // 未登录口径需要一个缓存干净的新 bundle 实例（mkListener 后注册覆盖先注册，之后无其他用例）。
+  const guestBundle = await build({
+    stdin: {
+      contents: `
+export { registerChatPort } from './src/background/chat';
+export const instanceId = 'guest-note';
+`,
+      resolveDir: root,
+      loader: 'ts',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
+  });
+  const guestMod = await import(
+    `data:text/javascript;base64,${Buffer.from(guestBundle.outputFiles[0].text).toString('base64')}`
+  );
+  guestMod.registerChatPort();
+
+  wbiData.isLogin = false;
+  const pool = Array.from({ length: 6 }, (_, i) => ({
+    rpid_str: `hh_${i + 1}`,
+    content: { message: `未登录探针短评_${String(i + 1).padStart(2, '0')}。` },
+    member: { uname: `作者${i + 1}` },
+    like: 900 - i,
+    rcount: 0,
+    ctime: 1700000000 + i,
+  }));
+  const wideLimits = { contextWindow: 120_000, maxInputTokens: 90_000, maxOutputTokens: 2048 };
+  setupEnv({ limits: wideLimits });
+  setupHotCommentsMock(1687, pool);
+  const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
+
+  const first = await runTurn('读一下评论', (b, i) => {
+    if (i === 0) return chatTool('read_video_feedback', { kind: 'comments', order: 'hot', count: 6 }, 'g_0');
+    const txt = b.messages.find((m) => m.tool_call_id === 'g_0').content;
+    // 给模型的回执：事实 + 指令（与改前 warnings 携带指令时的文字等价）
+    assert(txt.includes('B站当前未登录，未登录状态下无法获取全部评论'), `回执应带未登录事实: ${txt.slice(0, 400)}`);
+    assert(txt.includes('登录 B 站后可读取全部'), '回执应说明登录后可读取全部');
+    assert(txt.includes('请向用户明确说明这一点'), '回执应带转述指令');
+    // 快照：coverage/warnings 都不含指令（它们会显示给用户）；guest 标记为 true
+    const snap = localStore.get('ps.s.qa').videoFeedback.at(-1);
+    assert.ok(!snap.coverage.includes('请向用户明确说明'), `快照 coverage 不得包含指令: ${snap.coverage}`);
+    assert.ok(snap.warnings.every((w) => !w.includes('请向用户明确说明')), `快照 warnings 不得包含指令: ${snap.warnings.join(' | ')}`);
+    assert.equal(snap.guest, true, 'guest 标记应为 true');
+    assert.ok(snap.coverage.includes('B站当前未登录，未登录状态下无法获取全部评论'), '快照 coverage 保留事实说明');
+    return chatAnswer('第一批评论读完');
+  }, { pageCtx });
+  assert.equal(first.terminal.type, 'done', first.terminal.message);
+
+  // 第二轮：历史工具回执不重发，且指令已不进快照（目录按需模式下下一轮请求不再出现指令）；
+  // 当轮的转述由回执承担（上文已断言），快照里不再有任何残留指令文本。
+  const second = await runTurn('总结一下', (b, i) => {
+    if (i === 0) {
+      const txt = allText(b);
+      assert(!txt.includes('请向用户明确说明这一点'), '下一轮请求不得重发转述指令（历史回执不重发、快照不携带）');
+      return chatAnswer('总结完成');
+    }
+    return chatAnswer('总结完成');
+  }, { pageCtx });
+  assert.equal(second.terminal.type, 'done', second.terminal.message);
+});
+
 // ---- 汇总结果 ----
 const passed = results.filter((r) => r.ok).length;
 const failed = results.filter((r) => !r.ok);
