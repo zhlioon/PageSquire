@@ -609,10 +609,10 @@ export function videoFeedbackCatalog(snapshot: VideoFeedbackSnapshot): string {
   const full = snapshot.full;
   const resume = full && snapshot.complete === false
     ? snapshot.kind === 'danmaku'
-      ? `；读全未完成（已读 ${full.doneUnits.length}/${full.totalUnits} 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读`
+      ? `读全未完成（已读 ${full.doneUnits.length}/${full.totalUnits} 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读`
       : full.threadIds
-        ? `；读全未完成（楼中楼已读完 ${full.doneUnits.length}/${full.totalUnits} 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读`
-        : '；读全未完成（主评论尚未读完），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'
+        ? `读全未完成（楼中楼已读完 ${full.doneUnits.length}/${full.totalUnits} 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读`
+        : '读全未完成（主评论尚未读完），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'
     : '';
   return `${snapshot.title.slice(0, 180)}（${snapshot.bvid} / ${type}）已存 ${snapshot.records.length} 条原文，匹配 ${snapshot.matchedCount} 条${total}${range}${partial}。${resume}`;
 }
