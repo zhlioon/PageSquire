@@ -364,7 +364,7 @@ async function test(id, fn) {
   });
   await test('dan-资料目录行-续读轮system带未读完进度与续读参数', () => {
     assert(systemAtResumeRequest.includes('【资料目录】'), '续读轮 system 应带资料目录');
-    assert(systemAtResumeRequest.includes('；读全未完成（已读 24/60 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读'),
+    assert(systemAtResumeRequest.includes('。读全未完成（已读 24/60 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读'),
       `目录行应以条件句标出断点进度与续读参数：${systemAtResumeRequest.slice(systemAtResumeRequest.indexOf('【资料目录】'), systemAtResumeRequest.indexOf('【资料目录】') + 420)}`);
   });
 }
@@ -697,7 +697,7 @@ function setupCommentFixture(mainPages, withThreads, threadPageCount) {
   });
   await test('cmt-资料目录行-续读轮system带楼进度与续读参数', () => {
     assert(systemAtResumeRequest.includes('【资料目录】'), '续读轮 system 应带资料目录');
-    assert(systemAtResumeRequest.includes('；读全未完成（楼中楼已读完 20/50 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'),
+    assert(systemAtResumeRequest.includes('。读全未完成（楼中楼已读完 20/50 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'),
       `目录行应以条件句标出断点进度与续读参数：${systemAtResumeRequest.slice(systemAtResumeRequest.indexOf('【资料目录】'), systemAtResumeRequest.indexOf('【资料目录】') + 420)}`);
   });
 }
@@ -919,7 +919,7 @@ await test('目录-未读完评论楼清单已确定-带楼进度与续读参数
   const line = videoFeedbackCatalog(snapshot);
   assert.equal(line,
     '目录行验证视频（BV1RESUMEC / 视频评论）已存 0 条原文，匹配 3000 条，视频共 900 条评论（含楼中楼），可读范围和已存原文有限。' +
-    '；读全未完成（楼中楼已读完 54/112 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读',
+    '读全未完成（楼中楼已读完 54/112 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读',
     `目录行应以条件句追加续读提示且原有部分逐字不变：${line}`);
 });
 
@@ -929,7 +929,7 @@ await test('目录-未读完评论楼清单未确定-带主评论未读完提示
       throttled: false, batches: 1, notes: [], readCount: 440 },
   });
   const line = videoFeedbackCatalog(snapshot);
-  assert(line.endsWith('；读全未完成（主评论尚未读完），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'),
+  assert(line.endsWith('。读全未完成（主评论尚未读完），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'),
     `楼清单未确定应以条件句提示主评论尚未读完：${line}`);
   assert(!line.includes('楼中楼已读完'), '楼清单未确定时不得出现楼进度');
 });
@@ -942,7 +942,7 @@ await test('目录-未读完弹幕-带分段进度与续读参数', () => {
       failedUnits: [], blockedUnits: [25], throttled: true, batches: 1, notes: [], readCount: 1791 },
   });
   const line = videoFeedbackCatalog(snapshot);
-  assert(line.endsWith('；读全未完成（已读 24/40 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读'),
+  assert(line.endsWith('。读全未完成（已读 24/40 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读'),
     `弹幕目录行应以条件句带分段进度与续读参数：${line}`);
 });
 
