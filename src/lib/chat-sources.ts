@@ -602,7 +602,19 @@ export function videoFeedbackCatalog(snapshot: VideoFeedbackSnapshot): string {
     ? snapshot.totals?.danmaku !== undefined ? `，视频共 ${snapshot.totals.danmaku} 条弹幕` : ''
     : snapshot.totals?.comments !== undefined ? `，视频共 ${snapshot.totals.comments} 条评论（含楼中楼）` : '';
   const partial = !snapshot.complete || snapshot.truncated || snapshot.sampled ? '，可读范围和已存原文有限' : '';
-  return `${snapshot.title.slice(0, 180)}（${snapshot.bvid} / ${type}）已存 ${snapshot.records.length} 条原文，匹配 ${snapshot.matchedCount} 条${total}${range}${partial}。`;
+  // 读全快照未读完时在行尾追加给模型的续读提示（下一轮请求里模型看不到上一轮的工具回执，
+  // 资料目录需要直接给出断点进度与续读参数）。资料目录只进模型请求，不显示在界面上。
+  // 用条件句而非命令句：这一行会留在之后每一次请求的 system 里，避免用户没有要求继续时
+  // 模型也主动续读。
+  const full = snapshot.full;
+  const resume = full && snapshot.complete === false
+    ? snapshot.kind === 'danmaku'
+      ? `；读全未完成（已读 ${full.doneUnits.length}/${full.totalUnits} 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读`
+      : full.threadIds
+        ? `；读全未完成（楼中楼已读完 ${full.doneUnits.length}/${full.totalUnits} 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读`
+        : '；读全未完成（主评论尚未读完），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'
+    : '';
+  return `${snapshot.title.slice(0, 180)}（${snapshot.bvid} / ${type}）已存 ${snapshot.records.length} 条原文，匹配 ${snapshot.matchedCount} 条${total}${range}${partial}。${resume}`;
 }
 
 function orderCommentRecordsByThread(records: VideoFeedbackRecord[]): Array<{ record: VideoFeedbackRecord; threadId: string }> {

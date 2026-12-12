@@ -36,6 +36,11 @@ export interface FullFeedbackReadResult {
 
 const SEGMENT_SPAN = 360;
 
+/** 自动续读说明（只进给模型的回执，不写进快照任何字段）：同视频的读全快照未读完时，
+ *  产品不论模型本轮有没有带 append 一律从断点接着读；下一轮请求里模型看不到上一轮的
+ *  工具回执，需要这句事实说明没有发生重读。模型自己带 append=true 时不追加（回执逐字不变）。 */
+const AUTO_RESUME_NOTICE = '该视频有未读完的读全进度，本次已从断点接着读，没有从头重读。';
+
 function segmentOf(position: number | undefined): number {
   return Math.max(1, Math.floor((position ?? 0) / SEGMENT_SPAN) + 1);
 }
@@ -277,10 +282,15 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
         continue: true as const,
       };
     }
+    // 同视频同分P的读全快照未读完时，不论模型本轮有没有带 append 一律从断点续读：
+    // 下一轮请求里模型看不到上一轮的工具回执（「继续」能否成立不能依赖模型主动带 append=true），
+    // 不带 append 的调用若按从头开始处理会重新扫全部分段并覆盖原进度。
+    // 旧快照已读完或没有旧快照时仍从头开始，行为不变。
+    const autoResumed = !!previousFull && !deps.append && previousFull.complete === false;
     const request: VideoFeedbackRequest = {
       ref: deps.bili, url: deps.url, title: deps.title, kind: 'danmaku', full: true, append: deps.append,
     };
-    const { snapshot, addedRecords } = await readBiliFeedbackFull(request, deps.append ? previousFull : undefined, deps.signal);
+    const { snapshot, addedRecords } = await readBiliFeedbackFull(request, deps.append || autoResumed ? previousFull : undefined, deps.signal);
     deps.signal?.throwIfAborted();
     const state = snapshot.full!;
     // S1：读全状态记住首次读全时的问题；后续批次（含新一轮对话里的「继续」）沿用，
@@ -327,10 +337,11 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
     if (!updated) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
     if (!snapshot.complete) {
       // A3/C6：进度说明在前，预算内尽量带上本批笔记，参数提示固定放最后。
+      // 自动续读（模型没有带 append、由产品判定接着读）时在最前面加一句事实说明。
       const sections = progressSections(snapshot, state);
       const batchNotes = state.notes.filter((note) => note.batch === state.batches && note.text !== null)
         .map((note) => `[第 ${note.batch} 批｜${note.label}] ${note.text}`);
-      let parts: string[] = [sections.heading, ...sections.body];
+      let parts: string[] = [...(autoResumed ? [AUTO_RESUME_NOTICE] : []), sections.heading, ...sections.body];
       for (const note of batchNotes) {
         const candidate = [...parts, note, sections.hint].join('\n\n');
         if (!deps.fitsResult(candidate)) break;
@@ -338,7 +349,8 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
       }
       return { receipt: [...parts, sections.hint].join('\n\n'), continue: true, session: updated };
     }
-    return { receipt: await finalEvidence(deps, snapshot, state, budget, fits), continue: true, session: updated };
+    const evidence = await finalEvidence(deps, snapshot, state, budget, fits);
+    return { receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
   });
 }
 
@@ -582,10 +594,14 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
         continue: true as const,
       };
     }
+    // 与弹幕读全一致：同视频的读全快照未读完时，不论模型本轮有没有带 append 一律从断点续读，
+    // 避免下一轮「继续」被当成从头开始（重新扫主评论两路、重读楼中楼并覆盖原进度）；
+    // 旧快照已读完或没有旧快照时仍从头开始，行为不变。
+    const autoResumed = !!previousFull && !deps.append && previousFull.complete === false;
     const request: VideoFeedbackRequest = {
       ref: deps.bili, url: deps.url, title: deps.title, kind: 'comments', full: true, append: deps.append,
     };
-    const { snapshot, addedRecords, login } = await readCommentsFull(request, deps.append ? previousFull : undefined, deps.signal);
+    const { snapshot, addedRecords, login } = await readCommentsFull(request, deps.append || autoResumed ? previousFull : undefined, deps.signal);
     deps.signal?.throwIfAborted();
     const state = snapshot.full!;
     // 与弹幕读全一致：读全状态记住首次读全时的问题，后续批次（含新一轮对话里的「继续」）沿用。
@@ -628,10 +644,11 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
     if (!updated) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
     if (!snapshot.complete) {
       // 进度说明在前，预算内尽量带上本批笔记，参数提示固定放最后（收尾轮可能原样展示给用户）。
+      // 自动续读（模型没有带 append、由产品判定接着读）时在最前面加一句事实说明。
       const sections = commentProgressSections(snapshot, state, login);
       const batchNotes = state.notes.filter((note) => note.batch === state.batches && note.text !== null)
         .map((note) => `[第 ${note.batch} 批｜${note.label}] ${note.text}`);
-      let parts: string[] = [sections.heading, ...sections.body];
+      let parts: string[] = [...(autoResumed ? [AUTO_RESUME_NOTICE] : []), sections.heading, ...sections.body];
       for (const note of batchNotes) {
         const candidate = [...parts, note, sections.hint].join('\n\n');
         if (!deps.fitsResult(candidate)) break;
@@ -639,6 +656,7 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
       }
       return { receipt: [...parts, sections.hint].join('\n\n'), continue: true, session: updated };
     }
-    return { receipt: await commentFinalEvidence(deps, snapshot, state, question, budget, fits, login), continue: true, session: updated };
+    const evidence = await commentFinalEvidence(deps, snapshot, state, question, budget, fits, login);
+    return { receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
   });
 }
