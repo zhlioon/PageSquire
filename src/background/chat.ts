@@ -6,13 +6,14 @@
 // 工具、不启用联网搜索，仅本次追加收尾指示让模型直接作答；收尾轮响应带凭空工具调用一律
 // 不执行（否则会无限循环烧请求），有文字按文字收尾、零文字回落回执；收尾失败回落为回执即
 // 最终回复。DeepSeek 路由下达上限保持基线行为（回执即回复），不进收尾轮。
-import type { BiliStampState, ChatMessage, NoteCardData, SearchSource, SearchTrace, Session, Settings } from '../shared/types';
+import type { BiliStampState, ChatMessage, NoteCardData, PageSourceRecord, SearchSource, SearchTrace, Session, Settings } from '../shared/types';
 import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
 import { formatQuoteFollowups } from '../shared/quote-followups';
 import { getSettings, getPageSources, type PageSourceMap } from '../shared/storage';
 import { LONG_TEXT_THRESHOLD } from '../shared/constants';
 import { buildPageBrief } from '../lib/page-brief';
+import { generatePageSummary, PAGE_SUMMARY_TIMEOUT_MS, shouldGeneratePageSummary } from '../lib/page-summary';
 import { streamChat, fitsLlmRequest, isDeepSeekFlashResponses, LlmConfigError, LlmInputBudgetError, type LlmChatMessage, type LlmToolDef, type LlmToolCall, type StreamDoneMeta } from '../lib/llm';
 import { fitRecentChatHistory, resolveChatBudget } from '../lib/chat-budget';
 import {
@@ -37,7 +38,7 @@ import {
 import { llmOrigin } from '../lib/origin';
 import { runDanmakuFullRead, runCommentsFullRead } from '../lib/chat-feedback-full';
 import { collectSources, normalizeSourceUrl } from '../lib/context';
-import { replaceMessageByMid, setSessionSubtitle, setSessionVideoFeedback, withSessionLock, renameSession, getSession, findDefaultNoteCard } from '../lib/sessions';
+import { replaceMessageByMid, setSessionSubtitle, setSessionVideoFeedback, withSessionLock, renameSession, getSession, findDefaultNoteCard, patchPageSourceRecord } from '../lib/sessions';
 import { enqueueTask, saveNoteCard } from '../lib/pipeline';
 import { normalizeNoteTags } from '../shared/note-tags';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
@@ -363,6 +364,44 @@ async function inspectPage(tabId: number, target: 'playlist' | 'stats'): Promise
     return null;
   } finally {
     if (timer) clearTimeout(timer);
+  }
+}
+
+// ---- R7 模型概要：无章节结构长文的后台一次生成（不阻塞提问轮；失败置 failed 节流） ----
+
+/** SW 内存在途表：同会话同页只跑一份生成（并发提问不重复触发；跨 SW 重启由 pending 僵死判定兜底） */
+const pageSummaryInFlight = new Set<string>();
+
+async function runPageSummaryBackground(
+  sessionId: string,
+  key: string,
+  record: PageSourceRecord,
+  settings: Settings,
+): Promise<void> {
+  const flightKey = `${sessionId}:${key}`;
+  if (pageSummaryInFlight.has(flightKey)) return;
+  pageSummaryInFlight.add(flightKey);
+  const keepAlive = startKeepalive();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PAGE_SUMMARY_TIMEOUT_MS);
+  try {
+    await patchPageSourceRecord(sessionId, key, { summaryState: 'pending', summaryStartedAt: Date.now() });
+    const summary = await generatePageSummary(settings, record.title, record.text, controller.signal);
+    await patchPageSourceRecord(sessionId, key, {
+      summaryState: 'ready',
+      summary: { text: summary, at: Date.now() },
+      summaryStartedAt: undefined,
+    });
+  } catch {
+    await patchPageSourceRecord(sessionId, key, {
+      summaryState: 'failed',
+      summaryFailedAt: Date.now(),
+      summaryStartedAt: undefined,
+    }).catch(() => undefined);
+  } finally {
+    clearTimeout(timer);
+    keepAlive();
+    pageSummaryInFlight.delete(flightKey);
   }
 }
 
@@ -1464,6 +1503,16 @@ export function registerChatPort(): void {
           // R2：整页正文在页面记录里（ps.pages.<sessionId>），chat.start 时装载一次，
           // 请求组装与 read_chat_reference 全轮共用；无记录（旧会话/夹具）回退 stamp.text
           const pageStore: PageSourceMap = sid ? await getPageSources(sid).catch(() => ({})) : {};
+          // R7：无章节结构的长文在提问轮内后台生成一次内容概要（不阻塞本轮回答；失败置
+          // failed 节流重试；SW 内存 in-flight 防并发重复）
+          if (sid) {
+            const latest = latestQuestion(session);
+            const summaryKey = latest?.stamp?.mode === 'page' ? normalizeSourceUrl(latest.stamp.url) : undefined;
+            const summaryRecord = summaryKey ? pageStore[summaryKey] : undefined;
+            if (summaryRecord && summaryRecord.text.length > LONG_TEXT_THRESHOLD && shouldGeneratePageSummary(summaryRecord)) {
+              void runPageSummaryBackground(sid, summaryKey!, summaryRecord, settings);
+            }
+          }
           const failRequest = (errMsg: string): void => {
             if (closing) { finishWithReceipt(closing.receipt); return; } // 收尾轮失败兜底：回落回执，不向用户报错
             finalized = true;

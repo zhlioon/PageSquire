@@ -8,6 +8,7 @@ import {
   getPageSources,
   getSessions,
   getSessionRecord,
+  putPageSources,
   putSessionRecord,
   deleteSessionRecord,
   getActiveSessionId,
@@ -374,6 +375,21 @@ export async function editUserMessageAndRegenerate(
     }
     await putSessionRecord(next);
     return { session: next, mid };
+  });
+}
+
+/** 按归一化 URL 合并更新页面记录（R7 概要状态机；仅 SW 侧后台生成流程调用，
+ *  与消息写入共用会话锁避免覆盖；记录或键不存在时不动）。 */
+export async function patchPageSourceRecord(
+  sessionId: string,
+  key: string,
+  patch: Partial<PageSourceRecord>,
+): Promise<void> {
+  await withSessionLock(sessionId, async () => {
+    const map = await getPageSources(sessionId);
+    const cur = map[key];
+    if (!cur) return;
+    await putPageSources(sessionId, { ...map, [key]: { ...cur, ...patch } });
   });
 }
 
