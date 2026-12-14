@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "icons": "node tools/gen-icons.mjs",
+    "presets:update": "node tools/update-presets.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
