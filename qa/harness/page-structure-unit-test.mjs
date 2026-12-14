@@ -217,6 +217,77 @@ ${ld({ '@type': 'NewsArticle', headline: '正文内副标题页', alternativeHea
     JSON.stringify({ titles: result.outline.map((s) => s.title) }));
 }
 
+  // ---------- B1：真实网站结构回归（36氪：日期行是噪声，真简介块 class=summary 且含「来源」） ----------
+  {
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>斗鱼转型观察</title></head><body>
+<h1>斗鱼转型观察</h1>
+<div class="article-title-icon"><a class="title-icon-item item-a">游氪哩哩</a><span class="title-icon-item item-time">·2026年12月11日 10:44</span></div>
+<div class="summary">从“单一游戏直播”到“多元兴趣生态”，从结构性缺失的收入来源到多条腿走路的平稳发展，斗鱼正在展现新面貌。</div>
+${para(P1)}${para(P2)}</body></html>`;
+    const summary = '从“单一游戏直播”到“多元兴趣生态”，从结构性缺失的收入来源到多条腿走路的平稳发展，斗鱼正在展现新面貌。';
+    const { result } = await run(doc, para(P1) + para(P2), '斗鱼转型观察');
+    rec('lead-36kr-summary-not-date-line',
+      result.lead === summary && result.leadSource === 'dom' && result.leadInBody === false,
+      JSON.stringify({ lead: result.lead?.slice(0, 16), source: result.leadSource }));
+  }
+
+  // ---------- B1：第一财经（广告词/日期行被拒，真导语在正文里 → 回落网页描述并记 leadInBody） ----------
+  {
+    const caiFang = '蔡昉提醒，要警惕企业理性决策的“合成谬误”风险，政策需要更加注重协调与预期管理。';
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>一财报道页</title>
+<meta name="description" content="${caiFang}"></head><body>
+<h1>一财报道页</h1>
+<p class="f-cb">第一财经 12小时前28107 听新闻</p>
+<p class="names">作者 张三</p>
+<div class="aisd">AI帮你提炼, 10秒看完要点</div>
+<div class="aijd">智能挖掘相关板块, 定位投资机会</div>
+<div class="intro">${caiFang}</div>
+${para(caiFang + '正文第一段展开论述。')}${para(P2)}</body></html>`;
+    const content = `${para(caiFang + '正文第一段展开论述。')}${para(P2)}`;
+    const { result } = await run(doc, content, '一财报道页', caiFang);
+    rec('lead-yicai-meta-not-ad-or-date',
+      !!result.lead && result.lead.includes('蔡昉') && result.leadSource === 'meta' && result.leadInBody === true,
+      JSON.stringify({ lead: result.lead?.slice(0, 12), source: result.leadSource, inBody: result.leadInBody }));
+  }
+
+  // ---------- B1 专项：长文本含「来源」不被作者行排除 ----------
+  {
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>含来源长导语</title></head><body>
+<h1>含来源长导语</h1>
+<div class="summary">本文梳理了政策资金来源与使用口径的变化脉络，并评估其对下一阶段基建投资的实际拉动效果与潜在约束。</div>
+${para(P1)}${para(P2)}</body></html>`;
+    const { result } = await run(doc, para(P1) + para(P2), '含来源长导语');
+    rec('lead-long-text-with-source-kept',
+      !!result.lead && result.lead.includes('资金来源') && result.leadSource === 'dom',
+      JSON.stringify({ lead: result.lead?.slice(0, 14), source: result.leadSource }));
+  }
+
+  // ---------- B1 专项：日期/时间行被排除（关键词与无关键词路径都适用） ----------
+  {
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>日期行页</title></head><body>
+<h1>日期行页</h1>
+<div class="pubtime">·2026年12月11日 10:44</div>
+<p class="lead-text">这是真正的导语段落，交代文章的核心结论与背景信息，长度足够像一句话。</p>
+${para(P1)}${para(P2)}</body></html>`;
+    const { result } = await run(doc, para(P1) + para(P2), '日期行页');
+    rec('lead-date-line-excluded',
+      !!result.lead && result.lead.includes('核心结论') && !/\d{4}年/.test(result.lead),
+      JSON.stringify({ lead: result.lead?.slice(0, 14) }));
+  }
+
+  // ---------- B1 专项：无句号短广告词不被取 ----------
+  {
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>短广告词页</title>
+<meta name="description" content="这是一段真正的网页描述，概括了文章的核心内容与结论，长度与完整性都符合简介要求。"></head><body>
+<h1>短广告词页</h1>
+<div class="aijd">智能挖掘相关板块, 定位投资机会</div>
+${para(P1)}${para(P2)}</body></html>`;
+    const { result } = await run(doc, para(P1) + para(P2), '短广告词页', '这是一段真正的网页描述，概括了文章的核心内容与结论，长度与完整性都符合简介要求。');
+    rec('lead-short-ad-without-period-rejected',
+      !!result.lead && result.lead.includes('网页描述') && !result.lead.includes('智能挖掘'),
+      JSON.stringify({ lead: result.lead?.slice(0, 14) }));
+  }
+
 await browser.close();
 const failedCount = results.filter((r) => !r.pass).length;
 console.log(`\n=== page-structure-unit: ${results.length - failedCount}/${results.length} passed ===`);

@@ -32,6 +32,21 @@ const CHAPTER_JUNK_RE = /更多|相关|推荐|延伸|热门|评论|分享|点赞
 
 /** 页面简介块候选排除：作者/日期行 */
 const BYLINE_RE = /作者|责编|编辑|记者|来源|浏览量|字号|点击|关注|分享|发布时间|责任编辑/;
+/** 作者行排除词只对 ≤40 字的短文本生效：更长的文本视为正文，不因含「来源/记者/编辑」等词被排除（B1） */
+const BYLINE_SHORT_MAX = 40;
+/** 日期/时间行（B1）：去掉首部分隔符与空白后，整行是日期、时间或「N 秒/分钟/小时/天/周/月/年前」形态 */
+const DATE_TIME_LINE_RE = new RegExp(
+  '^(?:'
+  + '\\d{4}[-/年]\\d{1,2}[-/月]\\d{1,2}日?(?:\\s*\\d{1,2}:\\d{2}(?::\\d{2})?)?'
+  + '|\\d{1,2}[-/]\\d{1,2}\\s*\\d{1,2}:\\d{2}'
+  + '|\\d{1,2}:\\d{2}(?::\\d{2})?'
+  + '|\\d+\\s*(?:秒钟?|分钟|小时|天|周|个月|月|年)前'
+  + ')$',
+);
+function isDateTimeLine(text: string): boolean {
+  const stripped = text.replace(/^[\s·•|｜\-—]+/, '');
+  return stripped.length > 0 && DATE_TIME_LINE_RE.test(stripped);
+}
 /** 简介块的 class/id 关键词（命中者优先） */
 const LEAD_CLASS_RE = /summary|abstract|lead|intro|desc|brief|digest|standfirst|dek|subtitle|导语|摘要|简介|提要|导读/i;
 /** 站点口号词（实测不少站点的 og:description 是口号） */
@@ -309,7 +324,8 @@ function extractDomIntro(doc: Document, article: PageArticleInput, normalizedBod
     if (node.querySelector(BLOCK_CHILDREN_SELECTOR)) return null; // 只取直含文字的块
     const text = (node.textContent ?? '').trim();
     if (text.length < LEAD_BLOCK_MIN || text.length > LEAD_BLOCK_MAX) return null;
-    if (BYLINE_RE.test(text)) return null;
+    if (isDateTimeLine(text)) return null; // 日期/时间行一律不是简介（关键词命中与无关键词路径都适用）
+    if (text.length <= BYLINE_SHORT_MAX && BYLINE_RE.test(text)) return null;
     const nt = norm(text);
     if (!nt) return null;
     if (titleKey && nt === titleKey) return null;
@@ -321,7 +337,11 @@ function extractDomIntro(doc: Document, article: PageArticleInput, normalizedBod
     return LEAD_CLASS_RE.test(attrs) && qualifies(node);
   });
   if (withKeyword.length > 0) return qualifies(withKeyword[withKeyword.length - 1]!) ?? undefined;
-  const plain = between.filter((node) => qualifies(node) !== null);
+  // 无关键词命中的结构候选块必须像一句话：≥20 字且含句末标点（过滤日期行、无句号短广告词等噪声）
+  const plain = between.filter((node) => {
+    const text = qualifies(node);
+    return text !== null && text.length >= 20 && /[。！？!?]/.test(text);
+  });
   const nearest = plain.slice(-4);
   if (nearest.length === 0) return undefined;
   return qualifies(nearest[nearest.length - 1]!) ?? undefined;
