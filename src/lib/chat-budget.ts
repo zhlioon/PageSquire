@@ -12,7 +12,12 @@ export interface ChatBudget extends ModelLimits {
   source: 'configured' | 'catalog' | 'estimated';
 }
 
-const ESTIMATED_CONTEXT_WINDOW = 32_768;
+// 预设（生成数据 + 手写表）都查不到时的兜底窗口。依据 models.dev 2026-12-14 快照：
+// 预设内 826 个「预设×模型」组合的窗口分布约 97% ≥128K、中位数 1,000,000、最小 4,000
+// （volcengine/doubao-seed-translation-250915，次小 8,192），128K 比旧值 32_768 更贴近
+// 现状，可明显减少对大窗口模型的输入额度误压。仅在「自定义或中转地址、且用户未填
+// 上下文总窗口」时用到。
+const ESTIMATED_CONTEXT_WINDOW = 131_072;
 // 默认输出预留回到 0.4.4 及之前版本的 32_768：思考型模型（glm-5.3 系等）的思考与正文
 // 共用输出上限，过小的默认值会被思考占满——2026-12-08 事故（B 站长视频总结）中 4_096
 // 全部用于思考、正文 0 字；实测该模型正文约 1.83 汉字/token，4_096 只够写约 7_500 字。

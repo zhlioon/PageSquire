@@ -3553,12 +3553,20 @@ const catalogLimits: ReadonlyArray<{
   },
 ];
 
+/** 模型限值查找顺序：①生成数据 MODEL_PRESET_LIMITS（随预设名单同源更新的窗口/输出上限）→
+ *  ②手写 catalogLimits 补充表（生成数据之外仍要兜底的组合，如已从名单移除的 glm-5.3-highspeed）→
+ *  ③undefined（由 resolveChatBudget 按 128K 保守估算）。 */
 export function catalogModelLimits(url: string, protocol: ModelPreset['protocol'], model: string): ModelLimits | undefined {
   const sources = matchPresetByUrl(url)?.presets
     .filter((preset) => preset.protocol === protocol)
     .map((preset) => preset.id.split(':', 1)[0]);
   if (!sources?.length) return undefined;
-  return catalogLimits.find((entry) => sources.includes(entry.presetSource) && entry.models.includes(model.trim()))?.limits;
+  const trimmed = model.trim();
+  for (const source of sources) {
+    const generated = MODEL_PRESET_LIMITS[source]?.[trimmed];
+    if (generated) return generated;
+  }
+  return catalogLimits.find((entry) => sources.includes(entry.presetSource) && entry.models.includes(trimmed))?.limits;
 }
 
 /** 该厂家实际支持且已接入的协议去重列表（按数据出现顺序）。 */
