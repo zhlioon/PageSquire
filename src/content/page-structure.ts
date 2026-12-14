@@ -118,7 +118,15 @@ function capChars(text: string, max: number): string {
 
 function containedInBody(text: string, normalizedBody: string): boolean {
   const nt = norm(text);
-  return nt.length > 0 && normalizedBody.includes(nt);
+  if (!nt || !normalizedBody) return false;
+  if (normalizedBody.includes(nt)) return true;
+  // 截断型描述（B2，新浪式：正文首段被截断、末尾带「...」）：取前 40 字包含在正文里即视为在正文里
+  const head = nt.slice(0, 40);
+  if (head.length >= 15 && normalizedBody.includes(head)) return true;
+  // 去掉尾部省略号后剩余 ≥15 字包含在正文里，同样视为在正文里
+  const noEllipsis = nt.replace(/(?:…+|\.{2,}|。{2,})+$/u, '');
+  if (noEllipsis.length >= 15 && normalizedBody.includes(noEllipsis)) return true;
+  return false;
 }
 
 interface JsonLdArticleMeta {

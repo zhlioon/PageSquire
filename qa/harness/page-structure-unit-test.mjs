@@ -288,6 +288,30 @@ ${para(P1)}${para(P2)}</body></html>`;
       JSON.stringify({ lead: result.lead?.slice(0, 14) }));
   }
 
+  // ---------- B2：新浪式截断描述（末尾带 ...）→ leadInBody=true；BBC 式不同文字 → false ----------
+  {
+    const bodyHead = '外地游客向飞机扔硬币到底有什么危害？机场警方与民航专家给出了权威解释，扔硬币祈福可能危及数百人生命安全，涉事游客也将面临法律的处罚与航空公司的追偿。';
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>扔硬币事件页</title></head><body>
+<h1>扔硬币事件页</h1>
+${para(bodyHead + '后续段落继续补充细节与各方回应，篇幅充足且语义完整。')}${para(P2)}</body></html>`;
+    // 新浪式：正文首段被截断、末尾带「...」的网站结构化描述
+    const truncatedDesc = `${bodyHead.slice(0, 120)}...`;
+    const { result } = await run(doc, para(bodyHead + '后续段落继续补充细节与各方回应，篇幅充足且语义完整。') + para(P2), '扔硬币事件页', truncatedDesc);
+    rec('lead-truncated-description-inbody',
+      !!result.lead && result.leadSource === 'meta' && result.leadInBody === true,
+      JSON.stringify({ lead: result.lead?.slice(0, 14), inBody: result.leadInBody }));
+
+    // BBC 中文式：结构化描述与正文是完全不同的文字 → 仍为 false
+    const bbcDesc = 'BBC 中文驻北京记者走访了三座城市，试图还原这场跨区域政策调整背后的博弈过程与各方立场。';
+    const doc2 = `<!doctype html><html><head><meta charset="utf-8"><title>扔硬币事件页</title></head><body>
+<h1>扔硬币事件页</h1>
+${para(bodyHead + '后续段落继续补充细节与各方回应，篇幅充足且语义完整。')}${para(P2)}</body></html>`;
+    const { result: r2 } = await run(doc2, para(bodyHead + '后续段落继续补充细节与各方回应，篇幅充足且语义完整。') + para(P2), '扔硬币事件页', bbcDesc);
+    rec('lead-different-description-still-not-inbody',
+      !!r2.lead && r2.leadSource === 'meta' && r2.leadInBody === false,
+      JSON.stringify({ lead: r2.lead?.slice(0, 14), inBody: r2.leadInBody }));
+  }
+
 await browser.close();
 const failedCount = results.filter((r) => !r.pass).length;
 console.log(`\n=== page-structure-unit: ${results.length - failedCount}/${results.length} passed ===`);
