@@ -380,9 +380,8 @@ export function captureStamp(): PageStamp {
   }
 
   // B 站观看页：正文取焦点视频内容（播放清单不进正文）；选择器全缺失回退 Readability
-  const capture = isBiliWatchUrl(url)
-    ? (biliFocusBodyText() ? { text: biliFocusBodyText()! } : pageBodyCapture())
-    : pageBodyCapture();
+  const focus = isBiliWatchUrl(url) ? biliFocusBodyText() : null;
+  const capture = focus ? { text: focus } : pageBodyCapture();
   const text = capture?.text ?? '';
   // C3：两种途径都拿不到正文 → 如实标记 failed，不再伪装成有正文
   if (!capture || !text) {
