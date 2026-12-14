@@ -221,9 +221,10 @@ try {
   await waitReply(prevNohead);
   await openSources();
   const drawerNohead = await page.getByTestId('ps-sources-drawer').evaluate((el) => el.textContent ?? '');
+  // 无章节长文必有概要状态行；具体状态与后台生成竞速（生成中/已有/暂无均算有标注）
   rec.record('drawer-nohead-summary-state',
-    drawerNohead.includes('自动概要暂无') && drawerNohead.includes('每轮带简介'),
-    JSON.stringify({ summary: drawerNohead.includes('自动概要暂无'), brief: drawerNohead.includes('每轮带简介') }));
+    drawerNohead.includes('每轮带简介') && /自动概要(生成中|已有|暂无)/.test(drawerNohead),
+    JSON.stringify({ brief: drawerNohead.includes('每轮带简介'), state: (drawerNohead.match(/自动概要(生成中|已有|暂无)/) ?? [])[0] }));
   await closeSources();
   await page.goto(`${BASE}/long.html`, { waitUntil: 'load' });
   await sleep(500);
@@ -263,6 +264,43 @@ try {
     !sysSel.includes('【当前页面正文') && !sysSel.includes('【当前页面简介') && sysSel.includes('页面导语（网站结构化描述）') === false
       && /页面 \d+｜长文验收页/.test(sysSel),
     JSON.stringify({ bodyBlock: sysSel.includes('【当前页面正文'), catalog: /页面 \d+｜长文验收页/.test(sysSel) }));
+
+  // ---------- 用例 5b（B6）：后台把概要写进存储 → 打开着的抽屉实时刷新（事件驱动，不轮询） ----------
+  {
+    const stNow = await readAll();
+    const sidNow = sessionsIn(stNow)[0]?.id;
+    const longKey = Object.keys(stNow[`ps.pages.${sidNow}`] ?? {}).find((k) => k.includes('long.html'));
+    await ctrl.evaluate(async ({ sid, key }) => {
+      const k = `ps.pages.${sid}`;
+      const map = (await chrome.storage.local.get(k))[k] ?? {};
+      const r = map[key];
+      if (!r) return;
+      r.summaryState = 'ready';
+      r.summary = { text: '这是已经生成的自动概要内容。', at: Date.now() };
+      await chrome.storage.local.set({ [k]: map });
+    }, { sid: sidNow, key: longKey });
+    // 抽屉仍处于打开状态：直接断言其文字随存储变更自动更新
+    const liveOk = await waitUntil(async () => {
+      const t = await page.getByTestId('ps-sources-drawer').evaluate((el) => el.textContent ?? '');
+      return t.includes('自动概要已有');
+    }, 5000);
+    rec.record('B6-summary-state-live-refresh', liveOk, JSON.stringify({ liveOk }));
+    await closeSources();
+  }
+
+  // ---------- 用例 5c（B5）：同文本追问不覆盖概要状态 ----------
+  {
+    const prevB5 = await latestAssistant();
+    await ask('第三问 MRK3');
+    await waitReply(prevB5);
+    await sleep(400);
+    await openSources();
+    const drawerB5 = await page.getByTestId('ps-sources-drawer').evaluate((el) => el.textContent ?? '');
+    rec.record('B5-summary-state-kept-after-same-text-ask',
+      drawerB5.includes('自动概要已有'),
+      JSON.stringify({ kept: drawerB5.includes('自动概要已有') }));
+    await closeSources();
+  }
   await closeSources();
 
   // ---------- 用例 6：空白页新会话 → 空态文案含长文说明 ----------

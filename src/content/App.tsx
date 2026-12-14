@@ -19,6 +19,7 @@ import type {
 import { TASK_STATUS_LABEL } from '../shared/types';
 import {
   BLANK_DRAFT_SESSION_ID,
+  pagesKey,
   QUICK_COMMANDS,
   SELECTION_TTL_MS,
   STAMP_TEXT_LIMIT,
@@ -1482,6 +1483,20 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => {
       cancelled = true;
     };
+  }, [sessionsReady, active?.id]);
+
+  // B6：后台概要生成把结果写入页面记录后，界面状态实时刷新——监听当前会话的页面记录键
+  // （chrome.storage.onChanged，事件驱动，不轮询）
+  useEffect(() => {
+    const sid = active?.id;
+    if (!sid) return undefined;
+    const key = pagesKey(sid);
+    return onStorageChanged((changedKey) => {
+      if (changedKey !== key) return;
+      void getPageSources(sid)
+        .then((map) => setPageStore(map))
+        .catch(() => undefined);
+    });
   }, [sessionsReady, active?.id]);
 
   async function refreshSessions(followActive: boolean) {
