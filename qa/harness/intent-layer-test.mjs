@@ -719,9 +719,15 @@ try {
       !!f17Msgs[1]?.content?.includes('MRK17') &&
       !f17Msgs[1]?.error;
     // 用户消息邮戳是提问时刻的旧版正文（不含新段落）——快照新旧对照的第三处证据
+    // R2：提问时快照存 ps.pages 记录，refresh_page 不改会话/记录——旧正文 V1 留在记录里、V2 只出现在重扫回执
+    const f17Pages = f17Sid
+      ? (await ctrl.evaluate(async (sid) => (await chrome.storage.local.get(`ps.pages.${sid}`))[`ps.pages.${sid}`] ?? {}, f17Sid))
+      : {};
+    const f17RecText = Object.values(f17Pages)[0]?.text ?? '';
     const f17StampOld =
-      !!f17Msgs[0]?.stamp?.text?.includes('F17V1-ORIGINAL') &&
-      !f17Msgs[0].stamp.text.includes('F17V2-UPDATE');
+      (f17Msgs[0]?.stamp?.text ?? '') === '' &&
+      f17RecText.includes('F17V1-ORIGINAL') &&
+      !f17RecText.includes('F17V2-UPDATE');
     rec.record('F17-refresh-page',
       f17FinalIsAnswer && f17FreshOk && f17R1Clean && f17SysClean && f17ToolOk && f17Clean && f17StampOld,
       `final=${f17Reply ? 'answer' : '缺失'} fresh=${f17FreshOk} r1Clean=${f17R1Clean} sysClean=${f17SysClean} toolMsg=${f17ToolOk} msgs=${f17Msgs.length} stampOld=${f17StampOld}`);

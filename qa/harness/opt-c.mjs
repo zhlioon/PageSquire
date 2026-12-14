@@ -6,11 +6,13 @@
 //   node opt-c.mjs --only=C1,C4 # 只跑指定用例
 // 阶段二语义（7f5d9d2 已核对 src/lib/context.ts + src/content/App.tsx + rel2-test.mjs）：
 //   - 引用面板：btn-sources / ps-sources-drawer / .source-item（.t 标题【引用N】/.d.url/.d 元信息）/
-//     src-pin-<行号>（data-pinned="true|false"）；文案：N 字符 / ✂ 选区 N 字符 / · 已截断 /
+//     src-pin-<行号>（data-pinned="true|false"）；文案：N 字符 / 选中 N 字符（选区条目）/ · 已截断 /
 //     ⚠ 未提取到正文 / 进入上下文 / 超出预算，未进上下文 / 未进上下文
 //   - pin 持久化：session.pinnedSources（键 = normalizeSourceUrl：去 hash、host 小写、**query 保留**）
 //   - 邮戳 stamp：{ title, url, text, mode: page|selection|failed, chars, truncated }；
-//     failed ⇒ text=''/chars=0；截断上限 STAMP_TEXT_LIMIT=12000；SOURCE_CONTEXT_BUDGET=36000
+//     failed ⇒ text=''/chars=0；整页提问（page）⇒ text=''（正文搬入 ps.pages.<sessionId> 页面记录，R2）；
+//     选区条目为 ${urlKey}#selection（有页面记录的页）；截断上限 STAMP_TEXT_LIMIT=200000；
+//     长文阈值 LONG_TEXT_THRESHOLD=20000（长文条目按简介计账、恒进入上下文）；SOURCE_CONTEXT_BUDGET=36000
 //   - C9 语义修正（按实现而非矩阵预想）：hash 变体=同源合并；query 变体=独立来源（B 站 bvid 所需）
 // mock 断言策略（rel2 同款 echo digest）：LLM 把 messages 压成 JSON 摘要（system/user 中
 //   大写标记 token 出现次数 + 长度 + 用户消息片段），断言"哪些正文真实进入上下文/出现几份"。
@@ -55,7 +57,7 @@ ${extraBody}
 <section id="sec2">锚点二节：内容乙 ANCHOR2-${seg}。</section>
 </body></html>`;
 }
-const longBody = Array.from({ length: 400 }, (_, i) => `<p>超长正文第 ${i + 1} 段：填充内容编号 LONGLINE-${i + 1}，用于触发 12000 字符截断上限。</p>`).join('\n');
+const longBody = Array.from({ length: 4800 }, (_, i) => `<p>超长正文第 ${i + 1} 段：填充内容编号 LONGLINE-${i + 1}，用于触发 200000 字符截断上限。</p>`).join('\n');
 const pageServer = http.createServer((req, res) => {
   const url = (req.url ?? '/').split('?')[0];
   const pages = {
@@ -373,7 +375,7 @@ try {
     const selMsg = s ? [...s.messages].reverse().find((m) => m.role === 'user' && m.stamp?.mode === 'selection') : null;
     await openSourcesDrawer(pageA);
     const drawerText = await pageA.getByTestId('ps-sources-drawer').evaluate((el) => el.textContent ?? '');
-    const drawerHasSel = /选区\s*\d+\s*字符/.test(drawerText);
+    const drawerHasSel = /选中\s*\d+\s*字符/.test(drawerText);
     rec.record('C5-selection-first',
       !!selMsg && /BODYSEG-ALPHA/.test(selMsg.stamp?.text ?? '') && (selMsg.stamp?.chars ?? 0) >= 20 && drawerHasSel,
       JSON.stringify({ mode: selMsg?.stamp?.mode, chars: selMsg?.stamp?.chars, drawerHasSel }));
@@ -411,12 +413,15 @@ try {
     const st = await readAll();
     const s = sessionsIn(st)[0];
     const longMsg = s ? [...s.messages].reverse().find((m) => m.role === 'user' && /long\.html/.test(m.stamp?.url ?? '')) : null;
+    // R2：整页正文在页面记录里（ps.pages.<sessionId>），消息 stamp.text 置空、chars/truncated 保留
+    const longRecord = s ? Object.values(st[`ps.pages.${s.id}`] ?? {}).find((r) => /long\.html/.test(r.url ?? '')) : null;
     await openSourcesDrawer(pageLong);
     const drawerText = await pageLong.getByTestId('ps-sources-drawer').evaluate((el) => el.textContent ?? '');
-    const stampOk = !!longMsg && longMsg.stamp?.truncated === true && (longMsg.stamp?.chars ?? 0) > 12000 && (longMsg.stamp?.text?.length ?? 0) < (longMsg.stamp?.chars ?? 0);
+    const stampOk = !!longMsg && longMsg.stamp?.truncated === true && (longMsg.stamp?.chars ?? 0) > 200000 && (longMsg.stamp?.text ?? '') === ''
+      && !!longRecord && longRecord.truncated === true && longRecord.text.length > 200000 && longRecord.text.length < (longRecord.chars ?? 0);
     rec.record('C7-truncated-marked',
       stampOk && /已截断/.test(drawerText),
-      JSON.stringify({ truncated: longMsg?.stamp?.truncated, chars: longMsg?.stamp?.chars, textLen: longMsg?.stamp?.text?.length, drawerHasMark: /已截断/.test(drawerText) }));
+      JSON.stringify({ truncated: longMsg?.stamp?.truncated, chars: longMsg?.stamp?.chars, stampTextLen: longMsg?.stamp?.text?.length, recordTextLen: longRecord?.text?.length, recordChars: longRecord?.chars, drawerHasMark: /已截断/.test(drawerText) }));
     await L.shot(pageLong, 'opt-c7-truncated.png');
     await closeSourcesDrawer(pageLong);
     await pageLong.close().catch(() => {});

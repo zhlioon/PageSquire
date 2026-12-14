@@ -25,7 +25,7 @@
     "page": "options.html",
     "open_in_tab": true
   },
-  "permissions": ["storage", "notifications", "offscreen", "alarms", "scripting", "activeTab"],
+  "permissions": ["storage", "notifications", "offscreen", "alarms", "scripting", "activeTab", "unlimitedStorage"],
   "host_permissions": [
     "*://*.bilibili.com/*",
     "*://*.hdslb.com/*",

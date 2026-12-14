@@ -7,7 +7,7 @@
 //  S4 在底部输入框里划选文字 → 无提示 → 发送 → 'page'
 //  S5 复制兜底：经 CDP 在内容脚本 isolated world 把 clipboard.writeText 换成必拒绝的桩 →
 //     点「复制」走 textarea+execCommand 兜底 → 无提示 → 发送 → 'page'
-//  S9 超长选区（>12000 字）→ 提示带「超出上限」→ 发送 → stamp.truncated===true、chars=全选长度、text=前 12000
+//  S9 超长选区（>200000 字）→ 提示带「超出上限」→ 发送 → stamp.truncated===true、chars=全选长度、text=前 200000
 //  S7 版式：提示＋「N 处引用」同显，1280×900 与 480×800 截图；提示完整可见、不溢出、不遮挡输入框
 //  S10 宿主网页 <textarea> 里划选（B.5 保持现状）；S11 宿主网页 <input> 同样验证。
 //     短选（<20 字）紧跟 S2：此刻两构建都无有效记住选区，基线走 20 字门槛回落 'page'、
@@ -31,7 +31,7 @@ const ctx = await launchEdge();
 const ANSWER_TEXT = '这是一段足够长的回答正文，专门用来在书童面板内部划选验证面板内划选不会被记成网页框选，同时作为引用追问与版式检查的固定素材。';
 const PANEL_NEEDLE = '专门用来在书童面板内部划选验证面板内划选不会被记成网页框选'; // 28 字（≥20）
 const QUOTE_NEEDLE = '这是一段足够长的回答正文'; // S7 建引用用
-const LONG_TEXT = '麦'.repeat(13000); // S9：超过 STAMP_TEXT_LIMIT(12000)
+const LONG_TEXT = '麦'.repeat(200500); // S9：超过 STAMP_TEXT_LIMIT(200000)
 // S10/S11：宿主页自己的输入框（B.5 保持现状验证对象）
 const HOST_TA_TEXT = '这是宿主页输入框里的一段足够长的文字内容，用来验证宿主输入框划选的既有行为保持不变，后面再补充一些字数确保长度足够。';
 const HOST_INPUT_TEXT = '宿主页单行输入框里的另一段足够长的文字，用于验证输入框划选既有行为保持不变并补充长度足够';
@@ -512,26 +512,33 @@ try {
     `stamp=${briefStamp(s12Stamp)}`,
   );
 
-  // ==================== S9：超长选区（13000 字）→ 提示带「超出上限」→ truncated ====================
-  await p.evaluate(() => {
+  // ==================== S9：超长选区（200500 字）→ 提示带「超出上限」→ truncated ====================
+  const S9_SEL = 200500; // 超过 STAMP_TEXT_LIMIT(200000)
+  await p.evaluate((selLen) => {
     const walker = document.createTreeWalker(document.getElementById('p-long'), NodeFilter.SHOW_TEXT);
     const n = walker.nextNode();
     const r = document.createRange();
     r.setStart(n, 0);
-    r.setEnd(n, 13000);
+    r.setEnd(n, selLen);
     const sel = document.getSelection();
     sel.removeAllRanges();
     sel.addRange(r);
-  });
-  const s9Chip = await waitChip(`已框选 13000 字（超出上限，只带前 12000 字）`);
+  }, S9_SEL);
+  const s9Chip = await waitChip(`已框选 ${S9_SEL} 字（超出上限，只带前 200000 字）`);
   const s9Stamp = s9Chip !== null ? await askAndAwait('超长选区提问') : null;
-  // clampText 截断后会在 12000 字后附加「正文已截断」说明（22 字符），断言前 12000 字为所选内容
-  const s9TextOk = !!s9Stamp && (s9Stamp.text ?? '').slice(0, 12000) === LONG_TEXT.slice(0, 12000);
+  // clampText 截断后会在 200000 字后附加「正文已截断」说明（22 字符），断言前 200000 字为所选内容
+  const s9TextOk = !!s9Stamp && (s9Stamp.text ?? '').slice(0, 200000) === LONG_TEXT.slice(0, 200000);
   rec.record(
     'S9-oversize-selection-truncated',
-    s9Chip !== null && !!s9Stamp && s9Stamp.mode === 'selection' && s9Stamp.truncated === true && s9Stamp.chars === 13000 && s9TextOk,
+    s9Chip !== null && !!s9Stamp && s9Stamp.mode === 'selection' && s9Stamp.truncated === true && s9Stamp.chars === S9_SEL && s9TextOk,
     `chip=${JSON.stringify(s9Chip)} textLen=${s9Stamp ? (s9Stamp.text ?? '').length : null} stamp=${briefStamp(s9Stamp)}`,
   );
+  // S9 断言完毕：折叠 200k 段落（fullPage 截图对超大文本节点会长时间光栅化，S7 不再需要它）
+  await p.evaluate(() => {
+    const long = document.getElementById('p-long');
+    if (long) long.textContent = '（超长段落已折叠）';
+    window.getSelection()?.removeAllRanges();
+  });
 
   // ==================== S7：提示＋「N 处引用」同显；1280×900 与 480×800 版式 ====================
   await panelDragSelect(QUOTE_NEEDLE);

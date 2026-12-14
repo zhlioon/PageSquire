@@ -1,16 +1,20 @@
 // 会话 CRUD（供浮窗使用；全部立即落盘 chrome.storage.local）
 // R5 起会话为记录级键（ps.s.<id> + ps.sessions 索引）：写操作只碰目标会话自己的键，
 // 不同标签页并发操作不同会话互不覆盖；消息追加/回写不再整表读改写。
-import type { ChatMessage, NoteCardData, PageStamp, Session, SessionSubtitleSource } from '../shared/types';
+import type { ChatMessage, NoteCardData, PageSourceRecord, PageStamp, Session, SessionSubtitleSource } from '../shared/types';
 import type { VideoFeedbackSnapshot } from '../shared/video-feedback';
 import {
+  deletePageSources,
+  getPageSources,
   getSessions,
   getSessionRecord,
   putSessionRecord,
   deleteSessionRecord,
   getActiveSessionId,
   setActiveSessionId,
+  type PageSourceMap,
 } from '../shared/storage';
+import { pagesKey, sessionKey } from '../shared/constants';
 import { uid, localDateTime } from '../shared/util';
 import { deleteSessionDraft } from '../shared/drafts';
 
@@ -159,6 +163,44 @@ export async function appendMessage(sessionId: string, msg: Session['messages'][
   });
 }
 
+/** 追加用户消息并随写页面正文记录（R2：整页正文只入页面记录键 ps.pages.<id>，按归一化 URL
+ *  存最新一份；消息上的 stamp.text 由调用方置空）。同一键同文本复用旧记录（沿用其概要等
+ *  派生数据，常见追问路径零额外大对象写入），仅内容变化时替换。消息与记录一次原子 set 落盘。 */
+export async function appendUserMessageWithPageSource(
+  sessionId: string,
+  msg: Session['messages'][number],
+  record?: PageSourceRecord,
+): Promise<Session | null> {
+  if (shouldProxySessionWrite()) {
+    return proxySessionOp<Session | null>('appendUserMessageWithPageSource', {
+      sessionId,
+      msg,
+      ...(record ? { record } : {}),
+    });
+  }
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s) return null;
+    let nextMap: PageSourceMap | undefined;
+    if (record) {
+      const cur = await getPageSources(sessionId);
+      const prev = cur[record.key];
+      if (!(prev && prev.text === record.text)) {
+        nextMap = { ...cur, [record.key]: record };
+      }
+      // 同正文：页面键不动（零写入），消息照常追加
+    }
+    const next = { ...s, messages: [...s.messages, msg], updatedAt: Date.now() };
+    if (nextMap) {
+      // 会话已存在（索引必有该 id）：两个键一次原子写，避免消息落盘而正文丢失的中间态
+      await chrome.storage.local.set({ [sessionKey(sessionId)]: next, [pagesKey(sessionId)]: nextMap });
+    } else {
+      await putSessionRecord(next);
+    }
+    return next;
+  });
+}
+
 /** 按 mid 替换指定占位消息（找不到时追加），只写该会话记录键 */
 export async function replaceMessageByMid(
   sessionId: string,
@@ -189,6 +231,7 @@ export async function deleteSession(id: string): Promise<void> {
   return withSessionLock(id, async () => {
     await deleteSessionRecord(id);
     await deleteSessionDraft(id);
+    await deletePageSources(id); // 页面正文记录随会话级联清理（R2）
     if ((await getActiveSessionId()) === id) {
       const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
       await setActiveSessionId(rest[0]?.id);
@@ -207,6 +250,7 @@ export async function deleteSessionIfEmpty(sessionId: string): Promise<boolean> 
     if (s.messages.length > 0 || s.subtitleSource || s.videoFeedback?.length) return false;
     await deleteSessionRecord(sessionId);
     await deleteSessionDraft(sessionId);
+    await deletePageSources(sessionId); // 页面正文记录随会话级联清理（R2）
     return true;
   });
 }
@@ -222,6 +266,7 @@ export async function deleteSessionIfExpired(sessionId: string, cutoff: number):
     if (s.updatedAt >= cutoff) return false;
     await deleteSessionRecord(sessionId);
     await deleteSessionDraft(sessionId);
+    await deletePageSources(sessionId); // 页面正文记录随会话级联清理（R2）
     return true;
   });
 }

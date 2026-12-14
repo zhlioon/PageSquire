@@ -78,16 +78,78 @@ export interface BiliStampState {
 export interface PageStamp {
   title: string;
   url: string;
-  /** 正文（选区优先；failed 时为空字符串，如实反映"未提取到正文"） */
+  /** 正文（选区优先；failed 时为空字符串，如实反映"未提取到正文"）。
+   *  发送时整页提问的正文搬入页面记录（ps.pages.<sessionId>），本字段在持久化消息上置空；
+   *  选区提问的文字属于提问内容，照旧保留在消息上。旧消息的 ≤12k 正文原样保留（读取路径回退兼容）。 */
   text: string;
   /** 提取方式：page=Readability/正文；selection=用户选区；failed=未能提取 */
   mode?: StampMode;
   /** 实际提取字符数（截断前的原始长度；failed=0） */
   chars?: number;
-  /** 是否被 STAMP_TEXT_LIMIT（12000）截断 */
+  /** 是否被 STAMP_TEXT_LIMIT 截断（当前上限 200000；旧消息为按当时 12000 上限截断） */
   truncated?: boolean;
   /** B 站观看页播放状态（非观看页/取不到播放器时不填） */
   biliState?: BiliStampState;
+  /** 页面结构信息（章节大纲/页面简介，captureStamp 时提取；仅供发送时组装页面记录，
+   *  不随消息持久化——记录里已有同份数据）。旧消息与选区/失败邮戳无此字段。 */
+  structure?: PageStampStructure;
+}
+
+/** 章节大纲条目：start/end 为正文纯文本（邮戳/页面记录的 text 字段）中的字符区间，
+ *  start 指向标题行开头（按章读取时含标题），end 为下一合格章节起点或正文末尾 */
+export interface OutlineSection {
+  /** 标题层级（1–6 对应 h1–h6） */
+  level: number;
+  /** 标题文本（去首尾空白） */
+  title: string;
+  start: number;
+  end: number;
+}
+
+/** 页面结构信息（captureStamp 随整页正文提取；lead 识别详见 src/content/page-structure.ts） */
+export interface PageStampStructure {
+  /** 合格章节大纲（不足 2 个合格章节时为空数组——走"无章节结构"路径） */
+  outline: OutlineSection[];
+  /** 页面自带简介（导语/摘要）。识别优先级：JSON-LD 结构化描述 → 页面简介块 → 网页描述 */
+  lead?: string;
+  /** lead 来源：jsonld=网站结构化描述；dom=页面简介块；meta=网页描述（og/meta/excerpt） */
+  leadSource?: 'jsonld' | 'dom' | 'meta';
+  /** lead 与正文相同（就是正文的一部分）：简介/短文前缀里不重复输出 */
+  leadInBody: boolean;
+  /** 副标题（JSON-LD alternativeHeadline；可选） */
+  subtitle?: string;
+}
+
+/** 页面正文记录（R2：同一会话同一网页只保留最新一份整页正文，按归一化 URL 键存于
+ *  ps.pages.<sessionId>；随消息原子写入，会话删除/过期时级联清理） */
+export interface PageSourceRecord {
+  /** 原始 URL */
+  url: string;
+  /** 归一化 URL（normalizeSourceUrl），与引用集的页面键一致 */
+  key: string;
+  title: string;
+  /** 全文（≤ STAMP_TEXT_LIMIT 截断后；章节区间以本字段为坐标系） */
+  text: string;
+  /** 截断前原始字符数 */
+  chars: number;
+  truncated: boolean;
+  capturedAt: number;
+  /** 章节大纲（无合格章节时缺省） */
+  outline?: OutlineSection[];
+  lead?: string;
+  leadSource?: 'jsonld' | 'dom' | 'meta';
+  leadInBody?: boolean;
+  subtitle?: string;
+  /** 正文哈希（SHA-256 前 16 hex，诊断用；可选） */
+  bodyHash?: string;
+  /** 模型概要（无章节结构长文按需生成，每篇一次、存起来复用；细节以原文为准） */
+  summary?: { text: string; at: number };
+  /** 概要生成状态：idle=未生成/不需要；pending=生成中；ready=可用；failed=失败（节流重试） */
+  summaryState?: 'idle' | 'pending' | 'failed' | 'ready';
+  /** 本次生成开始时刻（pending 僵死判定：超过 PAGE_SUMMARY_PENDING_STALE_MS 视为可重启） */
+  summaryStartedAt?: number;
+  /** 最近一次生成失败时刻（节流：PAGE_SUMMARY_RETRY_MS 内不重试） */
+  summaryFailedAt?: number;
 }
 
 /** 联网结果的可展示信息（标题/链接/摘要片段），用于来源清单与按需回查。 */

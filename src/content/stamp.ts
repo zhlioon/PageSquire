@@ -3,10 +3,12 @@
 // C4：发送时若页面存在有效选区（去首尾空白后非空，任意长度都算），正文以选区为主；
 // B 站观看页正文取焦点视频内容（标题/UP/简介），播放清单不进正文（见 biliFocusBodyText）。
 import { Readability } from '@mozilla/readability';
-import type { BiliStampState, PageStamp } from '../shared/types';
+import type { BiliStampState, PageSourceRecord, PageStamp, PageStampStructure } from '../shared/types';
 import { STAMP_TEXT_LIMIT, SELECTION_TTL_MS } from '../shared/constants';
 import { clampText } from '../shared/util';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
+import { normalizeSourceUrl } from '../lib/context';
+import { extractPageStructure } from './page-structure';
 
 /** 浮窗宿主 id（选区跟踪时用于排除面板内文本选择） */
 const HOST_ID = '__pagesquire_host__';
@@ -259,18 +261,34 @@ function biliWatchState(url: string): BiliStampState | null {
   };
 }
 
-/** 页面正文提取：克隆文档并剔除浮窗宿主与 script/style，避免面板文字/代码文本混入邮戳 */
-function pageBodyText(): string {
+/** 页面正文提取：克隆文档并剔除浮窗宿主与 script/style，避免面板文字/代码文本混入邮戳。
+ *  正文口径不变（Readability textContent）；结构信息（章节大纲/页面简介）从原始活动文档
+ *  只读提取（克隆剔除 script 后 JSON-LD 会丢失，见 page-structure.ts），提取失败不影响正文。 */
+function pageBodyCapture(): { text: string; structure?: PageStampStructure } | null {
   try {
     const docClone = document.cloneNode(true) as Document;
     docClone.getElementById?.(HOST_ID)?.remove();
     docClone.querySelectorAll('script,style,noscript').forEach((el) => el.remove());
     const article = new Readability(docClone).parse();
     const fromReadability = article?.textContent?.trim() ?? '';
-    if (fromReadability) return fromReadability;
-    return (docClone.body?.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
+    if (fromReadability && article) {
+      let structure: PageStampStructure | undefined;
+      try {
+        structure = extractPageStructure(document, {
+          title: article.title ?? '',
+          content: article.content ?? '',
+          textContent: fromReadability,
+          ...(article.excerpt ? { excerpt: article.excerpt } : {}),
+        });
+      } catch {
+        /* 结构提取失败不影响正文 */
+      }
+      return { text: fromReadability, ...(structure ? { structure } : {}) };
+    }
+    const fallback = (docClone.body?.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
+    return fallback ? { text: fallback } : null;
   } catch {
-    return '';
+    return null;
   }
 }
 
@@ -315,6 +333,32 @@ export function inspectVideoStats(): {
   return { view, like, coin, fav, share };
 }
 
+/** 发送时从整页邮戳组装页面正文记录（R2）：正文 = 邮戳 text（≤STAMP_TEXT_LIMIT，含截断说明），
+ *  章节区间以截断后的文本为坐标系收口（起点超出上限的章节丢弃、末章 end 收口；不足 2 章不保留
+ *  大纲）。选区/失败邮戳返回 null（无页面记录）。 */
+export function pageRecordFromStamp(stamp: PageStamp): PageSourceRecord | null {
+  if (stamp.mode !== 'page' || !stamp.text) return null;
+  const st = stamp.structure;
+  const sections = st?.outline
+    ?.filter((s) => s.start < stamp.text.length)
+    .map((s) => ({ ...s, end: Math.min(s.end, stamp.text.length) }))
+    .filter((s) => s.end > s.start);
+  return {
+    url: stamp.url,
+    key: normalizeSourceUrl(stamp.url),
+    title: stamp.title,
+    text: stamp.text,
+    chars: stamp.chars ?? stamp.text.length,
+    truncated: !!stamp.truncated,
+    capturedAt: Date.now(),
+    ...(sections && sections.length >= 2 ? { outline: sections } : {}),
+    ...(st?.lead ? { lead: st.lead } : {}),
+    ...(st?.leadSource ? { leadSource: st.leadSource } : {}),
+    leadInBody: st?.leadInBody ?? false,
+    ...(st?.subtitle ? { subtitle: st.subtitle } : {}),
+  };
+}
+
 export function captureStamp(): PageStamp {
   const url = location.href;
   const title = (document.title || location.hostname || '未知页面').trim();
@@ -336,9 +380,12 @@ export function captureStamp(): PageStamp {
   }
 
   // B 站观看页：正文取焦点视频内容（播放清单不进正文）；选择器全缺失回退 Readability
-  const text = (isBiliWatchUrl(url) ? biliFocusBodyText() : null) ?? pageBodyText();
+  const capture = isBiliWatchUrl(url)
+    ? (biliFocusBodyText() ? { text: biliFocusBodyText()! } : pageBodyCapture())
+    : pageBodyCapture();
+  const text = capture?.text ?? '';
   // C3：两种途径都拿不到正文 → 如实标记 failed，不再伪装成有正文
-  if (!text) {
+  if (!capture || !text) {
     return { title, url, text: '', mode: 'failed', chars: 0, truncated: false, ...(biliState ? { biliState } : {}) };
   }
   return {
@@ -348,6 +395,7 @@ export function captureStamp(): PageStamp {
     mode: 'page',
     chars: text.length,
     truncated: text.length > STAMP_TEXT_LIMIT,
+    ...(capture.structure ? { structure: capture.structure } : {}),
     ...(biliState ? { biliState } : {}),
   };
 }

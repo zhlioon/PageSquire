@@ -257,8 +257,12 @@ try {
     const userMsg = [...(a1Sess?.messages ?? [])].reverse().find((m) => m.role === 'user' && (m.content ?? '').includes('QA-A1'));
     const stamp = userMsg?.stamp;
 
-    // A1a 邮戳正文 = 焦点视频（标题+UP+简介），播放清单不进正文（2e0a495）
-    const stampText = stamp?.text ?? '';
+    // A1a 页面记录正文 = 焦点视频（标题+UP+简介），播放清单不进正文（2e0a495）；
+    // R2 后整页正文存 ps.pages.<sessionId>，消息 stamp.text 置空（chars/truncated 保留）
+    const focusPages = a1Sess?.id
+      ? (await ctrl.evaluate(async (sid) => (await chrome.storage.local.get(`ps.pages.${sid}`))[`ps.pages.${sid}`] ?? {}, a1Sess.id))
+      : {};
+    const stampText = Object.values(focusPages)[0]?.text ?? '';
     const stampFlat = stampText.replace(/\s+/g, ''); // 简介原文含空白，比对用压平版
     const titleKey = base.focusTitle.replace(/["「」"]/g, '').slice(0, 12);
     const descKey = base.desc.replace(/\s+/g, '').slice(10, 44);
@@ -267,8 +271,9 @@ try {
     const sHasDesc = /简介：/.test(stampText) && stampFlat.includes(descKey);
     const sMode = stamp?.mode === 'page';
     const sNoList = otherTitles.slice(0, 10).every((t) => !stampFlat.includes(t.replace(/["「」"]/g, '').slice(0, 8)));
-    rec.record('A1a-stamp-focus-body', !!(stamp && sMode && sHasTitle && sHasUp && sHasDesc && sNoList),
-      `mode=${stamp?.mode} title=${sHasTitle} up=${sHasUp} desc=${sHasDesc} 清单条目未混入=${sNoList} chars=${stamp?.chars}`);
+    const sEmptyStamp = (stamp?.text ?? '') === '';
+    rec.record('A1a-stamp-focus-body', !!(stamp && sMode && sEmptyStamp && sHasTitle && sHasUp && sHasDesc && sNoList),
+      `mode=${stamp?.mode} stampTextEmpty=${sEmptyStamp} title=${sHasTitle} up=${sHasUp} desc=${sHasDesc} 清单条目未混入=${sNoList} chars=${stamp?.chars}`);
 
     // A1b 回答围绕焦点视频：标题显著词或简介特征词出现，或经 import_subtitle 引入字幕
     const focusWords = ['Semantica', 'Palantir', '开源'].filter((w) => base.focusTitle.includes(w));

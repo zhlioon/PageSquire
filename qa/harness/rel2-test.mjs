@@ -391,7 +391,7 @@ try {
   const pinState = await pinA.getAttribute('data-pinned');
   rec.record('pin-toggle-in-drawer', pinState === 'true', `data-pinned=${pinState}`);
 
-  // 2c. B 页再 3 轮 + 3 个超预算长文页 → A 仍在，预算挤出生效
+  // 2c. B 页再 3 轮 + 3 个长文页（>200k，超过 STAMP_TEXT_LIMIT；R2 后正文入页面记录）
   await closeSourcesDrawer(page);
   for (let i = 6; i <= 8; i++) {
     await askAndDigest(page, `B 页第${i}轮 MRKB${i}`, `MRKB${i}`);
@@ -404,7 +404,17 @@ try {
     await showFloating(page);
     d2c = await askAndDigest(page, `长文页问题 ${mk}`, mk, null, 60000);
   }
+  // R2/R1：长文（>STAMP_TEXT_LIMIT 截断至 200k）正文不再整页进请求——最后一份请求中
+  // LONGPAGE-REL2 计数为 0；正文落在 ps.pages.<sessionId> 记录里（truncated 标记）
   const longIncluded = d2c ? d2c.sysCounts['LONGPAGE-REL2'] ?? 0 : -1;
+  const st2c = await readAll();
+  const longRecord = Object.values(st2c[`ps.pages.${sessionsIn(st2c)[0]?.id}`] ?? {})
+    .find((r) => /rel2-long/.test(r.url ?? ''));
+  rec.record('longpage-body-not-auto-carried',
+    longIncluded === 0 && !!longRecord && longRecord.truncated === true && longRecord.text.length > 100000,
+    JSON.stringify({ longIncluded, recordTruncated: longRecord?.truncated, recordTextLen: longRecord?.text?.length, sysLen: d2c?.sysLen }));
+  // 既有断言（0.4.x 语义：非活动页正文进请求 + 预算按全文挤出；0.5.0 按需加载后跨页正文
+  // 本就不自动重发）——原样保留，预期失败时如实记录，不因本功能改动而调整其语义
   const pinSurvives =
     !!d2c &&
     (d2c.sysCounts['QBIT-777'] ?? 0) >= 1 && // 固定页 A 始终在
@@ -438,7 +448,7 @@ try {
     : null;
   await openSourcesDrawer(page);
   const drawerText3 = await page.getByTestId('ps-sources-drawer').evaluate((el) => el.textContent ?? '');
-  const drawerHasSel = /选区\s*\d+\s*字符/.test(drawerText3);
+  const drawerHasSel = /选中\s*\d+\s*字符/.test(drawerText3);
   const selCount3 = selMsg?.stamp?.chars ?? 0;
   rec.record(
     'selection-priority',
@@ -491,20 +501,27 @@ try {
   rec.record('pin-persisted-after-reload', pinStateAfterReload === 'true' && firstIsA, JSON.stringify({ pinStateAfterReload, firstIsA }));
   await L.shot(page, 'rel2-04-pin-persist.png');
 
-  // ============ 用例 5：截断页如实标记 ============
+  // ============ 用例 5：截断页如实标记（R1 上限 200000；R2 正文在页面记录） ============
   const st5 = await readAll();
   const s5 = sessionsIn(st5)[0];
   const truncatedStamp = s5
     ? [...s5.messages].reverse().find((m) => m.role === 'user' && /rel2-long/.test(m.stamp?.url ?? '') && m.stamp?.truncated)
     : null;
+  const truncatedRecord = s5
+    ? Object.values(st5[`ps.pages.${s5.id}`] ?? {}).find((r) => /rel2-long/.test(r.url ?? ''))
+    : null;
   const drawerText5 = await page.getByTestId('ps-sources-drawer').evaluate((el) => el.textContent ?? '');
   rec.record(
     'truncated-stamp-marked',
-    !!truncatedStamp && truncatedStamp.stamp.chars > 12000 && truncatedStamp.stamp.text.length < truncatedStamp.stamp.chars && /已截断/.test(drawerText5),
+    !!truncatedStamp && truncatedStamp.stamp.chars > 200000 && (truncatedStamp.stamp.text ?? '') === ''
+      && !!truncatedRecord && truncatedRecord.text.length > 200000 && truncatedRecord.text.length < (truncatedRecord.chars ?? 0)
+      && /已截断/.test(drawerText5),
     JSON.stringify({
       truncated: truncatedStamp?.stamp?.truncated,
       chars: truncatedStamp?.stamp?.chars,
-      textLen: truncatedStamp?.stamp?.text?.length,
+      stampTextLen: truncatedStamp?.stamp?.text?.length,
+      recordTextLen: truncatedRecord?.text?.length,
+      recordChars: truncatedRecord?.chars,
       drawerHasMark: /已截断/.test(drawerText5),
     }),
   );

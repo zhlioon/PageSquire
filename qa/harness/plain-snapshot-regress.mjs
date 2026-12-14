@@ -111,7 +111,13 @@ try {
       await sleep(400);
       const s = await latestSessionOf(ctrl);
       const m = [...(s?.messages ?? [])].reverse().find((x) => x.role === 'user' && (x.content ?? '').includes(question.slice(0, 8)));
-      if (m?.stamp) { await p.close().catch(() => {}); return m.stamp; }
+      if (m?.stamp) {
+        // R2：整页正文在 ps.pages.<sessionId> 记录里，消息 stamp.text 置空——正文断言随迁
+        const pages = (await ctrl.evaluate(async (sid) => (await chrome.storage.local.get(`ps.pages.${sid}`))[`ps.pages.${sid}`] ?? {}, s.id)) ?? {};
+        const record = Object.values(pages).find((r) => r.url === m.stamp.url);
+        await p.close().catch(() => {});
+        return { stamp: m.stamp, recordText: record?.text ?? '' };
+      }
     }
     await p.close().catch(() => {});
     return null;
@@ -119,16 +125,18 @@ try {
 
   // R1 普通文章页：Readability 正文 + C3/C4 字段
   {
-    const st = await askAndStamp(`${PAGE}/plain.html`, '总结这个页面 R1Q');
-    const ok = !!st && st.mode === 'page' && (st.text ?? '').includes('BODYSEG-PLAIN') &&
-      !(st.text ?? '').includes('NAVJUNK') && (st.chars ?? 0) > 50 && st.truncated === false &&
-      (st.title ?? '').includes('普通文章页');
+    const r1 = await askAndStamp(`${PAGE}/plain.html`, '总结这个页面 R1Q');
+    const r1Text = r1?.recordText ?? '';
+    const ok = !!r1 && r1.stamp.mode === 'page' && (r1.stamp.text ?? '') === ''
+      && r1Text.includes('BODYSEG-PLAIN') && !r1Text.includes('NAVJUNK')
+      && (r1.stamp.chars ?? 0) > 50 && r1.stamp.truncated === false &&
+      (r1.stamp.title ?? '').includes('普通文章页');
     rec.record('R1-plain-page-readability', ok,
-      `mode=${st?.mode} body=${(st.text ?? '').includes('BODYSEG-PLAIN')} noNav=${!(st.text ?? '').includes('NAVJUNK')} chars=${st?.chars} title=${st?.title}`);
+      `mode=${r1?.stamp.mode} stampEmpty=${(r1?.stamp.text ?? '') === ''} body=${r1Text.includes('BODYSEG-PLAIN')} noNav=${!r1Text.includes('NAVJUNK')} chars=${r1?.stamp.chars} title=${r1?.stamp.title}`);
   }
   // R2 选区优先（C4 不变）
   {
-    const st = await askAndStamp(`${PAGE}/plain.html`, '针对选区提问 R2Q', async (p) => {
+    const st = (await askAndStamp(`${PAGE}/plain.html`, '针对选区提问 R2Q', async (p) => {
       await p.evaluate(() => {
         const el = document.querySelectorAll('article p')[0];
         const range = document.createRange();
@@ -138,22 +146,24 @@ try {
         sel.addRange(range);
       });
       await sleep(300);
-    });
-    const ok = !!st && st.mode === 'selection' && (st.text ?? '').includes('BODYSEG-PLAIN');
-    rec.record('R2-selection-first-unchanged', ok, `mode=${st?.mode} hasSel=${(st.text ?? '').includes('BODYSEG-PLAIN')}`);
+    })) ?? { stamp: null };
+    const ok = !!st.stamp && st.stamp.mode === 'selection' && (st.stamp?.text ?? '').includes('BODYSEG-PLAIN');
+    rec.record('R2-selection-first-unchanged', ok, `mode=${st.stamp?.mode} hasSel=${(st.stamp?.text ?? '').includes('BODYSEG-PLAIN')}`);
   }
   // R3 空白页：failed 语义（C3 不变）
   {
-    const st = await askAndStamp(`${PAGE}/blank.html`, '总结这个页面 R3Q');
-    const ok = !!st && st.mode === 'failed' && (st.text ?? '') === '' && (st.chars ?? -1) === 0;
-    rec.record('R3-blank-failed-unchanged', ok, `mode=${st?.mode} textLen=${(st.text ?? '').length} chars=${st?.chars}`);
+    const st = (await askAndStamp(`${PAGE}/blank.html`, '总结这个页面 R3Q')) ?? { stamp: null };
+    const ok = !!st.stamp && st.stamp.mode === 'failed' && (st.stamp.text ?? '') === '' && (st.stamp.chars ?? -1) === 0;
+    rec.record('R3-blank-failed-unchanged', ok, `mode=${st.stamp?.mode} textLen=${(st.stamp?.text ?? '').length} chars=${st.stamp?.chars}`);
   }
   // R4 B 站观看页回退：无视频选择器 → Readability 老路
   {
-    const st = await askAndStamp(BILI_FAKE_URL, '总结这个页面 R4Q');
-    const ok = !!st && st.mode === 'page' && (st.text ?? '').includes('BODYSEG-BILI') && (st.chars ?? 0) > 20;
+    const r4 = await askAndStamp(BILI_FAKE_URL, '总结这个页面 R4Q');
+    const r4Text = r4?.recordText ?? '';
+    const ok = !!r4 && r4.stamp.mode === 'page' && (r4.stamp.text ?? '') === ''
+      && r4Text.includes('BODYSEG-BILI') && (r4.stamp.chars ?? 0) > 20;
     rec.record('R4-bili-fallback-readability', ok,
-      `mode=${st?.mode} body=${(st.text ?? '').includes('BODYSEG-BILI')} chars=${st?.chars}`);
+      `mode=${r4?.stamp.mode} stampEmpty=${(r4?.stamp.text ?? '') === ''} body=${r4Text.includes('BODYSEG-BILI')} chars=${r4?.stamp.chars}`);
   }
 
   // 恢复真实 LLM 配置

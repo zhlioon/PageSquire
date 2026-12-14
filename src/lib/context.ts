@@ -1,8 +1,9 @@
 // 上下文引用集计算（C1/C2/C3 共用纯函数）：
 // SW 组装 LLM messages 与浮窗「引用」面板同源调用本模块，杜绝两处逻辑漂移。
-import type { ChatMessage, SessionSubtitleSource } from '../shared/types';
-import { SOURCE_CONTEXT_BUDGET } from '../shared/constants';
+import type { ChatMessage, PageSourceRecord, SessionSubtitleSource, StampMode } from '../shared/types';
+import { BRIEF_MAX_CHARS, LONG_TEXT_THRESHOLD, SOURCE_CONTEXT_BUDGET } from '../shared/constants';
 import { formatFeedbackContext, type VideoFeedbackSnapshot } from '../shared/video-feedback';
+import type { PageSourceMap } from '../shared/storage';
 
 /** 来源 URL 归一化（作为页面身份键）：去 hash、host 小写、去尾部斜杠；
  *  query 保留（B 站稍后再看等页面的 bvid 在 query 里）。 */
@@ -22,7 +23,7 @@ export function normalizeSourceUrl(url: string): string {
 export type SourceExcludeReason = 'over-budget' | 'failed';
 
 export interface SourceEntry {
-  /** 归一化 URL（pin 的存储键；字幕源加 #subtitle 后缀与同页正文区分） */
+  /** 归一化 URL（pin 的存储键；字幕源加 #subtitle、选中文字加 #selection 后缀与同页正文区分） */
   key: string;
   title: string;
   /** 原始 URL */
@@ -40,10 +41,55 @@ export interface SourceEntry {
   included: boolean;
   /** 未进入上下文的原因 */
   excludeReason?: SourceExcludeReason;
+  /** 长文（> LONG_TEXT_THRESHOLD）：请求只带简介、全文留在页面记录按需读取；
+   *  引用预算按简介字符数计账且恒进入上下文 */
+  long?: boolean;
+  /** 长文/整页正文对应的页面记录（ps.pages.<sessionId> 中的最新一份；旧会话回退 stamp 时缺省） */
+  pageSource?: PageSourceRecord;
   /** mode=subtitle：字幕语言显示名与行数（引用面板展示用） */
   subtitleLang?: string;
   subtitleLines?: number;
   feedback?: VideoFeedbackSnapshot;
+}
+
+interface StampInfo {
+  title: string;
+  url: string;
+  text: string;
+  mode: StampMode;
+  chars: number;
+  truncated: boolean;
+  ts: number;
+}
+
+/** 同一 URL 下两类最新邮戳：整页/失败一份、框选一份（R2 后页面记录与选区分离，互不覆盖） */
+interface UrlStamps {
+  page?: StampInfo;
+  selection?: StampInfo;
+}
+
+/** 从会话消息收集邮戳：整页/失败邮戳与框选邮戳各自只保留最新一份（同页多轮追问只留最新） */
+function collectStampMap(messages: ChatMessage[]): Map<string, UrlStamps> {
+  const map = new Map<string, UrlStamps>();
+  for (const m of messages) {
+    if (m.role !== 'user' || !m.stamp?.url) continue;
+    const key = normalizeSourceUrl(m.stamp.url);
+    const s = m.stamp;
+    const info: StampInfo = {
+      title: s.title,
+      url: s.url,
+      text: s.text ?? '',
+      mode: s.mode ?? 'page',
+      chars: s.chars ?? (s.text?.length ?? 0),
+      truncated: !!s.truncated,
+      ts: m.ts,
+    };
+    const entry = map.get(key) ?? {};
+    if (info.mode === 'selection') entry.selection = info;
+    else entry.page = info;
+    map.set(key, entry);
+  }
+  return map;
 }
 
 interface Collected {
@@ -55,34 +101,70 @@ interface Collected {
   chars: number;
   truncated: boolean;
   lastUsedAt: number;
+  long?: boolean;
+  pageSource?: PageSourceRecord;
 }
 
-/** 从会话消息收集邮戳：同一页面（归一化 URL）只保留最新一份正文/标题，记录最近使用时间 */
-function collectStampMap(messages: ChatMessage[]): Map<string, Collected> {
-  const map = new Map<string, Collected>();
-  for (const m of messages) {
-    if (m.role !== 'user' || !m.stamp?.url) continue;
-    const key = normalizeSourceUrl(m.stamp.url);
-    const s = m.stamp;
-    // 后面的消息更新：同页多轮追问只留最新一份
-    map.set(key, {
-      key,
-      title: s.title,
-      url: s.url,
-      text: s.text ?? '',
-      mode: s.mode ?? 'page',
-      chars: s.chars ?? (s.text?.length ?? 0),
-      truncated: !!s.truncated,
-      lastUsedAt: m.ts,
-    });
+/** 邮戳 + 页面记录 → 引用候选条目（R2 语义）：
+ *  - 页面记录（ps.pages）存在 → 恒为该页「页面正文」条目，不再被框选覆盖；旧会话无记录时
+ *    回退消息上的 stamp.text（≤12k，读取路径完全兼容）；
+ *  - 该页已有页面正文条目时，最近一次框选文字单列为「选中文字」条目（key 加 #selection 后缀，
+ *    对照字幕源的 #subtitle 做法），模型可按目录回读；
+ *  - 只有框选、从无整页提问的 URL：行为与旧版一致——条目即选区（key 不加后缀）。 */
+function collectPageEntries(messages: ChatMessage[], pageStore?: PageSourceMap): Collected[] {
+  const stamps = collectStampMap(messages);
+  const out: Collected[] = [];
+  for (const [key, entry] of stamps) {
+    const record = pageStore?.[key];
+    const page = entry.page;
+    if (record || page) {
+      const base = record ?? page!;
+      out.push({
+        key,
+        title: base.title,
+        url: base.url,
+        text: record?.text ?? page!.text,
+        mode: record ? 'page' : page!.mode === 'failed' ? 'failed' : 'page',
+        chars: base.chars,
+        truncated: base.truncated,
+        lastUsedAt: page?.ts ?? record?.capturedAt ?? 0,
+        long: (record?.text ?? page!.text).length > LONG_TEXT_THRESHOLD && (record ? true : page!.mode !== 'failed'),
+        ...(record ? { pageSource: record } : {}),
+      });
+      if (entry.selection) {
+        out.push({
+          key: `${key}#selection`,
+          title: entry.selection.title,
+          url: entry.selection.url,
+          text: entry.selection.text,
+          mode: 'selection',
+          chars: entry.selection.chars,
+          truncated: entry.selection.truncated,
+          lastUsedAt: entry.selection.ts,
+        });
+      }
+    } else if (entry.selection) {
+      // 只有选区、没有页面记录也没有整页提问：维持旧行为（该 URL 条目即选区）
+      out.push({
+        key,
+        title: entry.selection.title,
+        url: entry.selection.url,
+        text: entry.selection.text,
+        mode: 'selection',
+        chars: entry.selection.chars,
+        truncated: entry.selection.truncated,
+        lastUsedAt: entry.selection.ts,
+      });
+    }
   }
-  return map;
+  return out;
 }
 
 /** 计算当前会话进入上下文的引用集。
  *  排序：字幕源（C5，用户显式引入，始终进入）→ 固定页（内部按最近使用倒序）→ 非固定页按最近使用倒序。
  *  预算：字幕源与固定页始终进入（不受预算限制，但其字符计入已用预算，挤压非固定页）；
- *  非固定页按排序累加正文，超出 SOURCE_CONTEXT_BUDGET 的整页不进。
+ *  非固定页按排序累加正文，超出 SOURCE_CONTEXT_BUDGET 的整页不进；
+ *  长文条目（R4）恒进入上下文、按简介字符数计账（全文留在页面记录按需读取）。
  *  提取失败（mode=failed，无正文）不进入上下文，但保留在列表中供引用面板如实展示。 */
 export function collectSources(
   messages: ChatMessage[],
@@ -90,10 +172,10 @@ export function collectSources(
   subtitle?: SessionSubtitleSource,
   budget: number = SOURCE_CONTEXT_BUDGET,
   feedback: VideoFeedbackSnapshot[] = [],
+  pageStore?: PageSourceMap,
 ): SourceEntry[] {
-  const map = collectStampMap(messages);
   const pinned = new Set(pinnedKeys.map(normalizeSourceUrl));
-  const all = [...map.values()];
+  const all = collectPageEntries(messages, pageStore);
   const byRecency = (a: Collected, b: Collected) => b.lastUsedAt - a.lastUsedAt;
   const pinnedList = all.filter((c) => pinned.has(c.key)).sort(byRecency);
   const normalList = all.filter((c) => !pinned.has(c.key)).sort(byRecency);
@@ -102,20 +184,21 @@ export function collectSources(
   const toEntry = (c: Collected): SourceEntry => {
     const pinnedFlag = pinned.has(c.key);
     const failed = c.mode === 'failed' || !c.text;
+    const long = !!c.long && !failed;
     let included: boolean;
     let excludeReason: SourceExcludeReason | undefined;
     if (failed) {
       included = false;
       excludeReason = 'failed';
-    } else if (pinnedFlag) {
-      included = true; // 固定页不受预算限制
+    } else if (pinnedFlag || long) {
+      included = true; // 固定页不受预算限制；长文按简介计账、恒进入
     } else if (used + c.text.length <= budget) {
       included = true;
     } else {
       included = false;
       excludeReason = 'over-budget';
     }
-    if (included && !failed) used += c.text.length;
+    if (included && !failed) used += long ? Math.min(c.text.length, BRIEF_MAX_CHARS) : c.text.length;
     return {
       key: c.key,
       title: c.title,
@@ -127,6 +210,8 @@ export function collectSources(
       lastUsedAt: c.lastUsedAt,
       pinned: pinnedFlag,
       included,
+      ...(c.long ? { long: c.long } : {}),
+      ...(c.pageSource ? { pageSource: c.pageSource } : {}),
       ...(excludeReason ? { excludeReason } : {}),
     };
   };

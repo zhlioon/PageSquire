@@ -10,7 +10,7 @@ import type { BiliStampState, ChatMessage, NoteCardData, SearchSource, SearchTra
 import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
 import { formatQuoteFollowups } from '../shared/quote-followups';
-import { getSettings } from '../shared/storage';
+import { getSettings, getPageSources, type PageSourceMap } from '../shared/storage';
 import { streamChat, fitsLlmRequest, isDeepSeekFlashResponses, LlmConfigError, LlmInputBudgetError, type LlmChatMessage, type LlmToolDef, type LlmToolCall, type StreamDoneMeta } from '../lib/llm';
 import { fitRecentChatHistory, resolveChatBudget } from '../lib/chat-budget';
 import {
@@ -362,6 +362,7 @@ async function inspectPage(tabId: number, target: 'playlist' | 'stats'): Promise
   }
 }
 
+
 /** SW 侧执行模型通道工具（复用任务管线/字幕抓取/会话写入的现成函数，不绕消息路由）。 */
 async function executeChatTool(
   name: string,
@@ -376,6 +377,8 @@ async function executeChatTool(
     signal?: AbortSignal;
     settings: Settings;
     fitsResult: (text: string) => boolean;
+    /** 页面正文记录表（R2：read_chat_reference 读取整页正文的数据源；旧会话回退 stamp.text） */
+    pageStore?: PageSourceMap;
   },
 ): Promise<ToolOutcome> {
   const pc = ctx.pageCtx;
@@ -761,7 +764,7 @@ async function executeChatTool(
         return { receipt: fitReferenceText(`第 ${turn} 轮问答`, full, start, fits), continue: true };
       }
     } else if (typeof source === 'number' && Number.isSafeInteger(source) && source > 0) {
-      const page = pageReferences(session)[source - 1];
+      const page = pageReferences(session, ctx.pageStore)[source - 1];
       if (page) {
         const label = `【页面 ${source}｜${page.title}｜${page.url}】${page.truncated ? '（当前快照只保存部分正文）' : ''}`;
         const kw = typeof keyword === 'string' ? keyword.trim() : undefined;
@@ -904,8 +907,10 @@ function noteCardsBlock(session: ChatStartSession, includeBody = true): string {
   return `\n\n【笔记卡片清单】（本会话共 ${cards.length} 张；修改笔记时基于默认目标卡片全文重新调用 present_note_draft 输出完整新卡片）\n${lines.join('\n')}${bodyBlock}`;
 }
 
-function pageReferences(session: ChatStartSession) {
-  return collectSources(session.messages, session.pinnedSources, undefined, Infinity);
+/** 页面引用集（R2）：整页正文在页面记录（ps.pages.<sessionId>）里，旧会话无记录时回退消息
+ *  上的 stamp.text；pageStore 由 chat.start 时一次装载，整个对话轮共用。 */
+function pageReferences(session: ChatStartSession, pageStore?: PageSourceMap) {
+  return collectSources(session.messages, session.pinnedSources, undefined, Infinity, undefined, pageStore);
 }
 
 /** 同一请求里全部「联网搜索结果清单」块的合计字符预算：从最近一轮往前保留；清单放不下时截断来源条目，
@@ -1101,6 +1106,8 @@ interface BuildChatOptions {
   fits?: (messages: LlmChatMessage[]) => boolean;
   tail?: LlmChatMessage[];
   minimal?: boolean;
+  /** 页面正文记录表（ps.pages.<sessionId>，chat.start 时装载；R2 后整页正文从记录合并） */
+  pageStore?: PageSourceMap;
 }
 
 /** 问答只重发对话原文。页面和媒体保留查阅入口，工具数据只通过本轮的 tail 续答。 */
@@ -1110,7 +1117,7 @@ export function buildLlmMessages(
 ): LlmChatMessage[] {
   const fits = options.fits ?? (() => true);
   const tail = options.tail ?? [];
-  const pages = pageReferences(session);
+  const pages = pageReferences(session, options.pageStore);
   const current = latestQuestion(session);
   const stamp = current?.stamp;
   const groups = conversationGroups(session);
@@ -1149,11 +1156,11 @@ export function buildLlmMessages(
     notes = noteCardsBlock(session, false);
     if (!fits(create(keepRecent))) notes = '';
   }
-  // 普通网页保留当前正文问答。B 站只自动提供状态和资料目录，用户的选中文字随问题走。
-  const activePage = stamp && pages.find((page) => page.key === normalizeSourceUrl(stamp.url));
+  // 普通网页保留当前正文问答（R2 语义：只认整页提问 stamp.mode==='page'；框选提问的文字随
+  // 问题走，页面正文只保留目录行供模型按需读取）。B 站只自动提供状态和资料目录。
+  const activePage = stamp?.mode === 'page' ? pages.find((page) => page.key === normalizeSourceUrl(stamp.url)) : undefined;
   if (activePage?.mode === 'page' && activePage.text && !state && !catalogue.includes('当前 B 站页面可按需尝试读取字幕、弹幕和评论。')) {
-    const text = `\n\n【当前页面正文｜${activePage.title}】\n${activePage.text}`;
-    pageText = text;
+    pageText = `\n\n【当前页面正文｜${activePage.title}】\n${activePage.text}`;
     if (!fits(create(keepRecent))) pageText = '';
   }
   const previous = fitRecentChatHistory(groups, (history) => fits(create(history)));
@@ -1410,6 +1417,9 @@ export function registerChatPort(): void {
           const settings = await getSettings();
           await ensureLlmPermission(settings.llmBaseUrl);
           const budget = resolveChatBudget(settings);
+          // R2：整页正文在页面记录里（ps.pages.<sessionId>），chat.start 时装载一次，
+          // 请求组装与 read_chat_reference 全轮共用；无记录（旧会话/夹具）回退 stamp.text
+          const pageStore: PageSourceMap = sid ? await getPageSources(sid).catch(() => ({})) : {};
           const failRequest = (errMsg: string): void => {
             if (closing) { finishWithReceipt(closing.receipt); return; } // 收尾轮失败兜底：回落回执，不向用户报错
             finalized = true;
@@ -1460,7 +1470,7 @@ export function registerChatPort(): void {
               const latestComplete = prevGroups[prevGroups.length - 1];
               const latestAssistant = latestComplete?.find((m) => m.role === 'assistant');
               const fitsWithRecent = (candidateTail: LlmChatMessage[]) => {
-                const built = buildLlmMessages(effectiveBase, { tail: candidateTail, fits: fitsMessages });
+                const built = buildLlmMessages(effectiveBase, { tail: candidateTail, fits: fitsMessages, pageStore });
                 if (!fitsMessages(built)) return false;
                 if (!latestAssistant) return true;
                 return built.some((m) => m.role === 'assistant' && m.content === latestAssistant.content);
@@ -1468,7 +1478,7 @@ export function registerChatPort(): void {
               tail = fitToolTail(tail, fitsWithRecent, lastExchangeCount);
               // 2. 若连最小上下文都放不下，先保护最新一轮工具结果压旧 tail；仍放不下再允许降级压 tail（始终保持配对）
               const fitsMinimal = (candidateTail: LlmChatMessage[]) =>
-                fitsMessages(buildLlmMessages(effectiveBase, { tail: candidateTail, fits: fitsMessages, minimal: true }));
+                fitsMessages(buildLlmMessages(effectiveBase, { tail: candidateTail, fits: fitsMessages, minimal: true, pageStore }));
               if (!fitsMinimal(tail)) {
                 tail = fitToolTail(tail, fitsMinimal, lastExchangeCount);
               }
@@ -1476,7 +1486,7 @@ export function registerChatPort(): void {
                 tail = fitToolTail(tail, fitsMinimal, 0);
               }
             }
-            let messages = buildLlmMessages(effectiveBase, { tail, fits: fitsMessages });
+            let messages = buildLlmMessages(effectiveBase, { tail, fits: fitsMessages, pageStore });
 
             if (!fitsMessages(messages)) {
               const minimalProbe: LlmChatMessage[] = [
@@ -1502,7 +1512,7 @@ export function registerChatPort(): void {
                   messages: effectiveBase.messages.map((m) =>
                     m === current ? { ...m, stamp: { ...m.stamp!, text: '' } } : m,
                   ),
-                }, { fits: fitsMessages }))
+                }, { fits: fitsMessages, pageStore }))
               );
               const quotesText = current.quotes?.length ? formatQuoteFollowups(current.quotes) : '';
               const quotesOversized = !selectionOversized && !!quotesText && (
@@ -1512,7 +1522,7 @@ export function registerChatPort(): void {
                   messages: effectiveBase.messages.map((m) =>
                     m === current ? { ...m, quotes: undefined } : m,
                   ),
-                }, { fits: fitsMessages }))
+                }, { fits: fitsMessages, pageStore }))
               );
 
               const classified = selectionOversized
@@ -1549,7 +1559,7 @@ export function registerChatPort(): void {
               };
 
               const buildOversizedMessages = (evidence: string): LlmChatMessage[] =>
-                buildLlmMessages(makeSessionOverride(evidence)(effectiveBase), { fits: fitsMessages });
+                buildLlmMessages(makeSessionOverride(evidence)(effectiveBase), { fits: fitsMessages, pageStore });
 
               // 提前阻断：若替换为空摘要后，系统提示 + 工具定义 + 短问题仍放不进预算，直接报错（0 次网络请求）
               if (!fitsMessages(buildOversizedMessages(''))) {
@@ -1627,7 +1637,7 @@ export function registerChatPort(): void {
                 messages = [...messages, closingMsg];
               } else {
                 // 预算放不下：先降级最小形态再试；连最小形态都放不下 → 回落回执，不让用户拿不到数据
-                const minimalClosing = [...buildLlmMessages(effectiveBase, { tail, fits: fitsMessages, minimal: true }), closingMsg];
+                const minimalClosing = [...buildLlmMessages(effectiveBase, { tail, fits: fitsMessages, minimal: true, pageStore }), closingMsg];
                 if (fitsMessages(minimalClosing)) {
                   messages = minimalClosing;
                 } else {
@@ -1785,10 +1795,10 @@ export function registerChatPort(): void {
                   const exchange = toolExchange(calls, candidateReceipts);
                   const compactedTail = fitToolTail(
                     [...tail, ...exchange],
-                    (cand) => fitsMessages(buildLlmMessages(effectiveBase, { tail: cand, fits: fitsMessages, minimal: true })),
+                    (cand) => fitsMessages(buildLlmMessages(effectiveBase, { tail: cand, fits: fitsMessages, minimal: true, pageStore })),
                     exchange.length,
                   );
-                  return fitsMessages(buildLlmMessages(effectiveBase, { tail: compactedTail, fits: fitsMessages, minimal: true }));
+                  return fitsMessages(buildLlmMessages(effectiveBase, { tail: compactedTail, fits: fitsMessages, minimal: true, pageStore }));
                 };
                 try {
                   outcomes.push(
@@ -1801,6 +1811,7 @@ export function registerChatPort(): void {
                       signal: abort.signal,
                       settings,
                       fitsResult,
+                      pageStore,
                     }),
                   );
                 } finally {

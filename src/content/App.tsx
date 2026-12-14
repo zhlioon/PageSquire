@@ -34,6 +34,7 @@ import {
 } from '../shared/drafts';
 import {
   getLocalUiSettings,
+  getPageSources,
   getUiState,
   setUiState,
   getActiveSessionId,
@@ -49,6 +50,7 @@ import {
   onStorageChanged,
   sweepOrphans,
   KEYS,
+  type PageSourceMap,
   type QuickCommand,
 } from '../shared/storage';
 import {
@@ -56,6 +58,7 @@ import {
   getSession,
   createSession,
   appendMessage,
+  appendUserMessageWithPageSource,
   replaceMessageByMid,
   deleteSession,
   setSourcePinned,
@@ -71,6 +74,7 @@ import {
   initSelectionTracker,
   inspectPlaylist,
   inspectVideoStats,
+  pageRecordFromStamp,
   subscribeEffectiveSelection,
   suppressSelectionTracking,
 } from './stamp';
@@ -184,6 +188,9 @@ export function App({ setHostPos, drainPending }: Props) {
   const answerReadsRef = useRef(readUiMirror()?.answerReads ?? []);
   /** 挂载首次会话加载是否完成：防止刷新展开首帧 active 尚未读回（空容器）时提前误清 unread */
   const [sessionsReady, setSessionsReady] = useState(false);
+  /** 当前会话的页面正文记录（ps.pages.<sessionId>，R2）：正文不入消息 stamp，
+   *  参考资料/查看全文/复制从本状态取；随活动会话切换加载，发送时增量更新 */
+  const [pageStore, setPageStore] = useState<PageSourceMap>({});
   const [streamText, setStreamText] = useState('');
   const [searchStage, setSearchStage] = useState<'search' | 'read' | null>(null);
   /** 正在执行的工具状态文案（tool.status 端口消息驱动；null = 无工具在执行） */
@@ -1458,6 +1465,25 @@ export function App({ setHostPos, drainPending }: Props) {
     void loadDraftForSession(activeRef.current, { resetBeforeLoad: lastLoadedDraftSidRef.current !== null });
   }, [sessionsReady, active?.id]);
 
+  // 活动会话的页面正文记录（R2）：随会话切换加载一次；发送时由 send 增量更新本状态。
+  // 只按会话 id 触发，消息追加（同 id setActive）不重复读存储。
+  useEffect(() => {
+    const sid = active?.id;
+    if (!sid) {
+      setPageStore({});
+      return;
+    }
+    let cancelled = false;
+    void getPageSources(sid)
+      .then((map) => {
+        if (!cancelled) setPageStore(map);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionsReady, active?.id]);
+
   async function refreshSessions(followActive: boolean) {
     const list = await listSessions();
     setSessions(list);
@@ -1813,14 +1839,29 @@ export function App({ setHostPos, drainPending }: Props) {
       const wasBlank = activeRef.current == null;
       const session = await ensureSession();
       const stamp = captureStamp();
+      // R2：整页提问的正文搬入页面记录（ps.pages.<sessionId>，同文本复用旧记录），
+      // 消息上的 stamp.text 置空、chars/truncated 保留；框选/失败邮戳照旧随消息走
+      const record = pageRecordFromStamp(stamp);
+      const msgStamp: PageStamp = record
+        ? {
+            title: stamp.title,
+            url: stamp.url,
+            mode: 'page',
+            chars: stamp.chars,
+            truncated: stamp.truncated,
+            text: '',
+            ...(stamp.biliState ? { biliState: stamp.biliState } : {}),
+          }
+        : stamp;
       const userMsg: ChatMessage = {
-        role: 'user', content: q, ts: Date.now(), stamp,
+        role: 'user', content: q, ts: Date.now(), stamp: msgStamp,
         ...(quotes.length ? { quotes: quotes.map((quote) => ({ ...quote, question: quote.question.trim() })) } : {}),
       };
       const mid = uid('m_');
-      // 立即落盘：用户消息 + 带 mid 的助手占位（完成/出错按 mid 回写，绝不覆盖他人消息）
-      let updated = await appendMessage(session.id, userMsg);
+      // 立即落盘：用户消息（+页面记录，一次原子写） + 带 mid 的助手占位（完成/出错按 mid 回写，绝不覆盖他人消息）
+      let updated = await appendUserMessageWithPageSource(session.id, userMsg, record ?? undefined);
       if (!updated) throw new Error('会话已变化，问题仍保留在输入区');
+      if (record) setPageStore((prev) => ({ ...prev, [record.key]: record }));
       updated = await appendMessage(session.id, {
         role: 'assistant',
         content: '',
@@ -3007,9 +3048,10 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   const msgs = active?.messages ?? [];
-  // 引用集（C3：与 SW 组装上下文同源的纯函数计算；引用编号 = 进入上下文的顺序号）
+  // 引用集（C3：与 SW 组装上下文同源的纯函数计算；引用编号 = 进入上下文的顺序号）。
+  // R2：页面正文从页面记录（pageStore）合并，旧会话无记录时回退消息上的 stamp.text
   const sources: SourceEntry[] = active
-    ? collectSources(active.messages, active.pinnedSources ?? [], active.subtitleSource, undefined, active.videoFeedback)
+    ? collectSources(active.messages, active.pinnedSources ?? [], active.subtitleSource, undefined, active.videoFeedback, pageStore)
     : [];
   const sourceRows: Array<{ s: SourceEntry; ref: number | null }> = [];
   {
@@ -4065,10 +4107,10 @@ export function App({ setHostPos, drainPending }: Props) {
                             : s.mode === 'subtitle'
                           ? `视频字幕 · 已引入（${s.subtitleLang || '未知语言'}）`
                           : s.mode === 'selection'
-                            ? '选区正文'
+                            ? '选中文字'
                             : s.mode === 'failed'
                               ? '页面正文 · 未提取到'
-                              : '页面正文'}
+                                : '页面正文'}
                       </span>
                       <h3>
                         {ref ? `【引用${ref}】` : ''}
@@ -4082,8 +4124,8 @@ export function App({ setHostPos, drainPending }: Props) {
                           : s.mode === 'failed'
                             ? '未提取到正文'
                             : s.mode === 'selection'
-                              ? `选区 ${s.chars} 字符`
-                              : `${s.chars} 字符`}
+                              ? `选中 ${s.chars} 字符`
+                                : `${s.chars} 字符`}
                         {s.truncated && !s.feedback ? ' · 已截断' : ''}
                         {s.included
                           ? ' · 进入上下文'
@@ -4140,8 +4182,10 @@ export function App({ setHostPos, drainPending }: Props) {
                             </button>
                           </>
                         )}
-                        {/* 页面项保留 pin（pinnedSources 持久化；字幕始终进入，无固定语义） */}
-                        {s.mode !== 'subtitle' && !s.feedback && (
+                        {/* 页面项保留 pin（pinnedSources 持久化；字幕始终进入，无固定语义）。
+                            选中文字条目（#selection 键）不提供固定：固定键经 normalizeSourceUrl
+                            会剥掉 # 后缀、误钉到整页正文条目上 */}
+                        {s.mode !== 'subtitle' && s.mode !== 'selection' && !s.feedback && (
                           <button
                             class={`reference-pin${s.pinned ? ' on' : ''}`}
                             data-pinned={s.pinned ? 'true' : 'false'}

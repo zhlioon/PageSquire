@@ -1,8 +1,8 @@
 // chrome.storage.local 的薄封装：类型化读写 + 变更订阅
 // 会话/任务为记录级键（R5）：索引键存 id 有序数组，单条记录各占一个键。
 // chrome.storage.local 对不同键的 set 天然原子——多标签页并发写不同会话/任务互不覆盖。
-import { KEYS, sessionKey, taskKey, DEFAULT_SETTINGS } from './constants';
-import type { Settings, Session, Task, TaskCardSeenRecord, BallAnchor } from './types';
+import { KEYS, sessionKey, taskKey, pagesKey, DEFAULT_SETTINGS } from './constants';
+import type { PageSourceRecord, Settings, Session, Task, TaskCardSeenRecord, BallAnchor } from './types';
 import { getActiveModelProfile, getModelProfiles, hasInitializedModelProfiles, settingsFromProfile } from './model-profiles';
 
 export { KEYS };
@@ -310,6 +310,29 @@ export async function putSessionRecord(s: Session): Promise<void> {
 export async function deleteSessionRecord(id: string): Promise<void> {
   await chrome.storage.local.remove(sessionKey(id));
   await removeFromIndex(KEYS.sessions, id);
+}
+
+// ===================== 页面正文记录（R2：每会话每页只存最新一份整页正文） =====================
+
+/** 页面正文记录表：归一化 URL → 记录（ps.pages.<sessionId> 整键存取） */
+export type PageSourceMap = Record<string, PageSourceRecord>;
+
+/** 读取会话的全部页面记录（无记录/损坏时返回空表，按不可信输入处理） */
+export async function getPageSources(sessionId: string): Promise<PageSourceMap> {
+  const v = (await chrome.storage.local.get(pagesKey(sessionId)))[pagesKey(sessionId)] as
+    | PageSourceMap
+    | undefined;
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+/** 写会话的页面记录表（整键覆盖；调用方在会话锁内做读改写） */
+export async function putPageSources(sessionId: string, map: PageSourceMap): Promise<void> {
+  await chrome.storage.local.set({ [pagesKey(sessionId)]: map });
+}
+
+/** 删除会话的页面记录键（会话删除/过期清理级联调用） */
+export async function deletePageSources(sessionId: string): Promise<void> {
+  await chrome.storage.local.remove(pagesKey(sessionId));
 }
 
 // ===================== 任务（记录级键） =====================

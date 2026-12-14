@@ -28,10 +28,11 @@ import {
   stopRunningTask,
   retryTask,
 } from '../lib/pipeline';
-import type { ChatMessage, NoteCardData, SessionSubtitleSource } from '../shared/types';
+import type { ChatMessage, NoteCardData, PageSourceRecord, SessionSubtitleSource } from '../shared/types';
 import { normalizeNoteTags } from '../shared/note-tags';
 import {
   appendMessage,
+  appendUserMessageWithPageSource,
   cleanSessionEmptyPlaceholders,
   deleteSession,
   deleteSessionIfEmpty,
@@ -485,6 +486,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             case 'appendMessage': {
               const { sessionId, msg: chatMsg } = msg as { sessionId: string; msg: ChatMessage };
               result = await appendMessage(sessionId, chatMsg);
+              break;
+            }
+            case 'appendUserMessageWithPageSource': {
+              // R2：用户消息 + 页面正文记录一次原子落盘（正文不入消息 stamp，见 sessions.ts）
+              const { sessionId, msg: chatMsg, record } = msg as {
+                sessionId: string;
+                msg: ChatMessage;
+                record?: PageSourceRecord;
+              };
+              result = await appendUserMessageWithPageSource(sessionId, chatMsg, record);
               break;
             }
             case 'replaceMessageByMid': {

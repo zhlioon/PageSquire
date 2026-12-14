@@ -51,6 +51,14 @@ export function draftKey(sessionId: string): string {
   return `ps.d.${sessionId}`;
 }
 
+/** 单会话页面正文记录键（R2：整页正文不入消息，按会话一键、按归一化 URL 存最新一份）。
+ *  与 ps.s.<id> 同风格独立成键：会话记录每次追加消息整体重写，大正文放会话记录会把
+ *  写放大放大到每轮几百 KB；独立键只在抓到新正文时写一次，会话列表读取完全不碰它。
+ *  会话删除/过期清理时级联删除（对照 deleteSessionDraft）。 */
+export function pagesKey(sessionId: string): string {
+  return `ps.pages.${sessionId}`;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   /** 新建配置的 URL 与模型名初始为空，由用户/预设选择填充（占位提示在界面层） */
   llmBaseUrl: '',
@@ -70,8 +78,22 @@ export const DEFAULT_SETTINGS: Settings = {
   obsidianVaultName: '',
 };
 
-/** 页面邮戳正文截断上限（字符） */
-export const STAMP_TEXT_LIMIT = 12000;
+/** 页面邮戳正文截断上限（字符）——保险丝：只防把整站文字抓进来的坏页面，不再是常规工作区。
+ *  整页提问与用户框选共用同一上限。正文超过长文阈值（LONG_TEXT_THRESHOLD）时请求侧只带简介，
+ *  全文留在页面记录（ps.pages.<sessionId>）供按需读取。 */
+export const STAMP_TEXT_LIMIT = 200_000;
+
+/** 长文阈值（字符）：≤ 此值每次提问把全文带给模型（既有行为，只是上限提高）；
+ *  > 此值每次只带一份不调用模型的简介（章节大纲＋开头＋页面导语＋规模说明），细节由模型
+ *  通过 read_chat_reference 按章节/关键词/游标读取原文。 */
+export const LONG_TEXT_THRESHOLD = 20_000;
+
+/** 长文简介块的字符预算（也是长文条目在引用预算里的计账字符数） */
+export const BRIEF_MAX_CHARS = 3_500;
+/** 简介里「正文开头」一段的字符数 */
+export const BRIEF_OPENING_CHARS = 600;
+/** 简介里章节目录最多列出的条数（超出写「另有 M 个小节未列出」） */
+export const BRIEF_CATALOG_MAX = 60;
 
 /** 引用块（页面正文）总字符预算。
  *  理由：GLM 系列 128k 上下文窗口下 36000 字符（约 2 万 token）兼顾长正文与首 token 延迟；
