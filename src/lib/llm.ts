@@ -81,6 +81,20 @@ export interface StreamHandlers {
 export class LlmConfigError extends Error {}
 export class LlmInputBudgetError extends Error {}
 
+// 超长拒收的保守关键词（A5）。刻意不收裸「token」：max_tokens 降档类 400 的原文常含
+// max_tokens / completion tokens，那类失败与窗口估算无关，误加窗口提示会误导用户；
+// 真正的超长拒收几乎总带 context/上下文/token 超限等明确词，匹配不到就不追加。
+const CONTEXT_OVERFLOW_HINT_RE = /context[ _-]?length|context[ _-]?window|maximum context|上下文|输入过长|输入太长|too many tokens|tokens?\s+exceed|token\s+limit|exceeds\s+(?:the\s+)?(?:maximum|context|allowed)|超长|超出[^.\n]{0,16}(?:上下文|token|长度)/i;
+const CONTEXT_OVERFLOW_HINT = '（本次按 128K 估算上下文窗口；若该模型窗口更小，请在设置页填写『上下文总窗口』）';
+
+/** 仅当本次预算按估算（自定义/中转地址且用户未填上下文总窗口）、服务端以 HTTP 400 拒收、
+ *  且原文命中超长关键词时，在错误原文后追加设置引导；其他错误一律原样返回。 */
+function withContextOverflowHint(detail: string, status: number, budget?: ChatBudget): string {
+  return status === 400 && budget?.source === 'estimated' && CONTEXT_OVERFLOW_HINT_RE.test(detail)
+    ? detail + CONTEXT_OVERFLOW_HINT
+    : detail;
+}
+
 interface StreamOptions {
   webSearch?: boolean;
   budget?: ChatBudget;
@@ -271,7 +285,7 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
     if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) { handlers.onAbort?.(''); return; }
     throw new Error(`无法连接 LLM 服务：${e instanceof Error ? e.message : String(e)}`);
   }
-  if (!res || !res.ok) throw new Error(`LLM 返回 HTTP ${res?.status ?? 0}：${failureDetail}`);
+  if (!res || !res.ok) throw new Error(`LLM 返回 HTTP ${res?.status ?? 0}：${withContextOverflowHint(failureDetail, res?.status ?? 0, options?.budget)}`);
   if (!res.body) throw new Error('模型未返回可读取的响应流');
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -550,6 +564,7 @@ export async function streamChat(
     if (httpStatus === 429 && /余额|资源包|1113/.test(detail)) {
       detail += `（当前模型「${settings.llmModel}」的资源包不可用：请到设置页更换模型名后重试）`;
     }
+    detail = withContextOverflowHint(detail, httpStatus, options?.budget);
     throw new Error(`LLM 返回 HTTP ${httpStatus}${detail ? `：${detail}` : ''}`);
   }
 

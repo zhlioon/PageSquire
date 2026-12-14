@@ -2246,6 +2246,12 @@ function ModelLimitFields({ settings, errors, onField }: {
     <details class="info-section" id="model-limit-settings">
       <summary>{limits ? '模型上下文限制（已自定义）' : '模型上下文限制'}</summary>
       <p>单位为 Token。留空使用已收录的规格，或由书童保守估算。填写的上限只适用于当前接口地址、协议和模型。</p>
+      {/* 目录（生成数据 + 手写表）查不到该模型的窗口且用户未填总窗口时，提示估算口径；不强制填写。 */}
+      {!catalog?.contextWindow && !limits?.contextWindow && (
+        <p data-testid="window-estimate-hint">
+          未在目录中找到该模型的窗口数据：留空时书童将按 128K 估算上下文；填写「上下文总窗口」后能更充分地利用该模型的窗口。
+        </p>
+      )}
       {LIMIT_FIELDS.map(([key, label]) => {
         const id = `setting-${key}`;
         return (
