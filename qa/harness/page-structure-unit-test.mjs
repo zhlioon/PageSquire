@@ -312,6 +312,21 @@ ${para(bodyHead + '后续段落继续补充细节与各方回应，篇幅充足�
       JSON.stringify({ lead: r2.lead?.slice(0, 14), inBody: r2.leadInBody }));
   }
 
+  // ---------- R2-1：dom 来源只做严格逐字包含（前 40 字相同但结尾不同 → 不算在正文里） ----------
+  {
+    const head40 = '从“单一游戏直播”到“多元兴趣生态”，从结构性缺失的收入来源到多条腿走路的平稳发展';
+    const summary = `${head40}，斗鱼正在展现新面貌。`;
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><title>斗鱼转型观察</title></head><body>
+<h1>斗鱼转型观察</h1>
+<div class="summary">${summary}</div>
+${para(`${head40}，但资本市场给出了与内容完全不同的估值逻辑和监管约束。`)}${para(P2)}</body></html>`;
+    const content = `${para(`${head40}，但资本市场给出了与内容完全不同的估值逻辑和监管约束。`)}${para(P2)}`;
+    const { result } = await run(doc, content, '斗鱼转型观察');
+    rec('lead-dom-strict-containment-not-lenient',
+      result.lead === summary && result.leadSource === 'dom' && result.leadInBody === false,
+      JSON.stringify({ lead: result.lead?.slice(0, 16), source: result.leadSource, inBody: result.leadInBody }));
+  }
+
 await browser.close();
 const failedCount = results.filter((r) => !r.pass).length;
 console.log(`\n=== page-structure-unit: ${results.length - failedCount}/${results.length} passed ===`);

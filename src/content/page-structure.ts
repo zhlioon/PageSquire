@@ -116,10 +116,13 @@ function capChars(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) : text;
 }
 
-function containedInBody(text: string, normalizedBody: string): boolean {
+function containedInBody(text: string, normalizedBody: string, lenient = true): boolean {
   const nt = norm(text);
   if (!nt || !normalizedBody) return false;
   if (normalizedBody.includes(nt)) return true;
+  // 宽松判定只用于 jsonld / meta 来源（网站会把描述截断）；dom 来源保持严格逐字包含
+  // （R2-1：extractDomIntro 的候选本就要求不在正文里，前 40 字相同但结尾不同不算在正文里）
+  if (!lenient) return false;
   // 截断型描述（B2，新浪式：正文首段被截断、末尾带「...」）：取前 40 字包含在正文里即视为在正文里
   const head = nt.slice(0, 40);
   if (head.length >= 15 && normalizedBody.includes(head)) return true;
@@ -378,7 +381,8 @@ export function extractPageStructure(doc: Document, article: PageArticleInput): 
     if (block) {
       const lead = passesLeadExclusions(block, article.title);
       if (lead) {
-        return { lead: capChars(lead, LEAD_MAX_CHARS), source: 'dom', leadInBody: containedInBody(lead, normalizedBody) };
+        // dom 来源只做严格逐字包含：候选块本就要求不在正文里，恒为 false（R2-1，36氪前缀相同结尾不同不算）
+        return { lead: capChars(lead, LEAD_MAX_CHARS), source: 'dom', leadInBody: containedInBody(lead, normalizedBody, false) };
       }
     }
     // 3) 网页描述：Readability excerpt（内部依次 og:description → meta description，全无时
