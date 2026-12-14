@@ -75,17 +75,19 @@ function eventStream(text) {
   return new Response(payload, { headers: { 'content-type': 'text/event-stream' } });
 }
 
-/** 构造 3 段长文（每段 ~8.4k 字、句子完整——单块放不进预算，必须分段） */
-function makeText() {
+/** 构造长文：big=true → 3 段各 ~8.4k 字（多块分段）；false → 单段 ~3k 字（一段装下） */
+function makeText(big) {
   const parts = [];
-  for (let i = 1; i <= 3; i++) {
+  const sections = big ? 3 : 1;
+  for (let i = 1; i <= sections; i++) {
     parts.push(`第${i}部分标题行`);
-    parts.push(`第${i}部分内容：${'这是一段完整的事实陈述句子，用于填充概要生成的输入篇幅。'.repeat(280)}`);
+    parts.push(`第${i}部分内容：${'这是一段完整的事实陈述句子，用于填充概要生成的输入篇幅。'.repeat(big ? 280 : 100)}`);
   }
   return parts.join('\n\n');
 }
 
-async function runPipeline(noteText) {
+/** 假模型：无论分块/归并/压缩，一律返回 ~2500 字概要（B3 验收口径：模型不守字数目标时的兜底） */
+async function runPipeline(big, title = '概要测试文章') {
   const requests = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (address, options = {}) => {
@@ -93,13 +95,12 @@ async function runPipeline(noteText) {
     if (url.hostname === 'llm.mock') {
       const body = JSON.parse(options.body);
       requests.push(body);
-      const isMerge = /合并/.test(body.messages?.[0]?.content ?? '');
-      return eventStream(isMerge ? '合并后的概要：全文分三个部分，依次陈述主题、论据与结论。' : noteText);
+      return eventStream(`概要内容：本文分部分陈述了主题、论据与结论。${'析'.repeat(2480)}`);
     }
     throw new Error(`unexpected fetch ${url}`);
   };
   try {
-    const summary = await generatePageSummary(SETTINGS, '概要测试文章', makeText());
+    const summary = await generatePageSummary(SETTINGS, title, makeText(big));
     return { summary, requests };
   } finally {
     globalThis.fetch = originalFetch;
@@ -107,20 +108,25 @@ async function runPipeline(noteText) {
 }
 
 {
-  const { summary, requests } = await runPipeline(`分段概要笔记：本段陈述了该部分的主题与关键事实。${'细'.repeat(60)}`);
-  const mergeCalls = requests.filter((r) => /合并/.test(r.messages?.[0]?.content ?? '')).length;
-  rec('summary-pipeline-short-no-merge',
-    requests.length >= 2 && mergeCalls === 0 && summary.includes('分段概要笔记') && summary.length <= PAGE_SUMMARY_MAX_CHARS,
-    JSON.stringify({ chunks: requests.length, mergeCalls, len: summary.length }));
+  // 假模型每次都回 2500 字：仍返回 ≤1600 的概要、不抛错、分块之后的额外请求 ≤3（B3-c/d）
+  const { summary, requests } = await runPipeline(true);
+  const chunkReqs = requests.filter((r) => /证据笔记/.test(r.messages?.[1]?.content ?? '')).length;
+  const extraReqs = requests.length - chunkReqs;
+  rec('summary-pipeline-caps-extra-requests-and-truncates',
+    requests.length >= 3 && extraReqs <= 3 && summary.length <= PAGE_SUMMARY_MAX_CHARS
+      && summary.includes('（概要过长已截断，细节请读取原文）'),
+    JSON.stringify({ chunks: chunkReqs, extra: extraReqs, len: summary.length, marker: summary.includes('已截断') }));
 }
 
 {
-  // 每段笔记 ~900+ 字：两段即超 1600 → 触发归并
-  const { summary, requests } = await runPipeline(`长笔记。${'繁'.repeat(900)}`);
-  const mergeCalls = requests.filter((r) => /合并/.test(r.messages?.[0]?.content ?? '')).length;
-  rec('summary-pipeline-merges-oversize-notes',
-    requests.length >= 3 && mergeCalls >= 1 && summary.length <= PAGE_SUMMARY_MAX_CHARS && summary.includes('合并后的概要'),
-    JSON.stringify({ chunks: requests.length, mergeCalls, len: summary.length }));
+  // 单块文本：分块 1 次 + 单份压缩 1 次 = 2 请求，仍超长由截断兜底（B3-b：不做第二次压缩）
+  const { summary, requests } = await runPipeline(false, '单段概要文章');
+  const chunkReqs = requests.filter((r) => /证据笔记/.test(r.messages?.[1]?.content ?? '')).length;
+  const compressReqs = requests.filter((r) => /压缩到不超过/.test(r.messages?.[1]?.content ?? '')).length;
+  rec('summary-single-note-one-compress-then-truncate',
+    chunkReqs === 1 && requests.length === 2 && compressReqs === 1 && summary.length <= PAGE_SUMMARY_MAX_CHARS
+      && summary.includes('（概要过长已截断，细节请读取原文）'),
+    JSON.stringify({ chunks: chunkReqs, compress: compressReqs, total: requests.length, len: summary.length }));
 }
 
 {
