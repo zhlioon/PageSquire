@@ -101,14 +101,27 @@ const baseRecord = {
     JSON.stringify({ len: brief.length, hasDeep: brief.includes('DEEP-SENTINEL') }));
 }
 
-// ---------- 3. 尺寸上限：200 章也不超过 3500 ----------
+// ---------- 3. 尺寸上限：200 章也不超过 3500，且指引行保底（B4） ----------
 {
   const many = Array.from({ length: 200 }, (_, i) => ({ level: 2, title: `章节标题第${i + 1}号`, start: i * 100, end: (i + 1) * 100 }));
   const big = { ...baseRecord, outline: many };
   const brief = buildPageBrief(big, 1);
   rec('brief-capped-at-3500',
-    brief.length <= 3500 && brief.includes('另有') && brief.includes('1.'),
-    JSON.stringify({ len: brief.length, hasNote: brief.includes('另有') }));
+    brief.length <= 3500 && brief.includes('另有') && brief.includes('1.')
+      && brief.endsWith('简介与原文冲突时以原文为准。'),
+    JSON.stringify({ len: brief.length, hasNote: brief.includes('另有'), guideLast: brief.endsWith('以原文为准。') }));
+}
+
+// ---------- 3b. B4：60 个 80 字标题 + 导语 600 + 副标题 200 → 指引行完整、整体 ≤3500 ----------
+{
+  const many = Array.from({ length: 60 }, (_, i) => ({ level: 2, title: `章节标题第${i + 1}号`.padEnd(80, '章'), start: i * 100, end: (i + 1) * 100 }));
+  const big = { ...baseRecord, outline: many, lead: '导'.repeat(600), leadInBody: false, subtitle: '副'.repeat(200) };
+  const brief = buildPageBrief(big, 1);
+  const guideHead = '需要更具体的内容时，用 read_chat_reference（source=1，chapter=章号';
+  rec('brief-guide-line-intact-under-budget',
+    brief.length <= 3500 && brief.includes(guideHead) && brief.endsWith('简介与原文冲突时以原文为准。')
+      && brief.includes('章节目录：') && !brief.startsWith('…'),
+    JSON.stringify({ len: brief.length, guideHead: brief.includes(guideHead), last: brief.slice(-24) }));
 }
 
 // ---------- 4. 无章节 + 概要状态措辞 ----------
