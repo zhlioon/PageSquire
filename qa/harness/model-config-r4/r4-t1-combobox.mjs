@@ -49,6 +49,8 @@ try {
   }
 
   // ===== F1-01 候选文本纯显示（无红字/加粗/标记段；textContent==data-value） =====
+  // 候选数随预设数据联动：MiniMax 国内入口旧数据 2 个候选，2026-12-14 快照上游新增
+  // MiniMax-M4 后为 3 个（MiniMax-M3 / MiniMax-M3.1-Flash / MiniMax-M4）。
   let list = null;
   try {
     const toggle = await T.comboboxToggle(page);
@@ -56,17 +58,19 @@ try {
     await sleep(300);
     list = await T.comboboxList(page);
     const probe = await T.probeComboOption(list);
+    const names = (await T.readOptions(list)).map((s) => s.trim());
+    const trioOk = ['MiniMax-M3', 'MiniMax-M3.1-Flash', 'MiniMax-M4'].every((m) => names.includes(m));
     rec.record(
       'F1-01 候选文本纯显示无高亮残留',
-      !probe.hit && probe.textOk && probe.count === 2,
-      `标记=${JSON.stringify(probe.samples)} 文本完整=${probe.textOk} 候选数=${probe.count}`,
+      !probe.hit && probe.textOk && probe.count === 3 && trioOk,
+      `标记=${JSON.stringify(probe.samples)} 文本完整=${probe.textOk} 候选数=${probe.count} 名单=${JSON.stringify(names)}`,
     );
     await T.shotViewport(page, 'f1-01-plain-options.png');
   } catch (e) {
     rec.record('F1-01 候选文本纯显示无高亮残留', false, String(e).slice(0, 160));
   }
 
-  // ===== F1-02 命中项排前仍在（输入 M3：两项全命中，验证排前组与完整性） =====
+  // ===== F1-02 命中项排前仍在（输入 M3：命中组排前、非命中组保持在后） =====
   try {
     const input = T.modelInput(page);
     await input.press('Escape');
@@ -74,10 +78,13 @@ try {
     await sleep(200);
     list = await T.ensurePopOpen(page);
     const options = (await T.readOptions(list)).map((s) => s.trim());
-    const both = options.includes('MiniMax-M3') && options.includes('MiniMax-M3.1-Flash');
-    // 两项均含 M3 → 全部为命中组（排前组=全部），顺序保持原相对顺序
-    const orderOk = options[0] === 'MiniMax-M3' && options[1] === 'MiniMax-M3.1-Flash';
-    rec.record('F1-02 命中项排前仍在', both && options.length === 2 && orderOk, `options=${JSON.stringify(options)}`);
+    const hits = ['MiniMax-M3', 'MiniMax-M3.1-Flash']; // 含 M3 的命中组（大小写不敏感子串匹配）
+    const both = hits.every((m) => options.includes(m));
+    // 命中组占最前（保持数据内相对顺序），其余候选（MiniMax-M4，不含 M3）排在其后
+    const orderOk = options.length === 3
+      && hits.includes(options[0]) && hits.includes(options[1])
+      && !options[2].includes('M3');
+    rec.record('F1-02 命中项排前仍在', both && options.length === 3 && orderOk, `options=${JSON.stringify(options)}`);
     await T.shotViewport(page, 'f1-02-match-first.png');
   } catch (e) {
     rec.record('F1-02 命中项排前仍在', false, String(e).slice(0, 160));
@@ -178,6 +185,8 @@ try {
     const input = T.modelInput(page);
     await input.click();
     list = await T.ensurePopOpen(page);
+    // 断言基准：键盘操作前先读当前渲染的候选列表（Enter 采纳后弹层关闭，届时无法再读）。
+    const rendered = (await T.readOptions(list)).map((s) => s.trim());
     const activeSel = '[aria-selected="true"], [data-active="true"], .active';
     const activeText = async () => {
       const act = list.locator(activeSel).first();
@@ -201,13 +210,16 @@ try {
     await input.press('Enter');
     await sleep(200);
     const value = await input.inputValue();
+    // 断言键盘导航相对于「当前渲染的候选列表」的不变量，不再钉死模型名
+    // （候选名单随预设数据联动：2026-12-14 快照上游新增 MiniMax-M4 后顺序与数量都变了）。
+    const last = rendered[rendered.length - 1];
     const kbOk =
-      first === 'MiniMax-M3' &&
-      second === 'MiniMax-M3.1-Flash' &&
-      back === 'MiniMax-M3' &&
-      home === 'MiniMax-M3' &&
-      end === 'MiniMax-M3.1-Flash' &&
-      value === 'MiniMax-M3.1-Flash';
+      first === rendered[0] &&
+      second === rendered[1] &&
+      back === rendered[0] &&
+      home === rendered[0] &&
+      end === last &&
+      value === last;
     rec.record(
       'REG-01 键盘 ↓↑/Home/End/Enter 完整可用',
       kbOk,
@@ -307,7 +319,7 @@ try {
     );
     await input.fill('');
     await input.press('Escape');
-    // 去重：MiniMax 国内 2 项各一次；智谱 22 项无重复
+    // 去重：MiniMax 国内 3 项各一次（旧数据 2 项，2026-12-14 快照上游新增 MiniMax-M4）；智谱候选无重复
     await page.locator('#model-preset').selectOption({ label: 'MiniMax（国内版）' });
     await sleep(400);
     list = await T.ensurePopOpen(page);
@@ -319,7 +331,7 @@ try {
     const zg = (await T.readOptions(list)).map((s) => s.trim()).filter(Boolean);
     rec.record(
       'REG-04b 候选去重（多套餐同入口）',
-      mm.length === new Set(mm).size && mm.length === 2 && zg.length === new Set(zg).size,
+      mm.length === new Set(mm).size && mm.length === 3 && zg.length === new Set(zg).size,
       `minimax=${mm.length}/uniq=${new Set(mm).size} 智谱=${zg.length}/uniq=${new Set(zg).size}`,
     );
     await input.press('Escape');

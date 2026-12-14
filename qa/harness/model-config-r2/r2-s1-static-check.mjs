@@ -141,14 +141,19 @@ try {
 }
 
 // ============ R3-07(辅助)：预设更新流程的权限一致性 ============
+// 2026-12-14 起用户决定关闭 GitHub 每周自动更新（update-model-presets.yml 已删除），
+// 权限一致性改由本地流程保证：生成脚本校验 host_permissions（不一致即报错并列出期望清单），
+// tools/update-presets.mjs（npm run presets:update）提供 --write-manifest 只增行并入。
 try {
   const toolSrc = fs.readFileSync(path.join(ROOT, 'tools', 'update-model-presets.mjs'), 'utf8');
+  const localCmdPath = path.join(ROOT, 'tools', 'update-presets.mjs');
+  const localCmdSrc = fs.existsSync(localCmdPath) ? fs.readFileSync(localCmdPath, 'utf8') : '';
   const wfPath = path.join(ROOT, '.github', 'workflows', 'update-model-presets.yml');
-  const wfSrc = fs.existsSync(wfPath) ? fs.readFileSync(wfPath, 'utf8') : '';
-  const toolTouchesPerms = /host_permissions/i.test(toolSrc);
-  const wfChecksPerms = /host_permissions/i.test(wfSrc);
-  rec.record('R3-07 更新流程权限一致性(辅助)', toolTouchesPerms && wfChecksPerms,
-    `生成脚本涉及权限清单=${toolTouchesPerms}；workflow 校验权限=${wfChecksPerms}（如未纳入需人工确认实现方式）`);
+  const toolChecksPerms = /host_permissions/i.test(toolSrc);
+  const localMergesPerms = /--write-manifest/i.test(localCmdSrc);
+  const workflowRemoved = !fs.existsSync(wfPath);
+  rec.record('R3-07 更新流程权限一致性(辅助)', toolChecksPerms && localMergesPerms && workflowRemoved,
+    `生成脚本校验权限=${toolChecksPerms}；本地 presets:update 支持 --write-manifest=${localMergesPerms}；GitHub 定时任务已移除=${workflowRemoved}`);
 } catch (e) {
   rec.record('R3-07 静态审阅', false, String(e).slice(0, 200));
 }

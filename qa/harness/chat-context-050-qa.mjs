@@ -570,7 +570,7 @@ await test('A3-protocols', '三协议（chat-completions 含 max_completion_toke
 await test('A4-unknown-and-sanitize', '未知模型保守估算（source=estimated）、llmLimits 覆盖、model-profiles 损坏 limits 消毒不崩', async () => {
   const unknownBudget = resolveChatBudget({ llmBaseUrl: 'https://unknown.example.invalid/v1', llmModel: 'mystery-llm', llmProtocol: 'chat-completions' });
   assert.equal(unknownBudget.source, 'estimated');
-  assert.equal(unknownBudget.contextWindow, 32_768);
+  assert.equal(unknownBudget.contextWindow, 131_072); // 2026-12-14 起兜底窗口由 32_768 上调为 128K
 
   const catalogBudget = resolveChatBudget({ llmBaseUrl: 'https://api.openai.com/v1', llmModel: 'gpt-5.4', llmProtocol: 'responses' });
   assert.equal(catalogBudget.source, 'catalog');

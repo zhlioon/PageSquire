@@ -45,8 +45,8 @@ const ZHIPU = {
 {
   const estimated = resolveChatBudget(UNKNOWN);
   assert.equal(estimated.source, 'estimated');
-  assert.equal(estimated.contextWindow, 32_768);
-  assert.equal(estimated.outputTokens, 4_096);
+  assert.equal(estimated.contextWindow, 131_072); // 2026-12-14 起兜底窗口为 128K（见 chat-budget.ts 依据注释）
+  assert.equal(estimated.outputTokens, 16_384);
   // 只配窗口、不配任何上限：输出默认值仍随窗口缩放。
   assert.equal(resolveChatBudget({ ...UNKNOWN, llmLimits: { contextWindow: 100_000 } }).outputTokens, 12_500);
   assert.equal(resolveChatBudget({ ...UNKNOWN, llmLimits: { contextWindow: 8_000 } }).outputTokens, 1_000);
@@ -64,7 +64,7 @@ const ZHIPU = {
 {
   assert.equal(resolveChatBudget(ZHIPU.responses, 8_192).outputTokens, 8_192);
   assert.equal(resolveChatBudget({ ...UNSPECIFIED, llmLimits: { contextWindow: 65_536 } }, 8_192).outputTokens, 8_192);
-  assert.equal(resolveChatBudget(UNKNOWN, 8_192).outputTokens, 4_096);
+  assert.equal(resolveChatBudget(UNKNOWN, 8_192).outputTokens, 8_192); // 128K 估算窗口下 1/8 缩放不再压低显式请求
   assert.equal(resolveChatBudget({ ...UNSPECIFIED, llmLimits: { contextWindow: 8_000 } }, 8_192).outputTokens, 1_000);
   // 显式请求仍受配置的 maxOutputTokens 向下夹紧。
   assert.equal(resolveChatBudget({ ...ZHIPU.responses, llmLimits: { maxOutputTokens: 1_024 } }, 8_192).outputTokens, 1_024);
