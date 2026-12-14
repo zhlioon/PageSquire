@@ -1,13 +1,18 @@
 // 长文简介与按章读取单测（R4/R5/R6）：buildPageBrief 固定结构与尺寸上限、
 // read_chat_reference 的章节切片/章内关键词/游标续读。纯 Node，不访问浏览器。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const rootNorm = root.replace(/\\/g, '/');
-if (!rootNorm.endsWith('/.scratch/wt-longtext')) {
-  throw new Error(`项目根解析错误：${rootNorm}`);
+if (
+  !fs.existsSync(path.join(root, 'package.json'))
+  || !fs.existsSync(path.join(root, 'src', 'lib', 'page-brief.ts'))
+  || !fs.existsSync(path.join(root, 'qa', 'harness', 'page-brief-unit-test.mjs'))
+) {
+  throw new Error(`项目根解析错误：${rootNorm}（应在项目检出目录的 qa/harness 下运行本套件）`);
 }
 
 const bundle = await build({

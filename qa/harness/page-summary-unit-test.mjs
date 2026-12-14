@@ -2,13 +2,18 @@
 // generatePageSummary 真实管线（分段 → runSummarize → 超长归并，streamChat 走 mock SSE fetch）。
 // 纯 Node，不访问浏览器、不访问真实模型。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const rootNorm = root.replace(/\\/g, '/');
-if (!rootNorm.endsWith('/.scratch/wt-longtext')) {
-  throw new Error(`项目根解析错误：${rootNorm}`);
+if (
+  !fs.existsSync(path.join(root, 'package.json'))
+  || !fs.existsSync(path.join(root, 'src', 'lib', 'page-summary.ts'))
+  || !fs.existsSync(path.join(root, 'qa', 'harness', 'page-summary-unit-test.mjs'))
+) {
+  throw new Error(`项目根解析错误：${rootNorm}（应在项目检出目录的 qa/harness 下运行本套件）`);
 }
 
 const bundle = await build({

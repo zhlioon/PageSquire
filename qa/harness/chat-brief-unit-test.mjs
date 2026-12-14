@@ -1,13 +1,18 @@
 // 长文分流单测（R4/R5/G）：buildLlmMessages 的三种形态——短文带全文（含页面简介前缀）、
 // 长文只带简介、选区提问不带正文块、目录行长文标记、预算回退。纯 Node + 真实模块打包。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const rootNorm = root.replace(/\\/g, '/');
-if (!rootNorm.endsWith('/.scratch/wt-longtext')) {
-  throw new Error(`项目根解析错误：${rootNorm}`);
+if (
+  !fs.existsSync(path.join(root, 'package.json'))
+  || !fs.existsSync(path.join(root, 'src', 'background', 'chat.ts'))
+  || !fs.existsSync(path.join(root, 'qa', 'harness', 'chat-brief-unit-test.mjs'))
+) {
+  throw new Error(`项目根解析错误：${rootNorm}（应在项目检出目录的 qa/harness 下运行本套件）`);
 }
 
 // chat.ts 顶层无副作用，但依赖链在 Node 里以浏览器平台打包；无 SW 调用路径

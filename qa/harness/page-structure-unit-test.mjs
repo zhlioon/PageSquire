@@ -2,14 +2,19 @@
 // lead 三级来源与排除规则、副标题。esbuild 打包后注入页面直接调用（与验收同口径）。
 // 不加载扩展、不联网：playwright-core 直启系统 Edge，页面用 setContent 注入。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const rootNorm = root.replace(/\\/g, '/');
-if (!rootNorm.endsWith('/.scratch/wt-longtext')) {
-  throw new Error(`项目根解析错误：${rootNorm}`);
+if (
+  !fs.existsSync(path.join(root, 'package.json'))
+  || !fs.existsSync(path.join(root, 'src', 'content', 'page-structure.ts'))
+  || !fs.existsSync(path.join(root, 'qa', 'harness', 'page-structure-unit-test.mjs'))
+) {
+  throw new Error(`项目根解析错误：${rootNorm}（应在项目检出目录的 qa/harness 下运行本套件）`);
 }
 
 const bundle = await build({

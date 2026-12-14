@@ -7,13 +7,18 @@
 //  - 长文（>20000）恒进入上下文、按简介字符数（3500）计账；短文按全文计入 36000 预算
 //  - failed 条目不进上下文但保留展示
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const rootNorm = root.replace(/\\/g, '/');
-if (!rootNorm.endsWith('/.scratch/wt-longtext')) {
-  throw new Error(`项目根解析错误：${rootNorm}`);
+if (
+  !fs.existsSync(path.join(root, 'package.json'))
+  || !fs.existsSync(path.join(root, 'src', 'lib', 'context.ts'))
+  || !fs.existsSync(path.join(root, 'qa', 'harness', 'page-store-unit-test.mjs'))
+) {
+  throw new Error(`项目根解析错误：${rootNorm}（应在项目检出目录的 qa/harness 下运行本套件）`);
 }
 
 const bundle = await build({

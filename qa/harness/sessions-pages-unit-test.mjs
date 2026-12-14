@@ -1,13 +1,18 @@
 // 会话页面记录读写单测（R2）：组合写入原子性、同文本零重写、删除级联清理 ps.pages.<id>。
 // 纯 Node + chrome.storage.local 内存 mock，不经浏览器、不经 SW 代理。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const rootNorm = root.replace(/\\/g, '/');
-if (!rootNorm.endsWith('/.scratch/wt-longtext')) {
-  throw new Error(`项目根解析错误：${rootNorm}`);
+if (
+  !fs.existsSync(path.join(root, 'package.json'))
+  || !fs.existsSync(path.join(root, 'src', 'lib', 'sessions.ts'))
+  || !fs.existsSync(path.join(root, 'qa', 'harness', 'sessions-pages-unit-test.mjs'))
+) {
+  throw new Error(`项目根解析错误：${rootNorm}（应在项目检出目录的 qa/harness 下运行本套件）`);
 }
 
 const saved = new Map();
