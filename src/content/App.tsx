@@ -1861,7 +1861,15 @@ export function App({ setHostPos, drainPending }: Props) {
       // 立即落盘：用户消息（+页面记录，一次原子写） + 带 mid 的助手占位（完成/出错按 mid 回写，绝不覆盖他人消息）
       let updated = await appendUserMessageWithPageSource(session.id, userMsg, record ?? undefined);
       if (!updated) throw new Error('会话已变化，问题仍保留在输入区');
-      if (record) setPageStore((prev) => ({ ...prev, [record.key]: record }));
+      if (record) {
+        // 与存储层同一规则（B5）：同文本复用旧记录（保留其概要状态），否则已有概要会被
+        // 无概要的新抓取记录盖成「暂无」
+        setPageStore((prev) => {
+          const old = prev[record.key];
+          if (old && old.text === record.text) return prev;
+          return { ...prev, [record.key]: record };
+        });
+      }
       updated = await appendMessage(session.id, {
         role: 'assistant',
         content: '',
