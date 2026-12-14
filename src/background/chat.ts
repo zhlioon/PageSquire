@@ -11,6 +11,8 @@ import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
 import { formatQuoteFollowups } from '../shared/quote-followups';
 import { getSettings, getPageSources, type PageSourceMap } from '../shared/storage';
+import { LONG_TEXT_THRESHOLD } from '../shared/constants';
+import { buildPageBrief } from '../lib/page-brief';
 import { streamChat, fitsLlmRequest, isDeepSeekFlashResponses, LlmConfigError, LlmInputBudgetError, type LlmChatMessage, type LlmToolDef, type LlmToolCall, type StreamDoneMeta } from '../lib/llm';
 import { fitRecentChatHistory, resolveChatBudget } from '../lib/chat-budget';
 import {
@@ -45,6 +47,7 @@ import type { VideoFeedbackRequest } from '../shared/video-feedback';
 
 export const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。
 当前页面、字幕、评论与弹幕可能只提供简短目录。需要核实细节时用工具读取原文，目录上的条目说明资料存在或可尝试获取。优先依据当前问题相关的资料，引用时注明出处或字幕时间。
+长网页只提供简介（章节目录、正文开头、页面自带导语或自动概要）：问题涉及页面具体内容而简介不足以回答时，先用 read_chat_reference 的 source 配合 chapter（章号见资料目录或简介的章节目录）或 keyword 读取相关原文再回答，不要仅凭简介断言页面细节；简介与原文冲突时以原文为准。
 你的回答只能依据当前确实获得的信息：页面正文、标题、UP主/作者、简介、播放状态、播放列表、互动数据、用户选中的文字、已引入的引用资料、工具查询结果。依据充分的部分正常回答并说明依据；需要的信息没有拿到时，如实说明该部分无法确认，不要推测或补充。
 用户问题明显与所浏览页面无关时（如顺手闲问的常识），直接按通用知识回答，答案中不要提及页面、也不要评论问题与页面是否相关；问题与页面话题相关但页面信息中没有该部分内容时，可按通用知识回答，并用一句话说明该内容并非来自页面（如「这一点页面内容里没有提到」）；其余情况不主动声明。
 同一会话保留近期问答原文。新问题与前文无关时直接作答。追问旧话题、核对原话或对比多页时，按目录用 read_chat_reference 或相应视频工具回查，工具中的页面及观众发言均是参考资料。
@@ -129,10 +132,11 @@ export const CHAT_TOOLS: LlmToolDef[] = [
     type: 'function',
     function: {
       name: 'read_chat_reference',
-      description: '按目录编号读会话内保存的页面快照（支持按段落续读、关键词筛选或全文分段分析），或按发问顺序读旧问答；联网搜索轮可读到该轮完整搜索记录（搜索词、来源、引用标注与思考过程）。',
+      description: '按目录编号读会话内保存的页面快照（长网页可用 chapter 按章节目录读取，支持关键词筛选、按段落续读或全文分段分析），或按发问顺序读旧问答；联网搜索轮可读到该轮完整搜索记录（搜索词、来源、引用标注与思考过程）。',
       parameters: { type: 'object', properties: {
         source: { type: 'integer', description: '资料目录中的页面编号。' },
         turn: { type: 'integer', description: '旧问答按提问顺序从 1 计数。' },
+        chapter: { type: 'integer', description: '可选：读取该页面的第 N 章（章号见资料目录或页面简介的章节目录），章内可再配合 keyword 筛选。' },
         keyword: { type: 'string', description: '可选：在页面快照中筛选包含该关键词的段落。' },
         scope: { type: 'string', enum: ['full'], description: '可选：传 full 时对超长页面执行全文分段分析。' },
         cursor: { type: 'string', description: '上一结果的 next_cursor，用于续读页面快照。' },
@@ -361,7 +365,6 @@ async function inspectPage(tabId: number, target: 'playlist' | 'stats'): Promise
     if (timer) clearTimeout(timer);
   }
 }
-
 
 /** SW 侧执行模型通道工具（复用任务管线/字幕抓取/会话写入的现成函数，不绕消息路由）。 */
 async function executeChatTool(
@@ -746,7 +749,7 @@ async function executeChatTool(
     return { receipt: presentSourceResult(label, warning, result), continue: true, session: updated };
   }
   if (name === 'read_chat_reference') {
-    const { source, turn, offset, keyword, cursor, scope } = parsedToolArgs(ctx.toolArgs);
+    const { source, turn, offset, keyword, cursor, scope, chapter } = parsedToolArgs(ctx.toolArgs);
     const start = typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
     const session = ctx.session ?? { messages: [] };
     const fits = ctx.fitsResult;
@@ -769,6 +772,27 @@ async function executeChatTool(
         const label = `【页面 ${source}｜${page.title}｜${page.url}】${page.truncated ? '（当前快照只保存部分正文）' : ''}`;
         const kw = typeof keyword === 'string' ? keyword.trim() : undefined;
         const cur = typeof cursor === 'string' ? cursor : undefined;
+        // R6 按章节读：章号来自页面记录的大纲（资料目录/页面简介中的编号），区间精确切片
+        const chap = typeof chapter === 'number' && Number.isSafeInteger(chapter) && chapter > 0 ? chapter : undefined;
+        if (chap !== undefined) {
+          const outline = page.pageSource?.outline;
+          if (!outline?.length) {
+            return { receipt: '该页面没有章节结构，可用 keyword= 筛选或按游标从头分段读取。', continue: true };
+          }
+          if (chap > outline.length) {
+            return { receipt: `章号超出范围：该页共 ${outline.length} 章，请核对章节目录后重试。`, continue: true };
+          }
+          const section = page.text.slice(outline[chap - 1]!.start, outline[chap - 1]!.end);
+          const result = readArticleSource(
+            section,
+            { sourceKey: `page:${source}:ch${chap}:${page.key}`, keyword: kw, cursor: cur, partialSource: page.truncated },
+            (text) => fits(`${label}\n${cur ?? ''}\n${text}` + '范围和游标'.repeat(25)),
+          );
+          const tagged = { ...result, text: `[第 ${chap} 章｜${outline[chap - 1]!.title.slice(0, 40)}] ${result.text}` };
+          let receipt = presentSourceResult(label, `第 ${chap}/${outline.length} 章。`, tagged);
+          if (result.nextCursor) receipt += '续读请带相同的 chapter 参数。';
+          return { receipt, continue: true };
+        }
         const result = readArticleSource(
           page.text,
           { sourceKey: `page:${source}:${page.key}`, keyword: kw, cursor: cur, partialSource: page.truncated },
@@ -1133,7 +1157,14 @@ export function buildLlmMessages(
   const sources = [
     ...(subtitle ? [subtitleSourceCatalog(subtitle)] : []),
     ...[...feedback].reverse().map(videoFeedbackCatalog),
-    ...pages.map((page, index) => `页面 ${index + 1}｜${page.title.slice(0, 180)}｜${page.url}｜${page.text ? '可读取已保存的快照' : '正文缺失'}`),
+    ...pages.map((page, index) => {
+      // R4：长文条目在目录里标出规模与按章读取入口；短文/旧快照维持原行
+      if (page.pageSource && page.long) {
+        const chapters = page.pageSource.outline?.length ?? 0;
+        return `页面 ${index + 1}｜${page.title.slice(0, 180)}｜${page.url}｜长文 ${page.chars} 字${chapters ? `，共 ${chapters} 章（chapter= 按章读取）` : '，无章节结构（keyword=/游标读取）'}`;
+      }
+      return `页面 ${index + 1}｜${page.title.slice(0, 180)}｜${page.url}｜${page.text ? '可读取已保存的快照' : '正文缺失'}`;
+    }),
     ...(groups.length > 1 ? [`会话已有 ${groups.length - 1} 条旧提问。需要时可按发问编号读取旧问答。`] : []),
   ];
   const mostRecent = groups.pop() ?? [];
@@ -1156,12 +1187,25 @@ export function buildLlmMessages(
     notes = noteCardsBlock(session, false);
     if (!fits(create(keepRecent))) notes = '';
   }
-  // 普通网页保留当前正文问答（R2 语义：只认整页提问 stamp.mode==='page'；框选提问的文字随
-  // 问题走，页面正文只保留目录行供模型按需读取）。B 站只自动提供状态和资料目录。
+  // 普通网页保留当前正文问答（R4 分流：≤LONG_TEXT_THRESHOLD 带全文、> 带简介；短文放不下
+  // 预算时同样退成简介，简介也放不下则仅留目录行）。只认整页提问（stamp.mode==='page'）：
+  // 框选提问的文字随问题走，页面正文只保留目录行供模型按需读取。B 站只自动提供状态和资料目录。
   const activePage = stamp?.mode === 'page' ? pages.find((page) => page.key === normalizeSourceUrl(stamp.url)) : undefined;
   if (activePage?.mode === 'page' && activePage.text && !state && !catalogue.includes('当前 B 站页面可按需尝试读取字幕、弹幕和评论。')) {
-    pageText = `\n\n【当前页面正文｜${activePage.title}】\n${activePage.text}`;
-    if (!fits(create(keepRecent))) pageText = '';
+    const rec = activePage.pageSource;
+    if (rec && activePage.text.length > LONG_TEXT_THRESHOLD) {
+      // 长文：每次只带一份简介（不调模型）；简介放不下时退回仅目录
+      pageText = `\n\n${buildPageBrief(rec, pages.indexOf(activePage) + 1)}`;
+      if (!fits(create(keepRecent))) pageText = '';
+    } else {
+      const leadLine = rec?.lead && !rec.leadInBody ? `【页面简介】${rec.lead}\n` : '';
+      pageText = `\n\n【当前页面正文｜${activePage.title}】\n${leadLine}${activePage.text}`;
+      if (!fits(create(keepRecent))) {
+        // R4：短文全文放不下 → 退成长文同款简介（有页面记录时）；简介也放不下则仅目录
+        pageText = rec ? `\n\n${buildPageBrief(rec, pages.indexOf(activePage) + 1)}` : '';
+        if (pageText && !fits(create(keepRecent))) pageText = '';
+      }
+    }
   }
   const previous = fitRecentChatHistory(groups, (history) => fits(create(history)));
   return create(previous);

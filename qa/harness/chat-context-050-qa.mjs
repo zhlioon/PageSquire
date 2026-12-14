@@ -1095,7 +1095,7 @@ await test('C10-comments-thread-grouping', '评论按完整记录与楼层关系
       return Response.json({ code: 0, data: { cursor: { is_end: end, pagination_reply: { next_offset: end ? '' : String(next) } }, replies: slice } });
     }
   };
-  const fbLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const fbLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: fbLimits });
   const fbRes = await runTurn('汇总全部评论的正反观点', (body, idx) => {
     const txt = allText(body);
@@ -1715,7 +1715,7 @@ await test('D16-part-switch-and-feedback-pagination', '切换分P不混入旧分
   assert.equal(cmtTurn.terminal.type, 'done');
 
   // 3) 【重点测试 cursor + 缺陷探针：小预算下 append=true 和 rootId】
-  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightCmtLimits });
   let savedNextCursor;
   const cursorRes = await runTurn('读评论并用游标续读同批剩余原文', (b, idx) => {
@@ -1739,7 +1739,7 @@ await test('D16-part-switch-and-feedback-pagination', '切换分P不混入旧分
 await test('D16-bug-probe-append-under-tight-budget', 'P1-1 复测与挑刺：小预算下首批一次送达、append 新批如实说明剩余并可用「继续」补完、到末尾无新增不重吐已提供评论', async () => {
   // 前 16 条为短评论（首批一次就能全部提供完），新增的 17..24 为长评论（一轮读不完，
   // 需带 cursor 分步并在下一轮「继续」时先补送未送完的）。6600 输入预算下系统指令+工具
-  // 定义约占大头，短评论条数按实测一次能装下校准。
+  // 定义约占大头，短评论条数按实测一次能装下校准。（长文轮系统提示+工具说明较 0.5.7 前约增 320 token，紧预算档整体 +320 同步校准）
   const allHot = [
     ...Array.from({ length: 16 }, (_, i) => ({
       rpid_str: `hh_${i + 1}`,
@@ -1774,7 +1774,7 @@ await test('D16-bug-probe-append-under-tight-budget', 'P1-1 复测与挑刺：�
       });
     }
   };
-  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   const pageCtx = { isBili: true, title: '分页探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
   setupEnv({ limits: tightCmtLimits });
 
@@ -1930,7 +1930,7 @@ await test('D16-bug-probe-rootId-under-tight-budget', 'P1-2 复测与挑刺：�
       });
     }
   };
-  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 7400, maxOutputTokens: 1024 };
+  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 7720, maxOutputTokens: 1024 };
   const pageCtx = { isBili: true, title: '分页探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
   setupEnv({ limits: tightCmtLimits });
 
@@ -2122,7 +2122,7 @@ await test('D17-1-carry-resumes-from-unprovided', '①首批没送完就结束�
     rcount: 0,
     ctime: 1700000000 + i,
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1671, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2151,7 +2151,7 @@ await test('D17-1-carry-resumes-from-unprovided', '①首批没送完就结束�
   assertMonotonicFirstAppearance(allIds, pool.map((c) => c.rpid_str), '跨轮续读');
 });
 
-await test('D17-2-append-batch-continuation-two-budgets', '②append 批没送完→下一轮续读补完（紧预算 6600 与更紧 6300 两档）', async () => {
+await test('D17-2-append-batch-continuation-two-budgets', '②append 批没送完→下一轮续读补完（紧预算 6920 与更紧 6620 两档）', async () => {
   const buildScenario = async (aid, limits, label) => {
     const shorts = Array.from({ length: 12 }, (_, i) => ({
       rpid_str: `hh_${i + 1}`,
@@ -2194,8 +2194,8 @@ await test('D17-2-append-batch-continuation-two-budgets', '②append 批没送�
     assertEachExactlyOnce(allIds, [...shorts, ...longs].map((c) => c.rpid_str), `${label} 跨轮续读`);
     assertMonotonicFirstAppearance(allIds, [...shorts, ...longs].map((c) => c.rpid_str), `${label} 跨轮续读`);
   };
-  await buildScenario(1672, { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 }, '6600 档');
-  await buildScenario(1673, { contextWindow: 18_000, maxInputTokens: 6300, maxOutputTokens: 1024 }, '6300 档');
+  await buildScenario(1672, { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 }, '6920 档');
+  await buildScenario(1673, { contextWindow: 18_000, maxInputTokens: 6620, maxOutputTokens: 1024 }, '6620 档');
 });
 
 await test('D17-3-wide-budget-single-call-unchanged', '③宽松预算（16000）一轮读完：请求序列与回执文字与改前相同', async () => {
@@ -2239,7 +2239,7 @@ await test('D17-4-keyword-partial-then-carry', '④带关键词同样成立：�
       ctime: 1700000000 + 100 + i,
     })),
   ];
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1675, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2271,7 +2271,7 @@ await test('D17-5-legacy-cursor-cross-turn-still-works', '⑤上一轮留下的�
     rcount: 0,
     ctime: 1700000000 + i,
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1676, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2311,7 +2311,7 @@ await test('D17-6-legacy-snapshot-without-pending-field', '⑥升级前旧快照
     rcount: 0,
     ctime: 1700000000 + i,
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1677, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2350,7 +2350,7 @@ await test('D17-7-no-new-no-pending-receipt-unchanged', '⑦没有新增、也�
     rcount: 0,
     ctime: 1700000000 + i,
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1678, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2379,7 +2379,7 @@ await test('D17-8-threads-not-split-when-segmented', '⑧带楼中楼的评论�
       ctime: 1700000100 + j,
     })),
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1679, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2443,7 +2443,7 @@ const CURSOR_FAILURE_RE = /游标已失效|游标与本次资料/;
 
 await test('D17-9-append-fabricated-cursor', '⑨append=true 带编造游标：忽略游标按续读处理，第一次调用就从上次未送完的那条接着读，之后各轮能读完、各条恰好一次', async () => {
   const pool = d17CarryPool();
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1681, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2476,7 +2476,7 @@ await test('D17-9-append-fabricated-cursor', '⑨append=true 带编造游标：�
 
 await test('D17-10-blank-cursor-as-absent', '⑩append=true 带空串/纯空白游标：视同未携带，按续读先补送未送完，不报游标错误', async () => {
   const pool = d17CarryPool();
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1682, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2508,7 +2508,7 @@ await test('D17-10-blank-cursor-as-absent', '⑩append=true 带空串/纯空白�
 });
 
 await test('D17-11-fabricated-cursor-no-append', '⑪只带编造游标（不带 append）：回执为失效＋append 续读指引、不取新批、快照不变；随后 append=true 从未送完处接着读', async () => {
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1683, d17CarryPool());
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2535,7 +2535,7 @@ await test('D17-11-fabricated-cursor-no-append', '⑪只带编造游标（不带
 });
 
 await test('D17-12-append-valid-cursor-unchanged', '⑫钉住既有行为：append=true + 上一轮留下的有效游标，仍按游标读、不取新批、位置不错位', async () => {
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6600, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1684, d17CarryPool());
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };

@@ -4085,7 +4085,7 @@ export function App({ setHostPos, drainPending }: Props) {
             <div class="layer-content">
               {sourceRows.length === 0 ? (
                 <div class="compact-state" data-testid="sources-empty">
-                  当前没有页面参考资料，可以直接提问。发送消息后，提问页面的正文会作为「引用」进入上下文；同一页面多轮追问只保留最新一份。
+                  当前没有页面参考资料，可以直接提问。发送消息后，提问页面的正文会作为「引用」进入上下文：短文每轮带全文，长文只带简介、细节由书童按需读取原文；同一页面只保留最新一份正文。
                 </div>
               ) : (
                 <>
@@ -4110,6 +4110,8 @@ export function App({ setHostPos, drainPending }: Props) {
                             ? '选中文字'
                             : s.mode === 'failed'
                               ? '页面正文 · 未提取到'
+                              : s.long
+                                ? '页面正文 · 长文'
                                 : '页面正文'}
                       </span>
                       <h3>
@@ -4125,10 +4127,17 @@ export function App({ setHostPos, drainPending }: Props) {
                             ? '未提取到正文'
                             : s.mode === 'selection'
                               ? `选中 ${s.chars} 字符`
+                              : s.long
+                                ? `长文 · ${s.chars} 字 · 每轮带简介`
                                 : `${s.chars} 字符`}
+                        {s.long && !s.pageSource?.outline?.length
+                          ? ` · 自动概要${s.pageSource?.summaryState === 'pending' ? '生成中' : s.pageSource?.summaryState === 'ready' ? '已有' : '暂无'}`
+                          : ''}
                         {s.truncated && !s.feedback ? ' · 已截断' : ''}
                         {s.included
-                          ? ' · 进入上下文'
+                          ? s.long
+                            ? ' · 简介进入上下文'
+                            : ' · 进入上下文'
                           : s.excludeReason === 'over-budget'
                             ? ' · 超出预算，未进上下文'
                             : ' · 未进上下文'}
