@@ -72,6 +72,13 @@ const raw = file ? await readFile(file, 'utf8') : await (async () => {
 const source = JSON.parse(raw);
 if (!source || Array.isArray(source) || typeof source !== 'object') throw new Error('Invalid catalog root');
 const result = [];
+// 模型窗口上限（models.dev 各模型 limit.context / limit.output）：按「provider id（预设 id 前缀）
+// → 模型 id」两级索引随名单一并生成，运行时由 catalogModelLimits 优先查询。
+const limitsByProvider = new Map();
+// 排除规则报告（模型名 = providerId/modelId）：
+const excludedNoLimit = []; // 规则①：limit.context 或 limit.output 缺失 / 非正数 → 无窗口数据不收
+const excludedAudio = [];   // 规则②：modalities.input 含 audio（语音对话模型）→ 不进候选
+const isPositiveInteger = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 for (const [provider, ids] of Object.entries(groups)) {
   let found = 0;
   for (const id of ids) {
@@ -81,9 +88,17 @@ for (const [provider, ids] of Object.entries(groups)) {
     const label = labels[id];
     if (!label) throw new Error(`Missing label mapping for ${id}; add it to labels in tools/update-model-presets.mjs`);
     const byEndpoint = new Map();
+    const providerLimits = new Map();
     for (const [modelId, model] of Object.entries(data.models)) {
       if (!model || model.type !== 'chat' || model.status === 'deprecated' || !model.modalities?.input?.includes('text') || !model.modalities?.output?.includes('text')) continue;
       if (model.id !== modelId || modelId.length > 200 || /[\u0000-\u001f]/.test(modelId)) throw new Error(`Invalid model id in ${id}`);
+      // 排除规则①：无上下文/输出上限数据（非正数或缺席）的模型不收——运行时不再估算窗口。
+      const context = model.limit?.context;
+      const output = model.limit?.output;
+      if (!isPositiveInteger(context) || !isPositiveInteger(output)) { excludedNoLimit.push(`${id}/${modelId}`); continue; }
+      // 排除规则②：输入模态含 audio 的语音对话模型不进候选。
+      if (model.modalities?.input?.includes('audio')) { excludedAudio.push(`${id}/${modelId}`); continue; }
+      providerLimits.set(modelId, { contextWindow: context, maxOutputTokens: output });
       for (const [protocol, api] of Object.entries(model.api ?? {})) {
         if (!protocols.has(protocol)) continue;
         let parsed;
@@ -95,6 +110,13 @@ for (const [provider, ids] of Object.entries(groups)) {
         byEndpoint.get(key).models.push(modelId);
       }
     }
+    // 上限表只收实际进入预设端点的模型（快照里有模型但无已接入协议时不写入）。
+    const usedModels = new Set();
+    for (const entry of byEndpoint.values()) for (const m of entry.models) usedModels.add(m);
+    const limitsOut = Object.fromEntries(
+      [...providerLimits].filter(([m]) => usedModels.has(m)).sort(([a], [b]) => a.localeCompare(b, 'en')),
+    );
+    if (Object.keys(limitsOut).length) limitsByProvider.set(id, limitsOut);
     for (const entry of byEndpoint.values()) {
       found++;
       const suffix = createHash('sha256').update(entry.baseUrl).digest('hex').slice(0,8);
@@ -105,6 +127,13 @@ for (const [provider, ids] of Object.entries(groups)) {
 }
 result.sort((a,b) => a.id.localeCompare(b.id, 'en'));
 
+if (excludedNoLimit.length) {
+  console.log(`Excluded ${excludedNoLimit.length} model(s) without positive limit.context/limit.output:\n  ${excludedNoLimit.join('\n  ')}`);
+}
+if (excludedAudio.length) {
+  console.log(`Excluded ${excludedAudio.length} audio-input model(s):\n  ${excludedAudio.join('\n  ')}`);
+}
+
 // 从生成数据推导 host_permissions 期望清单，并与 public/manifest.json 校验（需求 3）。
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const expectedPatterns = [...new Set(result.map(p => new globalThis.URL(p.baseUrl).origin))].sort().map(origin => `${origin}/*`);
@@ -113,6 +142,8 @@ const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
 const current = new Set(manifest.host_permissions ?? []);
 const missing = expectedPatterns.filter(p => !current.has(p));
 if (missing.length) {
+  // 机器可读行：tools/update-presets.mjs 解析该行拿到缺失域名清单（--write-manifest 自动并入）。
+  console.error(`[update-model-presets:missing-host-permissions] ${JSON.stringify(missing)}`);
   console.error(`[update-model-presets] host_permissions 与预设域名不一致，缺少 ${missing.length} 项：`);
   for (const p of missing) console.error(`  - ${p}`);
   console.error('请更新 public/manifest.json 的 host_permissions，期望的预设域名完整清单如下（已有的 bilibili/hdslb/127.0.0.1 等条目保留）：');
@@ -131,7 +162,16 @@ if (beginIdx < 0 || endIdx < 0 || endIdx < beginIdx) {
   console.error(`[update-model-presets] ${presetsPath} 缺少 ${BEGIN} / ${END} 标记；为保护手写代码（类型与辅助函数），已中止。`);
   process.exit(1);
 }
-const generated = `${BEGIN} 本行到 END 标记之间由 tools/update-model-presets.mjs 生成，勿手改。\nexport const MODEL_PRESETS: ModelPreset[] = ${JSON.stringify(result, null, 2)};\n${END}`;
+const limitsJson = Object.fromEntries(
+  [...limitsByProvider.keys()].sort().map((id) => [id, limitsByProvider.get(id)]),
+);
+const generated = `${BEGIN} 本行到 END 标记之间由 tools/update-model-presets.mjs 生成，勿手改。
+export const MODEL_PRESETS: ModelPreset[] = ${JSON.stringify(result, null, 2)};
+
+// 预设内模型的窗口与输出上限（同源快照的 limit.context / limit.output）：按「provider id（预设 id 前缀）
+// → 模型 id」两级索引，catalogModelLimits 优先查此表；手写 catalogLimits 仍作为补充层。
+export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string, ModelLimits>>>> = ${JSON.stringify(limitsJson, null, 2)};
+${END}`;
 const out = target.slice(0, beginIdx) + generated + target.slice(endIdx + END.length);
 await writeFile(presetsPath, out);
 console.log(`Generated ${result.length} presets across ${Object.keys(groups).length} providers; host_permissions OK (${expectedPatterns.length} preset domains covered)`);

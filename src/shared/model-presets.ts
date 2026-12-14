@@ -23,44 +23,42 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "models": [
-      "MiniMax-M2.5",
+      "MiniMax/MiniMax-M2.1",
       "MiniMax/MiniMax-M2.7",
-      "deepseek-r1-distill-llama-70b",
-      "deepseek-r1-distill-qwen-1-5b",
-      "deepseek-v3.2",
+      "MiniMax/MiniMax-M3",
+      "MiniMax/MiniMax-M3.1-Flash",
+      "MiniMax/MiniMax-M4",
+      "ZHIPU/GLM-5.3",
+      "ZHIPU/GLM-5.3-Flash",
+      "ZHIPU/GLM-5.3-FlashX",
+      "ZHIPU/GLM-5.4",
+      "antdigital/Ling-3.1-flash",
+      "antdigital/ling-3.2-air",
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
-      "glm-5",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-prime",
-      "kimi-k2.5",
+      "glm-5.4",
       "kimi-k2.6",
       "kimi-k2.7-code",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-prime",
-      "kimi/kimi-k2.5",
+      "kimi/kimi-k3",
+      "kimi/kimi-k3.1-pro",
+      "kimi/kimi-k3.1-pro-highspeed",
       "qwen-deep-research",
       "qwen-doc-turbo",
-      "qwen-flash",
-      "qwen-long",
-      "qwen-max",
       "qwen-mt-plus",
-      "qwen-plus",
       "qwen-plus-character",
       "qwen-vl-ocr",
-      "qwen3-coder-flash",
-      "qwen3-omni-flash",
-      "qwen3-vl-plus",
-      "qwen3.5-122b-a10b",
-      "qwen3.5-27b",
-      "qwen3.5-35b-a3b",
-      "qwen3.5-flash",
+      "qwen3.5-omni-flash",
+      "qwen3.5-omni-plus",
       "qwen3.6-27b",
       "qwen3.6-35b-a3b",
       "qwen3.6-flash",
@@ -74,12 +72,19 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.8-max",
       "qwen3.8-max-0902",
       "qwen3.8-omni-flash",
+      "qwen4-35b-a3b",
       "qwen4-max",
       "siliconflow/deepseek-r1-0528",
       "siliconflow/deepseek-v3-0324",
       "siliconflow/deepseek-v3.1-terminus",
       "siliconflow/deepseek-v3.2",
-      "tongyi-intent-detect-v3"
+      "stepfun/step-3.7-flash",
+      "stepfun/step-5",
+      "tongyi-intent-detect-v3",
+      "vanchin/deepseek-v4-pro",
+      "vanchin/deepseek-v4-pro-0813",
+      "vanchin/deepseek-v4.1-flash",
+      "xiaomi/mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -90,33 +95,21 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://dashscope.aliyuncs.com/apps/anthropic/v1",
     "models": [
-      "MiniMax-M2.5",
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
-      "glm-5",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-prime",
-      "kimi-k2.5",
+      "glm-5.4",
       "kimi-k2.6",
       "kimi-k2.7-code",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-prime",
-      "qwen-flash",
-      "qwen-max",
-      "qwen-plus",
-      "qwen3-coder-flash",
-      "qwen3-omni-flash",
-      "qwen3-vl-plus",
-      "qwen3.5-122b-a10b",
-      "qwen3.5-27b",
-      "qwen3.5-35b-a3b",
-      "qwen3.5-flash",
       "qwen3.6-27b",
       "qwen3.6-35b-a3b",
       "qwen3.6-flash",
@@ -130,6 +123,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.8-max",
       "qwen3.8-max-0902",
       "qwen3.8-omni-flash",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -149,16 +143,10 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-prime",
+      "glm-5.4",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-prime",
-      "qwen-flash",
-      "qwen-plus",
-      "qwen3-coder-flash",
-      "qwen3.5-122b-a10b",
-      "qwen3.5-27b",
-      "qwen3.5-35b-a3b",
-      "qwen3.5-flash",
       "qwen3.6-35b-a3b",
       "qwen3.6-flash",
       "qwen3.6-plus",
@@ -171,6 +159,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.8-max",
       "qwen3.8-max-0902",
       "qwen3.8-omni-flash",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -182,9 +171,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://coding.dashscope.aliyuncs.com/v1",
     "models": [
-      "MiniMax-M2.5",
-      "glm-5",
-      "kimi-k2.5",
       "qwen3.6-plus",
       "qwen3.7-plus"
     ]
@@ -197,9 +183,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://coding.dashscope.aliyuncs.com/apps/anthropic/v1",
     "models": [
-      "MiniMax-M2.5",
-      "glm-5",
-      "kimi-k2.5",
       "qwen3.6-plus",
       "qwen3.7-plus"
     ]
@@ -212,9 +195,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://coding-intl.dashscope.aliyuncs.com/v1",
     "models": [
-      "MiniMax-M2.5",
-      "glm-5",
-      "kimi-k2.5",
       "qwen3.6-plus",
       "qwen3.7-plus"
     ]
@@ -227,82 +207,75 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://coding-intl.dashscope.aliyuncs.com/apps/anthropic/v1",
     "models": [
-      "MiniMax-M2.5",
-      "glm-5",
-      "kimi-k2.5",
       "qwen3.6-plus",
       "qwen3.7-plus"
     ]
   },
   {
-    "id": "alibaba-token-plan-cn:chat-completions:989d3503",
+    "id": "alibaba-token-plan-cn:chat-completions:d977e4b1",
     "name": "Alibaba Token Plan (China)",
     "label": "阿里云百炼（国内版·Token 套餐）",
     "provider": "阿里云百炼",
     "protocol": "chat-completions",
-    "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "baseUrl": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
     "models": [
-      "MiniMax-M2.5",
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
-      "glm-5",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
-      "kimi-k2.5",
+      "glm-5.4",
       "kimi-k2.6",
       "kimi-k2.7-code",
+      "kimi-k3.1-pro",
       "qwen3.6-flash",
       "qwen3.6-plus",
       "qwen3.7-max",
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
-    "id": "alibaba-token-plan-cn:messages:5d59e13e",
+    "id": "alibaba-token-plan-cn:messages:743c24c9",
     "name": "Alibaba Token Plan (China)",
     "label": "阿里云百炼（国内版·Token 套餐）",
     "provider": "阿里云百炼",
     "protocol": "messages",
-    "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic/v1",
+    "baseUrl": "https://token-plan.maas.qianwenaiapi.com/apps/anthropic/v1",
     "models": [
-      "MiniMax-M2.5",
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
-      "glm-5",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
-      "kimi-k2.5",
+      "glm-5.4",
       "kimi-k2.6",
       "kimi-k2.7-code",
+      "kimi-k3.1-pro",
       "qwen3.6-flash",
       "qwen3.6-plus",
       "qwen3.7-max",
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
-    "id": "alibaba-token-plan-cn:responses:989d3503",
+    "id": "alibaba-token-plan-cn:responses:d977e4b1",
     "name": "Alibaba Token Plan (China)",
     "label": "阿里云百炼（国内版·Token 套餐）",
     "provider": "阿里云百炼",
     "protocol": "responses",
-    "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "baseUrl": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
     "models": [
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
@@ -311,85 +284,82 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4.1-flash-1017",
       "glm-5.2",
       "glm-5.3",
+      "glm-5.4",
+      "kimi-k3.1-pro",
       "qwen3.6-flash",
       "qwen3.6-plus",
       "qwen3.7-max",
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
-    "id": "alibaba-token-plan:chat-completions:6cef59dd",
+    "id": "alibaba-token-plan:chat-completions:454a5cb9",
     "name": "Alibaba Token Plan",
     "label": "阿里云百炼（国际版·Token 套餐）",
     "provider": "阿里云百炼",
     "protocol": "chat-completions",
-    "baseUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    "baseUrl": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
     "models": [
-      "MiniMax-M2.5",
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
-      "glm-5",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
-      "kimi-k2.5",
+      "glm-5.4",
       "kimi-k2.6",
       "kimi-k2.7-code",
+      "kimi-k3.1-pro",
       "qwen3.6-flash",
       "qwen3.6-plus",
       "qwen3.7-max",
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
-    "id": "alibaba-token-plan:messages:65bc1359",
+    "id": "alibaba-token-plan:messages:a6df660f",
     "name": "Alibaba Token Plan",
     "label": "阿里云百炼（国际版·Token 套餐）",
     "provider": "阿里云百炼",
     "protocol": "messages",
-    "baseUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1",
+    "baseUrl": "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
     "models": [
-      "MiniMax-M2.5",
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
-      "glm-5",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
-      "kimi-k2.5",
+      "glm-5.4",
       "kimi-k2.6",
       "kimi-k2.7-code",
+      "kimi-k3.1-pro",
       "qwen3.6-flash",
       "qwen3.6-plus",
       "qwen3.7-max",
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
-    "id": "alibaba-token-plan:responses:6cef59dd",
+    "id": "alibaba-token-plan:responses:454a5cb9",
     "name": "Alibaba Token Plan",
     "label": "阿里云百炼（国际版·Token 套餐）",
     "provider": "阿里云百炼",
     "protocol": "responses",
-    "baseUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    "baseUrl": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
     "models": [
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
@@ -398,14 +368,15 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4.1-flash-1017",
       "glm-5.2",
       "glm-5.3",
+      "glm-5.4",
+      "kimi-k3.1-pro",
       "qwen3.6-flash",
       "qwen3.6-plus",
       "qwen3.7-max",
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
-      "qwen4-max",
-      "qwen4-max-preview"
+      "qwen4-max"
     ]
   },
   {
@@ -416,6 +387,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     "models": [
+      "ZHIPU/GLM-5.2",
+      "ZHIPU/GLM-5.3",
       "deepseek-v4-flash-0731",
       "deepseek-v4-pro",
       "deepseek-v4-pro-0813",
@@ -425,23 +398,25 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-prime",
+      "glm-5.4",
       "kimi-k2.7-code",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-prime",
-      "qwen-flash",
-      "qwen-max",
+      "kimi/kimi-k3",
+      "mindlab/macaron-v1-tall",
+      "mindlab/macaron-v1.1-coding-venti",
+      "mindlab/macaron-v1.1-venti",
+      "mindlab/macaron-v1.1-venti-pro",
+      "qwen-flash-character",
+      "qwen-mt-flash",
+      "qwen-mt-lite",
       "qwen-mt-plus",
-      "qwen-plus",
+      "qwen-plus-character",
       "qwen-plus-character-ja",
       "qwen-vl-ocr",
-      "qwen3-coder-flash",
-      "qwen3-omni-flash",
-      "qwen3-vl-plus",
-      "qwen3.5-122b-a10b",
-      "qwen3.5-27b",
-      "qwen3.5-35b-a3b",
-      "qwen3.5-flash",
+      "qwen3.5-omni-flash",
+      "qwen3.5-omni-plus",
       "qwen3.6-27b",
       "qwen3.6-35b-a3b",
       "qwen3.6-flash",
@@ -455,6 +430,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.8-max",
       "qwen3.8-max-0902",
       "qwen3.8-omni-flash",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -475,20 +451,15 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-prime",
+      "glm-5.4",
       "kimi-k2.7-code",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-prime",
-      "qwen-flash",
-      "qwen-max",
-      "qwen-plus",
-      "qwen3-coder-flash",
-      "qwen3-omni-flash",
-      "qwen3-vl-plus",
-      "qwen3.5-122b-a10b",
-      "qwen3.5-27b",
-      "qwen3.5-35b-a3b",
-      "qwen3.5-flash",
+      "mindlab/macaron-v1-tall",
+      "mindlab/macaron-v1.1-coding-venti",
+      "mindlab/macaron-v1.1-venti",
+      "mindlab/macaron-v1.1-venti-pro",
       "qwen3.6-27b",
       "qwen3.6-35b-a3b",
       "qwen3.6-flash",
@@ -502,6 +473,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.8-max",
       "qwen3.8-max-0902",
       "qwen3.8-omni-flash",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -521,16 +493,10 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-prime",
+      "glm-5.4",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-prime",
-      "qwen-flash",
-      "qwen-plus",
-      "qwen3-coder-flash",
-      "qwen3.5-122b-a10b",
-      "qwen3.5-27b",
-      "qwen3.5-35b-a3b",
-      "qwen3.5-flash",
       "qwen3.6-35b-a3b",
       "qwen3.6-flash",
       "qwen3.6-plus",
@@ -543,6 +509,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.8-max",
       "qwen3.8-max-0902",
       "qwen3.8-omni-flash",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -645,7 +612,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "gemini-3.5-flash-lite",
       "gemini-3.6-flash",
       "gemini-3.8-flash",
-      "gemini-4-argon",
       "gemini-4-carbon",
       "gemini-4-hydrogen",
       "gemini-4-neon",
@@ -665,8 +631,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.kimi.com/coding/v1",
     "models": [
-      "k3",
-      "k3-256k",
       "k3.1-pro",
       "k3.1-pro-highspeed",
       "kimi-for-coding",
@@ -681,8 +645,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.kimi.com/coding/v1",
     "models": [
-      "k3",
-      "k3-256k",
       "k3.1-pro",
       "k3.1-pro-highspeed",
       "kimi-for-coding",
@@ -697,8 +659,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.kimi.com/coding/v1",
     "models": [
-      "k3",
-      "k3-256k",
       "k3.1-pro",
       "k3.1-pro-highspeed",
       "kimi-for-coding",
@@ -713,8 +673,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.kimi.ai/coding/v1",
     "models": [
-      "k3",
-      "k3-256k",
       "k3.1-pro",
       "k3.1-pro-highspeed",
       "kimi-for-coding",
@@ -729,8 +687,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.kimi.ai/coding/v1",
     "models": [
-      "k3",
-      "k3-256k",
       "k3.1-pro",
       "k3.1-pro-highspeed",
       "kimi-for-coding",
@@ -745,8 +701,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.kimi.ai/coding/v1",
     "models": [
-      "k3",
-      "k3-256k",
       "k3.1-pro",
       "k3.1-pro-highspeed",
       "kimi-for-coding",
@@ -761,8 +715,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
-      "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -773,8 +727,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.minimax.cn/anthropic/v1",
     "models": [
-      "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -785,8 +739,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
-      "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -798,7 +752,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
       "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -810,7 +765,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://api.minimax.cn/anthropic/v1",
     "models": [
       "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -822,7 +778,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
       "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -833,8 +790,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
-      "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -845,8 +802,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.minimax.io/anthropic/v1",
     "models": [
-      "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -857,8 +814,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
-      "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -870,7 +827,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
       "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -882,7 +840,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://api.minimax.io/anthropic/v1",
     "models": [
       "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -894,7 +853,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
       "MiniMax-M3",
-      "MiniMax-M3.1-Flash"
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M4"
     ]
   },
   {
@@ -905,9 +865,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.moonshot.cn/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -921,9 +878,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.moonshot.cn/anthropic/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -937,9 +891,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.moonshot.cn/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -953,9 +904,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.moonshot.ai/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -969,9 +917,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.moonshot.ai/anthropic/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -985,9 +930,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.moonshot.ai/v1",
     "models": [
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed"
@@ -1018,6 +960,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "gpt-6.1-terra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
+      "gpt-6.3-astra",
       "gpt-audio-1.5"
     ]
   },
@@ -1043,15 +986,21 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "gpt-5.6-sol",
       "gpt-5.6-terra",
       "gpt-6-astra",
+      "gpt-6-astra-healthcare",
       "gpt-6-cyber",
       "gpt-6-luna",
+      "gpt-6-luna-healthcare",
       "gpt-6-sol",
       "gpt-6.1-sol",
+      "gpt-6.1-sol-healthcare",
       "gpt-6.1-terra",
+      "gpt-6.1-terra-healthcare",
       "gpt-6.2-astra",
+      "gpt-6.2-astra-healthcare",
       "gpt-6.2-sol",
-      "gpt-daybreak-blue-latest",
-      "gpt-daybreak-red-latest"
+      "gpt-6.2-sol-healthcare",
+      "gpt-6.3-astra",
+      "gpt-6.3-astra-healthcare"
     ]
   },
   {
@@ -1065,6 +1014,22 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
+      "step-5",
+      "step-5-preview"
+    ]
+  },
+  {
+    "id": "stepfun-ai-step-plan:messages:9aee3812",
+    "name": "StepFun Step Plan (Global)",
+    "label": "阶跃星辰（海外版·Step 套餐）",
+    "provider": "阶跃星辰",
+    "protocol": "messages",
+    "baseUrl": "https://api.stepfun.ai/step_plan/v1",
+    "models": [
+      "step-3.5-flash",
+      "step-3.5-flash-2603",
+      "step-3.7-flash",
+      "step-5",
       "step-5-preview"
     ]
   },
@@ -1080,8 +1045,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
-      "step-5-preview",
-      "stepaudio-2.5-chat"
+      "step-5",
+      "step-5-preview"
     ]
   },
   {
@@ -1095,6 +1060,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
+      "step-5",
       "step-5-preview"
     ]
   },
@@ -1107,6 +1073,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://api.stepfun.ai/v1",
     "models": [
       "step-3.7-flash",
+      "step-5",
       "step-5-preview"
     ]
   },
@@ -1121,9 +1088,9 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
+      "step-5",
       "step-5-preview",
-      "step-router-v1",
-      "stepaudio-2.5-chat"
+      "step-router-v1"
     ]
   },
   {
@@ -1137,6 +1104,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
+      "step-5",
       "step-5-preview",
       "step-router-v1"
     ]
@@ -1153,8 +1121,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
-      "step-5-preview",
-      "stepaudio-2.5-chat"
+      "step-5",
+      "step-5-preview"
     ]
   },
   {
@@ -1168,6 +1136,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
+      "step-5",
       "step-5-preview"
     ]
   },
@@ -1180,6 +1149,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://api.stepfun.com/v1",
     "models": [
       "step-3.7-flash",
+      "step-5",
       "step-5-preview"
     ]
   },
@@ -1205,21 +1175,22 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash-1017",
       "deepseek/deepseek-flash",
-      "deepseek/deepseek-v4-pro",
       "glm-5-2",
       "glm-5-3",
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-flash",
-      "hy3",
-      "hy3-202608",
+      "glm-5.4",
       "hy4",
       "hy4-flash",
-      "kimi-k2.7-code",
       "kimi-k3",
+      "kimi-k3.1-pro",
       "mimo-v2.6-flash",
       "minimax-m-3-0",
-      "minimax-m3"
+      "minimax-m3",
+      "minimax-m3.1-flash",
+      "minimax-m4",
+      "step-5"
     ]
   },
   {
@@ -1234,25 +1205,30 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-economy",
       "deepseek/deepseek-flash",
       "deepseek/deepseek-v4-pro",
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-flash",
-      "hy3",
+      "glm-5.3-flashx",
+      "glm-5.4",
+      "hy-mt3-lite",
+      "hy-mt3-plus",
+      "hy-mt3-pro",
       "hy4",
       "hy4-flash",
-      "kimi-k2.6",
-      "kimi-k2.7-code",
-      "kimi-k2.7-code-highspeed",
       "kimi-k2.8-preview",
       "kimi-k3",
       "kimi-k3.1-pro",
+      "kimi-k3.1-pro-highspeed",
+      "mimo-v2.5-pro",
       "mimo-v2.6-flash",
       "mimo-v2.6-pro",
       "minimax-m3",
       "minimax-m3.1-flash",
-      "step-5-preview"
+      "minimax-m4",
+      "step-5"
     ]
   },
   {
@@ -1273,6 +1249,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "doubao-seed-evolving",
       "glm-5.3",
       "glm-5.3-flash",
+      "glm-5.4",
       "kimi-k2.8-preview",
       "kimi-k3.1-pro"
     ]
@@ -1300,7 +1277,19 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "doubao-seed-evolving",
       "glm-5-2-260617",
       "glm-5-3-flash-260828",
+      "glm-5-4-261123",
       "kimi-k3-1-pro-261024"
+    ]
+  },
+  {
+    "id": "volcengine:responses:cf241555",
+    "name": "Volcengine Ark",
+    "label": "火山方舟（国内版）",
+    "provider": "火山方舟",
+    "protocol": "responses",
+    "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+    "models": [
+      "doubao-seed-translation-250915"
     ]
   },
   {
@@ -1312,7 +1301,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-ams.xiaomimimo.com/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1324,7 +1314,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-ams.xiaomimimo.com/anthropic/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1336,7 +1327,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-ams.xiaomimimo.com/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1348,7 +1340,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-cn.xiaomimimo.com/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1360,7 +1353,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-cn.xiaomimimo.com/anthropic/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1372,7 +1366,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-cn.xiaomimimo.com/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1384,7 +1379,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-sgp.xiaomimimo.com/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1396,7 +1392,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-sgp.xiaomimimo.com/anthropic/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1408,7 +1405,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "baseUrl": "https://token-plan-sgp.xiaomimimo.com/v1",
     "models": [
       "mimo-v2.6-flash",
-      "mimo-v2.6-pro"
+      "mimo-v2.6-pro",
+      "mimo-v2.6-pro-ultraspeed"
     ]
   },
   {
@@ -1460,7 +1458,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1474,7 +1471,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1488,7 +1484,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1500,6 +1495,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.z.ai/api/paas/v4",
     "models": [
+      "glm-4-32b-0414-128k",
       "glm-4.5",
       "glm-4.5-air",
       "glm-4.5-airx",
@@ -1521,6 +1517,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.3-flash",
       "glm-5.3-flashx",
       "glm-5.3-flashx-legal",
+      "glm-5.4",
       "glm-5v-turbo"
     ]
   },
@@ -1532,6 +1529,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.z.ai/api/anthropic/v1",
     "models": [
+      "glm-4-32b-0414-128k",
       "glm-4.5",
       "glm-4.5-air",
       "glm-4.5-airx",
@@ -1553,6 +1551,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.3-flash",
       "glm-5.3-flashx",
       "glm-5.3-flashx-legal",
+      "glm-5.4",
       "glm-5v-turbo"
     ]
   },
@@ -1564,6 +1563,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.z.ai/api/v1",
     "models": [
+      "glm-4-32b-0414-128k",
       "glm-4.5",
       "glm-4.5-air",
       "glm-4.5-airx",
@@ -1585,6 +1585,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.3-flash",
       "glm-5.3-flashx",
       "glm-5.3-flashx-legal",
+      "glm-5.4",
       "glm-5v-turbo"
     ]
   },
@@ -1598,7 +1599,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1612,7 +1612,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1626,7 +1625,6 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "glm-5.3",
       "glm-5.3-flash",
-      "glm-5.3-highspeed",
       "glm-5.4"
     ]
   },
@@ -1657,6 +1655,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.3-flash",
       "glm-5.3-flashx",
       "glm-5.3-flashx-legal",
+      "glm-5.4",
       "glm-5v-turbo"
     ]
   },
@@ -1687,6 +1686,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.3-flash",
       "glm-5.3-flashx",
       "glm-5.3-flashx-legal",
+      "glm-5.4",
       "glm-5v-turbo"
     ]
   },
@@ -1717,10 +1717,1690 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "glm-5.3-flash",
       "glm-5.3-flashx",
       "glm-5.3-flashx-legal",
+      "glm-5.4",
       "glm-5v-turbo"
     ]
   }
 ];
+
+// 预设内模型的窗口与输出上限（同源快照的 limit.context / limit.output）：按「provider id（预设 id 前缀）
+// → 模型 id」两级索引，catalogModelLimits 优先查此表；手写 catalogLimits 仍作为补充层。
+export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string, ModelLimits>>>> = {
+  "alibaba": {
+    "deepseek-v4-flash-0731": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-pro": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-pro-0813": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4.1-flash-1017": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
+    "glm-5.1": {
+      "contextWindow": 202745,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-prime": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "kimi-k2.7-code": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 16384
+    },
+    "kimi-k3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro-prime": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi/kimi-k3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "mindlab/macaron-v1-tall": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "mindlab/macaron-v1.1-coding-venti": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mindlab/macaron-v1.1-venti": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mindlab/macaron-v1.1-venti-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "qwen-flash-character": {
+      "contextWindow": 32768,
+      "maxOutputTokens": 32768
+    },
+    "qwen-mt-flash": {
+      "contextWindow": 16384,
+      "maxOutputTokens": 8192
+    },
+    "qwen-mt-lite": {
+      "contextWindow": 16384,
+      "maxOutputTokens": 8192
+    },
+    "qwen-mt-plus": {
+      "contextWindow": 16384,
+      "maxOutputTokens": 8192
+    },
+    "qwen-plus-character": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
+    "qwen-plus-character-ja": {
+      "contextWindow": 8192,
+      "maxOutputTokens": 512
+    },
+    "qwen-vl-ocr": {
+      "contextWindow": 38192,
+      "maxOutputTokens": 8192
+    },
+    "qwen3.5-omni-flash": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.5-omni-plus": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-27b": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-35b-a3b": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.7-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.7-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.7-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-2.4t-a95b": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-27b": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-max-0902": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-omni-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen4-35b-a3b": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
+    "qwen4-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
+    "ZHIPU/GLM-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "ZHIPU/GLM-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    }
+  },
+  "alibaba-cn": {
+    "antdigital/Ling-3.1-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "antdigital/ling-3.2-air": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "deepseek-v4-flash-0731": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4-pro": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4-pro-0813": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash-1017": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "glm-5.1": {
+      "contextWindow": 202745,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-prime": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "kimi-k2.6": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 16384
+    },
+    "kimi-k2.7-code": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 16384
+    },
+    "kimi-k3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro-prime": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi/kimi-k3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi/kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi/kimi-k3.1-pro-highspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "MiniMax/MiniMax-M2.1": {
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072
+    },
+    "MiniMax/MiniMax-M2.7": {
+      "contextWindow": 204800,
+      "maxOutputTokens": 131072
+    },
+    "MiniMax/MiniMax-M3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 524288
+    },
+    "MiniMax/MiniMax-M3.1-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "MiniMax/MiniMax-M4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "qwen-deep-research": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 32768
+    },
+    "qwen-doc-turbo": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 8192
+    },
+    "qwen-mt-plus": {
+      "contextWindow": 16384,
+      "maxOutputTokens": 8192
+    },
+    "qwen-plus-character": {
+      "contextWindow": 32768,
+      "maxOutputTokens": 4096
+    },
+    "qwen-vl-ocr": {
+      "contextWindow": 34096,
+      "maxOutputTokens": 4096
+    },
+    "qwen3.5-omni-flash": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.5-omni-plus": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-27b": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-35b-a3b": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.7-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.7-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.7-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-2.4t-a95b": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-27b": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-max-0902": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-omni-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen4-35b-a3b": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
+    "qwen4-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
+    "siliconflow/deepseek-r1-0528": {
+      "contextWindow": 163840,
+      "maxOutputTokens": 32768
+    },
+    "siliconflow/deepseek-v3-0324": {
+      "contextWindow": 163840,
+      "maxOutputTokens": 163840
+    },
+    "siliconflow/deepseek-v3.1-terminus": {
+      "contextWindow": 163840,
+      "maxOutputTokens": 65536
+    },
+    "siliconflow/deepseek-v3.2": {
+      "contextWindow": 163840,
+      "maxOutputTokens": 65536
+    },
+    "stepfun/step-3.7-flash": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
+    },
+    "stepfun/step-5": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "tongyi-intent-detect-v3": {
+      "contextWindow": 8192,
+      "maxOutputTokens": 1024
+    },
+    "vanchin/deepseek-v4-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "vanchin/deepseek-v4-pro-0813": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "vanchin/deepseek-v4.1-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "xiaomi/mimo-v2.6-pro-ultraspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "ZHIPU/GLM-5.3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "ZHIPU/GLM-5.3-Flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "ZHIPU/GLM-5.3-FlashX": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "ZHIPU/GLM-5.4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    }
+  },
+  "alibaba-coding-plan": {
+    "qwen3.6-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.7-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    }
+  },
+  "alibaba-coding-plan-cn": {
+    "qwen3.6-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.7-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    }
+  },
+  "alibaba-token-plan": {
+    "deepseek-v4-flash-0731": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4-pro": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4-pro-0813": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash-1017": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "glm-5.1": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 128000
+    },
+    "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "kimi-k2.6": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
+    },
+    "kimi-k2.7-code": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 16384
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "qwen3.6-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.7-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.7-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.8-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen4-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    }
+  },
+  "alibaba-token-plan-cn": {
+    "deepseek-v4-flash-0731": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4-pro": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4-pro-0813": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash-1017": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "glm-5.1": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 128000
+    },
+    "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "kimi-k2.6": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
+    },
+    "kimi-k2.7-code": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 16384
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "qwen3.6-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.6-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.7-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.7-plus": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "qwen3.8-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen3.8-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "qwen4-max": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    }
+  },
+  "anthropic": {
+    "claude-fable-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-fable-5-1": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-fable-5-2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-haiku-4-5": {
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000
+    },
+    "claude-haiku-4-5-20251001": {
+      "contextWindow": 200000,
+      "maxOutputTokens": 64000
+    },
+    "claude-haiku-5-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-opus-4-6": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-opus-4-7": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-opus-4-8": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-opus-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-opus-5-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-sonnet-4-6": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-sonnet-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-sonnet-5-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    }
+  },
+  "deepseek": {
+    "deepseek-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    }
+  },
+  "google": {
+    "gemini-2.5-flash-lite": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-3-flash-preview": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-3.1-pro-preview": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-3.1-pro-preview-customtools": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-3.5-flash-lite": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-3.6-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-3.8-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-4-carbon": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 32768
+    },
+    "gemini-4-hydrogen": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-4-neon": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-flash-latest": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-flash-lite-latest": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-pro-latest": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-robotics-er-2-preview": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 65536
+    },
+    "gemma-4-26b-a4b-it": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768
+    },
+    "gemma-4-31b-it": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768
+    }
+  },
+  "kimi-code-plan-cn": {
+    "k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "k3.1-pro-highspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-for-coding": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 32768
+    },
+    "kimi-for-coding-highspeed": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768
+    }
+  },
+  "kimi-code-plan-global": {
+    "k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "k3.1-pro-highspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-for-coding": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 32768
+    },
+    "kimi-for-coding-highspeed": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 32768
+    }
+  },
+  "minimax": {
+    "MiniMax-M3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "MiniMax-M3.1-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "MiniMax-M4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    }
+  },
+  "minimax-cn": {
+    "MiniMax-M3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "MiniMax-M3.1-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "MiniMax-M4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    }
+  },
+  "minimax-cn-coding-plan": {
+    "MiniMax-M3.1-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "MiniMax-M4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    }
+  },
+  "minimax-coding-plan": {
+    "MiniMax-M3.1-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "MiniMax-M4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    }
+  },
+  "moonshotai": {
+    "kimi-k3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro-highspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    }
+  },
+  "moonshotai-cn": {
+    "kimi-k3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro-highspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    }
+  },
+  "openai": {
+    "chat-latest": {
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5-search-api": {
+      "contextWindow": 200000,
+      "maxOutputTokens": 100000
+    },
+    "gpt-5.2": {
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.2-pro": {
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.4": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.4-mini": {
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.4-pro": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.5": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.5-pro": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.6": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.6-cyber": {
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.6-luna": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.6-sol": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-5.6-terra": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6-astra": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6-astra-healthcare": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6-cyber": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6-luna": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6-luna-healthcare": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6-sol": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.1-sol": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.1-sol-healthcare": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.1-terra": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.1-terra-healthcare": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.2-astra": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.2-astra-healthcare": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.2-sol": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.2-sol-healthcare": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.3-astra": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-6.3-astra-healthcare": {
+      "contextWindow": 1050000,
+      "maxOutputTokens": 128000
+    },
+    "gpt-audio-1.5": {
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384
+    }
+  },
+  "stepfun": {
+    "step-1o-turbo-vision": {
+      "contextWindow": 32768,
+      "maxOutputTokens": 32768
+    },
+    "step-3.5-flash": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-3.5-flash-2603": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-3.7-flash": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "step-5-preview": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    }
+  },
+  "stepfun-ai": {
+    "step-1o-turbo-vision": {
+      "contextWindow": 32768,
+      "maxOutputTokens": 32768
+    },
+    "step-3.5-flash": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-3.5-flash-2603": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-3.7-flash": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "step-5-preview": {
+      "contextWindow": 1024000,
+      "maxOutputTokens": 65536
+    }
+  },
+  "stepfun-ai-step-plan": {
+    "step-3.5-flash": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-3.5-flash-2603": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-3.7-flash": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "step-5-preview": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    }
+  },
+  "stepfun-step-plan": {
+    "step-3.5-flash": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-3.5-flash-2603": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-3.7-flash": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 256000
+    },
+    "step-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "step-5-preview": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    },
+    "step-router-v1": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 65536
+    }
+  },
+  "tencent-coding-plan": {
+    "tc-code-latest": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 16384
+    }
+  },
+  "tencent-token-plan": {
+    "deepseek-v4-pro-0813": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash-1017": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek/deepseek-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "glm-5-2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5-3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "hy4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "hy4-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "kimi-k3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "mimo-v2.6-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "minimax-m-3-0": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 524288
+    },
+    "minimax-m3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 524288
+    },
+    "minimax-m3.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "minimax-m4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
+    "step-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    }
+  },
+  "tencent-tokenhub": {
+    "deepseek-v4-pro": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4-pro-0813": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash-1017": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash-economy": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek/deepseek-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek/deepseek-v4-pro": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flashx": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "hy-mt3-lite": {
+      "contextWindow": 8192,
+      "maxOutputTokens": 4096
+    },
+    "hy-mt3-plus": {
+      "contextWindow": 8192,
+      "maxOutputTokens": 4096
+    },
+    "hy-mt3-pro": {
+      "contextWindow": 8192,
+      "maxOutputTokens": 4096
+    },
+    "hy4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "hy4-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "kimi-k2.8-preview": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.1-pro-highspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "mimo-v2.5-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "minimax-m3": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 524288
+    },
+    "minimax-m3.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 524288
+    },
+    "minimax-m4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
+    "step-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
+    }
+  },
+  "volcengine": {
+    "deepseek-v4-1-flash-260910": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-1-flash-261017": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-1-flash-economy-261017": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-flash-ga-260731": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-pro-ga-260813": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "doubao-seed-2-0-lite-260428": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 131072
+    },
+    "doubao-seed-2-0-mini-260428": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 131072
+    },
+    "doubao-seed-2-1-lite-260915": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "doubao-seed-2-1-pro-260628": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
+    },
+    "doubao-seed-2-1-pro-260915": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "doubao-seed-2-1-turbo-260628": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
+    },
+    "doubao-seed-character-260628": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
+    "doubao-seed-evolving": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "doubao-seed-translation-250915": {
+      "contextWindow": 4000,
+      "maxOutputTokens": 3000
+    },
+    "glm-5-2-260617": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "glm-5-3-flash-260828": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "glm-5-4-261123": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "kimi-k3-1-pro-261024": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    }
+  },
+  "volcengine-coding-plan": {
+    "deepseek-v4-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4.1-flash-economy": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "doubao-seed-2.0-mini": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 131072
+    },
+    "doubao-seed-2.1-lite": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "doubao-seed-2.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "doubao-seed-evolving": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "kimi-k2.8-preview": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    }
+  },
+  "xiaomi": {
+    "mimo-v2.6-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro-ultraspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    }
+  },
+  "xiaomi-token-plan-ams": {
+    "mimo-v2.6-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro-ultraspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    }
+  },
+  "xiaomi-token-plan-cn": {
+    "mimo-v2.6-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro-ultraspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    }
+  },
+  "xiaomi-token-plan-sgp": {
+    "mimo-v2.6-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    },
+    "mimo-v2.6-pro-ultraspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072
+    }
+  },
+  "zai": {
+    "glm-4-32b-0414-128k": {
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384
+    },
+    "glm-4.5": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304
+    },
+    "glm-4.5-air": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304
+    },
+    "glm-4.5-airx": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304
+    },
+    "glm-4.5-flash": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304
+    },
+    "glm-4.5-x": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304
+    },
+    "glm-4.5v": {
+      "contextWindow": 64000,
+      "maxOutputTokens": 16384
+    },
+    "glm-4.6": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-4.6v": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
+    "glm-4.6v-flash": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
+    "glm-4.6v-flashx": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
+    "glm-4.7": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-4.7-flash": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-4.7-flashx": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-5": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-5-turbo": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.1": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flashx": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flashx-legal": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5v-turbo": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    }
+  },
+  "zai-coding-plan": {
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    }
+  },
+  "zhipuai": {
+    "glm-4.5": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304
+    },
+    "glm-4.5-air": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304
+    },
+    "glm-4.5-flash": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 98304
+    },
+    "glm-4.5v": {
+      "contextWindow": 64000,
+      "maxOutputTokens": 16384
+    },
+    "glm-4.6": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-4.6v": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
+    "glm-4.6v-flash": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
+    "glm-4.6v-flashx": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
+    "glm-4.7": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-4.7-flash": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-4.7-flashx": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-5": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-5-turbo": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.1": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flashx": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flashx-legal": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5v-turbo": {
+      "contextWindow": 202752,
+      "maxOutputTokens": 131072
+    }
+  },
+  "zhipuai-coding-plan": {
+    "glm-5.3": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.3-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    }
+  }
+};
 // <<GENERATED:MODEL_PRESETS:END>>
 
 // ===================== 以下为手写辅助代码（需求 8），更新脚本只替换上方数据段 =====================

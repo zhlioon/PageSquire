@@ -56,6 +56,8 @@
     "https://token-plan.cn-beijing.maas.aliyuncs.com/*",
     "https://token-plan-cn.xiaomimimo.com/*",
     "https://token-plan-sgp.xiaomimimo.com/*",
+    "https://token-plan.maas.qianwenaiapi.com/*",
+    "https://token-plan.maas.qwencloudapi.com/*",
     "https://tokenhub.tencentmaas.com/*"
   ],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
