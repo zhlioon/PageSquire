@@ -7,7 +7,10 @@
 //      输入额度 = 131072 − 16384 − 2048 = 112640）、设置页手填最优先（configured）。
 //   4. tools/update-presets.mjs 沙箱黑盒：变化摘要（端点增减含域名、模型增减按来源分组、
 //      上限旧→新）、--write-manifest 只增行并入 host_permissions、缺域名且未加开关时非零退出
-//      并列出缺失域名。夹具：qa/harness/model-window-sync/fixture-{a,b}.json（离线，不联网、不依赖 curl）。
+//      并列出缺失域名；构建联动——有变化时调用构建桩并输出重载提示（PS_DIST 显式传递）、
+//      无变化不构建、--no-build 跳过构建、构建失败非零退出。构建一律走桩命令
+//      （PS_PRESETS_BUILD_CMD，标记文件写 worktree 的 .scratch/），绝不真正构建。
+//      夹具：qa/harness/model-window-sync/fixture-{a,b}.json（离线，不联网、不依赖 curl）。
 //   5. A5 超长拒收提示：仅当预算 source='estimated' + HTTP 400 + 原文命中超长关键词时追加，
 //      max_tokens 类 400、catalog/configured 预算、非 400 状态一律不追加（三协议路径覆盖两种）。
 // 用法：node qa/harness/model-window-sync-test.mjs
@@ -54,7 +57,7 @@ async function test(name, description, run) {
 // ============================================================================
 // 1. 生成数据完整性 + 手写表仍在
 // ============================================================================
-await test('gen-data-complete', '生成数据：每个预设内模型都有正数上限；名单无 stepaudio-2.5-chat；端点数符合本地快照结果', () => {
+await test('gen-data-complete', '生成数据：每个预设内模型都有正数上限；名单无 stepaudio-2.5-chat；端点与组合数符合当前名单基线', () => {
   assert.ok(MODEL_PRESETS.length > 0, '预设名单为空');
   const sources = new Set();
   let combos = 0;
@@ -76,8 +79,11 @@ await test('gen-data-complete', '生成数据：每个预设内模型都有正�
   for (const preset of MODEL_PRESETS) {
     assert(!preset.models.includes('stepaudio-2.5-chat'), `${preset.id} 不应包含 stepaudio-2.5-chat`);
   }
-  assert.equal(MODEL_PRESETS.length, 88, '本地快照（2026-12-14）应生成 88 个预设端点');
-  assert.equal(combos, 826, `「预设×模型」组合数应为 826，实际 ${combos}`);
+  // 名单基线计数（随 presets:update 的真实名单更新同步维护）：
+  // 2026-12-15 运行后端点不变（88）、组合 826 → 838（MiniMax 新增 DeepSeek-Flash、
+  // MiniMax-M4-Highspeed，腾讯 TokenHub 新增 minimax-m4-highspeed、移除 mimo-v2.5-pro）。
+  assert.equal(MODEL_PRESETS.length, 88, '预设端点数应与当前名单基线一致');
+  assert.equal(combos, 838, `「预设×模型」组合数应为 838，实际 ${combos}`);
   assert.ok(sources.has('zhipuai') && sources.has('openai'), '来源前缀应在生成上限表中');
 });
 
@@ -207,42 +213,83 @@ export function catalogModelLimits(url: string, protocol: string, model: string)
   return { sandbox, manifest };
 }
 
-function runCommand(sandbox, args) {
+// ---- 构建桩（R4）：只把收到的 PS_DIST 记进标记文件，绝不真正构建。 ----
+// 桩与标记都放 worktree 自己的 .scratch/ 下；每次调用用唯一标记名，避免跨次运行误判。
+const stubDir = path.join(root, '.scratch', 'model-window-sync-tmp');
+fs.mkdirSync(stubDir, { recursive: true });
+const buildStubPath = path.join(stubDir, 'build-stub.mjs');
+fs.writeFileSync(buildStubPath, [
+  '// model-window-sync-test 的构建桩：PS_BUILD_STUB_FAIL=1 时非零退出，否则把 PS_DIST 记入标记。',
+  "import { writeFileSync } from 'node:fs';",
+  "if (process.env.PS_BUILD_STUB_FAIL === '1') { console.error('[stub] simulated build failure'); process.exit(1); }",
+  "writeFileSync(process.env.PS_BUILD_STUB_MARKER, JSON.stringify({ psDist: process.env.PS_DIST ?? null }));",
+].join('\n'));
+// 显式固定子进程 PS_DIST：既让断言确定，也保证任何意外落到真实构建时输出在 worktree .scratch 下。
+const QA_PS_DIST = '.scratch/dist-qa';
+let markerSeq = 0;
+function newMarker() {
+  return path.join(stubDir, `build-marker-${Date.now()}-${++markerSeq}.json`);
+}
+
+function runCommand(sandbox, args, { marker = newMarker(), failBuild = false } = {}) {
+  const env = {
+    ...process.env,
+    PS_DIST: QA_PS_DIST,
+    PS_PRESETS_BUILD_CMD: `node "${buildStubPath}"`,
+    PS_BUILD_STUB_MARKER: marker,
+  };
+  if (failBuild) env.PS_BUILD_STUB_FAIL = '1';
   try {
     const stdout = execFileSync(process.execPath, [path.join(sandbox, 'tools/update-presets.mjs'), ...args],
-      { cwd: sandbox, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-    return { ok: true, stdout, stderr: '' };
+      { cwd: sandbox, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env });
+    return { ok: true, stdout, stderr: '', status: 0, marker };
   } catch (e) {
-    return { ok: false, stdout: e.stdout ?? '', stderr: e.stderr ?? '', status: e.status };
+    return { ok: false, stdout: e.stdout ?? '', stderr: e.stderr ?? '', status: e.status, marker };
   }
+}
+
+/** 基线准备：夹具 A 生成（沙箱骨架 → 生成数据）+ 提交，供「无变化/--no-build/构建失败」场景复用。 */
+function prepareBaseline(sandbox) {
+  const marker = newMarker();
+  const runA = runCommand(sandbox, [FIXTURE_A], { marker });
+  assert(runA.ok, `夹具 A 生成应成功：${(runA.stdout + runA.stderr).slice(0, 800)}`);
+  execFileSync('git', ['add', 'src/shared/model-presets.ts'], { cwd: sandbox });
+  execFileSync('git', ['-c', 'user.name=qa', '-c', 'user.email=qa@invalid', 'commit', '-q', '-m', 'baseline-a'], { cwd: sandbox });
+  return { runA, marker };
 }
 
 await test('update-command-summary', '更新命令：变化摘要（端点增减含域名、模型按来源分组、上限旧→新）+ --write-manifest 只增行并入', () => {
   const { sandbox, manifest } = makeSandbox();
   try {
-    // 基线：夹具 A（manifest 已含全部 35 个夹具域名，无需 --write-manifest）
-    const runA = runCommand(sandbox, [FIXTURE_A]);
-    assert(runA.ok, `夹具 A 生成应成功：${runA.stderr}`);
+    // 基线：夹具 A（manifest 已含全部 35 个夹具域名，无需 --write-manifest）。
+    // 骨架 → 生成数据属于「有变化」，应触发构建桩并带重载提示（R4 用例①的一部分）。
+    const { runA, marker: markerA } = prepareBaseline(sandbox);
     assert.ok(runA.stdout.includes('Generated 35 presets'), '夹具 A 应生成 35 个端点');
     const generatedPath = path.join(sandbox, 'src/shared/model-presets.ts');
     assert.ok(fs.readFileSync(generatedPath, 'utf8').includes('MODEL_PRESET_LIMITS'), '生成文件应带上限表');
-    execFileSync('git', ['add', 'src/shared/model-presets.ts'], { cwd: sandbox });
-    execFileSync('git', ['-c', 'user.name=qa', '-c', 'user.email=qa@invalid', 'commit', '-q', '-m', 'baseline-a'], { cwd: sandbox });
+    assert.ok(fs.existsSync(markerA), '有变化时应调用构建桩');
+    const stubA = JSON.parse(fs.readFileSync(markerA, 'utf8'));
+    assert.equal(stubA.psDist, QA_PS_DIST, '构建子进程应收显式 PS_DIST');
+    assert.ok(runA.stdout.includes(`已重新构建扩展：${QA_PS_DIST}。请到浏览器的扩展管理页（edge://extensions）点书童卡片上的「重新加载」，新名单才会出现在设置页的候选列表里。`),
+      '应原样输出重载提示');
 
-    // 失败路径：夹具 B 换了域名且未加 --write-manifest → 非零退出、列出缺失域名、不写文件
-    const runFail = runCommand(sandbox, [FIXTURE_B]);
+    // 失败路径：夹具 B 换了域名且未加 --write-manifest → 非零退出、列出缺失域名、不写文件、不构建
+    const markerFail = newMarker();
+    const runFail = runCommand(sandbox, [FIXTURE_B], { marker: markerFail });
     assert(!runFail.ok, '缺域名且未加 --write-manifest 应失败');
     const failOut = runFail.stdout + runFail.stderr;
     assert.ok(failOut.includes('https://moved.fixture-provider.invalid/*'), '应列出需要新增的域名');
     assert.ok(failOut.includes('--write-manifest'), '应提示可用 --write-manifest');
+    assert.ok(!fs.existsSync(markerFail), '生成失败时不应调用构建');
     assert.ok(!fs.readFileSync(generatedPath, 'utf8').includes('moved.fixture-provider.invalid'),
       '失败时不应写入生成文件');
     assert.equal(fs.readFileSync(path.join(sandbox, 'public/manifest.json'), 'utf8'), manifest,
       '失败时不应改动 manifest');
 
-    // 成功路径：--write-manifest 自动并入后重跑
-    const runB = runCommand(sandbox, [FIXTURE_B, '--write-manifest']);
+    // 成功路径：--write-manifest 自动并入后重跑（同样有变化 → 构建桩 + 提示）
+    const runB = runCommand(sandbox, [FIXTURE_B, '--write-manifest'], { marker: newMarker() });
     assert(runB.ok, `夹具 B + --write-manifest 应成功：${(runB.stdout + runB.stderr).slice(0, 2000)}`);
+    assert.ok(fs.existsSync(runB.marker), '有变化时应调用构建桩');
     const out = runB.stdout + runB.stderr;
     // 变化摘要：zai 失去唯一模型 → 整个端点消失；deepseek 换域名（旧端点消失、新端点出现）
     assert.ok(out.includes('预设端点 35 → 34'), `端点数对比缺失：${out.slice(0, 800)}`);
@@ -274,6 +321,65 @@ await test('update-command-summary', '更新命令：变化摘要（端点增减
     assert.ok(generated.includes('2097152'), '生成上限表应带新数值');
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 4b. 更新命令：构建联动（R4 ②③④）
+// ============================================================================
+await test('update-command-build', '构建联动：无变化不构建；--no-build 跳过构建；构建失败非零退出并提示', () => {
+  // ② 无变化：夹具 B 连跑两次，第二次源码与 manifest 都不再变化 → 不调用构建
+  {
+    const { sandbox } = makeSandbox();
+    try {
+      prepareBaseline(sandbox);
+      const first = runCommand(sandbox, [FIXTURE_B, '--write-manifest'], { marker: newMarker() });
+      assert(first.ok, '第一次夹具 B 应成功');
+      assert.ok(fs.existsSync(first.marker), '第一次有变化应调用构建');
+      const marker2 = newMarker();
+      const second = runCommand(sandbox, [FIXTURE_B, '--write-manifest'], { marker: marker2 });
+      assert(second.ok, '第二次（无变化）应成功');
+      assert.ok(!fs.existsSync(marker2), '无变化时不应调用构建');
+      assert.ok((second.stdout + second.stderr).includes('预设名单无变化，无需重新构建'), '应输出无变化提示');
+      assert.ok(!(second.stdout + second.stderr).includes('已重新构建扩展'), '无变化时不应输出重载提示');
+    } finally {
+      fs.rmSync(sandbox, { recursive: true, force: true });
+    }
+  }
+  // ③ --no-build：源码与 manifest 照常更新，构建被跳过
+  {
+    const { sandbox } = makeSandbox();
+    try {
+      prepareBaseline(sandbox);
+      const marker = newMarker();
+      const run = runCommand(sandbox, [FIXTURE_B, '--write-manifest', '--no-build'], { marker });
+      assert(run.ok, '--no-build 应成功');
+      assert.ok(!fs.existsSync(marker), '--no-build 不应调用构建');
+      assert.ok((run.stdout + run.stderr).includes('--no-build：已跳过构建'), '应输出跳过构建提示');
+      assert.ok(!(run.stdout + run.stderr).includes('已重新构建扩展'), '--no-build 不应输出重载提示');
+      assert.ok(fs.readFileSync(path.join(sandbox, 'src/shared/model-presets.ts'), 'utf8').includes('moved.fixture-provider.invalid'),
+        '源码仍应更新到夹具 B');
+      assert.ok(fs.readFileSync(path.join(sandbox, 'public/manifest.json'), 'utf8').includes('moved.fixture-provider.invalid'),
+        'manifest 仍应并入新域名');
+    } finally {
+      fs.rmSync(sandbox, { recursive: true, force: true });
+    }
+  }
+  // ④ 构建失败：源码已更新但桩命令非零 → 主命令非零退出并明确提示
+  {
+    const { sandbox } = makeSandbox();
+    try {
+      prepareBaseline(sandbox);
+      const marker = newMarker();
+      const run = runCommand(sandbox, [FIXTURE_B, '--write-manifest'], { marker, failBuild: true });
+      assert(!run.ok, '构建失败时主命令应非零退出');
+      assert.ok((run.stdout + run.stderr).includes('预设名单源码已更新，但扩展构建失败'), '应输出构建失败提示');
+      assert.ok(!fs.existsSync(marker), '失败的桩不应写标记');
+      assert.ok(fs.readFileSync(path.join(sandbox, 'src/shared/model-presets.ts'), 'utf8').includes('moved.fixture-provider.invalid'),
+        '构建失败时源码更新应已生效');
+    } finally {
+      fs.rmSync(sandbox, { recursive: true, force: true });
+    }
   }
 });
 
