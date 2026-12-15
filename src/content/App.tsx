@@ -10,6 +10,7 @@ import type {
   QuoteFollowup,
   SearchTrace,
   Session,
+  SessionMaterials,
   SessionSubtitleSource,
   SubtitleLine,
   Task,
@@ -19,10 +20,12 @@ import type {
 import { TASK_STATUS_LABEL } from '../shared/types';
 import {
   BLANK_DRAFT_SESSION_ID,
+  feedbackKey,
   pagesKey,
   QUICK_COMMANDS,
   SELECTION_TTL_MS,
   STAMP_TEXT_LIMIT,
+  subtitleKey,
   taskKey,
   TOOL_STATUS_LABELS,
   TOOL_STATUS_FALLBACK,
@@ -36,6 +39,7 @@ import {
 import {
   getLocalUiSettings,
   getPageSources,
+  getSessionMaterials,
   getUiState,
   setUiState,
   getActiveSessionId,
@@ -56,7 +60,6 @@ import {
 } from '../shared/storage';
 import {
   listSessions,
-  getSession,
   createSession,
   appendMessage,
   appendUserMessageWithPageSource,
@@ -208,6 +211,12 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 当前会话的页面正文记录（ps.pages.<sessionId>，R2）：正文不入消息 stamp，
    *  参考资料/查看全文/复制从本状态取；随活动会话切换加载，发送时增量更新 */
   const [pageStore, setPageStore] = useState<PageSourceMap>({});
+  /** 当前会话的原材料（路C：字幕原文 ps.sub.<id> / 弹幕快照 ps.fb.<id>，不入会话记录）。
+   *  参考资料里的字幕行、弹幕评论条目与「查看全文」从本状态取；随活动会话切换装载，
+   *  独立键有写入（后台工具保存进度等）时经 storage 事件重新装载。切会话不清旧值——
+   *  新会话材料装载完成前沿用上一会话已装载的值（与 pageStore 同策略），避免
+   *  「视频字幕」引用按钮先出现又消失的闪烁；装载完成即以新会话数据为准。 */
+  const [materials, setMaterials] = useState<SessionMaterials>({});
   const [streamText, setStreamText] = useState('');
   const [searchStage, setSearchStage] = useState<'search' | 'read' | null>(null);
   /** 正在执行的工具状态文案（tool.status 端口消息驱动；null = 无工具在执行） */
@@ -747,21 +756,13 @@ export function App({ setHostPos, drainPending }: Props) {
     showToast(ok ? 'ok' : 'err', ok ? '已复制' : '复制失败，请手动选择文本复制');
   }
 
-  // 跨标签页/其他上下文的同步（R5：记录级键 ps.s.<id> 与索引 ps.sessions 都监听）
+  // 跨标签页/其他上下文的同步（R5：记录级键 ps.s.<id> 与索引 ps.sessions 都监听）。
+  // 路 C 后流式期间不再从会话记录合并 videoFeedback（快照在 ps.fb.<id>，由上面的
+  // 材料键监听单独刷新），ps.s.<id> 的其余变化维持原语义：非流式刷列表。
   useEffect(() => {
     return onStorageChanged((key, newValue) => {
       if (key === KEYS.sessions || key.startsWith('ps.s.')) {
         if (!streamingRef.current) void refreshSessions(false);
-        else if (key === `ps.s.${activeRef.current?.id}`) {
-          const sid = activeRef.current!.id;
-          void getSession(sid).then((session) => {
-            const current = activeRef.current;
-            if (!session || current?.id !== sid) return;
-            const next = { ...current, videoFeedback: session.videoFeedback };
-            activeRef.current = next;
-            setActive(next);
-          }).catch(() => undefined);
-        }
       }
       // 全局 active 变化：perTab 开 → 只刷列表、保持本页会话（A 标签页切会话不牵连 B 标签页）；
       // perTab 关 → 跟全局（现状，含本页自己写 activeSessionId 后的回读）
@@ -1515,6 +1516,37 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }, [sessionsReady, active?.id]);
 
+  // 活动会话的原材料（路C）：随会话切换装载一次；后台工具写 ps.sub./ps.fb.（保存弹幕
+  // 读取进度、引入字幕等）时经 storage 事件重新装载，界面与存储保持一致
+  useEffect(() => {
+    const sid = active?.id;
+    if (!sid) {
+      setMaterials({});
+      return;
+    }
+    let cancelled = false;
+    void getSessionMaterials(sid)
+      .then((m) => {
+        if (!cancelled) setMaterials(m);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionsReady, active?.id]);
+
+  useEffect(() => {
+    const sid = active?.id;
+    if (!sid) return undefined;
+    const keys = new Set([subtitleKey(sid), feedbackKey(sid)]);
+    return onStorageChanged((changedKey) => {
+      if (!keys.has(changedKey)) return;
+      void getSessionMaterials(sid)
+        .then((m) => setMaterials(m))
+        .catch(() => undefined);
+    });
+  }, [sessionsReady, active?.id]);
+
   async function refreshSessions(followActive: boolean) {
     const list = await listSessions();
     setSessions(list);
@@ -2004,11 +2036,10 @@ export function App({ setHostPos, drainPending }: Props) {
     try {
       port.postMessage({
         type: 'chat.start',
+        // 路 C：字幕原文与弹幕快照在独立键，后台按 sessionId 自行装载，载荷不再携带
         session: {
           messages: [...(updated.messages ?? [])],
           pinnedSources: updated.pinnedSources,
-          subtitleSource: updated.subtitleSource,
-          videoFeedback: updated.videoFeedback,
         },
         sessionId,
         mid,
@@ -3092,9 +3123,10 @@ export function App({ setHostPos, drainPending }: Props) {
 
   const msgs = active?.messages ?? [];
   // 引用集（C3：与 SW 组装上下文同源的纯函数计算；引用编号 = 进入上下文的顺序号）。
-  // R2：页面正文从页面记录（pageStore）合并，旧会话无记录时回退消息上的 stamp.text
+  // R2：页面正文从页面记录（pageStore）合并，旧会话无记录时回退消息上的 stamp.text；
+  // 路 C：字幕与弹幕快照从 materials（独立键装载）取，会话记录里已没有
   const sources: SourceEntry[] = active
-    ? collectSources(active.messages, active.pinnedSources ?? [], active.subtitleSource, undefined, active.videoFeedback, pageStore)
+    ? collectSources(active.messages, active.pinnedSources ?? [], materials.subtitleSource, undefined, materials.videoFeedback, pageStore)
     : [];
   const sourceRows: Array<{ s: SourceEntry; ref: number | null }> = [];
   {
@@ -3218,7 +3250,7 @@ export function App({ setHostPos, drainPending }: Props) {
           </details>
         )}
         {/* 来源 citation 徽标：该轮问题引用的页面（点击开 sources layer） */}
-        {!m.error && m.content && (cite?.title || active?.subtitleSource) && (
+        {!m.error && m.content && (cite?.title || materials.subtitleSource) && (
           <button class="citation" onClick={() => openLayer('sources')} data-testid="btn-citation">
             <Icon name="source" size={13} />
             {cite?.title || '视频字幕'}
@@ -4192,7 +4224,7 @@ export function App({ setHostPos, drainPending }: Props) {
                               class="reference-open"
                               data-testid="btn-open-subtitle"
                               onClick={() => {
-                                const sub = active?.subtitleSource;
+                                const sub = materials.subtitleSource;
                                 if (sub) openSubtitlePreview(sub);
                               }}
                             >

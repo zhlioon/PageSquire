@@ -59,6 +59,19 @@ export function pagesKey(sessionId: string): string {
   return `ps.pages.${sessionId}`;
 }
 
+/** 单会话字幕原文键（路C：字幕原文不入会话记录，与 ps.pages.<id> 同理——全文＋时间戳
+ *  索引放会话记录会被每次消息追加/列表读取整键重写）。引入字幕时写、换视频覆盖、
+ *  消息编辑截断或删除会话时 remove/级联删除。读取处处回落旧内联字段（未搬家的旧对话）。 */
+export function subtitleKey(sessionId: string): string {
+  return `ps.sub.${sessionId}`;
+}
+
+/** 单会话弹幕评论快照键（路C：快照数组整键存取，按逻辑 key 去重、新快照追加在末尾）。
+ *  保存进度只写本键（不再整条会话重写）；会话删除/过期清理级联删除。 */
+export function feedbackKey(sessionId: string): string {
+  return `ps.fb.${sessionId}`;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   /** 新建配置的 URL 与模型名初始为空，由用户/预设选择填充（占位提示在界面层） */
   llmBaseUrl: '',

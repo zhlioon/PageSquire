@@ -1,23 +1,32 @@
 // 会话 CRUD（供浮窗使用；全部立即落盘 chrome.storage.local）
 // R5 起会话为记录级键（ps.s.<id> + ps.sessions 索引）：写操作只碰目标会话自己的键，
 // 不同标签页并发操作不同会话互不覆盖；消息追加/回写不再整表读改写。
-import type { ChatMessage, NoteCardData, PageSourceRecord, PageStamp, Session, SessionSubtitleSource } from '../shared/types';
+import type { ChatMessage, NoteCardData, PageSourceRecord, PageStamp, Session, SessionMaterials, SessionSubtitleSource } from '../shared/types';
 import type { VideoFeedbackSnapshot } from '../shared/video-feedback';
 import {
   deletePageSources,
+  deleteSessionMaterials,
   getPageSources,
+  getSessionFeedback,
+  getSessionMaterials,
   getSessions,
   getSessionRecord,
+  getSubtitleSource,
   putPageSources,
   putSessionRecord,
   deleteSessionRecord,
   getActiveSessionId,
   setActiveSessionId,
+  sessionRecordWrite,
   type PageSourceMap,
 } from '../shared/storage';
-import { pagesKey, sessionKey } from '../shared/constants';
+import { feedbackKey, pagesKey, subtitleKey } from '../shared/constants';
 import { uid, localDateTime } from '../shared/util';
 import { deleteSessionDraft } from '../shared/drafts';
+
+/** 会话记录核心 + 最新材料：与后台 ChatStartSession 同构（材料在独立键，写完读出来拼回），
+ *  调用方直接放进工具结果的 session 供下一轮请求组装，内存形状与搬迁前一致。 */
+export type SessionWithMaterials = Pick<Session, 'messages' | 'pinnedSources'> & SessionMaterials;
 
 // ---- 同会话写操作串行队列（按 sessionId 分桶，FIFO 串行；不同会话并行） ----
 const sessionLocks = new Map<string, Promise<unknown>>();
@@ -123,11 +132,12 @@ export async function listSessions(): Promise<Session[]> {
   return list.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-/** 新建会话（自动命名 = 来源页面标题 + 时间）；顺带清理无消息的空会话（已引入字幕的除外） */
+/** 新建会话（自动命名 = 来源页面标题 + 时间）；顺带清理无消息的空会话（已引入字幕或
+ *  已有弹幕快照的除外——材料在独立键，只在消息数为 0 时读材料键判断，列表读取不逐个读） */
 export async function createSession(stamp: PageStamp): Promise<Session> {
   const map = await getSessions();
   for (const s of Object.values(map)) {
-    if (s.messages.length === 0 && !s.subtitleSource && !s.videoFeedback?.length) {
+    if (s.messages.length === 0) {
       await deleteSessionIfEmpty(s.id);
     }
   }
@@ -193,8 +203,11 @@ export async function appendUserMessageWithPageSource(
     }
     const next = { ...s, messages: [...s.messages, msg], updatedAt: Date.now() };
     if (nextMap) {
-      // 会话已存在（索引必有该 id）：两个键一次原子写，避免消息落盘而正文丢失的中间态
-      await chrome.storage.local.set({ [sessionKey(sessionId)]: next, [pagesKey(sessionId)]: nextMap });
+      // 会话已存在（索引必有该 id）：两个键一次原子写，避免消息落盘而正文丢失的中间态。
+      // 会话记录走 sessionRecordWrite 同源载荷（剥旧内联材料字段，见 shared/storage）。
+      const write = await sessionRecordWrite(next);
+      write[pagesKey(sessionId)] = nextMap;
+      await chrome.storage.local.set(write);
     } else {
       await putSessionRecord(next);
     }
@@ -233,6 +246,7 @@ export async function deleteSession(id: string): Promise<void> {
     await deleteSessionRecord(id);
     await deleteSessionDraft(id);
     await deletePageSources(id); // 页面正文记录随会话级联清理（R2）
+    await deleteSessionMaterials(id); // 字幕原文与弹幕快照键随会话级联清理（路C）
     if ((await getActiveSessionId()) === id) {
       const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
       await setActiveSessionId(rest[0]?.id);
@@ -240,7 +254,8 @@ export async function deleteSession(id: string): Promise<void> {
   });
 }
 
-/** 原子条件删除空会话：进会话锁后复检仍无消息且无字幕源才删除，避免误删并发写入 */
+/** 原子条件删除空会话：进会话锁后复检仍无消息且无材料（字幕原文/弹幕快照）才删除，
+ *  避免误删并发写入。材料键只在消息数为 0 的会话上读——这是唯一需要逐会话判断材料的路径。 */
 export async function deleteSessionIfEmpty(sessionId: string): Promise<boolean> {
   if (shouldProxySessionWrite()) {
     return proxySessionOp<boolean>('deleteSessionIfEmpty', { sessionId });
@@ -248,10 +263,13 @@ export async function deleteSessionIfEmpty(sessionId: string): Promise<boolean> 
   return withSessionLock(sessionId, async () => {
     const s = await getSessionRecord(sessionId);
     if (!s) return false;
-    if (s.messages.length > 0 || s.subtitleSource || s.videoFeedback?.length) return false;
+    if (s.messages.length > 0) return false;
+    const materials = await getSessionMaterials(sessionId);
+    if (materials.subtitleSource || materials.videoFeedback?.length) return false;
     await deleteSessionRecord(sessionId);
     await deleteSessionDraft(sessionId);
     await deletePageSources(sessionId); // 页面正文记录随会话级联清理（R2）
+    await deleteSessionMaterials(sessionId); // 材料键随会话级联清理（路C）
     return true;
   });
 }
@@ -268,6 +286,7 @@ export async function deleteSessionIfExpired(sessionId: string, cutoff: number):
     await deleteSessionRecord(sessionId);
     await deleteSessionDraft(sessionId);
     await deletePageSources(sessionId); // 页面正文记录随会话级联清理（R2）
+    await deleteSessionMaterials(sessionId); // 材料键随会话级联清理（路C）
     return true;
   });
 }
@@ -305,7 +324,9 @@ export async function setSourcePinned(
   });
 }
 
-/** C5 引入视频字幕：写入/替换会话的字幕源（换视频重新引入即覆盖；随会话记录持久化） */
+/** C5 引入视频字幕：写入/替换会话的字幕原文（路C：字幕在独立键 ps.sub.<id>，换视频重新
+ *  引入即覆盖）。会话记录只随写刷新 updatedAt（排序/过期口径不变）；返回最新记录，
+ *  材料由调用方按需经 getSessionMaterials 取（返回值保持 Session | null 不变）。 */
 export async function setSessionSubtitle(
   sessionId: string,
   source: SessionSubtitleSource,
@@ -316,24 +337,39 @@ export async function setSessionSubtitle(
   return withSessionLock(sessionId, async () => {
     const s = await getSessionRecord(sessionId);
     if (!s) return null;
-    const next = { ...s, subtitleSource: source, updatedAt: Date.now() };
-    await putSessionRecord(next);
+    const next: Session = { ...s, updatedAt: Date.now() };
+    // 会话记录与字幕键一次原子写（无字幕的会话不产生该键；覆盖写即换源）
+    await chrome.storage.local.set({ ...(await sessionRecordWrite(next)), [subtitleKey(sessionId)]: source });
     return next;
   });
 }
 
-/** 仅由后台取数工具调用，和消息写入共用会话锁，避免取数完成时覆盖期间的新消息。 */
+/** 仅由后台取数工具调用，和消息写入共用会话锁，避免取数完成时覆盖期间的新消息。
+ *  路C：快照列表在独立键 ps.fb.<id>，按逻辑 key 去重（同 key 替换、新快照追加在末尾，
+ *  顺序与搬迁前一致）。返回记录核心 + 全部最新材料（含字幕，若已引入）——调用方把它放进
+ *  工具结果的 session 字段，下一轮请求组装直接可用。 */
 export async function setSessionVideoFeedback(
   sessionId: string,
   source: VideoFeedbackSnapshot,
-): Promise<Session | null> {
+): Promise<SessionWithMaterials | null> {
   return withSessionLock(sessionId, async () => {
     const session = await getSessionRecord(sessionId);
     if (!session) return null;
-    const videoFeedback = [...(session.videoFeedback ?? []).filter((item) => item.key !== source.key), source].slice(-4);
-    const next = { ...session, videoFeedback, updatedAt: Date.now() };
-    await putSessionRecord(next);
-    return next;
+    const [existing, materials] = await Promise.all([
+      getSessionFeedback(sessionId),
+      getSessionMaterials(sessionId),
+    ]);
+    const videoFeedback = [...existing.filter((item) => item.key !== source.key), source].slice(-4);
+    const next: Session = { ...session, updatedAt: Date.now() };
+    // 会话记录与快照键一次原子写；进度保存照旧刷新 updatedAt（会话列表按更新时间排序、
+    // 过期清理按 updatedAt 判定，均依赖这一行为，见交回报告）
+    await chrome.storage.local.set({ ...(await sessionRecordWrite(next)), [feedbackKey(sessionId)]: videoFeedback });
+    return {
+      messages: next.messages,
+      pinnedSources: next.pinnedSources,
+      ...(materials.subtitleSource ? { subtitleSource: materials.subtitleSource } : {}),
+      videoFeedback,
+    };
   });
 }
 
@@ -365,15 +401,21 @@ export async function editUserMessageAndRegenerate(
       { role: 'assistant', content: '', ts: Date.now(), mid },
     ];
     const next: Session = { ...s, messages, updatedAt: Date.now() };
-    if (next.subtitleSource && next.subtitleSource.fetchedAt >= cutoffTs) {
-      delete next.subtitleSource;
-    }
-    if (next.videoFeedback?.length) {
-      const kept = next.videoFeedback.filter((item) => item.fetchedAt < cutoffTs);
-      if (kept.length > 0) next.videoFeedback = kept;
-      else delete next.videoFeedback;
-    }
     await putSessionRecord(next);
+    // 被截断时间点之后引入的字幕/弹幕快照同步从独立键移除（路C：与旧内联字段同语义——
+    // fetchedAt 晚于被编辑消息的属于被截断的回答，一并清掉）
+    const sub = await getSubtitleSource(sessionId);
+    if (sub && sub.fetchedAt >= cutoffTs) {
+      await chrome.storage.local.remove(subtitleKey(sessionId));
+    }
+    const feedback = await getSessionFeedback(sessionId);
+    if (feedback.length) {
+      const kept = feedback.filter((item) => item.fetchedAt < cutoffTs);
+      if (kept.length !== feedback.length) {
+        if (kept.length > 0) await chrome.storage.local.set({ [feedbackKey(sessionId)]: kept });
+        else await chrome.storage.local.remove(feedbackKey(sessionId));
+      }
+    }
     return { session: next, mid };
   });
 }

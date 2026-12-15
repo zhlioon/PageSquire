@@ -6,11 +6,11 @@
 // 工具、不启用联网搜索，仅本次追加收尾指示让模型直接作答；收尾轮响应带凭空工具调用一律
 // 不执行（否则会无限循环烧请求），有文字按文字收尾、零文字回落回执；收尾失败回落为回执即
 // 最终回复。DeepSeek 路由下达上限保持基线行为（回执即回复），不进收尾轮。
-import type { BiliStampState, ChatMessage, NoteCardData, PageSourceRecord, SearchSource, SearchTrace, Session, Settings } from '../shared/types';
+import type { BiliStampState, ChatMessage, NoteCardData, PageSourceRecord, SearchSource, SearchTrace, Session, SessionMaterials, Settings } from '../shared/types';
 import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
 import { formatQuoteFollowups } from '../shared/quote-followups';
-import { getSettings, getPageSources, type PageSourceMap } from '../shared/storage';
+import { getSettings, getPageSources, getSessionMaterials, type PageSourceMap } from '../shared/storage';
 import { LONG_TEXT_THRESHOLD } from '../shared/constants';
 import { buildPageBrief } from '../lib/page-brief';
 import { generatePageSummary, PAGE_SUMMARY_TIMEOUT_MS, shouldGeneratePageSummary } from '../lib/page-summary';
@@ -44,7 +44,7 @@ import { normalizeNoteTags } from '../shared/note-tags';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
 import { cleanBiliTitle, localDateTime } from '../shared/util';
 import { readBiliFeedback } from '../lib/bili-feedback';
-import type { VideoFeedbackRequest } from '../shared/video-feedback';
+import type { VideoFeedbackRequest, VideoFeedbackSnapshot } from '../shared/video-feedback';
 
 export const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入浏览器页面的 AI 阅读助手。
 当前页面、字幕、评论与弹幕可能只提供简短目录。需要核实细节时用工具读取原文，目录上的条目说明资料存在或可尝试获取。优先依据当前问题相关的资料，引用时注明出处或字幕时间。
@@ -61,7 +61,9 @@ export const SYSTEM_PROMPT = `你是「书童」（PageSquire），一个嵌入�
 涉及实际弹幕与评论时调用 read_video_feedback。弹幕 window 取提问播放点前后各 30 秒，all 只查当前分 P。评论默认 mixed 读取 100 条；查下一批用 append=true，沿用原排序和指定数量。用户明确要求读全部评论（含楼中楼）时用 full=true 按顺序读全，未读完按回执提示续读。取得 next_cursor 后，使用 cursor 读取同一批剩余原文。只有需要时才查询作者、样式或楼中楼（rootId）。工具会说明接口读取、抽样和原文返回范围；结论限于实际证据。关键词只在本次读取范围内筛选。
 用户要求重新查看页面或已存正文缺失时调用 refresh_page。已有页面目录时可直接用 read_chat_reference 读取原快照。`;
 
-export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources' | 'subtitleSource' | 'videoFeedback'>;
+/** 对话轮内存的会话形状（路C）：记录核心 + 原材料。材料（字幕原文/弹幕快照）在独立键
+ *  ps.sub./ps.fb.，chat.start 时后台按 sessionId 自行装载；页面载荷不再携带。 */
+export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources'> & SessionMaterials;
 
 /** chat.start 载荷里的页面上下文：content 发送时从当前页状态取，供 SW 侧执行工具 */
 export interface ChatPageCtx {
@@ -462,13 +464,16 @@ async function executeChatTool(
         ctx.signal?.throwIfAborted();
         const latest = await getSession(sessionId);
         if (!latest) return { receipt: '读取失败：对话已被删除', continue: true };
+        // 弹幕快照在独立键 ps.fb.<id>（路C）：同一把会话锁内读取，内存形状不变
+        const materials = await getSessionMaterials(sessionId);
+        const storedFeedback = materials.videoFeedback ?? [];
         // 历史工具回执不随后续请求重发，模型跨轮带回的游标不可靠（可能为空串或编造值）：
         // 空串/纯空白视同未携带；对不上的游标按 append 兜底处理（见下）。
         if (typeof args.cursor === 'string' && !args.cursor.trim()) args.cursor = undefined;
-        const matchesSnapshot = (item: NonNullable<typeof latest.videoFeedback>[number]) =>
+        const matchesSnapshot = (item: VideoFeedbackSnapshot) =>
           item.kind === args.kind && (pc.bili?.bvid ? item.bvid === pc.bili.bvid : item.aid === pc.bili?.aid) &&
           (item.kind === 'comments' || item.page === (pc.bili?.page ?? 1));
-        let previous = [...(latest.videoFeedback ?? [])].reverse().find((item) =>
+        let previous = [...storedFeedback].reverse().find((item) =>
           matchesSnapshot(item) &&
           (!args.cursor || args.cursor.startsWith(JSON.stringify([item.key, item.fetchedAt]).slice(0, -1) + ',')),
         );
@@ -478,7 +483,7 @@ async function executeChatTool(
             // 带回的常是编造值）：按「append=true、不带游标」的既有路径续读（评论先补送上次
             // 未送完的，再提供本次新增；弹幕按重新读取处理），不再回「游标已失效」。
             args.cursor = undefined;
-            previous = [...(latest.videoFeedback ?? [])].reverse().find(matchesSnapshot);
+            previous = [...storedFeedback].reverse().find(matchesSnapshot);
           } else {
             return {
               receipt: '这批原文的游标已失效，请重新读取所需的弹幕或评论；要接着上次的进度读取，请以 append=true（不带游标）调用本工具。',
@@ -532,7 +537,13 @@ async function executeChatTool(
         // 本批取回的记录先记入「未送完」，再剔除本次实际提供给模型的；用户已停止（回执不再回喂）
         // 或改走长文分批摘要（模型没有见到原文）的读取不记为已提供。带 cursor 的读取同样落盘。
         const summarized = args.scope === 'all' && !args.cursor && !args.keyword && Boolean(result.nextCursor || result.reason);
-        let updated: ChatStartSession | Session | null;
+        // 无需写回的分支（游标续读等）沿用装载好的材料，保证返回的 session 仍带最新材料
+        const latestWithMaterials: ChatStartSession = {
+          ...latest,
+          ...(materials.subtitleSource ? { subtitleSource: materials.subtitleSource } : {}),
+          videoFeedback: storedFeedback,
+        };
+        let updated: ChatStartSession | null;
         if (snapshot.kind === 'comments' && snapshot.comments && !args.rootId) {
           const pending = new Set(snapshot.comments.pendingIds ?? []);
           if (!args.cursor) {
@@ -549,10 +560,10 @@ async function executeChatTool(
             snapshot.comments = { ...snapshot.comments, pendingIds };
             updated = await setSessionVideoFeedback(sessionId, snapshot);
           } else {
-            updated = latest;
+            updated = latestWithMaterials;
           }
         } else {
-          updated = args.cursor ? latest : await setSessionVideoFeedback(sessionId, snapshot);
+          updated = args.cursor ? latestWithMaterials : await setSessionVideoFeedback(sessionId, snapshot);
         }
         if (!updated) return { receipt: '读取已结束，但对话已被删除', continue: true };
         if (summarized) {
@@ -748,7 +759,7 @@ async function executeChatTool(
       ? { startSec: from ?? Math.max(0, naturalPosition! - 45), endSec: to ?? (naturalPosition ?? from!) + 15, cursor }
       : { startSec: from, endSec: to, keyword, cursor };
     let stored = sameSource ? cached : undefined;
-    let updated: Session | undefined;
+    let updated: ChatStartSession | undefined;
     let warning = '';
     try {
       if (!stored || (stored.truncated && !cursor)) {
@@ -762,12 +773,22 @@ async function executeChatTool(
           title: cleanBiliTitle(pc.title) || info.title, lang: sub.lang ?? '', durationSec: info.durationSec, lines: sub.lines,
           chapters: sub.chapters,
         });
-        updated = (await setSessionSubtitle(ctx.sessionId, source)) ?? undefined;
-        if (!updated) return { receipt: '字幕读取失败：会话已变化', continue: true };
+        const saved = await setSessionSubtitle(ctx.sessionId, source);
+        if (!saved) return { receipt: '字幕读取失败：会话已变化', continue: true };
+        // 字幕在独立键（路C）：保存后把 ctx.session 的材料更新为最新（同一轮后续工具与
+        // 返回给编排层的 session 都要用最新材料，否则下一轮请求的资料目录会丢字幕行）
+        const mats = await getSessionMaterials(ctx.sessionId);
+        updated = {
+          messages: saved.messages,
+          pinnedSources: saved.pinnedSources,
+          subtitleSource: mats.subtitleSource ?? source,
+          videoFeedback: mats.videoFeedback,
+        };
+        if (ctx.session) ctx.session = updated;
         stored = source;
-        if (!updated.messages.some((m) => m.role === 'assistant' && m.content)) {
+        if (!saved.messages.some((m) => m.role === 'assistant' && m.content)) {
           const title = `${cleanBiliTitle(info.title) || pc.title} · ${localDateTime(Date.now()).slice(5)}`;
-          await renameSession(updated.id, title).catch(() => undefined);
+          await renameSession(saved.id, title).catch(() => undefined);
         }
       }
     } catch (e) {
@@ -1503,10 +1524,14 @@ export function registerChatPort(): void {
           // R2：整页正文在页面记录里（ps.pages.<sessionId>），chat.start 时装载一次，
           // 请求组装与 read_chat_reference 全轮共用；无记录（旧会话/夹具）回退 stamp.text
           const pageStore: PageSourceMap = sid ? await getPageSources(sid).catch(() => ({})) : {};
+          // 路C：字幕原文与弹幕快照在独立键（ps.sub./ps.fb.），后台按 sessionId 装载；
+          // 页面 chat.start 载荷只带 messages/pinnedSources（材料字段已删除）
+          const materials: SessionMaterials = sid ? await getSessionMaterials(sid).catch(() => ({})) : {};
+          let base: ChatStartSession = { ...(session ?? { messages: [] }), ...materials };
           // R7：无章节结构的长文在提问轮内后台生成一次内容概要（不阻塞本轮回答；失败置
           // failed 节流重试；SW 内存 in-flight 防并发重复）
           if (sid) {
-            const latest = latestQuestion(session);
+            const latest = latestQuestion(base);
             const summaryKey = latest?.stamp?.mode === 'page' ? normalizeSourceUrl(latest.stamp.url) : undefined;
             const summaryRecord = summaryKey ? pageStore[summaryKey] : undefined;
             if (summaryRecord && summaryRecord.text.length > LONG_TEXT_THRESHOLD && shouldGeneratePageSummary(summaryRecord)) {
@@ -1525,7 +1550,6 @@ export function registerChatPort(): void {
           };
           // E5 agent loop：每轮 buildLlmMessages(effectiveBase, { tail, fits }) 重建上下文，
           // 确保首轮与每次工具续答都在当前模型预算内，且 tool_calls 与 role:'tool' 严格配对。
-          let base = session;
           let tail: LlmChatMessage[] = [];
           let lastExchangeCount = 0;
           // 内存级本轮超长输入替换（绝不写入持久化会话存储），确保工具续答轮仍能复用归并/局部摘要版本

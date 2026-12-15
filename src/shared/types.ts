@@ -248,9 +248,14 @@ export interface Session {
   messages: ChatMessage[];
   /** 固定来源（C2）：归一化 URL 列表，固定页正文始终进入上下文（不被预算与轮次挤出） */
   pinnedSources?: string[];
-  /** 引入的视频字幕源（C5）：用户在 B 站观看页点「引入字幕」拉取，随会话持久化 */
+}
+
+/** 会话原材料（路C）：字幕原文与弹幕评论快照各自存独立键（ps.sub./ps.fb.），不再落进
+ *  会话记录——它们体积大且更新频繁，放记录里会把写放大带到每条消息追加与会话列表读取。
+ *  本类型只是内存态装载形状（后台 chat.start 装载、浮窗 materials 状态），旧对话未搬家时
+ *  读取函数回落记录里的旧内联字段。 */
+export interface SessionMaterials {
   subtitleSource?: SessionSubtitleSource;
-  /** 最近读取的弹幕与评论，含同视频续读游标，最多保留四份。 */
   videoFeedback?: VideoFeedbackSnapshot[];
 }
 

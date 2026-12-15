@@ -3,6 +3,7 @@ import { readBiliFeedbackFull } from './bili-feedback-full';
 import { readCommentsFull } from './bili-comments-full';
 import { SEGMENT_OUTPUT_TOKENS, reduceNotesToFit, runSummarize, summarizeMessages } from './chat-long-read';
 import { getSession, setSessionVideoFeedback, withSessionLock } from './sessions';
+import { getSessionFeedback } from '../shared/storage';
 import { fitsLlmRequest } from './llm';
 import { GUEST_COMMENTS_FACT, GUEST_COMMENTS_INSTRUCTION, formatFeedbackRecord, timeLabel, type FeedbackFullProgress, type VideoFeedbackRecord, type VideoFeedbackRequest, type VideoFeedbackSnapshot } from '../shared/video-feedback';
 import type { Settings } from '../shared/types';
@@ -273,7 +274,9 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
     deps.signal?.throwIfAborted();
     const latest = await getSession(deps.sessionId);
     if (!latest) return { receipt: '读取失败：对话已被删除', continue: true as const };
-    const previousFull = [...(latest.videoFeedback ?? [])].reverse().find((item) =>
+    // 弹幕快照在独立键 ps.fb.<id>（路C）；锁内读取与写入和普通读取同一把锁
+    const storedFeedback = await getSessionFeedback(deps.sessionId);
+    const previousFull = [...storedFeedback].reverse().find((item) =>
       item.kind === 'danmaku' && !!item.full && item.page === page &&
       (deps.bili.bvid ? item.bvid === deps.bili.bvid : item.aid === deps.bili.aid));
     if (deps.append && !previousFull) {
@@ -584,8 +587,10 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
     deps.signal?.throwIfAborted();
     const latest = await getSession(deps.sessionId);
     if (!latest) return { receipt: '读取失败：对话已被删除', continue: true as const };
-    // 评论读全与分P无关（主评论/楼中楼接口都按 aid 读取），按视频定位续读快照。
-    const previousFull = [...(latest.videoFeedback ?? [])].reverse().find((item) =>
+    // 评论读全与分P无关（主评论/楼中楼接口都按 aid 读取），按视频定位续读快照；
+    // 快照列表在独立键 ps.fb.<id>（路C），锁内读取。
+    const storedFeedback = await getSessionFeedback(deps.sessionId);
+    const previousFull = [...storedFeedback].reverse().find((item) =>
       item.kind === 'comments' && !!item.full &&
       (deps.bili.bvid ? item.bvid === deps.bili.bvid : item.aid === deps.bili.aid));
     if (deps.append && !previousFull) {

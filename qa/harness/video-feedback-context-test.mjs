@@ -13,12 +13,13 @@ const bundle = await build({
     contents: `export { buildLlmMessages } from './src/background/chat';
 export { collectSources } from './src/lib/context';
 export { videoFeedbackCatalog, readVideoFeedbackSource } from './src/lib/chat-sources';
-export * as sessions from './src/lib/sessions';`,
+export * as sessions from './src/lib/sessions';
+export * as storage from './src/shared/storage';`,
     resolveDir: process.cwd(), loader: 'ts',
   },
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
-const { buildLlmMessages, collectSources, videoFeedbackCatalog, readVideoFeedbackSource, sessions } = await import(
+const { buildLlmMessages, collectSources, videoFeedbackCatalog, readVideoFeedbackSource, sessions, storage } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 const records = new Map();
@@ -79,14 +80,17 @@ await test('并发消息写入与反馈持久化均保留，替换同来源保�
   source.comments.hot.offset = 'h2';
   await sessions.setSessionVideoFeedback('s', source);
   const result = await sessions.getSession('s');
+  // 路 C：快照在独立键 ps.fb.<id>，会话记录里不再有
+  const feedback = await storage.getSessionFeedback('s');
   assert.equal(result.messages[0].content, '并发新问题');
-  assert.equal(result.videoFeedback.length, 1);
-  assert.equal(result.videoFeedback[0].comments.hot.offset, 'h2');
+  assert.equal(result.videoFeedback, undefined);
+  assert.equal(feedback.length, 1);
+  assert.equal(feedback[0].comments.hot.offset, 'h2');
 });
 
 await test('最多四份来源且不复活已删除会话', async () => {
   for (let i = 0; i < 6; i++) await sessions.setSessionVideoFeedback('s', snapshot(`comments:${i}:mixed`));
-  assert.equal((await sessions.getSession('s')).videoFeedback.length, 4);
+  assert.equal((await storage.getSessionFeedback('s')).length, 4);
   records.delete('ps.s.s');
   assert.equal(await sessions.setSessionVideoFeedback('s', snapshot()), null);
   assert(!records.has('ps.s.s'));

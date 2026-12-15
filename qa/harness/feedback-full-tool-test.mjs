@@ -267,7 +267,7 @@ async function test(id, fn) {
     assert.equal(segCalls.length, 30, `分段请求共30次，实际 ${JSON.stringify(segCalls)}`);
     assert.deepEqual(segCalls, Array.from({ length: 30 }, (_, i) => i + 1), '每段恰好一次、按顺序');
     assert.equal(summarizeCount, 2, `两批各摘要一次，实际 ${summarizeCount}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback?.at(-1);
+    const snapshot = localStore.get(`ps.fb.${sessionId}`)?.at(-1);
     assert.ok(snapshot, '应保存读全快照');
     assert.equal(snapshot.key, `danmaku-full:${CID}`);
     assert.equal(snapshot.complete, true);
@@ -304,7 +304,7 @@ async function test(id, fn) {
     const res = await runTurn(sessionId, pageCtx);
     assert.equal(res.terminal.type, 'done', `应正常收尾，实际 ${res.terminal.type}：${res.terminal.message ?? ''}`);
     assert.equal(segCalls.length, 30, '读取不因摘要失败中断');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback?.at(-1);
+    const snapshot = localStore.get(`ps.fb.${sessionId}`)?.at(-1);
     assert.equal(snapshot.full.notes.length, 2);
     assert(snapshot.full.notes.every((note) => note.text === null && note.error), '两批笔记均记为未能生成');
     assert(evidenceReceipt, '应捕获到最终证据回执');
@@ -336,7 +336,7 @@ async function test(id, fn) {
     assert.equal(res.terminal.type, 'done');
     assert.equal(segCalls.length, 26, `限流后零请求：前24段+第25段两次，实际 ${segCalls.length}`);
     assert.ok(segCalls.every((n) => n <= 25), '第25段之后不再发任何分段请求');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback?.at(-1);
+    const snapshot = localStore.get(`ps.fb.${sessionId}`)?.at(-1);
     assert.equal(snapshot.complete, false);
     assert.deepEqual(snapshot.full.blockedUnits, [25]);
     assert.equal(snapshot.full.throttled, true);
@@ -353,7 +353,7 @@ async function test(id, fn) {
     assert(throttleReceipt.includes('append=true'), '应说明稍后如何从断点继续');
     assert(throttleReceipt.includes('进度已保存'));
     assert(!throttleReceipt.includes('原文'), '限流回执不应包含原文内容');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback?.at(-1);
+    const snapshot = localStore.get(`ps.fb.${sessionId}`)?.at(-1);
     assert(snapshot.coverage.includes('被限流未读分段：第 25 段'));
     assert(snapshot.coverage.includes('尚未读取第 25–30 段'));
   });
@@ -382,7 +382,7 @@ async function test(id, fn) {
     assert.deepEqual(segCalls, [1, 2], '窗口读取仍取跨边界两段');
     assert(seenReceipt.includes('已覆盖 5:20–6:00'), `回执应带基线覆盖文案：${seenReceipt.slice(0, 200)}`);
     assert(seenReceipt.includes('[6:10]'), '回执应包含原文样本行');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback?.at(-1);
+    const snapshot = localStore.get(`ps.fb.${sessionId}`)?.at(-1);
     assert.equal(snapshot.key.startsWith(`danmaku:${CID}:window`), true);
     assert.equal(snapshot.full, undefined, '普通读取不写读全状态');
   });
@@ -413,7 +413,7 @@ async function test(id, fn) {
     assert(seenReceipt.includes('已读完主评论热门与近期两路（共 0 条）'), `夹具两通道一次到头：${seenReceipt.slice(0, 300)}`);
     assert(seenReceipt.includes('不保证等于站点统计的总数'), '证据应交代读全口径');
     assert.ok(biliCalls > 0, `应发出B站请求（view/nav/主评论两通道），实际 ${biliCalls}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback?.at(-1);
+    const snapshot = localStore.get(`ps.fb.${sessionId}`)?.at(-1);
     assert.ok(snapshot, '评论读全快照应落盘');
     assert.equal(snapshot.key, 'comments-full:300');
     assert.equal(snapshot.complete, true);
@@ -494,7 +494,7 @@ async function test(id, fn) {
     assert.ok(summarizePayloads.length >= 2, `窄预算下应分块多次摘要，实际 ${summarizePayloads.length} 次`);
     const missing = texts.filter((text) => !summarizePayloads.some((payload) => payload.includes(text)));
     assert.deepEqual(missing, [], '每条读到的原文都应进入过至少一次摘要请求');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback?.at(-1);
+    const snapshot = localStore.get(`ps.fb.${sessionId}`)?.at(-1);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.full.notes.length, summarizePayloads.length, '每块各存一条笔记');
     assert(snapshot.full.notes.every((note) => note.text && note.text.includes('块笔记')), '各块笔记均已生成');
@@ -565,7 +565,7 @@ async function test(id, fn) {
     assert.equal(summarizePayloads.length, 1, '5000 条去重后一次摘要应能装下');
     const missing = texts.filter((text) => !summarizePayloads.some((payload) => payload.includes(text)));
     assert.deepEqual(missing, [], '被留存上限裁掉的原文也必须进过笔记');
-    const snapshot = localStore.get('ps.s.' + sessionId).videoFeedback?.at(-1);
+    const snapshot = localStore.get('ps.fb.' + sessionId)?.at(-1);
     assert.equal(snapshot.full.readCount, 5000, '累计读取数不随裁剪减少');
     assert.equal(snapshot.records.length, 3000, '快照只保留 3000 条原文');
     assert.equal(snapshot.records[0].id, '2001', '丢弃的是最早分段原文');
@@ -616,7 +616,7 @@ async function test(id, fn) {
     assert.equal(summarizeQuestions.length, 2);
     assert(summarizeQuestions[1].includes('观众对结局的讨论'), '续读摘要应沿用首次读全的问题');
     assert(!summarizeQuestions[1].includes('用户的问题：继续'), '不能用「继续」当摘要问题');
-    const snapshot = localStore.get('ps.s.' + sessionId).videoFeedback?.at(-1);
+    const snapshot = localStore.get('ps.fb.' + sessionId)?.at(-1);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.full.question, '这个视频里观众对结局的讨论有哪些', '首次问题已存入读全状态');
   });

@@ -1,8 +1,12 @@
 // chrome.storage.local 的薄封装：类型化读写 + 变更订阅
 // 会话/任务为记录级键（R5）：索引键存 id 有序数组，单条记录各占一个键。
 // chrome.storage.local 对不同键的 set 天然原子——多标签页并发写不同会话/任务互不覆盖。
-import { KEYS, sessionKey, taskKey, pagesKey, DEFAULT_SETTINGS } from './constants';
-import type { PageSourceRecord, Settings, Session, Task, TaskCardSeenRecord, BallAnchor } from './types';
+import { KEYS, sessionKey, taskKey, pagesKey, subtitleKey, feedbackKey, DEFAULT_SETTINGS } from './constants';
+import type {
+  PageSourceRecord, SessionSubtitleSource, Settings, Session, SessionMaterials,
+  Task, TaskCardSeenRecord, BallAnchor,
+} from './types';
+import type { VideoFeedbackSnapshot } from './video-feedback';
 import { getActiveModelProfile, getModelProfiles, hasInitializedModelProfiles, settingsFromProfile } from './model-profiles';
 
 export { KEYS };
@@ -300,9 +304,33 @@ export async function getSessionRecord(id: string): Promise<Session | null> {
   return v ?? null;
 }
 
-/** 写单个会话记录（新 id 自动并入索引）。只写本会话键 + 必要时的索引合并，不碰其他会话。 */
+/** 写会话记录前的材料剥离（路C）：会话记录不再承载 subtitleSource/videoFeedback。
+ *  没搬家的旧对象（仍带旧内联字段）流回任何写路径时剥掉字段，同时把它们挽救进对应
+ *  独立键——但只在独立键尚不存在时才写，绝不覆盖已有数据。剥离与挽救并入同一个
+ *  chrome.storage.local.set 载荷（对不同键同一次 set 天然原子），供 putSessionRecord 与
+ *  组合写（appendUserMessageWithPageSource）共用，保证两条落盘路径行为一致。 */
+export async function sessionRecordWrite(s: Session): Promise<Record<string, unknown>> {
+  const inline = s as Session & { subtitleSource?: SessionSubtitleSource; videoFeedback?: VideoFeedbackSnapshot[] };
+  const record: Session = { ...s };
+  delete (record as { subtitleSource?: unknown }).subtitleSource;
+  delete (record as { videoFeedback?: unknown }).videoFeedback;
+  const write: Record<string, unknown> = { [sessionKey(s.id)]: record };
+  if (inline.subtitleSource !== undefined || inline.videoFeedback !== undefined) {
+    const cur = await chrome.storage.local.get([subtitleKey(s.id), feedbackKey(s.id)]);
+    if (inline.subtitleSource !== undefined && cur[subtitleKey(s.id)] === undefined) {
+      write[subtitleKey(s.id)] = inline.subtitleSource;
+    }
+    if (inline.videoFeedback !== undefined && cur[feedbackKey(s.id)] === undefined) {
+      write[feedbackKey(s.id)] = inline.videoFeedback;
+    }
+  }
+  return write;
+}
+
+/** 写单个会话记录（新 id 自动并入索引）。只写本会话键 + 必要时的索引合并，不碰其他会话；
+ *  旧内联材料字段按 sessionRecordWrite 剥离并挽救到独立键。 */
 export async function putSessionRecord(s: Session): Promise<void> {
-  await chrome.storage.local.set({ [sessionKey(s.id)]: s });
+  await chrome.storage.local.set(await sessionRecordWrite(s));
   await mergeIndex(KEYS.sessions, [s.id]);
 }
 
@@ -310,6 +338,61 @@ export async function putSessionRecord(s: Session): Promise<void> {
 export async function deleteSessionRecord(id: string): Promise<void> {
   await chrome.storage.local.remove(sessionKey(id));
   await removeFromIndex(KEYS.sessions, id);
+}
+
+// ===================== 会话原材料（路C：ps.sub. / ps.fb. 独立键） =====================
+
+/** 旧记录的内联材料字段（路C 升级前的形状）：读取路径的回落数据源 */
+type InlineMaterials = Session & { subtitleSource?: SessionSubtitleSource; videoFeedback?: VideoFeedbackSnapshot[] };
+
+/** 读会话字幕原文（路C）：独立键优先；没有时回落会话记录里的旧内联字段（未搬家的旧对话）。 */
+export async function getSubtitleSource(sessionId: string): Promise<SessionSubtitleSource | undefined> {
+  const [raw, session] = await Promise.all([
+    chrome.storage.local.get(subtitleKey(sessionId)),
+    getSessionRecord(sessionId),
+  ]);
+  const sub = (raw[subtitleKey(sessionId)] ?? (session as InlineMaterials | null)?.subtitleSource) as
+    | SessionSubtitleSource
+    | undefined;
+  return sub && typeof sub === 'object' ? sub : undefined;
+}
+
+/** 读会话弹幕评论快照列表（路C）：独立键优先；没有时回落旧内联字段；非数组按空数组处理
+ *  （存储数据按不可信输入对待）。 */
+export async function getSessionFeedback(sessionId: string): Promise<VideoFeedbackSnapshot[]> {
+  const [raw, session] = await Promise.all([
+    chrome.storage.local.get(feedbackKey(sessionId)),
+    getSessionRecord(sessionId),
+  ]);
+  const fb = (raw[feedbackKey(sessionId)] ?? (session as InlineMaterials | null)?.videoFeedback) as
+    | VideoFeedbackSnapshot[]
+    | undefined;
+  return Array.isArray(fb) ? fb : [];
+}
+
+/** 一次读完会话的两类原材料（ps.sub. + ps.fb.，回落旧内联字段）；读失败按空处理——
+ *  调用方（界面装载、后台 chat.start）对缺材料本就有「没有字幕/没有快照」的正常路径。 */
+export async function getSessionMaterials(sessionId: string): Promise<SessionMaterials> {
+  try {
+    const [raw, session] = await Promise.all([
+      chrome.storage.local.get([subtitleKey(sessionId), feedbackKey(sessionId)]),
+      getSessionRecord(sessionId),
+    ]);
+    const inline = session as InlineMaterials | null;
+    const sub = (raw[subtitleKey(sessionId)] ?? inline?.subtitleSource) as SessionSubtitleSource | undefined;
+    const fb = (raw[feedbackKey(sessionId)] ?? inline?.videoFeedback) as VideoFeedbackSnapshot[] | undefined;
+    return {
+      ...(sub && typeof sub === 'object' ? { subtitleSource: sub } : {}),
+      ...(Array.isArray(fb) && fb.length ? { videoFeedback: fb } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** 删除会话的全部原材料键（会话删除/过期清理级联调用，对照 deletePageSources）。 */
+export async function deleteSessionMaterials(sessionId: string): Promise<void> {
+  await chrome.storage.local.remove([subtitleKey(sessionId), feedbackKey(sessionId)]);
 }
 
 // ===================== 页面正文记录（R2：每会话每页只存最新一份整页正文） =====================
