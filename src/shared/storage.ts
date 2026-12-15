@@ -1,7 +1,7 @@
 // chrome.storage.local 的薄封装：类型化读写 + 变更订阅
 // 会话/任务为记录级键（R5）：索引键存 id 有序数组，单条记录各占一个键。
 // chrome.storage.local 对不同键的 set 天然原子——多标签页并发写不同会话/任务互不覆盖。
-import { KEYS, sessionKey, taskKey, pagesKey, subtitleKey, feedbackKey, DEFAULT_SETTINGS } from './constants';
+import { KEYS, sessionKey, taskKey, pagesKey, subtitleKey, feedbackKey, searchTraceKey, DEFAULT_SETTINGS } from './constants';
 import type {
   PageSourceRecord, SessionSubtitleSource, Settings, Session, SessionMaterials,
   Task, TaskCardSeenRecord, BallAnchor,
@@ -392,7 +392,28 @@ export async function getSessionMaterials(sessionId: string): Promise<SessionMat
 
 /** 删除会话的全部原材料键（会话删除/过期清理级联调用，对照 deletePageSources）。 */
 export async function deleteSessionMaterials(sessionId: string): Promise<void> {
-  await chrome.storage.local.remove([subtitleKey(sessionId), feedbackKey(sessionId)]);
+  await chrome.storage.local.remove([subtitleKey(sessionId), feedbackKey(sessionId), searchTraceKey(sessionId)]);
+}
+
+// ===================== 联网搜索原始记录（路C：ps.srch.<sessionId>） =====================
+
+/** 搜索原始记录表：助手消息 mid → 该轮完整协议项数组（ps.srch.<sessionId> 整键存取） */
+export type SearchOutputMap = Record<string, Array<Record<string, unknown>>>;
+
+/** 读会话的搜索原始记录（无记录/损坏时返回空表，按不可信输入处理） */
+export async function getSearchOutputs(sessionId: string): Promise<SearchOutputMap> {
+  const v = (await chrome.storage.local.get(searchTraceKey(sessionId)))[searchTraceKey(sessionId)] as
+    | SearchOutputMap
+    | undefined;
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+/** 写一条搜索原始记录（读-改-写整键；调用方在发出终态消息前调用，同一轮串行）。
+ *  每条消息的记录只写一次（done/error/stopped 前），与其他轮次按 mid 互不覆盖。 */
+export async function putSearchOutput(sessionId: string, mid: string, output: Array<Record<string, unknown>>): Promise<void> {
+  const map = await getSearchOutputs(sessionId);
+  map[mid] = output;
+  await chrome.storage.local.set({ [searchTraceKey(sessionId)]: map });
 }
 
 // ===================== 页面正文记录（R2：每会话每页只存最新一份整页正文） =====================

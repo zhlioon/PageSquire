@@ -173,9 +173,14 @@ export interface SearchTrace {
   sources: SearchSource[];
   citations: SearchCitation[];
   /** 原始协议项（web_search_call/reasoning/message/function_call 等）：供同轮工具衔接、
-   *  read_chat_reference 按需读取完整记录及提取搜索词；不跨轮回放给模型。 */
+   *  read_chat_reference 按需读取完整记录及提取搜索词；不跨轮回放给模型。
+   *  路 C：同轮内存照旧累积；落盘时恒为 []（原始记录搬进 ps.srch.<会话id>[mid]）。 */
   output: Array<Record<string, unknown>>;
   searched: boolean;
+  /** 落盘时从 output 提取的搜索词（供每轮历史清单使用）；旧消息（未搬家）无此字段。 */
+  queries?: string[];
+  /** 原始记录超过保险丝（SEARCH_OUTPUT_FUSE_CHARS）未保存时为 true，回查时如实说明。 */
+  outputDropped?: true;
 }
 
 export interface QuoteFollowup {

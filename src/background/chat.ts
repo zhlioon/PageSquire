@@ -25,6 +25,8 @@ import {
   readArticleSource,
   videoFeedbackCatalog,
   readVideoFeedbackSource,
+  searchQueriesFromOutput,
+  fusedSearchOutput,
   type SourceReadResult,
 } from '../lib/chat-sources';
 import {
@@ -39,6 +41,7 @@ import { llmOrigin } from '../lib/origin';
 import { runDanmakuFullRead, runCommentsFullRead } from '../lib/chat-feedback-full';
 import { collectSources, normalizeSourceUrl } from '../lib/context';
 import { replaceMessageByMid, setSessionSubtitle, setSessionVideoFeedback, withSessionLock, renameSession, getSession, findDefaultNoteCard, patchPageSourceRecord } from '../lib/sessions';
+import { getSearchOutputs, putSearchOutput, type SearchOutputMap } from '../shared/storage';
 import { enqueueTask, saveNoteCard } from '../lib/pipeline';
 import { normalizeNoteTags } from '../shared/note-tags';
 import { getVideoInfo, fetchSubtitle } from '../lib/bilibili';
@@ -817,12 +820,19 @@ async function executeChatTool(
       const group = conversationEntries(session)[turn - 1];
       if (group) {
         // turn=N 读该轮问答文字（与请求历史同一格式化口径）；联网搜索消息逐条追加完整搜索记录
-        // （清单之外的按需回查入口；一轮至多落一条带 search 的 assistant 消息，多条时全部渲染）
+        // （清单之外的按需回查入口；一轮至多落一条带 search 的 assistant 消息，多条时全部渲染）。
+        // 路C：原始记录在独立键 ps.srch.<会话id>，按 mid 取出再渲染；旧消息（output 仍在
+        // 消息上）直接用消息上的。
         const text = group.map((entry) => entry.msg.content).join('\n\n');
-        const records = group
+        const searchMsgs = group
           .map((entry) => entry.source)
-          .filter((m) => m?.search)
-          .map((m) => formatSearchFullRecord(turn, m!.search!));
+          .filter((m) => m?.search);
+        let outputs: SearchOutputMap | undefined;
+        if (ctx.sessionId && searchMsgs.length) {
+          outputs = await getSearchOutputs(ctx.sessionId).catch(() => undefined);
+        }
+        const records = searchMsgs
+          .map((m) => formatSearchFullRecord(turn, m!.search!, outputs?.[m!.mid ?? '']));
         const full = records.length ? `${text}\n\n${records.join('\n\n')}` : text;
         return { receipt: fitReferenceText(`第 ${turn} 轮问答`, full, start, fits), continue: true };
       }
@@ -1009,19 +1019,10 @@ function formatSearchSummary(search?: SearchTrace): string {
   return `\n\n【先前搜索摘要，仅供参考】\n${lines.join('\n')}`;
 }
 
-/** 从 output 的 web_search_call 条目提取搜索词：去重、按出现顺序；output 缺失（旧会话）时为空。
- *  会话数据按不可信输入处理：output 须为数组、条目须为对象（畸形时返回空，不抛错）。 */
-function searchQueriesFromOutput(output?: unknown): string[] {
-  if (!Array.isArray(output)) return [];
-  const queries: string[] = [];
-  for (const item of output) {
-    if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'web_search_call') continue;
-    const action = (item as { action?: unknown }).action as { query?: unknown } | undefined;
-    if (typeof action?.query === 'string' && action.query.trim() && !queries.includes(action.query.trim())) {
-      queries.push(action.query.trim());
-    }
-  }
-  return queries;
+/** 每轮历史清单的搜索词：落盘字段 queries 优先（路C 后消息上的 output 恒为空）；
+ *  queries 不存在（没搬家的旧消息）时回落从 output 提取。 */
+function searchTraceQueries(search: SearchTrace): string[] {
+  return Array.isArray(search.queries) ? search.queries : searchQueriesFromOutput(search.output);
 }
 
 /** 清单与完整记录共用的来源列表：按 trace.sources、按链接去重（顺序保留）。
@@ -1058,7 +1059,7 @@ function searchSourceLines(sources: SearchSource[]): string[] {
  *  完整块放不下时按来源顺序保留前 N 条：截断块以说明行收尾（已含读取指引，不重复通用指引）；
  *  一条都放不下时不留空的「来源：」表，换成一行说明。说明行长度均计入额度。 */
 function buildSearchList(turn: number, search: SearchTrace, avail: number): string | null {
-  const queries = searchQueriesFromOutput(search.output);
+  const queries = searchTraceQueries(search);
   const sources = listSearchSources(search);
   if (!queries.length && !sources.length) return '';
   const header = `【第 ${turn} 轮联网搜索结果清单】`;
@@ -1115,10 +1116,13 @@ function reasoningTextFromOutput(output?: unknown): string[] {
 
 /** read_chat_reference(turn=N) 追加的「该轮完整搜索记录」：搜索词、全部来源（标题/链接/完整片段）、
  *  引用标注（如有）与思考过程文字（如有）。output 里书童本地工具调用条目（function_call /
- *  function_call_output）不属于搜索记录，不渲染；citations 等字段按不可信输入处理。 */
-function formatSearchFullRecord(turn: number, search: SearchTrace): string {
+ *  function_call_output）不属于搜索记录，不渲染；citations 等字段按不可信输入处理。
+ *  路 C：storedOutput 为独立键 ps.srch.<会话id>[mid] 里的该轮原始记录；省略且消息上 output
+ *  非空（未搬家的旧消息）时直接用消息上的。outputDropped（原始记录超保险丝未保存）时如实
+ *  加一句说明——搜索词与来源来自 trace 字段，仍可列出。 */
+function formatSearchFullRecord(turn: number, search: SearchTrace, storedOutput?: Array<Record<string, unknown>>): string {
   const lines = [`【第 ${turn} 轮完整搜索记录】`];
-  const queries = searchQueriesFromOutput(search.output);
+  const queries = searchTraceQueries(search);
   if (queries.length) lines.push(`搜索词：${queries.join(' / ')}`);
   const sources = listSearchSources(search);
   if (sources.length) lines.push('来源：', ...searchSourceLines(sources));
@@ -1133,8 +1137,10 @@ function formatSearchFullRecord(turn: number, search: SearchTrace): string {
     }
     if (citationLines.length) lines.push('引用标注：', ...citationLines);
   }
-  const reasoning = reasoningTextFromOutput(search.output);
+  const output = storedOutput && storedOutput.length ? storedOutput : search.output;
+  const reasoning = reasoningTextFromOutput(output);
   if (reasoning.length) lines.push(`思考过程：${reasoning.join('\n')}`);
+  if (search.outputDropped) lines.push('该轮搜索原始记录过大，未保存完整记录；搜索词与来源仍可列出');
   return lines.join('\n');
 }
 
@@ -1459,7 +1465,22 @@ export function registerChatPort(): void {
         const citations = [...(old?.citations ?? [])];
         for (const c of next.citations) if (!citations.some(x=>x.url===c.url && x.start===c.start && x.end===c.end)) citations.push(c);
         const output = next.output.length ? [...priorOutput,...next.output] : [];
-        return {...next, sources:sources.slice(0,50), citations:citations.slice(0,100), searched:!!(old?.searched || next.searched), output:JSON.stringify(output).length <= 120000 ? output : []};
+        // 路C 保险丝：放得下原样合并；超过 SEARCH_OUTPUT_FUSE_CHARS 不保存原始记录
+        //（output 清空、queries 从被丢弃的 output 提取、outputDropped 如实标注）
+        return {...next, sources:sources.slice(0,50), citations:citations.slice(0,100), searched:!!(old?.searched || next.searched), ...fusedSearchOutput(output)};
+      };
+      // 路 C：原始搜索记录只留后台内存与 ps.srch.<会话id>[mid]。发给页面的载荷恒剥掉 output、
+      // 补上 queries（页面落盘用收到的这份），避免每条消息把几 MB 原始记录发给页面。
+      const wireSearch = (): SearchTrace | undefined => {
+        if (!search) return undefined;
+        return { ...search, output: [], queries: search.queries ?? searchQueriesFromOutput(search.output) };
+      };
+      // 终态消息（done/error/stopped）或 SW 自己落盘之前，先把这一轮的原始记录写进独立键；
+      // 两条落盘路径（页面在世/页面断开）都保证「先写好原始记录，再发终态」。
+      // 保险丝触发（outputDropped 或 output 已空）时不写：原始记录未保存，回查按说明降级。
+      const saveSearchOutput = async (): Promise<void> => {
+        if (!sid || !streamMid || !search?.output?.length || search.outputDropped) return;
+        await putSearchOutput(sid, streamMid, search.output).catch(() => undefined);
       };
       // 模型通道：流中累积出的完整工具调用（非空则丢弃文字增量、执行工具、回执落盘）
       let toolCalls: LlmToolCall[] | null = null;
@@ -1493,26 +1514,27 @@ export function registerChatPort(): void {
       };
       /** 工具路径收尾：回执或笔记卡片即最终回复（页面在世→经端口 done；断开→SW 回写会话记录）。
        *  卡片轮的 text 为同轮模型文字（与文字路径收尾同口径）；无 noteDraft 时该参数不生效。 */
-      const finishWithReceipt = (receipt: string, noteDraft?: NoteCardData, text?: string): void => {
+      const finishWithReceipt = async (receipt: string, noteDraft?: NoteCardData, text?: string): Promise<void> => {
         finalized = true;
         stop();
-        // 终态工具轮不再回喂模型；search.output 原样保留，供历史清单（搜索词）与
-        // read_chat_reference 完整记录（思考过程）使用——渲染时 function_call /
-        // function_call_output 条目会被跳过，无需在此清理。
+        // 终态工具轮不再回喂模型；原始搜索记录先写独立键（路C），随后发出的载荷剥掉 output
+        //（搜索词随 queries 出站，供历史清单与 read_chat_reference 回查使用）。
+        await saveSearchOutput();
+        const wire = wireSearch();
         if (noteDraft) {
           // 卡片与同轮模型文字并存（文字在上、卡片在下由前端渲染）；无文字则 content/full 为 ''
           if (detached) {
-            persist({ role: 'assistant', content: text ?? '', ts: Date.now(), mid: streamMid ?? undefined, note: noteDraft, ...(search ? {search} : {}) });
+            persist({ role: 'assistant', content: text ?? '', ts: Date.now(), mid: streamMid ?? undefined, note: noteDraft, ...(wire ? {search: wire} : {}) });
           } else {
-            send({ type: 'done', full: text ?? '', note: noteDraft, ...(search ? {search} : {}) });
+            send({ type: 'done', full: text ?? '', note: noteDraft, ...(wire ? {search: wire} : {}) });
           }
           return;
         }
         if (searchUnavailable && !receipt.startsWith(unavailableNotice)) receipt = unavailableNotice + receipt;
         if (detached) {
-          persist({ role: 'assistant', content: receipt, ts: Date.now(), mid: streamMid ?? undefined, ...(search ? {search} : {}) });
+          persist({ role: 'assistant', content: receipt, ts: Date.now(), mid: streamMid ?? undefined, ...(wire ? {search: wire} : {}) });
         } else {
-          send({ type: 'done', full: receipt, ...(search ? {search} : {}) });
+          send({ type: 'done', full: receipt, ...(wire ? {search: wire} : {}) });
         }
       };
 
@@ -1538,14 +1560,17 @@ export function registerChatPort(): void {
               void runPageSummaryBackground(sid, summaryKey!, summaryRecord, settings);
             }
           }
-          const failRequest = (errMsg: string): void => {
-            if (closing) { finishWithReceipt(closing.receipt); return; } // 收尾轮失败兜底：回落回执，不向用户报错
+          const failRequest = async (errMsg: string): Promise<void> => {
+            if (closing) { await finishWithReceipt(closing.receipt); return; } // 收尾轮失败兜底：回落回执，不向用户报错
             finalized = true;
             stop();
+            // 原始搜索记录先写独立键（路C），错误载荷剥掉 output
+            await saveSearchOutput();
+            const wire = wireSearch();
             if (detached) {
-              persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: errMsg, ...(search ? { search } : {}) });
+              persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: errMsg, ...(wire ? { search: wire } : {}) });
             } else {
-              send({ type: 'error', message: errMsg, ...(search ? { search } : {}) });
+              send({ type: 'error', message: errMsg, ...(wire ? { search: wire } : {}) });
             }
           };
           // E5 agent loop：每轮 buildLlmMessages(effectiveBase, { tail, fits }) 重建上下文，
@@ -1758,7 +1783,7 @@ export function registerChatPort(): void {
                 if (fitsMessages(minimalClosing)) {
                   messages = minimalClosing;
                 } else {
-                  finishWithReceipt(closing.receipt);
+                  await finishWithReceipt(closing.receipt);
                   return;
                 }
               }
@@ -1778,16 +1803,16 @@ export function registerChatPort(): void {
                   toolCalls = calls;
                 },
                 onSearchStatus: (stage, state) => { if (!detached) send({type:'search.status',stage,state}); },
-                onSearchMeta: (next) => { search = mergeSearch(next); if (!detached) send({type:'search.meta',search}); },
+                onSearchMeta: (next) => { search = mergeSearch(next); if (!detached) send({type:'search.meta',search: wireSearch()}); },
                 onSearchUnavailable: () => { searchUnavailable = true; },
                 onDone: (full, meta) => {
                   if (gen !== generation) return;
                   if (meta.search) search = mergeSearch(meta.search);
                   else if (search && meta.responsesOutput && !(deepSeekRoute && deepSeekStage === 'action')) {
                     const output = [...priorOutput,...meta.responsesOutput];
-                    search = {...search, output:JSON.stringify(output).length <= 120000 ? output : []};
+                    search = {...search, ...fusedSearchOutput(output)};
                   }
-                  if (search && !detached) send({type:'search.meta',search});
+                  if (search && !detached) send({type:'search.meta',search: wireSearch()});
                   if (toolCalls && toolCalls.length > 0 && !closing) {
                     toolTurnFull = full; // 记录工具轮模型文字完整累积（卡片同轮说明文字用）
                     return; // 工具路径：外层执行完再收尾
@@ -1798,12 +1823,15 @@ export function registerChatPort(): void {
                 },
                 onError: (m) => {
                   if (gen !== generation) return;
-                  failRequest(m);
+                  void failRequest(m);
                 },
                 onAbort: (partial) => {
-                  // 外部中止（chat.stop / 新 start 抢占）：保留已生成部分，绝不报告为完成（R1/R3）
+                  // 外部中止（chat.stop / 新 start 抢占）：保留已生成部分，绝不报告为完成（R1/R3）。
+                  // 原始搜索记录尽力落盘（路C）；'stopped' 保持同步发出，载荷剥 output。
                   stop();
-                  send({ type: 'stopped', partial, ...(search ? {search} : {}) });
+                  const wire = wireSearch();
+                  void saveSearchOutput();
+                  send({ type: 'stopped', partial, ...(wire ? {search: wire} : {}) });
                 },
               },
               abort.signal,
@@ -1862,7 +1890,7 @@ export function registerChatPort(): void {
                 stop();
                 if (emptyBody) {
                   // 收尾轮空返（自动重试一次后仍空，含 length 空返）：回落回执，不让用户拿不到数据
-                  if (closing) { finishWithReceipt(closing.receipt); return; }
+                  if (closing) { await finishWithReceipt(closing.receipt); return; }
                   // 额度数字取本次实际生效的输出上限（服务端 400 指名上限被拒降档后为降档值），元信息缺失时兜底预算值
                   const errMsg = emptyReplyError(outcome.meta.finishReason, emptyRetried, outcome.meta.outputCap ?? budget.outputTokens);
                   if (detached) {
@@ -1884,6 +1912,9 @@ export function registerChatPort(): void {
                   finalText = `${finalText}\n\n未能确认联网搜索完整成功，未执行后续操作。`.trim();
                 }
                 const full = searchUnavailable && !finalText.startsWith(unavailableNotice) ? unavailableNotice + finalText : finalText;
+                // 原始搜索记录先写独立键（路C），终态载荷剥掉 output、queries 随行
+                await saveSearchOutput();
+                const wire = wireSearch();
                 if (detached) {
                   persist({
                     role: 'assistant',
@@ -1892,10 +1923,10 @@ export function registerChatPort(): void {
                     mid: streamMid ?? undefined,
                     ...(incomplete ? { incomplete } : {}),
                     ...(incompleteDetail ? { incompleteDetail } : {}),
-                    ...(search ? {search} : {}),
+                    ...(wire ? {search: wire} : {}),
                   });
                 } else {
-                  send({ type: 'done', full, ...(incomplete ? { incomplete } : {}), ...(incompleteDetail ? { incompleteDetail } : {}), ...(search ? {search} : {}) });
+                  send({ type: 'done', full, ...(incomplete ? { incomplete } : {}), ...(incompleteDetail ? { incompleteDetail } : {}), ...(wire ? {search: wire} : {}) });
                 }
               }
               return;
@@ -1942,7 +1973,7 @@ export function registerChatPort(): void {
                 }
               }
             } catch (e) {
-              finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);
+              await finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);
               return;
             }
             // 停止收尾：在途工具全部跑完后，若已被停止则本轮直接结束——不再把结果回喂模型
@@ -1960,7 +1991,7 @@ export function registerChatPort(): void {
                 actionStage: deepSeekRoute && deepSeekStage === 'action',
                 searchUnavailable,
               });
-              finishWithReceipt(text, noteOutcome.noteDraft, text); // receipt 形参在卡片分支不被使用
+              await finishWithReceipt(text, noteOutcome.noteDraft, text); // receipt 形参在卡片分支不被使用
               return;
             }
             if (calls.some((call) => DATA_TOOLS.has(call.function.name))) lastToolRound = 4;
@@ -1969,7 +2000,7 @@ export function registerChatPort(): void {
             if (!cont || (round >= lastToolRound && deepSeekRoute)) {
               // 终态动作类（转笔记/存入卡片）回执即本轮最终回复；DeepSeek 路由下达循环上限
               // 同样保持基线行为：回执即回复、不再回喂（不进收尾轮，也不多发请求）
-              finishWithReceipt(receiptsText);
+              await finishWithReceipt(receiptsText);
               return;
             }
             // 取上下文类成功：结果通过配对的 assistant tool_calls + role:'tool' 回喂模型续答
@@ -1994,16 +2025,19 @@ export function registerChatPort(): void {
         } catch (e) {
           stop();
           if (gen !== generation) return;
-          if (closing) { finishWithReceipt(closing.receipt); return; } // 收尾轮请求异常：回落回执，不向用户报错
+          if (closing) { await finishWithReceipt(closing.receipt); return; } // 收尾轮请求异常：回落回执，不向用户报错
           finalized = true;
           const message =
             e instanceof LlmConfigError || e instanceof LlmInputBudgetError
               ? e.message
               : `请求失败：${e instanceof Error ? e.message : String(e)}`;
+          // 原始搜索记录先写独立键（路C），错误载荷剥掉 output
+          await saveSearchOutput();
+          const wire = wireSearch();
           if (detached) {
-            persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: message, ...(search ? {search} : {}) });
+            persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: message, ...(wire ? {search: wire} : {}) });
           } else {
-            send({ type: 'error', message, ...(search ? {search} : {}) });
+            send({ type: 'error', message, ...(wire ? {search: wire} : {}) });
           }
         }
       })();

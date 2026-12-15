@@ -7,6 +7,7 @@ import {
   deletePageSources,
   deleteSessionMaterials,
   getPageSources,
+  getSearchOutputs,
   getSessionFeedback,
   getSessionMaterials,
   getSessions,
@@ -20,7 +21,7 @@ import {
   sessionRecordWrite,
   type PageSourceMap,
 } from '../shared/storage';
-import { feedbackKey, pagesKey, subtitleKey } from '../shared/constants';
+import { feedbackKey, pagesKey, searchTraceKey, subtitleKey } from '../shared/constants';
 import { uid, localDateTime } from '../shared/util';
 import { deleteSessionDraft } from '../shared/drafts';
 
@@ -414,6 +415,24 @@ export async function editUserMessageAndRegenerate(
       if (kept.length !== feedback.length) {
         if (kept.length > 0) await chrome.storage.local.set({ [feedbackKey(sessionId)]: kept });
         else await chrome.storage.local.remove(feedbackKey(sessionId));
+      }
+    }
+    // 被截掉的助手消息的搜索原始记录一并删除（ps.srch.<id> 按消息 mid 存，只删被移除的）
+    const removedMids = new Set(
+      s.messages.slice(index + 1).map((m) => m.mid).filter((v): v is string => !!v),
+    );
+    if (removedMids.size) {
+      const outputs = await getSearchOutputs(sessionId);
+      let changed = false;
+      for (const removed of removedMids) {
+        if (outputs[removed] !== undefined) {
+          delete outputs[removed];
+          changed = true;
+        }
+      }
+      if (changed) {
+        if (Object.keys(outputs).length) await chrome.storage.local.set({ [searchTraceKey(sessionId)]: outputs });
+        else await chrome.storage.local.remove(searchTraceKey(sessionId));
       }
     }
     return { session: next, mid };

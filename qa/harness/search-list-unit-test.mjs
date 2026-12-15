@@ -719,8 +719,8 @@ async function runPositive() {
       `混合 4 轮（小/大/小/大）截断后清单合计 ${used} ≤ 36000，最新轮被截断，历史思考过程零泄漏`);
   });
 
-  // R3：终态工具轮（present_note_draft）落盘 search.output 保留 → 清单带搜索词、完整记录带思考过程，
-  // 且 function_call / function_call_output 不渲染
+  // R3：终态工具轮（present_note_draft）原始记录搬独立键（路C）→ 消息上 output 恒空、queries
+  // 随消息落盘；下一轮清单带搜索词；turn=1 完整记录带思考过程；function_call / 卡片参数不渲染
   await test('R3 终态工具轮 output 保留', async () => {
     setupEnv({ sessionId: 'r3', protocol: 'responses', messages: [] });
     const r3Search = { type: 'web_search_call', id: 'ws_r3', status: 'completed', action: { type: 'search', query: '终态搜索词' } };
@@ -729,7 +729,7 @@ async function runPositive() {
     const r3Msg = { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'R3_TURN_TEXT', annotations: [] }] };
     const res1 = await runTurn('r3', '搜一下并出一张笔记卡片。', () => responsesSse([r3Search, r3Reasoning, r3Fn, r3Msg], 'R3_TURN_TEXT'));
     const persisted = localStore.get('ps.s.r3').messages.find((m) => m.role === 'assistant' && m.search);
-    const outTypes = (persisted?.search?.output ?? []).map((it) => it.type);
+    const srchTypes = (localStore.get('ps.srch.r3')?.[persisted?.mid ?? ''] ?? []).map((it) => it.type);
     capturedR3.sessionMessages = structuredClone(localStore.get('ps.s.r3').messages);
     // 第 2 轮：清单进历史；模型再调 read_chat_reference turn=1 读完整记录
     const r3RefFn = { type: 'function_call', id: 'fc_r3ref', call_id: 'call_r3ref', name: 'read_chat_reference', arguments: '{"turn":1}', status: 'completed' };
@@ -741,12 +741,13 @@ async function runPositive() {
     });
     const historyAssistant = (res2.requests[0].input ?? []).find((it) => it.role === 'assistant' && typeof it.content === 'string')?.content ?? '';
     record('R3-terminal-tool-output-kept-and-rendered',
-      !!persisted && outTypes.includes('web_search_call') && outTypes.includes('function_call')
+      !!persisted && persisted.search.output.length === 0 && (persisted.search.queries ?? []).includes('终态搜索词')
+        && srchTypes.includes('web_search_call') && srchTypes.includes('function_call')
         && historyAssistant.includes('搜索词：终态搜索词') && !historyAssistant.includes(THIN_SUMMARY)
         && capturedR3.receipt.includes('思考过程：R3_REASONING_TEXT')
         && !capturedR3.receipt.includes('present_note_draft') && !capturedR3.receipt.includes('R3_NOTE_BODY')
         && !capturedR3.receipt.includes('function_call'),
-      `终态工具轮 output 保留（${outTypes.join(',')}）；下一轮清单带搜索词（旧实现会清空 output 导致搜索词丢失）；turn=1 完整记录含思考过程、function_call/卡片参数不渲染（回执 ${capturedR3.receipt.length} 字）`);
+      `终态工具轮原始记录入独立键（${srchTypes.join(',')}），消息 output 恒空、queries=['终态搜索词']；下一轮清单带搜索词（漏写 queries 会导致丢失）；turn=1 完整记录含思考过程、function_call/卡片参数不渲染（回执 ${capturedR3.receipt.length} 字）`);
   });
 
   // N5：同轮搜索续答请求 = 最近一次录制的基线（逐项一致，日期行掩码）。
@@ -885,26 +886,27 @@ async function runSelfChecks() {
       newest.content += newest.content.slice(i);
       checkInversion(polluted);
     });
-  // SC-R3：模拟旧实现（终态轮落盘前清空 search.output）重跑一轮 → 清单搜索词消失，正向断言必须失败
+  // SC-R3：模拟漏写 queries 的落盘实现（路C 后消息 output 恒空，旧的「清空 output」注入已成正常形态）
+  // 重跑一轮 → 清单搜索词消失，正向断言必须失败
   await (async () => {
     let ok = false;
     let detail = '';
     try {
       const msgs = structuredClone(capturedR3.sessionMessages);
       const m = msgs.find((mm) => mm.role === 'assistant' && mm.search);
-      m.search = { ...m.search, output: [] };
+      m.search = { ...m.search, output: [], queries: [] };
       setupEnv({ sessionId: 'r3sc', protocol: 'responses', messages: msgs });
       const res = await runTurn('r3sc', '再读一次清单。', () => responsesAnswer('SC_R3_OK'));
       const historyAssistant = (res.requests[0].input ?? []).find((it) => it.role === 'assistant' && typeof it.content === 'string')?.content ?? '';
-      assert.ok(historyAssistant.includes('搜索词：终态搜索词'), '清单应带搜索词（模拟旧实现下必然缺失）');
+      assert.ok(historyAssistant.includes('搜索词：终态搜索词'), '清单应带搜索词（queries 丢失时必然缺失）');
       assert.ok(!historyAssistant.includes(THIN_SUMMARY), '不应出现薄摘要');
-      detail = `清空 output 后清单仍带搜索词——R3 正向断言对「旧实现复现」不敏感（反向验证失败）`;
+      detail = `清空 queries 后清单仍带搜索词——R3 正向断言对「queries 丢失」不敏感（反向验证失败）`;
     } catch (e) {
       ok = /AssertionError/.test(e.constructor.name) || e instanceof assert.AssertionError;
-      detail = ok ? `清空 output 后搜索词从清单消失（正向断言对旧实现敏感）` : `非断言失败：${e.message}`;
+      detail = ok ? `queries 丢失后搜索词从清单消失（正向断言对漏写 queries 敏感）` : `非断言失败：${e.message}`;
     }
-    selfChecks.push({ id: 'SC-R3-terminal-output-cleared', target: 'R3-terminal-tool-output-kept-and-rendered', injected: '模拟旧实现：终态轮 search.output 清空后重跑一轮', pass: ok, detail });
-    console.log(`${ok ? 'PASS' : 'FAIL'} SC-R3-terminal-output-cleared (self-check)`);
+    selfChecks.push({ id: 'SC-R3-queries-dropped', target: 'R3-terminal-tool-output-kept-and-rendered', injected: '模拟漏写 queries：终态轮落盘 queries 清空后重跑一轮', pass: ok, detail });
+    console.log(`${ok ? 'PASS' : 'FAIL'} SC-R3-queries-dropped (self-check)`);
     if (!ok) console.log(`  -> ${detail}`);
   })();
 }

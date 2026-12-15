@@ -3,6 +3,36 @@ import { formatFeedbackRecord, type VideoFeedbackRecord, type VideoFeedbackSnaps
 import { parseBiliUrl } from './bili-url';
 import { formatSubtitleLine } from './bilibili';
 
+// ---- 联网搜索原始记录（路C：独立键 ps.srch.<会话id>，消息上落盘恒为空） ----
+
+/** 搜索原始记录保险丝（字符数，JSON 序列化后计）：协议项本身不截断，超过即不保存原始
+ *  记录（output 清空、outputDropped=true）。只防异常膨胀的正常保险丝，正常使用碰不到。 */
+export const SEARCH_OUTPUT_FUSE_CHARS = 5_000_000;
+
+/** 从 output 的 web_search_call 条目提取搜索词：去重、按出现顺序；output 缺失（旧会话）时为空。
+ *  会话数据按不可信输入处理：output 须为数组、条目须为对象（畸形时返回空，不抛错）。 */
+export function searchQueriesFromOutput(output?: unknown): string[] {
+  if (!Array.isArray(output)) return [];
+  const queries: string[] = [];
+  for (const item of output) {
+    if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'web_search_call') continue;
+    const action = (item as { action?: unknown }).action as { query?: unknown } | undefined;
+    if (typeof action?.query === 'string' && action.query.trim() && !queries.includes(action.query.trim())) {
+      queries.push(action.query.trim());
+    }
+  }
+  return queries;
+}
+
+/** 落盘视图的保险丝（llm 快照与后台合并共用同一判定）：放得下原样返回；超过保险丝时不保存
+ *  原始记录（output 清空、outputDropped=true），搜索词仍从被丢弃的 output 里提取出来供每轮
+ *  历史清单使用（「搜索词与来源仍可列出」的如实口径）。 */
+export function fusedSearchOutput(output: Array<Record<string, unknown>>):
+  { output: Array<Record<string, unknown>>; queries?: string[]; outputDropped?: true } {
+  if (JSON.stringify(output).length <= SEARCH_OUTPUT_FUSE_CHARS) return { output };
+  return { output: [], queries: searchQueriesFromOutput(output), outputDropped: true };
+}
+
 export interface SubtitleChapter {
   from: number;
   to?: number;

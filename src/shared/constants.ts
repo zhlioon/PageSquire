@@ -72,6 +72,13 @@ export function feedbackKey(sessionId: string): string {
   return `ps.fb.${sessionId}`;
 }
 
+/** 单会话搜索原始记录键（路C：Record<mid, 协议项数组>，按助手消息 mid 取该轮完整记录）。
+ *  消息落盘时 output 恒置空、queries 随消息写；本键由后台在发出终态消息前写入，
+ *  会话删除/过期清理/消息编辑截断级联清理。 */
+export function searchTraceKey(sessionId: string): string {
+  return `ps.srch.${sessionId}`;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   /** 新建配置的 URL 与模型名初始为空，由用户/预设选择填充（占位提示在界面层） */
   llmBaseUrl: '',

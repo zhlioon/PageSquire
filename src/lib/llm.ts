@@ -1,6 +1,7 @@
 // LLM 客户端（OpenAI 兼容 /chat/completions，SSE 流式）
 import type { Settings, SearchTrace, SearchSource, SearchCitation } from '../shared/types';
 import { fitsChatBudget, type ChatBudget } from './chat-budget';
+import { fusedSearchOutput } from './chat-sources';
 
 export interface LlmChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -336,8 +337,9 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
   let sawSearch = false;
   const snapshot = (): SearchTrace => {
     const output = [...responseItems.entries()].sort((a,b)=>a[0]-b[0]).map(([,item])=>item);
-    // 不截断协议项本身；过大时回退到通用来源摘要，避免污染/撑爆本地会话。
-    return { ...trace, sources: trace.sources.slice(0,50), citations: trace.citations.slice(0,100), output: JSON.stringify(output).length <= 120000 ? output : [] };
+    // 协议项本身不截断；超过保险丝（路C，SEARCH_OUTPUT_FUSE_CHARS）时不保存原始记录——
+    // output 清空、outputDropped 如实标注，搜索词仍提取出来供每轮历史清单使用。
+    return { ...trace, sources: trace.sources.slice(0,50), citations: trace.citations.slice(0,100), ...fusedSearchOutput(output) };
   };
   function addSource(value: any): void {
     const url = typeof value?.url === 'string' ? value.url : typeof value?.link === 'string' ? value.link : '';
