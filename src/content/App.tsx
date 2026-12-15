@@ -69,7 +69,10 @@ import {
   editUserMessageAndRegenerate,
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
-import { formatFeedbackRecords } from '../shared/video-feedback';
+import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
+
+/** 已读取原文分段浏览的每页记录数（路C）：只渲染当前页，防上万条原文整段拼装卡顿 */
+const PAGEFULL_FEEDBACK_PAGE_SIZE = 200;
 import { formatQuoteQuestionBody, hasQuoteQuestion } from '../shared/quote-followups';
 import { normalizeNoteTags } from '../shared/note-tags';
 import {
@@ -250,6 +253,11 @@ export function App({ setHostPos, drainPending }: Props) {
   layerStateRef.current = layer;
   /** pagefull 层当前展示的来源条目 */
   const [pagefullSrc, setPagefullSrc] = useState<SourceEntry | null>(null);
+  /** 已读取原文的分段浏览页码（路C：弹幕评论原文按每页 200 条分段渲染，防整段拼装卡顿）；
+   *  页面全文等其他用途不分页，重开条目时归 1 */
+  const [pagefullPage, setPagefullPage] = useState(1);
+  /** pagefull 内容区滚动容器：翻页后滚动回顶部（页首说明固定，从说明开始读） */
+  const pagefullContentRef = useRef<HTMLDivElement | null>(null);
   /** 输入区「＋」弹出层（快捷指令/自定义指令/引用管理） */
   const [plusOpen, setPlusOpen] = useState(false);
   /** 顶栏「更多」菜单（后台任务/设置） */
@@ -4248,6 +4256,7 @@ export function App({ setHostPos, drainPending }: Props) {
                               disabled={!s.text}
                               onClick={() => {
                                 setPagefullSrc(s.feedback ? { ...s, text: formatFeedbackRecords(s.feedback) } : s);
+                                setPagefullPage(1); // 重开条目回到第 1 页
                                 setLayer('pagefull');
                               }}
                               data-testid="btn-open-pagefull"
@@ -4299,46 +4308,94 @@ export function App({ setHostPos, drainPending }: Props) {
           </section>
         )}
 
-        {/* pagefull：页面正文全文（stamp.text，截断如实标注） */}
-        {layer === 'pagefull' && pagefullSrc && (
-          <section
-            class="layer"
-            ref={layerRef}
-            tabindex={-1}
-            role="dialog"
-            aria-label={pagefullSrc.feedback ? '已读取原文' : '页面全文'}
-            data-testid="ps-pagefull-layer"
-          >
-            <div class="layer-top">
-              <button
-                class="icon-button"
-                aria-label="返回参考资料"
-                title="返回参考资料"
-                onClick={() => setLayer('sources')}
-              >
-                <Icon name="back" size={17} />
-              </button>
-              <h2>{pagefullSrc.feedback ? '已读取原文' : '页面全文'}</h2>
-              <span class="layer-detail">{pagefullSrc.mode === 'danmaku' ? '弹幕' : pagefullSrc.mode === 'comments' ? '评论' : pagefullSrc.mode === 'selection' ? '选区' : '正文'}</span>
-            </div>
-            <div class="layer-content">
-              <h3>{pagefullSrc.title}</h3>
-              <div class="source-fulltext" data-testid="pagefull-text">
-                {pagefullSrc.text || '（未提取到正文）'}
+        {/* pagefull：页面正文全文（stamp.text，截断如实标注）；弹幕评论原文（路C）按每页
+            200 条分段浏览——页首说明（coverage+warnings）固定、翻页只换记录段、复制全文
+            仍是全部原文。记录不超过一页时不出现翻页控件，文字与原整段渲染逐字相同 */}
+        {layer === 'pagefull' && pagefullSrc && (() => {
+          const feedback = pagefullSrc.feedback;
+          const heading = feedback ? [feedback.coverage, ...feedback.warnings].join('\n') : '';
+          const pages: VideoFeedbackRecord[][] = [];
+          if (feedback) {
+            for (let i = 0; i < feedback.records.length; i += PAGEFULL_FEEDBACK_PAGE_SIZE) {
+              pages.push(feedback.records.slice(i, i + PAGEFULL_FEEDBACK_PAGE_SIZE));
+            }
+          }
+          const pageCount = Math.max(1, pages.length);
+          const page = Math.min(Math.max(1, pagefullPage), pageCount);
+          const gotoPage = (next: number) => {
+            setPagefullPage(Math.min(Math.max(1, next), pageCount));
+            // 翻页后回到内容区顶部（说明在最前，从说明重新读起）
+            pagefullContentRef.current?.scrollTo({ top: 0 });
+          };
+          const pageText = feedback
+            ? pages.length
+              ? `${heading}\n\n${pages[page - 1]!.map((record) => formatFeedbackRecord(record, feedback, true)).join('\n\n')}`
+              : heading
+            : pagefullSrc.text || '（未提取到正文）';
+          return (
+            <section
+              class="layer"
+              ref={layerRef}
+              tabindex={-1}
+              role="dialog"
+              aria-label={feedback ? '已读取原文' : '页面全文'}
+              data-testid="ps-pagefull-layer"
+            >
+              <div class="layer-top">
+                <button
+                  class="icon-button"
+                  aria-label="返回参考资料"
+                  title="返回参考资料"
+                  onClick={() => setLayer('sources')}
+                >
+                  <Icon name="back" size={17} />
+                </button>
+                <h2>{feedback ? '已读取原文' : '页面全文'}</h2>
+                <span class="layer-detail">{pagefullSrc.mode === 'danmaku' ? '弹幕' : pagefullSrc.mode === 'comments' ? '评论' : pagefullSrc.mode === 'selection' ? '选区' : '正文'}</span>
               </div>
-              {pagefullSrc.truncated && !pagefullSrc.feedback && (
-                <p class="truncation-note" data-testid="pagefull-truncated">
-                  正文过长，以上为截断后进入上下文的部分（原始 {pagefullSrc.chars} 字符）。
-                </p>
-              )}
-            </div>
-            <div class="layer-bottom">
-              <button class="secondary" onClick={() => void onCopy(pagefullSrc.text)} data-testid="btn-copy-pagefull">
-                复制全文
-              </button>
-            </div>
-          </section>
-        )}
+              <div class="layer-content" ref={pagefullContentRef}>
+                <h3>{pagefullSrc.title}</h3>
+                <div class="source-fulltext" data-testid="pagefull-text">
+                  {pageText}
+                </div>
+                {pagefullSrc.truncated && !feedback && (
+                  <p class="truncation-note" data-testid="pagefull-truncated">
+                    正文过长，以上为截断后进入上下文的部分（原始 {pagefullSrc.chars} 字符）。
+                  </p>
+                )}
+              </div>
+              <div class="layer-bottom">
+                {feedback && pageCount > 1 && (
+                  <>
+                    <button
+                      class="secondary"
+                      disabled={page <= 1}
+                      onClick={() => gotoPage(page - 1)}
+                      data-testid="btn-pagefull-prev"
+                    >
+                      上一页
+                    </button>
+                    <span class="layer-caption" style="margin:0;" data-testid="pagefull-page-indicator">
+                      第 {page} / {pageCount} 页
+                    </span>
+                    <button
+                      class="secondary"
+                      disabled={page >= pageCount}
+                      onClick={() => gotoPage(page + 1)}
+                      data-testid="btn-pagefull-next"
+                    >
+                      下一页
+                    </button>
+                    <span class="spacer" />
+                  </>
+                )}
+                <button class="secondary" onClick={() => void onCopy(pagefullSrc.text)} data-testid="btn-copy-pagefull">
+                  复制全文
+                </button>
+              </div>
+            </section>
+          );
+        })()}
 
         {/* transcript：字幕逐行 [mm:ss] + 复制全部 + 存入 Obsidian（subtitle.save 原样） */}
         {layer === 'transcript' && subPreview && (
