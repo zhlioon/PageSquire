@@ -8,8 +8,10 @@ export const SEGMENT_SECONDS = 360;
 const MAX_SEGMENTS = 12;
 const MAX_REQUESTS = 26;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
-const MAX_COMMENT_ROWS = 800;
-const MAX_COMMENT_CHARS = 180000;
+// 路 C 去掉「最多 4 份快照」后，单份快照原文留存只剩保险丝职责（防异常膨胀，正常使用碰不到）；
+// 与读全共用同一组数值（FULL_RETENTION_LIMITS，见 bili-feedback-full.ts）
+const MAX_COMMENT_ROWS = 50_000;
+const MAX_COMMENT_CHARS = 10_000_000;
 /** 主评论的去重读取上限（读全与普通读取共用）；楼中楼回复不占该名额。 */
 export const MAX_SEEN_COMMENTS = 5000;
 
@@ -247,7 +249,7 @@ async function readDanmaku(request: VideoFeedbackRequest, video: VideoIdentity, 
   const samplingNote = needed.length > MAX_SEGMENTS
     ? `分段抽样说明：${scopeNote}，本次均匀扫描了其中 ${segments.length} 个；` +
       `可指定起止时间按时间段读取，每次最多覆盖 ${MAX_SEGMENTS} 个分段（${MAX_SEGMENTS * SEGMENT_SECONDS / 60} 分钟），逐段读取可以覆盖全部时间段。` +
-      `单次最多保留 ${limit} 条原文，范围内超出时按时间均匀取样，缩小时间范围可读全；会话只保留最近 4 次读取结果，读完一批先用一批。`
+      `单次最多保留 ${limit} 条原文，范围内超出时按时间均匀取样，缩小时间范围可读全；各次读取结果长期保存在会话资料中，可回查此前批次。`
     : '';
   const coverage = `第 ${video.page} 分P ${timeLabel(range.from)}–${timeLabel(range.to)}` +
     `${base.totals?.danmaku !== undefined ? `，该视频共 ${base.totals.danmaku} 条弹幕` : ''}；` +

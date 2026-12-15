@@ -436,18 +436,19 @@ try {
     assert(recovered.coverage.includes('全量读取完成'));
   });
 
-  await check('原文留存上限：超出后丢最早原文，累计读取数与时间分布保留且coverage说明', async () => {
+  await check('原文留存保险丝：超出后丢最早原文，累计读取数与时间分布保留且coverage说明', async () => {
     reset(360);
-    const total = 7000;
+    // 路 C 后单批留存降级为保险丝（50000 条），造 51000 条触发丢弃 1000 条最早原文
+    const total = 51_000;
     route = async () => packet(Array.from({ length: total }, (_, i) => dm(i + 1, i * 0.1, `第${i + 1}条原文`)));
     const { snapshot } = await requireFull()(fullRequest, undefined, undefined, { timings: timings() });
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.readCount, total, '累计读取数不随原文丢弃减少');
-    assert.equal(snapshot.records.length, 3000, '保留末尾3000条原文');
-    assert.equal(snapshot.records[0].id, '4001', '丢弃的是最早分段的原文');
+    assert.equal(snapshot.records.length, 50_000, '保留末尾50000条原文');
+    assert.equal(snapshot.records[0].id, '1001', '丢弃的是最早分段的原文');
     assert.equal(snapshot.scannedCount, total);
     assert.equal(snapshot.timeBins.reduce((sum, bin) => sum + bin.count, 0), total, '时间分布统计保留');
-    assert(snapshot.warnings.some((text) => text.includes('最早的 4000 条原文已丢弃')));
+    assert(snapshot.warnings.some((text) => text.includes('最早的 1000 条原文已丢弃')));
     assert(snapshot.coverage.includes('原文留存已达上限'));
     assert.equal(snapshot.truncated, true);
     const { snapshot: resume } = await requireFull()({ ...fullRequest, append: true }, snapshot, undefined, { timings: timings() });

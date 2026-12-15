@@ -1200,6 +1200,31 @@ interface BuildChatOptions {
   pageStore?: PageSourceMap;
 }
 
+/** 资料目录里弹幕评论行数上限（路C：快照份数不限后防每轮请求持续变长）。
+ *  未读完的读全快照不计入省略——它们带着续读提示，目录里必须可见。 */
+const FEEDBACK_CATALOG_MAX = 8;
+/** 有快照未列出时追加的汇总行（只进模型请求，不显示在界面） */
+const FEEDBACK_CATALOG_MORE = (count: number) =>
+  `另有 ${count} 次更早的弹幕或评论读取未在此列出；需要其中的原文时可重新调用 read_video_feedback 读取。`;
+
+/** 弹幕评论快照的目录行选择：未读完的读全快照全列，其余按「新的在前」补足合计上限，
+ *  保持 newest-first 展示顺序；返回放不下的份数供汇总行交代。 */
+function selectCatalogFeedback(feedback: VideoFeedbackSnapshot[]): { listed: VideoFeedbackSnapshot[]; dropped: number } {
+  const newestFirst = [...feedback].reverse();
+  const isUnfinishedFull = (item: VideoFeedbackSnapshot) => !!item.full && item.complete === false;
+  const slots = Math.max(0, FEEDBACK_CATALOG_MAX - newestFirst.filter(isUnfinishedFull).length);
+  const listed: VideoFeedbackSnapshot[] = [];
+  let othersLeft = slots;
+  for (const item of newestFirst) {
+    if (isUnfinishedFull(item)) listed.push(item);
+    else if (othersLeft > 0) {
+      listed.push(item);
+      othersLeft--;
+    }
+  }
+  return { listed, dropped: feedback.length - listed.length };
+}
+
 /** 问答只重发对话原文。页面和媒体保留查阅入口，工具数据只通过本轮的 tail 续答。 */
 export function buildLlmMessages(
   session: ChatStartSession,
@@ -1220,9 +1245,11 @@ export function buildLlmMessages(
   if (state || (stamp?.url && /bilibili\.com\/(?:video|list|bangumi|festival|medialist)\//i.test(stamp.url))) catalogue.push('当前 B 站页面可按需尝试读取字幕、弹幕和评论。');
   const subtitle = session.subtitleSource;
   const feedback = session.videoFeedback ?? [];
+  const catalogFeedback = selectCatalogFeedback(feedback);
   const sources = [
     ...(subtitle ? [subtitleSourceCatalog(subtitle)] : []),
-    ...[...feedback].reverse().map(videoFeedbackCatalog),
+    ...catalogFeedback.listed.map(videoFeedbackCatalog),
+    ...(catalogFeedback.dropped > 0 ? [FEEDBACK_CATALOG_MORE(catalogFeedback.dropped)] : []),
     ...pages.map((page, index) => {
       // R4：长文条目在目录里标出规模与按章读取入口；短文/旧快照维持原行
       if (page.pageSource && page.long) {

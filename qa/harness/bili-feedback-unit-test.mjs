@@ -160,7 +160,8 @@ try {
       assert(sampled.coverage.includes('可指定起止时间按时间段读取'));
       assert(sampled.coverage.includes('每次最多覆盖 12 个分段（72 分钟）'));
       assert(sampled.coverage.includes('3000 条原文'));
-      assert(sampled.coverage.includes('最近 4 次'));
+      assert(sampled.coverage.includes('长期保存在会话资料中'));
+      assert(!sampled.coverage.includes('最近 4 次'));
       assert(!sampled.coverage.includes('已完整'));
       assert(!sampled.coverage.includes('startSec'));
       assert(!sampled.coverage.includes('endSec'));
@@ -182,7 +183,8 @@ try {
       assert(long.coverage.includes('每次最多覆盖 12 个分段（72 分钟）'));
       assert(long.coverage.includes('逐段读取可以覆盖全部时间段'));
       assert(long.coverage.includes('缩小时间范围可读全'));
-      assert(long.coverage.includes('会话只保留最近 4 次读取结果'));
+      assert(long.coverage.includes('长期保存在会话资料中'));
+      assert(!long.coverage.includes('最近 4 次'));
       assert(!long.coverage.includes('本次请求的时间范围共'));
       assert(!long.coverage.includes('startSec'));
       assert(!long.coverage.includes('endSec'));
@@ -209,7 +211,8 @@ try {
       assert(ranged.coverage.includes('可指定起止时间按时间段读取'));
       assert(ranged.coverage.includes('每次最多覆盖 12 个分段（72 分钟）'));
       assert(ranged.coverage.includes('3000 条原文'));
-      assert(ranged.coverage.includes('会话只保留最近 4 次读取结果'));
+      assert(ranged.coverage.includes('长期保存在会话资料中'));
+      assert(!ranged.coverage.includes('最近 4 次'));
       assert(!ranged.coverage.includes('startSec'));
       assert(!ranged.coverage.includes('endSec'));
       assert.equal(ranged.complete, false);
@@ -385,7 +388,7 @@ try {
     assert.equal(threadSecond.comments.threads['1'].done, true);
     assert.equal(ended.records.filter(r => r.rootId).length, 40);
   });
-  await check('评论原文保留上限不会改变累计去重数，匹配统计只覆盖仍保留原文', async () => {
+  await check('累计去重数与留存原文随读取累积；留存保险丝（50000 条）远高于普通读取量，不再触发裁剪', async () => {
     route = async (url) => {
       const offset = Number(JSON.parse(url.searchParams.get('pagination_str')).offset || 0);
       const start = offset * 20 + 1;
@@ -394,9 +397,10 @@ try {
     let current = await readBiliFeedback({ ...base, kind: 'comments', order: 'hot', count: 200, keyword: '早期关键词' });
     for (let i = 0; i < 4; i++) current = await readBiliFeedback({ ...base, kind: 'comments', order: 'hot', count: 200, append: true }, current);
     assert.equal(current.readCount, 1000);
-    assert.equal(current.records.length, 800);
-    assert.equal(current.matchedCount, 0);
-    assert(current.warnings.some(text => text.includes('保存容量')));
+    // 路 C 后单份留存上限提到 50000 条：1000 条全部保留，早期关键词命中不再被裁掉
+    assert.equal(current.records.length, 1000);
+    assert.equal(current.matchedCount, 99);
+    assert(!current.warnings.some(text => text.includes('保存容量')));
   });
   await check('模型原文不超过20条且文本预算有限，不宣称样本代表所有评论', async () => {
     const context = formatFeedbackContext(first);

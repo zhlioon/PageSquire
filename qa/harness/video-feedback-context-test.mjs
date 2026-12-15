@@ -88,9 +88,13 @@ await test('并发消息写入与反馈持久化均保留，替换同来源保�
   assert.equal(feedback[0].comments.hot.offset, 'h2');
 });
 
-await test('最多四份来源且不复活已删除会话', async () => {
+await test('快照份数不再截为 4 份（路C），且不复活已删除会话', async () => {
+  records.delete('ps.fb.s'); // 独立键清场：上一用例已写入 1 份，份数断言从零起算
   for (let i = 0; i < 6; i++) await sessions.setSessionVideoFeedback('s', snapshot(`comments:${i}:mixed`));
-  assert.equal((await storage.getSessionFeedback('s')).length, 4);
+  const feedback = await storage.getSessionFeedback('s');
+  assert.equal(feedback.length, 6);
+  assert.equal(feedback[0].key, 'comments:0:mixed');
+  assert.equal(feedback.at(-1).key, 'comments:5:mixed');
   records.delete('ps.s.s');
   assert.equal(await sessions.setSessionVideoFeedback('s', snapshot()), null);
   assert(!records.has('ps.s.s'));

@@ -13,8 +13,9 @@ import { timeLabel, type FeedbackFullProgress, type VideoFeedbackRecord, type Vi
 // 进度保存在快照 full 字段上，跨多次工具调用从断点续读；批内预算、请求间隔、限流退避与
 // 失败补读由 feedback-full-read.ts 的公共骨架承担。逐批摘要与最终归并在 chat-feedback-full.ts。
 
-/** 单批原文留存上限：3000 条或 20 万字符，先到为准；超出丢弃最早分段原文，统计与笔记保留。 */
-export const FULL_RETENTION_LIMITS = { records: 3000, chars: 200_000 };
+/** 单批原文留存上限（路 C 后降级为保险丝：与普通读取共用同一组数值，防异常膨胀；
+ *  正常使用碰不到）：50000 条或 1000 万字符，先到为准；超出丢弃最早分段原文，统计与笔记保留。 */
+export const FULL_RETENTION_LIMITS = { records: 50_000, chars: 10_000_000 };
 
 /** 读全单批的外层中止定时器：与普通读取一致为 30 秒，略高于骨架的 27 秒时间预算，
  *  仅拦截卡死的单次请求。 */

@@ -482,22 +482,23 @@ try {
     assert.equal(resumed.readCount, 3);
   });
 
-  await check('原文留存上限：新增超3000条时快照只留3000条、楼层关系固化保留、累计数不变', async () => {
+  await check('原文留存保险丝：新增超50000条时只留末尾50000条、楼层关系固化保留、累计数不变', async () => {
     reset();
-    // 每页 100 条主评论、每条附带 3 条回复（rcount=0，无楼中楼请求）：每页 400 条记录。
-    // 回复 ID 从 50000 起编号，避免与主评论 ID（1..900）重叠。
+    // 每页 100 条主评论、每条附带 44 条回复（rcount=0，无楼中楼请求）：每页 4500 条记录，
+    // 12 页共 54000 条，触发路C 后的单批留存保险丝（50000 条）。回复 ID 从 500000 起编号避免重叠。
     const pageReplies = (page) => Array.from({ length: 100 }, (_, i) => {
       const id = page * 100 + i + 1;
-      return mainComment(id, 1000 - id, 0, [replyComment(50000 + id * 10 + 1, id), replyComment(50000 + id * 10 + 2, id), replyComment(50000 + id * 10 + 3, id)]);
+      const replies = Array.from({ length: 44 }, (_, r) => replyComment(500000 + id * 100 + r, id));
+      return mainComment(id, 1000 - id, 0, replies);
     });
-    hotPages = Array.from({ length: 9 }, (_, p) => ({ is_end: p === 8, next: p === 8 ? '' : String(p + 1), replies: pageReplies(p) }));
+    hotPages = Array.from({ length: 12 }, (_, p) => ({ is_end: p === 11, next: p === 11 ? '' : String(p + 1), replies: pageReplies(p) }));
     timePages = [{ is_end: true, next: '', replies: [] }];
     const { snapshot } = await requireCommentsFull()(fullRequest, undefined, undefined, { timings: timings() });
     assert.equal(snapshot.complete, true);
-    assert.equal(snapshot.readCount, 3600, '累计读取数不随原文丢弃减少');
-    assert.equal(snapshot.records.length, 3000, '保留末尾3000条原文');
+    assert.equal(snapshot.readCount, 54000, '累计读取数不随原文丢弃减少');
+    assert.equal(snapshot.records.length, 50000, '保留末尾50000条原文');
     assert.equal(threadCalls.length, 0, '全部主评论 rcount=0（附带回复已覆盖），无楼中楼请求');
-    assert(snapshot.warnings.some((text) => text.includes('最早的 600 条原文已丢弃')));
+    assert(snapshot.warnings.some((text) => text.includes('最早的 4000 条原文已丢弃')));
     assert(snapshot.coverage.includes('原文留存已达上限'));
     assert(snapshot.coverage.includes('回复仍保留所属主评论原文'));
     // 楼层关系：留存中的回复必须固化 rootText，即使其主评论原文已被裁掉（孤儿不丢原文）。
@@ -528,9 +529,11 @@ try {
     assert(snapshot.coverage.includes('其后的楼中楼也未读'));
     assert(snapshot.warnings.some((text) => text.includes('5000') && text.includes('上限') && text.includes('其后的楼中楼也未读')));
     assert.equal(snapshot.truncated, true);
+    // 路 C 后留存保险丝提到 50000 条：5000 条触顶读取全部原文保留，不再触发裁剪
     const keptIds = new Set(snapshot.records.map((record) => record.id));
-    assert.equal(snapshot.records.length, 3000, '原文留存上限照常生效');
-    assert(keptIds.has('5000') && !keptIds.has('1'), '丢弃的是最早读取的主评论');
+    assert.equal(snapshot.records.length, 5000, '留存保险丝（50000）高于触顶读取量，原文全保留');
+    assert(keptIds.has('1') && keptIds.has('5000'), '最早与最晚的主评论原文都在');
+    assert(!snapshot.warnings.some((text) => text.includes('已丢弃')));
     const resumedCalls = mainCalls.length;
     const { snapshot: resumed } = await requireCommentsFull()({ ...fullRequest, append: true }, snapshot, undefined, { timings: timings() });
     assert.equal(mainCalls.length, resumedCalls, '续读不再发出任何请求');

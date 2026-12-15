@@ -345,10 +345,43 @@ export async function setSessionSubtitle(
   });
 }
 
+// ---- 会话级保险丝（路C：快照份数不限后，防异常膨胀的正常保险丝，正常使用碰不到）----
+// 超过任一上限时从最早的快照丢起；未读完的读全快照（full 且 complete=false，带断点续读
+// 进度与批次笔记）绝不丢。触发时在最新保留快照的 warnings 里如实注明丢弃份数（统计、
+// 进度、笔记照旧保留，与单份快照的 capRetainedRecords 说明同一口径）。
+const FUSE_MAX_SNAPSHOTS = 40;
+const FUSE_MAX_RECORDS = 100_000;
+
+function applySessionFeedbackFuse(list: VideoFeedbackSnapshot[]): VideoFeedbackSnapshot[] {
+  const totalRecords = list.reduce((sum, item) => sum + item.records.length, 0);
+  if (list.length <= FUSE_MAX_SNAPSHOTS && totalRecords <= FUSE_MAX_RECORDS) return list;
+  const kept: VideoFeedbackSnapshot[] = [];
+  let records = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const item = list[i]!;
+    const unfinishedFull = !!item.full && item.complete === false;
+    if (!unfinishedFull && (kept.length >= FUSE_MAX_SNAPSHOTS || records + item.records.length > FUSE_MAX_RECORDS)) continue;
+    kept.push(item);
+    records += item.records.length;
+  }
+  kept.reverse();
+  const dropped = list.length - kept.length;
+  if (dropped > 0) {
+    const newest = kept[kept.length - 1];
+    if (newest) {
+      newest.warnings = [
+        ...newest.warnings,
+        `会话保存的读取快照已达上限（${FUSE_MAX_SNAPSHOTS} 份或累计 ${FUSE_MAX_RECORDS} 条原文），最早的 ${dropped} 份读取快照已丢弃；各快照的统计、读全进度与批次笔记仍完整保留。`,
+      ];
+    }
+  }
+  return kept;
+}
+
 /** 仅由后台取数工具调用，和消息写入共用会话锁，避免取数完成时覆盖期间的新消息。
  *  路C：快照列表在独立键 ps.fb.<id>，按逻辑 key 去重（同 key 替换、新快照追加在末尾，
- *  顺序与搬迁前一致）。返回记录核心 + 全部最新材料（含字幕，若已引入）——调用方把它放进
- *  工具结果的 session 字段，下一轮请求组装直接可用。 */
+ *  顺序与搬迁前一致），份数不限、只受会话级保险丝约束。返回记录核心 + 全部最新材料
+ * （含字幕，若已引入）——调用方把它放进工具结果的 session 字段，下一轮请求组装直接可用。 */
 export async function setSessionVideoFeedback(
   sessionId: string,
   source: VideoFeedbackSnapshot,
@@ -360,7 +393,7 @@ export async function setSessionVideoFeedback(
       getSessionFeedback(sessionId),
       getSessionMaterials(sessionId),
     ]);
-    const videoFeedback = [...existing.filter((item) => item.key !== source.key), source].slice(-4);
+    const videoFeedback = applySessionFeedbackFuse([...existing.filter((item) => item.key !== source.key), source]);
     const next: Session = { ...session, updatedAt: Date.now() };
     // 会话记录与快照键一次原子写；进度保存照旧刷新 updatedAt（会话列表按更新时间排序、
     // 过期清理按 updatedAt 判定，均依赖这一行为，见交回报告）

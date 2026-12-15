@@ -507,7 +507,8 @@ async function test(id, fn) {
   globalThis.fetch = originalToolFetch;
 }
 
-// ---- 用例 7：原文留存裁剪不丢笔记（M1）——一批新增 5000 条，摘要覆盖全部 5000 条，快照只存 3000 条 ----
+// ---- 用例 7：原文留存裁剪不丢笔记（M1）——一批新增 51000 条（触发路C 后 50000 条保险丝），
+// 摘要覆盖全部 51000 条（含被裁掉的 1000 条），快照只存末尾 50000 条 ----
 {
   const sessionId = 'ff7';
   setupSession(sessionId, '把这个视频的全部弹幕读一遍');
@@ -515,8 +516,7 @@ async function test(id, fn) {
   throttleSegment = 0;
   segCalls = [];
   biliCalls = 0;
-  const texts = Array.from({ length: 5000 }, (_, i) => ('弹幕原文第' + (i + 1) + '条'));
-  const overrides = globalThis.fetch;
+  const texts = Array.from({ length: 51_000 }, (_, i) => ('弹幕原文第' + (i + 1) + '条'));
   globalThis.fetch = async (address, options = {}) => {
     options.signal?.throwIfAborted();
     const url = new URL(String(address));
@@ -532,7 +532,7 @@ async function test(id, fn) {
         const segment = Number(url.searchParams.get('segment_index'));
         segCalls.push(segment);
         return new Response(new Uint8Array(
-          Array.from({ length: 5000 }, (_, i) => dm(i + 1, i * 0.05, texts[i])).flat(),
+          Array.from({ length: texts.length }, (_, i) => dm(i + 1, i * 0.05, texts[i])).flat(),
         ));
       }
       throw new Error('unexpected bilibili fetch: ' + url.href);
@@ -557,21 +557,28 @@ async function test(id, fn) {
     return chatAnswer('FF7_DONE');
   };
   requestIdx = 0;
-  await test('retention-裁剪不丢笔记：5000 条新增全部进过摘要，快照只存 3000 条', async () => {
-    requireCapable();
-    const res = await runTurn(sessionId, pageCtx);
-    assert.equal(res.terminal.type, 'done', '应正常收尾：' + (res.terminal.message ?? ''));
-    assert.equal(segCalls.length, 1);
-    assert.equal(summarizePayloads.length, 1, '5000 条去重后一次摘要应能装下');
-    const missing = texts.filter((text) => !summarizePayloads.some((payload) => payload.includes(text)));
-    assert.deepEqual(missing, [], '被留存上限裁掉的原文也必须进过笔记');
-    const snapshot = localStore.get('ps.fb.' + sessionId)?.at(-1);
-    assert.equal(snapshot.full.readCount, 5000, '累计读取数不随裁剪减少');
-    assert.equal(snapshot.records.length, 3000, '快照只保留 3000 条原文');
-    assert.equal(snapshot.records[0].id, '2001', '丢弃的是最早分段原文');
-    assert(snapshot.warnings.some((text) => text.includes('最早的 2000 条原文已丢弃')));
-    assert(evidenceReceipt.includes('块笔记'), '最终证据应包含本批笔记');
-    globalThis.fetch = originalToolFetch;
+  await test('retention-裁剪不丢笔记：51000 条新增全部进过摘要，快照只存 50000 条', async () => {
+    try {
+      requireCapable();
+      const res = await runTurn(sessionId, pageCtx);
+      assert.equal(res.terminal.type, 'done', '应正常收尾：' + (res.terminal.message ?? ''));
+      assert.equal(segCalls.length, 1);
+      // 51000 条超出单次摘要预算：分块摘要，每一块都覆盖其原文
+      assert(summarizePayloads.length >= 2, `应分块摘要，实际 ${summarizePayloads.length} 次`);
+      const allPayloads = summarizePayloads.join('\n');
+      // 被保险丝裁掉的最早 1000 条也必须进过笔记（M1）：抽样核对丢弃区间与保留区间
+      const sampled = [texts[0], texts[500], texts[999], texts[1000], texts[25_000], texts[50_999]];
+      const missing = sampled.filter((text) => !allPayloads.includes(text));
+      assert.deepEqual(missing, [], '被留存保险丝裁掉的原文也必须进过笔记');
+      const snapshot = localStore.get('ps.fb.' + sessionId)?.at(-1);
+      assert.equal(snapshot.full.readCount, 51_000, '累计读取数不随裁剪减少');
+      assert.equal(snapshot.records.length, 50_000, '快照只保留 50000 条原文');
+      assert.equal(snapshot.records[0].id, '1001', '丢弃的是最早分段原文');
+      assert(snapshot.warnings.some((text) => text.includes('最早的 1000 条原文已丢弃')));
+      assert(evidenceReceipt.includes('块笔记'), '最终证据应包含本批笔记');
+    } finally {
+      globalThis.fetch = originalToolFetch;
+    }
   });
 }
 
