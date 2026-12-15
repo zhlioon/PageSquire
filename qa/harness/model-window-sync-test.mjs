@@ -300,6 +300,11 @@ await test('update-command-summary', '更新命令：变化摘要（端点增减
       && out.includes('https://zai.fixture-provider.invalid/v1'), '端点消失应含域名');
     assert.ok(out.includes('智谱（国内版）（zhipuai）：1 个模型') && out.includes('glm-5.3'), '模型新增应按来源分组列出');
     assert.ok(out.includes('（zai）：1 个模型') && out.includes('probe-model'), '模型移除应按来源分组列出');
+    // 摘要输出形态（2026-12-15 修复重复行）：有变化时标题只出现一次且紧跟分组条目，无「（模型无增减）」尾行
+    assert.ok(out.includes('模型新增：\n  + 智谱（国内版）（zhipuai）：1 个模型'), '「模型新增」标题后应紧跟分组条目');
+    assert.equal(out.split('模型新增').length - 1, 1, '「模型新增」只应出现一次');
+    assert.equal(out.split('模型移除').length - 1, 1, '「模型移除」只应出现一次');
+    assert.ok(!out.includes('（模型无增减）'), '不应再输出「（模型无增减）」尾行');
     assert.ok(out.includes('deepseek · probe-model: 1,000,000/131,072 → 2,097,152/262,144'),
       '上限变化应列出旧→新');
     assert.ok(out.includes('Excluded 1 model(s) without positive limit') && out.includes('anthropic/nolimit-probe'),
@@ -328,7 +333,8 @@ await test('update-command-summary', '更新命令：变化摘要（端点增减
 // 4b. 更新命令：构建联动（R4 ②③④）
 // ============================================================================
 await test('update-command-build', '构建联动：无变化不构建；--no-build 跳过构建；构建失败非零退出并提示', () => {
-  // ② 无变化：夹具 B 连跑两次，第二次源码与 manifest 都不再变化 → 不调用构建
+  // ② 无变化：夹具 B 跑一次并提交，第二次源码与 manifest 相对 git HEAD 都不再变化 → 不调用构建，
+  //    且变化摘要两段各只打一行「无」（对应主目录「名单已提交后再跑」的真实场景）
   {
     const { sandbox } = makeSandbox();
     try {
@@ -336,12 +342,20 @@ await test('update-command-build', '构建联动：无变化不构建；--no-bui
       const first = runCommand(sandbox, [FIXTURE_B, '--write-manifest'], { marker: newMarker() });
       assert(first.ok, '第一次夹具 B 应成功');
       assert.ok(fs.existsSync(first.marker), '第一次有变化应调用构建');
+      execFileSync('git', ['add', 'src/shared/model-presets.ts', 'public/manifest.json'], { cwd: sandbox });
+      execFileSync('git', ['-c', 'user.name=qa', '-c', 'user.email=qa@invalid', 'commit', '-q', '-m', 'baseline-b'], { cwd: sandbox });
       const marker2 = newMarker();
       const second = runCommand(sandbox, [FIXTURE_B, '--write-manifest'], { marker: marker2 });
       assert(second.ok, '第二次（无变化）应成功');
       assert.ok(!fs.existsSync(marker2), '无变化时不应调用构建');
-      assert.ok((second.stdout + second.stderr).includes('预设名单无变化，无需重新构建'), '应输出无变化提示');
-      assert.ok(!(second.stdout + second.stderr).includes('已重新构建扩展'), '无变化时不应输出重载提示');
+      const secondOut = second.stdout + second.stderr;
+      assert.ok(secondOut.includes('预设名单无变化，无需重新构建'), '应输出无变化提示');
+      assert.ok(!secondOut.includes('已重新构建扩展'), '无变化时不应输出重载提示');
+      // 摘要输出形态（2026-12-15 修复重复行）：无变化时两段各只打一行「无」，无空标题、无尾行
+      assert.ok(secondOut.includes('模型新增：无') && secondOut.includes('模型移除：无'), '无变化时两段各只打一行「无」');
+      assert.equal(secondOut.split('模型新增').length - 1, 1, '「模型新增」只应出现一次');
+      assert.equal(secondOut.split('模型移除').length - 1, 1, '「模型移除」只应出现一次');
+      assert.ok(!secondOut.includes('（模型无增减）'), '不应再输出「（模型无增减）」尾行');
     } finally {
       fs.rmSync(sandbox, { recursive: true, force: true });
     }
