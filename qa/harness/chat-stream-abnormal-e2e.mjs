@@ -1,15 +1,24 @@
-// 流异常收尾独立 E2E：chat-completions 流先吐半截正文，再以异常 finish_reason 收尾（sensitive
-// 或 network_error，PS_REASON 切换）。验收：回答气泡下方出现 badge-incomplete-interrupted，
-// sensitive/content_filter 显示「被服务端拦截 · 内容可能不完整」、其他原因显示「连接中断 · 内容
-// 可能不完整」，半截正文保留；落盘消息 incomplete='interrupted' + incompleteDetail、无 error。
+// 流异常收尾独立 E2E：chat-completions 流先吐半截正文，再以异常 finish_reason 收尾
+// （PS_REASON 切换：sensitive／network_error／其他任意原因值如 OTHER）。验收：回答气泡下方
+// 出现 badge-incomplete-interrupted，文案按原因分三档——sensitive/content_filter/refusal/safety
+// 「被服务端拦截 · 内容可能不完整」、network_error「连接中断 · 内容可能不完整」、
+// 其余原因「回答提前结束 · 内容可能不完整」；半截正文保留；落盘消息 incomplete='interrupted'
+// + incompleteDetail、无 error。
 // 运行（PS_DIST 必填，指向真实构建产物目录）：
-//   PS_DIST=.scratch/dist-check PS_QA_PROFILE=<独立profile目录> node qa/harness/chat-stream-abnormal-e2e.mjs
+//   PS_DIST=.scratch/dist-check PS_QA_PROFILE=<独立profile目录> PS_REASON=<原因> node qa/harness/chat-stream-abnormal-e2e.mjs
 // 全程本地 mock LLM（SSE chat-completions），无真实网络、不读 .env。
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot, seedLlmProfile } from './lib.mjs';
 import http from 'node:http';
 
-const reason = process.env.PS_REASON === 'network_error' ? 'network_error' : 'sensitive';
-const expectedText = reason === 'sensitive' ? '被服务端拦截 · 内容可能不完整' : '连接中断 · 内容可能不完整';
+const reason = process.env.PS_REASON || 'sensitive';
+const EXPECTED = {
+  sensitive: '被服务端拦截 · 内容可能不完整',
+  content_filter: '被服务端拦截 · 内容可能不完整',
+  refusal: '被服务端拦截 · 内容可能不完整',
+  safety: '被服务端拦截 · 内容可能不完整',
+  network_error: '连接中断 · 内容可能不完整',
+};
+const expectedText = EXPECTED[reason.toLowerCase()] ?? '回答提前结束 · 内容可能不完整';
 const PARTIAL = '这是写到一半就被服务端掐断的回答正文。';
 const rec = makeRecorder(`chat-stream-abnormal-e2e-${reason}`);
 const ctx = await launchEdge();

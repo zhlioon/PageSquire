@@ -1,7 +1,9 @@
 // 独立白盒验收：chat-completions 流式 finish_reason 异常取值（sensitive/network_error/
 // content_filter/未知值）不再被当作自然完成——解析层记 'abnormal'+原始取值，对话收尾标
 // incomplete='interrupted' 并保留半截内容（不报错、不自动重试）；stop/length/无 finish_reason
-// 与 tool_calls 结束行为与修复前完全一致。数据与网络均为夹具，不触真实模型。
+// 与 tool_calls 结束行为与修复前完全一致。补充（2026-12 二轮）：归类大小写不敏感＋认同义
+// 写法（classifyFinishReason，流式/非流式兜底同口径）；messages 协议 refusal/pause_turn
+// 异常结束。数据与网络均为夹具，不触真实模型。
 // 用法：node qa/harness/llm-stream-abnormal-unit-test.mjs（退出码 0 为通过，任意工作目录可运行）
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -12,7 +14,7 @@ const { build } = createRequire(path.join(root, 'package.json'))('esbuild');
 const bundle = await build({
   stdin: {
     contents: `export { registerChatPort, emptyReplyError } from './src/background/chat';
-export { streamChat } from './src/lib/llm';`,
+export { streamChat, classifyFinishReason } from './src/lib/llm';`,
     resolveDir: root,
     loader: 'ts',
   },
@@ -22,7 +24,7 @@ export { streamChat } from './src/lib/llm';`,
   format: 'esm',
   target: 'es2022',
 });
-const { registerChatPort, streamChat } =
+const { registerChatPort, streamChat, classifyFinishReason } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const saved = new Map();
@@ -52,9 +54,9 @@ const LIMITS = { contextWindow: 128000, maxInputTokens: 96000, maxOutputTokens: 
 const MID = 'qa-mid-1';
 const PARTIAL = '回答写到一半的正文';
 
-function setProfile() {
+function setProfile(protocol = 'chat-completions') {
   saved.set('ps.modelProfiles.local', [{
-    id: 'qa-model', name: '隔离 QA 模型', provider: '自定义', protocol: 'chat-completions',
+    id: 'qa-model', name: '隔离 QA 模型', provider: '自定义', protocol,
     baseUrl: 'http://127.0.0.1:47832/v1', apiKey: 'fake-qa-key', model: MODEL, limits: LIMITS,
   }]);
   saved.set('ps.modelProfiles.meta', { sync: false, initialized: true, activeId: 'qa-model' });
@@ -77,6 +79,28 @@ function eventStream(choices) {
   return new Response(`${payload}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
 }
 
+/** 通用 SSE 事件流（messages 协议等） */
+function sseStream(events) {
+  const payload = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('');
+  return new Response(`${payload}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+}
+
+/** messages 协议正常收尾流（正文 + 指定 stop_reason + message_stop） */
+function messagesStream(stopReason) {
+  return sseStream([
+    { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: PARTIAL } },
+    { type: 'message_delta', delta: { stop_reason: stopReason }, usage: { output_tokens: 5 } },
+    { type: 'message_stop' },
+  ]);
+}
+
+/** 非流式响应（body:null，走 streamChat 的无流兜底分支）：只需 ok/body/json 三字段 */
+function nonStreamResponse(payload) {
+  return { ok: true, status: 200, body: null, json: async () => payload };
+}
+
 let onModelRequest;
 let outgoing = [];
 globalThis.fetch = async (address, options = {}) => {
@@ -97,16 +121,18 @@ async function test(name, run) {
 }
 
 // ---- 请求层：直接调用 streamChat，断言解析结果（验收 1）----
-async function streamOnce(choices) {
-  setProfile();
+// choicesOrRespond：choices 数组（包成 chat-completions SSE）或 responder 函数（可返回
+// messages SSE / 非流式假响应）；protocol 决定请求协议与档案配置
+async function streamOnce(choicesOrRespond, protocol = 'chat-completions') {
+  setProfile(protocol);
   resetSession();
   outgoing = [];
-  onModelRequest = () => eventStream(choices);
+  onModelRequest = Array.isArray(choicesOrRespond) ? () => eventStream(choicesOrRespond) : choicesOrRespond;
   const done = new Promise((resolve, reject) => {
     const guard = setTimeout(() => reject(new Error('streamChat 未在时限内完成')), 10000);
     guard.unref?.();
     void streamChat(
-      { llmBaseUrl: 'http://127.0.0.1:47832/v1', llmModel: MODEL, llmApiKey: 'fake-qa-key', llmProtocol: 'chat-completions' },
+      { llmBaseUrl: 'http://127.0.0.1:47832/v1', llmModel: MODEL, llmApiKey: 'fake-qa-key', llmProtocol: protocol },
       [{ role: 'user', content: '总结这个页面' }],
       {
         onDelta: () => {},
@@ -328,6 +354,119 @@ await test('收尾：length 半截回答保持现状——done 带 incomplete=tr
   assert.equal(terminal.incomplete, 'truncated');
   assert.equal(terminal.incompleteDetail, undefined);
   assert.equal(terminal.full, PARTIAL);
+});
+
+// ---- 二轮补充：归类大小写不敏感＋认同义写法、messages 协议、非流式兜底 ----
+
+await test('纯函数 classifyFinishReason：大小写不敏感、同义写法、工具调用与空值边界', () => {
+  // 正常完成
+  assert.deepEqual(classifyFinishReason('STOP'), { finishReason: 'stop' });
+  assert.deepEqual(classifyFinishReason('End_Turn'), { finishReason: 'stop' });
+  assert.deepEqual(classifyFinishReason('stop_sequence'), { finishReason: 'stop' });
+  // 输出截断
+  assert.deepEqual(classifyFinishReason('MAX_TOKENS'), { finishReason: 'length' });
+  assert.deepEqual(classifyFinishReason('max_tokens'), { finishReason: 'length' });
+  assert.deepEqual(classifyFinishReason('max_output_tokens'), { finishReason: 'length' });
+  // 工具调用：不改变完成判定（与修复前一致）
+  assert.deepEqual(classifyFinishReason('tool_calls'), { finishReason: null });
+  assert.deepEqual(classifyFinishReason('function_call'), { finishReason: null });
+  // 异常结束：detail 保存原始字符串（不转小写）
+  assert.deepEqual(classifyFinishReason('SAFETY'), { finishReason: 'abnormal', finishDetail: 'SAFETY' });
+  assert.deepEqual(classifyFinishReason('sensitive'), { finishReason: 'abnormal', finishDetail: 'sensitive' });
+  // 空串／非字符串／null：维持现状按无 finish_reason 处理
+  assert.deepEqual(classifyFinishReason(''), { finishReason: null });
+  assert.deepEqual(classifyFinishReason('   '), { finishReason: null });
+  assert.deepEqual(classifyFinishReason(null), { finishReason: null });
+  assert.deepEqual(classifyFinishReason(undefined), { finishReason: null });
+  assert.deepEqual(classifyFinishReason(42), { finishReason: null });
+});
+
+await test('请求层（chat-completions）：大写 STOP → stop；MAX_TOKENS／小写 max_tokens → length', async () => {
+  const stop = await streamOnce([
+    { delta: { content: PARTIAL } },
+    { delta: {}, finish_reason: 'STOP' },
+  ]);
+  assert.equal(stop.meta.finishReason, 'stop');
+  assert.equal(stop.meta.finishDetail, undefined);
+
+  const upperCap = await streamOnce([
+    { delta: { content: PARTIAL } },
+    { delta: {}, finish_reason: 'MAX_TOKENS' },
+  ]);
+  assert.equal(upperCap.meta.finishReason, 'length');
+  assert.equal(upperCap.meta.finishDetail, undefined);
+
+  const lowerCap = await streamOnce([
+    { delta: { content: PARTIAL } },
+    { delta: {}, finish_reason: 'max_tokens' },
+  ]);
+  assert.equal(lowerCap.meta.finishReason, 'length');
+  assert.equal(lowerCap.meta.finishDetail, undefined);
+});
+
+await test('请求层（chat-completions）：SAFETY → abnormal 且 detail 原样为大写 SAFETY', async () => {
+  const { meta } = await streamOnce([
+    { delta: { content: PARTIAL } },
+    { delta: {}, finish_reason: 'SAFETY' },
+  ]);
+  assert.equal(meta.finishReason, 'abnormal');
+  assert.equal(meta.finishDetail, 'SAFETY');
+});
+
+await test('请求层（chat-completions）：空串 finish_reason → 维持现状（null 按完成对待）', async () => {
+  const { full, meta } = await streamOnce([
+    { delta: { content: PARTIAL } },
+    { delta: {}, finish_reason: '' },
+  ]);
+  assert.equal(full, PARTIAL);
+  assert.equal(meta.finishReason, null);
+  assert.equal(meta.finishDetail, undefined);
+});
+
+await test('messages 协议：refusal → abnormal + detail', async () => {
+  const { full, meta } = await streamOnce(() => messagesStream('refusal'), 'messages');
+  assert.equal(full, PARTIAL);
+  assert.equal(meta.finishReason, 'abnormal');
+  assert.equal(meta.finishDetail, 'refusal');
+});
+
+await test('messages 协议：pause_turn → abnormal + detail', async () => {
+  const { meta } = await streamOnce(() => messagesStream('pause_turn'), 'messages');
+  assert.equal(meta.finishReason, 'abnormal');
+  assert.equal(meta.finishDetail, 'pause_turn');
+});
+
+await test('messages 协议：end_turn 维持现状仍是 stop；max_tokens 维持现状仍是 length', async () => {
+  const endTurn = await streamOnce(() => messagesStream('end_turn'), 'messages');
+  assert.equal(endTurn.meta.finishReason, 'stop');
+  assert.equal(endTurn.meta.finishDetail, undefined);
+
+  const maxTokens = await streamOnce(() => messagesStream('max_tokens'), 'messages');
+  assert.equal(maxTokens.meta.finishReason, 'length');
+  assert.equal(maxTokens.meta.finishDetail, undefined);
+});
+
+await test('非流式兜底（无流 body）：SAFETY → abnormal + detail，不再落 null 当完成', async () => {
+  const { full, meta } = await streamOnce(() => nonStreamResponse({
+    choices: [{ message: { content: PARTIAL }, finish_reason: 'SAFETY' }],
+  }));
+  assert.equal(full, PARTIAL);
+  assert.equal(meta.finishReason, 'abnormal');
+  assert.equal(meta.finishDetail, 'SAFETY');
+});
+
+await test('非流式兜底（无流 body）：stop / MAX_TOKENS 与流式同口径', async () => {
+  const stop = await streamOnce(() => nonStreamResponse({
+    choices: [{ message: { content: PARTIAL }, finish_reason: 'stop' }],
+  }));
+  assert.equal(stop.meta.finishReason, 'stop');
+  assert.equal(stop.meta.finishDetail, undefined);
+
+  const cap = await streamOnce(() => nonStreamResponse({
+    choices: [{ message: { content: PARTIAL }, finish_reason: 'MAX_TOKENS' }],
+  }));
+  assert.equal(cap.meta.finishReason, 'length');
+  assert.equal(cap.meta.finishDetail, undefined);
 });
 
 console.log(fails ? `RESULT FAIL (${fails})` : 'RESULT PASS');
