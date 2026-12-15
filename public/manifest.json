@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "书童 PageSquire",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "浏览器中的 AI 助手：答疑、把有价值的内容存入 Obsidian、按你的知识库习惯归档与双链。",
   "minimum_chrome_version": "116",
   "icons": {
