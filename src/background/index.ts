@@ -8,6 +8,7 @@ import {
   getSettings,
   getTasks,
   markTaskCardsSeen,
+  migrateSessionMaterials,
   onStorageChanged,
   sweepOrphans,
   KEYS,
@@ -106,11 +107,14 @@ async function cleanupSessions(): Promise<void> {
   await pruneExpiredSessions(s.sessionRetentionDays);
 }
 
-/** 启动引导：旧格式迁移 + 孤儿调和 → 清理过期会话 → 复位崩溃遗留任务 → 本地续跑 + 重建 offscreen → 刷新角标 + 补配 popup */
+/** 启动引导：旧格式迁移 + 孤儿调和 → 材料搬家 → 清理过期会话 → 复位崩溃遗留任务 → 本地续跑 + 重建 offscreen → 刷新角标 + 补配 popup */
 async function bootstrap(): Promise<void> {
   await sweepOrphans().catch(() => undefined);
   // D4 一次性升级迁移（幂等）：升级后先于面板挂载落盘「已看」，角标不因旧任务先亮再灭
   await ensureTaskCardSeenMigrated().catch(() => undefined);
+  // 路C 材料搬家（幂等，标记后不再遍历）：把旧内联材料与消息上的搜索原始记录搬进独立键；
+  // 失败只吞错、不阻塞启动——读取处处回落旧位置，下次启动再搬
+  await migrateSessionMaterials().catch(() => undefined);
   await cleanupSessions().catch(() => undefined);
   await recoverStaleTasks();
   kickPipeline();

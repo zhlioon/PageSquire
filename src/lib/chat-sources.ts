@@ -1,5 +1,6 @@
 import type { SessionSubtitleSource, SubtitleLine } from '../shared/types';
 import { formatFeedbackRecord, type VideoFeedbackRecord, type VideoFeedbackSnapshot } from '../shared/video-feedback';
+import { searchQueriesFromOutput } from '../shared/search-format';
 import { parseBiliUrl } from './bili-url';
 import { formatSubtitleLine } from './bilibili';
 
@@ -9,20 +10,7 @@ import { formatSubtitleLine } from './bilibili';
  *  记录（output 清空、outputDropped=true）。只防异常膨胀的正常保险丝，正常使用碰不到。 */
 export const SEARCH_OUTPUT_FUSE_CHARS = 5_000_000;
 
-/** 从 output 的 web_search_call 条目提取搜索词：去重、按出现顺序；output 缺失（旧会话）时为空。
- *  会话数据按不可信输入处理：output 须为数组、条目须为对象（畸形时返回空，不抛错）。 */
-export function searchQueriesFromOutput(output?: unknown): string[] {
-  if (!Array.isArray(output)) return [];
-  const queries: string[] = [];
-  for (const item of output) {
-    if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'web_search_call') continue;
-    const action = (item as { action?: unknown }).action as { query?: unknown } | undefined;
-    if (typeof action?.query === 'string' && action.query.trim() && !queries.includes(action.query.trim())) {
-      queries.push(action.query.trim());
-    }
-  }
-  return queries;
-}
+export { searchQueriesFromOutput };
 
 /** 落盘视图的保险丝（llm 快照与后台合并共用同一判定）：放得下原样返回；超过保险丝时不保存
  *  原始记录（output 清空、outputDropped=true），搜索词仍从被丢弃的 output 里提取出来供每轮

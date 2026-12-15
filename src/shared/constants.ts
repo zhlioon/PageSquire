@@ -21,6 +21,10 @@ export const KEYS = {
    *  已看，只提醒之后新出现的。用户机器上 ps.taskCardSeen 键已存在（可能为空表），不能拿键
    *  的存在性当标记，须用本键（写 true 即迁移完成，多标签页并发写同值幂等） */
   taskSeenMigrated: 'ps.taskCardSeenMigrated',
+  /** 路C 材料搬家的一次性标记：首次以新版运行时把会话记录里旧内联的 subtitleSource/videoFeedback
+   *  与消息上的 search.output 搬进各自独立键（ps.sub./ps.fb./ps.srch.）。搬家没轮到也能用
+   * （读取处处回落旧位置），标记只决定启动时是否还要遍历（写 true 即搬完，与数据同一原子 set） */
+  materialsMigrated: 'ps.materialsMigrated',
   /** F3：连接验证状态（llm/rest 各自 {at, ok, baseUrl?, model?, apiKeyFp?}；apiKeyFp 为 key 指纹非明文），
    *  修改字段（含 API Key）后转"待重新验证" */
   verifyState: 'ps.verifyState',

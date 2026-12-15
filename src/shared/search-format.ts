@@ -1,5 +1,21 @@
 import type { SearchSource, SearchTrace } from './types';
 
+/** 从 output 的 web_search_call 条目提取搜索词：去重、按出现顺序；output 缺失（旧会话）时为空。
+ *  会话数据按不可信输入处理：output 须为数组、条目须为对象（畸形时返回空，不抛错）。
+ *  放在 shared 供后台（每轮历史清单/回查）、LLM 快照与存储层搬家共用。 */
+export function searchQueriesFromOutput(output?: unknown): string[] {
+  if (!Array.isArray(output)) return [];
+  const queries: string[] = [];
+  for (const item of output) {
+    if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'web_search_call') continue;
+    const action = (item as { action?: unknown }).action as { query?: unknown } | undefined;
+    if (typeof action?.query === 'string' && action.query.trim() && !queries.includes(action.query.trim())) {
+      queries.push(action.query.trim());
+    }
+  }
+  return queries;
+}
+
 /** 返回可安全打开的网络来源；同一 URL 只显示一次。
  *  会话数据按不可信输入处理：citations/sources 须为数组、每条须为对象且 url 是字符串，
  *  畸形时按缺失处理（不抛错——调用方包括每轮请求的薄摘要路径）。 */
