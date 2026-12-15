@@ -264,28 +264,33 @@ function summarizeAgainstHead(presetsRel) {
   };
   const oldModels = modelsBySource(oldPresets);
   const newModels = modelsBySource(newPresets);
+  // 该段没有条目时只打一行「模型新增：无／模型移除：无」，不再先打空标题
+  // （也去掉与两行「无」重复的「（模型无增减）」尾行）；有条目时保持「标题＋分组条目」格式。
   const listModelChanges = (kind, collectSources) => {
-    let groups = 0;
+    const groups = [];
     for (const [source, models] of collectSources()) {
       const other = (kind === '新增' ? oldModels : newModels).get(source) ?? new Set();
       const diff = [...models].filter((m) => !other.has(m)).sort();
       if (!diff.length) continue;
-      groups++;
+      const label = newPresets.find((p) => sourceOf(p) === source)?.label ?? source;
+      groups.push({ source, label, diff });
+    }
+    if (!groups.length) {
+      console.log(`模型${kind}：无`);
+      return 0;
+    }
+    console.log(`模型${kind}：`);
+    for (const { source, label, diff } of groups) {
       const head = diff.slice(0, MAX_LISTED_MODELS);
       const rest = diff.length - head.length;
-      const label = newPresets.find((p) => sourceOf(p) === source)?.label ?? source;
       console.log(`  ${kind === '新增' ? '+' : '-'} ${label}（${source}）：${diff.length} 个模型`);
       for (const m of head) console.log(`      ${m}`);
       if (rest > 0) console.log(`      …另有 ${rest} 个未逐一列出`);
     }
-    if (!groups) console.log(`模型${kind}：无`);
-    return groups;
+    return groups.length;
   };
-  console.log('模型新增：');
   const addedModels = listModelChanges('新增', () => newModels);
-  console.log('模型移除：');
   const removedModels = listModelChanges('移除', () => oldModels);
-  if (!addedModels && !removedModels) console.log('（模型无增减）');
 
   // 上限数值变化（旧→新）：只比较两个版本都收录的模型；
   // 旧无新有的上限属于本次数据同步的主要增量，只报计数，不逐条刷屏。
