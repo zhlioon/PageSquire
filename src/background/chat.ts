@@ -1848,8 +1848,13 @@ export function registerChatPort(): void {
                   }
                   return;
                 }
-                // 截断（finish_reason=length）明确告知，页面侧标记 incomplete 徽标（R3）
-                const incomplete = outcome.meta.finishReason === 'length' ? ('truncated' as const) : undefined;
+                // 截断（finish_reason=length）明确告知，页面侧标记 incomplete 徽标（R3）；服务端异常结束
+                // （sensitive/network_error/content_filter 等异常 finish_reason）保留半截内容并标
+                // interrupted（不报错、不重试），原始取值随 incompleteDetail 落盘——不得伪装成完整回答
+                const incomplete = outcome.meta.finishReason === 'length' ? ('truncated' as const)
+                  : outcome.meta.finishReason === 'abnormal' ? ('interrupted' as const)
+                  : undefined;
+                const incompleteDetail = outcome.meta.finishReason === 'abnormal' ? outcome.meta.finishDetail : undefined;
                 let finalText = deepSeekRoute && deepSeekStage === 'action' ? `${searchAnswer}\n\n${outcome.full}`.trim() : outcome.full || acc;
                 if (deepSeekRoute && deepSeekStage === 'search' && searchNeedsAction && (!search?.searched || !safeSearchSources(search).length || outcome.meta.finishReason === 'length' || searchUnavailable)) {
                   finalText = `${finalText}\n\n未能确认联网搜索完整成功，未执行后续操作。`.trim();
@@ -1862,10 +1867,11 @@ export function registerChatPort(): void {
                     ts: Date.now(),
                     mid: streamMid ?? undefined,
                     ...(incomplete ? { incomplete } : {}),
+                    ...(incompleteDetail ? { incompleteDetail } : {}),
                     ...(search ? {search} : {}),
                   });
                 } else {
-                  send({ type: 'done', full, ...(incomplete ? { incomplete } : {}), ...(search ? {search} : {}) });
+                  send({ type: 'done', full, ...(incomplete ? { incomplete } : {}), ...(incompleteDetail ? { incompleteDetail } : {}), ...(search ? {search} : {}) });
                 }
               }
               return;

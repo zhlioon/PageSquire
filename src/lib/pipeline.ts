@@ -411,6 +411,12 @@ async function llmOnceEx(
             },
             onActivity: bumpIdle,
             onDone: (full, meta) => {
+              // 服务端流式异常结束（sensitive/network_error 等）：按本步失败走既有报错路径
+              // （非 429 错误不重试，直接抛出转 failed），半截文本不当成功产物返回
+              if (meta.finishReason === 'abnormal') {
+                err = `模型流式响应异常终止（finish_reason=${meta.finishDetail ?? 'unknown'}）`;
+                return;
+              }
               result = { text: full || acc, finishReason: meta.finishReason };
             },
             onError: (m) => {

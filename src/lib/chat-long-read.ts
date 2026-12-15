@@ -73,6 +73,8 @@ export async function runSummarize(
       onDone(full, meta) {
         body = full.trim();
         if (meta.finishReason === 'length') error = '分段笔记超过输出上限';
+        // 服务端流式异常结束（sensitive/network_error 等）：半截笔记按本段失败走既有报错路径，不当成品
+        else if (meta.finishReason === 'abnormal') error = `分段笔记被服务端异常终止（finish_reason=${meta.finishDetail ?? 'unknown'}）`;
       },
       onError(message) {
         error = message;

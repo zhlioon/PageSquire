@@ -197,8 +197,11 @@ export interface ChatMessage {
   quotes?: QuoteFollowup[];
   /** 该轮助手回复失败时的错误信息 */
   error?: string;
-  /** 回复不完整标志：stopped=用户主动停止（保留已生成部分）；truncated=模型输出被 max_tokens 截断 */
-  incomplete?: 'stopped' | 'truncated';
+  /** 回复不完整标志：stopped=用户主动停止（保留已生成部分）；truncated=模型输出被 max_tokens 截断；
+   *  interrupted=服务端流式异常结束（sensitive/network_error 等，原始取值见 incompleteDetail，保留已生成部分） */
+  incomplete?: 'stopped' | 'truncated' | 'interrupted';
+  /** 流式异常结束时的服务端原始 finish_reason（仅 incomplete='interrupted' 时携带） */
+  incompleteDetail?: string;
   /** 本轮联网来源与原始搜索记录（供同轮工具衔接、历史清单与 read_chat_reference 按需回查；不跨轮回放）。旧消息没有此字段。 */
   search?: SearchTrace;
   /** 已归档到 Obsidian：taskId 在入队时写入，notePath 在任务台确认写入成功后回填 */

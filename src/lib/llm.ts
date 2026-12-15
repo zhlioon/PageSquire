@@ -49,8 +49,12 @@ export interface StreamUsage {
 
 /** 流式完成元信息 */
 export interface StreamDoneMeta {
-  /** SSE finish_reason：'stop'=完整完成；'length'=输出被 max_tokens 截断；null=流自然结束且未携带（按完成对待） */
-  finishReason: 'stop' | 'length' | null;
+  /** SSE finish_reason：'stop'=完整完成；'length'=输出被 max_tokens 截断；'abnormal'=服务端异常结束
+   *  （sensitive／content_filter／network_error 等异常取值与未知取值，原始字符串见 finishDetail）；
+   *  null=流自然结束且未携带（按完成对待，部分服务不回该字段） */
+  finishReason: 'stop' | 'length' | 'abnormal' | null;
+  /** finish_reason 的原始取值（仅 'abnormal' 时携带，如 'sensitive'、'network_error'） */
+  finishDetail?: string;
   search?: SearchTrace;
   responsesOutput?: Array<Record<string, unknown>>;
   /** 本次调用的服务端用量（若服务端返回） */
@@ -484,7 +488,8 @@ export async function testLlm(
   try {
     await streamChat(settings, [{ role: 'user', content: 'ping' }], {
       onDelta: () => {},
-      onDone: (full, meta) => { completed = !!full.trim() && meta.finishReason !== null; },
+      // 探活以完整结束为准：异常结束（abnormal，2026-12）同样视为未通过——修复前此类取值落 null 已按失败处理，口径不变
+      onDone: (full, meta) => { completed = !!full.trim() && meta.finishReason !== null && meta.finishReason !== 'abnormal'; },
       onError: m => { failure = m; },
       onAbort: () => { failure = '连接超时（20 秒）'; },
     }, timeout);
@@ -586,7 +591,9 @@ export async function streamChat(
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
-  let finishReason: 'stop' | 'length' | null = null;
+  let finishReason: StreamDoneMeta['finishReason'] = null;
+  // 异常结束时的原始 finish_reason（sensitive/network_error 等及未知取值）
+  let finishDetail: string | undefined;
   let streamError = '';
   // 被动采集服务端用量：部分服务商在末尾 chunk 或独立 chunk 中返回 usage（不请求开启）
   let usage: StreamUsage | undefined;
@@ -644,8 +651,17 @@ export async function streamChat(
               if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
               toolAcc.set(idx, cur);
             }
-            if (choice?.finish_reason === 'length') finishReason = 'length';
-            else if (choice?.finish_reason === 'stop' && finishReason === null) finishReason = 'stop';
+            // finish_reason 归并（2026-12 流异常收尾）：stop/length 维持既有优先级（length 无条件覆盖、
+            // stop 仅在尚未记录时生效）；tool_calls/function_call 不改变完成判定（有工具调用走 onToolCalls，
+            // 最终回答的完成情况以最后一次非工具结束为准）；其余任何取值（sensitive/content_filter/
+            // network_error/insufficient_system_resource 及未知值）记为异常结束且优先级最高，
+            // 不被其后的 stop/length 覆盖——半截回答不得伪装成完整回答
+            const fr = choice?.finish_reason;
+            if (fr && fr !== 'stop' && fr !== 'length' && fr !== 'tool_calls' && fr !== 'function_call') {
+              finishReason = 'abnormal';
+              finishDetail = fr;
+            } else if (fr === 'length' && finishReason !== 'abnormal') finishReason = 'length';
+            else if (fr === 'stop' && finishReason === null) finishReason = 'stop';
           } catch {
             // 忽略无法解析的片段（心跳、注释等）
           }
@@ -657,7 +673,7 @@ export async function streamChat(
       const calls = [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c);
       if (calls.some((c) => c.function.name)) handlers.onToolCalls?.(calls);
     }
-    handlers.onDone(full, { finishReason, ...(usage ? { usage } : {}), ...(outputCap === undefined ? {} : { outputCap }) });
+    handlers.onDone(full, { finishReason, ...(finishDetail ? { finishDetail } : {}), ...(usage ? { usage } : {}), ...(outputCap === undefined ? {} : { outputCap }) });
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
       handlers.onAbort?.(full); // 中止：保留已生成部分，但绝不报告为完成

@@ -134,6 +134,18 @@ function noteKeyOf(m: ChatMessage, index: number): string {
   return m.mid || `idx-${index}`;
 }
 
+/** 回复不完整徽标文案：stopped=用户停止；interrupted=服务端流式异常结束
+ *  （sensitive/content_filter=内容安全拦截，其余原因按连接中断显示）；其余（truncated）=输出截断 */
+function incompleteBadgeText(m: ChatMessage): string {
+  if (m.incomplete === 'stopped') return '已停止 · 内容可能不完整';
+  if (m.incomplete === 'interrupted') {
+    return m.incompleteDetail === 'sensitive' || m.incompleteDetail === 'content_filter'
+      ? '被服务端拦截 · 内容可能不完整'
+      : '连接中断 · 内容可能不完整';
+  }
+  return '内容已截断';
+}
+
 /** 定位指定任务对应的笔记卡片：优先匹配 note.taskId===taskId，找不到则取该会话最新卡片 */
 function pickTaskNoteMessage(messages: ChatMessage[], taskId: string): { msg: ChatMessage; index: number } | null {
   let best: { msg: ChatMessage; index: number } | null = null;
@@ -1943,7 +1955,7 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     portRef.current = port;
     let acc = '';
-    port.onMessage.addListener((m: { type: string; text?: string; full?: string; note?: NoteCardData; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated'; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; name?: string; search?: SearchTrace }) => {
+    port.onMessage.addListener((m: { type: string; text?: string; full?: string; note?: NoteCardData; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated' | 'interrupted'; incompleteDetail?: string; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; name?: string; search?: SearchTrace }) => {
       if (m.search) searchRef.current = m.search;
       if (m.type === 'delta' && m.text) {
         acc += m.text;
@@ -1962,8 +1974,9 @@ export function App({ setHostPos, drainPending }: Props) {
         setToolStatus(m.state === 'running' ? (TOOL_STATUS_LABELS[m.name] ?? TOOL_STATUS_FALLBACK) : null);
       } else if (m.type === 'done') {
         // 带笔记卡片的消息同样落盘模型本轮文字（同一 assistant 消息内 content 与 note 并存，渲染文字在上、卡片在下）；
-        // 模型输出截断（finish_reason=length）：正文保留 + incomplete 徽标，不算错误（R3）
-        finishAssistant(mid, sessionId, m.full ?? acc, undefined, m.incomplete, m.note);
+        // 模型输出截断（finish_reason=length）：正文保留 + incomplete 徽标，不算错误（R3）；
+        // 服务端流式异常结束（sensitive 等）：正文保留 + interrupted 徽标，原始原因随 incompleteDetail 落盘
+        finishAssistant(mid, sessionId, m.full ?? acc, undefined, m.incomplete, m.note, m.incompleteDetail);
       } else if (m.type === 'stopped') {
         // 流被中止（非错误）：保留已生成部分 + 已停止标记
         finishAssistant(mid, sessionId, m.partial ?? acc, undefined, 'stopped');
@@ -2017,9 +2030,10 @@ export function App({ setHostPos, drainPending }: Props) {
     error?: string,
     incomplete?: ChatMessage['incomplete'],
     note?: NoteCardData,
+    incompleteDetail?: string,
   ): Promise<void> {
     if (finishedRef.current) return finishingRef.current ?? Promise.resolve();
-    const p = finishAssistantNow(mid, sessionId, content, error, incomplete, note).finally(() => {
+    const p = finishAssistantNow(mid, sessionId, content, error, incomplete, note, incompleteDetail).finally(() => {
       if (finishingRef.current === p) finishingRef.current = null;
     });
     finishingRef.current = p;
@@ -2033,6 +2047,7 @@ export function App({ setHostPos, drainPending }: Props) {
     error?: string,
     incomplete?: ChatMessage['incomplete'],
     note?: NoteCardData,
+    incompleteDetail?: string,
   ) {
     if (finishedRef.current) return; // done 与 onDisconnect 双触发防护
     finishedRef.current = true;
@@ -2045,6 +2060,7 @@ export function App({ setHostPos, drainPending }: Props) {
       ...(note ? { note } : {}),
       ...(error ? { error } : {}),
       ...(!error && incomplete ? { incomplete } : {}),
+      ...(!error && incompleteDetail ? { incompleteDetail } : {}),
       ...(searchRef.current ? { search: searchRef.current } : {}),
     };
     const updated = await replaceMessageByMid(sessionId, mid, aiMsg).catch(() => null);
@@ -3348,7 +3364,7 @@ export function App({ setHostPos, drainPending }: Props) {
           />
           {m.incomplete && !m.error && (
             <div class={`incomplete-badge ${m.incomplete}`} data-testid={`badge-incomplete-${m.incomplete}`}>
-              {m.incomplete === 'stopped' ? '已停止 · 内容可能不完整' : '内容已截断'}
+              {incompleteBadgeText(m)}
             </div>
           )}
         </article>
@@ -3377,7 +3393,7 @@ export function App({ setHostPos, drainPending }: Props) {
         {renderReplySources(m, cite)}
         {m.incomplete && !m.error && (
           <div class={`incomplete-badge ${m.incomplete}`} data-testid={`badge-incomplete-${m.incomplete}`}>
-            {m.incomplete === 'stopped' ? '已停止 · 内容可能不完整' : '内容已截断'}
+            {incompleteBadgeText(m)}
           </div>
         )}
         {m.content && (
