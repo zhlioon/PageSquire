@@ -8,9 +8,9 @@ import path from 'node:path';
 const out=path.resolve('.scratch/qa-deepseek-route-bundle.mjs');
 await mkdir(path.dirname(out),{recursive:true});
 const mocks={
-  '../shared/storage':`export const getSettings=async()=>globalThis.__settings;`,
+  '../shared/storage':`export const getSettings=async()=>globalThis.__settings; export const getPageSources=async()=>({});`,
   '../lib/pipeline':`export const enqueueTask=async()=>({}); export const normalizeNoteTags=(raw)=>Array.isArray(raw)?raw.filter(x=>typeof x==='string'):[]; export const saveNoteCard=async(sid,mid)=>(globalThis.__writes.push({sid,mid}),{notePath:'QA.md'});`,
-  '../lib/sessions':`export const replaceMessageByMid=async()=>{}; export const setSessionSubtitle=async()=>{}; export const setSessionVideoFeedback=async()=>null; export const withSessionLock=async(_id,fn)=>fn(); export const renameSession=async()=>{}; export const getSession=async()=>null; export const findDefaultNoteCard=(msgs=[])=>msgs.findLast(m=>!!m.note)??null;`,
+  '../lib/sessions':`export const replaceMessageByMid=async()=>{}; export const setSessionSubtitle=async()=>{}; export const setSessionVideoFeedback=async()=>null; export const withSessionLock=async(_id,fn)=>fn(); export const renameSession=async()=>{}; export const getSession=async()=>null; export const findDefaultNoteCard=(msgs=[])=>msgs.findLast(m=>!!m.note)??null; export const patchPageSourceRecord=async()=>{};`,
 };
 await build({entryPoints:['src/background/chat.ts'],bundle:true,platform:'node',format:'esm',outfile:out,plugins:[{name:'qa-mocks',setup(b){b.onResolve({filter:/.*/},a=>a.importer.replaceAll('\\','/').endsWith('/src/background/chat.ts')&&mocks[a.path]?{path:a.path,namespace:'mock'}:null);b.onLoad({filter:/.*/,namespace:'mock'},a=>({contents:mocks[a.path],loader:'js'}));}}]});
 
