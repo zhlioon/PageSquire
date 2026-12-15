@@ -261,32 +261,51 @@ function biliWatchState(url: string): BiliStampState | null {
   };
 }
 
-/** 页面正文提取：克隆文档并剔除浮窗宿主与 script/style，避免面板文字/代码文本混入邮戳。
- *  正文口径不变（Readability textContent）；结构信息（章节大纲/页面简介）从原始活动文档
- *  只读提取（克隆剔除 script 后 JSON-LD 会丢失，见 page-structure.ts），提取失败不影响正文。 */
+/** MediaWiki 系站点的章节「编辑」控件（新版皮肤 .mw-editsection、旧版皮肤 .editsection）：
+ *  未登录访客的每个标题旁都挂着「[编辑]」链接。Readability 清理可疑短块时会把这种
+ *  「标题文字短 + 块内带链接」的标题包裹层判定为低权重块，连同标题一起删掉——
+ *  wiki 类长文因此大纲为空、正文混入控件文字。在解析前的克隆文档里移除该控件
+ *  （它是页面交互件，本不属于正文；只按这两个类名定点移除，不动标题里的普通链接）。 */
+const WIKI_EDIT_SECTION_SELECTOR = '.mw-editsection,.editsection';
+
+/** pageBodyCapture 的主体（导出仅供 harness 回归测试以同一口径驱动，生产上只读活动文档）：
+ *  docClone 为待解析的文档克隆；structureDoc 为结构提取用文档——克隆剔除 script 后
+ *  JSON-LD 随之丢失，lead 等结构信息须从原始活动文档只读读取（见 page-structure.ts 头注）。 */
+export function pageBodyFromDocClone(
+  docClone: Document,
+  structureDoc: Document,
+): { text: string; structure?: PageStampStructure } | null {
+  docClone.getElementById?.(HOST_ID)?.remove();
+  docClone.querySelectorAll('script,style,noscript').forEach((el) => el.remove());
+  docClone.querySelectorAll(WIKI_EDIT_SECTION_SELECTOR).forEach((el) => el.remove());
+  const article = new Readability(docClone).parse();
+  const fromReadability = article?.textContent?.trim() ?? '';
+  if (fromReadability && article) {
+    let structure: PageStampStructure | undefined;
+    try {
+      structure = extractPageStructure(structureDoc, {
+        title: article.title ?? '',
+        content: article.content ?? '',
+        textContent: fromReadability,
+        ...(article.excerpt ? { excerpt: article.excerpt } : {}),
+      });
+    } catch {
+      /* 结构提取失败不影响正文 */
+    }
+    return { text: fromReadability, ...(structure ? { structure } : {}) };
+  }
+  const fallback = (docClone.body?.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
+  return fallback ? { text: fallback } : null;
+}
+
+/** 页面正文提取：克隆文档并剔除浮窗宿主与 script/style，避免面板文字/代码文本混入邮戳；
+ *  同时定点移除 MediaWiki 章节编辑控件（见 WIKI_EDIT_SECTION_SELECTOR，否则标题会被
+ *  Readability 连带清掉）。正文口径不变（Readability textContent）；结构信息（章节大纲/
+ *  页面简介）从原始活动文档只读提取（克隆剔除 script 后 JSON-LD 会丢失，见
+ *  page-structure.ts），提取失败不影响正文。 */
 function pageBodyCapture(): { text: string; structure?: PageStampStructure } | null {
   try {
-    const docClone = document.cloneNode(true) as Document;
-    docClone.getElementById?.(HOST_ID)?.remove();
-    docClone.querySelectorAll('script,style,noscript').forEach((el) => el.remove());
-    const article = new Readability(docClone).parse();
-    const fromReadability = article?.textContent?.trim() ?? '';
-    if (fromReadability && article) {
-      let structure: PageStampStructure | undefined;
-      try {
-        structure = extractPageStructure(document, {
-          title: article.title ?? '',
-          content: article.content ?? '',
-          textContent: fromReadability,
-          ...(article.excerpt ? { excerpt: article.excerpt } : {}),
-        });
-      } catch {
-        /* 结构提取失败不影响正文 */
-      }
-      return { text: fromReadability, ...(structure ? { structure } : {}) };
-    }
-    const fallback = (docClone.body?.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
-    return fallback ? { text: fallback } : null;
+    return pageBodyFromDocClone(document.cloneNode(true) as Document, document);
   } catch {
     return null;
   }
