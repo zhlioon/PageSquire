@@ -751,9 +751,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3",
       "MiniMax-M3.1-Flash",
-      "MiniMax-M4"
+      "MiniMax-M4",
+      "MiniMax-M4-Highspeed"
     ]
   },
   {
@@ -764,9 +766,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.minimax.cn/anthropic/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3",
       "MiniMax-M3.1-Flash",
-      "MiniMax-M4"
+      "MiniMax-M4",
+      "MiniMax-M4-Highspeed"
     ]
   },
   {
@@ -777,9 +781,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3",
       "MiniMax-M3.1-Flash",
-      "MiniMax-M4"
+      "MiniMax-M4",
+      "MiniMax-M4-Highspeed"
     ]
   },
   {
@@ -826,9 +832,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3",
       "MiniMax-M3.1-Flash",
-      "MiniMax-M4"
+      "MiniMax-M4",
+      "MiniMax-M4-Highspeed"
     ]
   },
   {
@@ -839,9 +847,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.minimax.io/anthropic/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3",
       "MiniMax-M3.1-Flash",
-      "MiniMax-M4"
+      "MiniMax-M4",
+      "MiniMax-M4-Highspeed"
     ]
   },
   {
@@ -852,9 +862,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3",
       "MiniMax-M3.1-Flash",
-      "MiniMax-M4"
+      "MiniMax-M4",
+      "MiniMax-M4-Highspeed"
     ]
   },
   {
@@ -1222,12 +1234,12 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "kimi-k3",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro-highspeed",
-      "mimo-v2.5-pro",
       "mimo-v2.6-flash",
       "mimo-v2.6-pro",
       "minimax-m3",
       "minimax-m3.1-flash",
       "minimax-m4",
+      "minimax-m4-highspeed",
       "step-5"
     ]
   },
@@ -2505,6 +2517,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     }
   },
   "minimax": {
+    "DeepSeek-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
     "MiniMax-M3": {
       "contextWindow": 1000000,
       "maxOutputTokens": 524288
@@ -2516,9 +2532,17 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     "MiniMax-M4": {
       "contextWindow": 1000000,
       "maxOutputTokens": 262144
+    },
+    "MiniMax-M4-Highspeed": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
     }
   },
   "minimax-cn": {
+    "DeepSeek-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
     "MiniMax-M3": {
       "contextWindow": 1000000,
       "maxOutputTokens": 524288
@@ -2528,6 +2552,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 524288
     },
     "MiniMax-M4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
+    "MiniMax-M4-Highspeed": {
       "contextWindow": 1000000,
       "maxOutputTokens": 262144
     }
@@ -2975,10 +3003,6 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576
     },
-    "mimo-v2.5-pro": {
-      "contextWindow": 1048576,
-      "maxOutputTokens": 131072
-    },
     "mimo-v2.6-flash": {
       "contextWindow": 1048576,
       "maxOutputTokens": 131072
@@ -2996,6 +3020,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 524288
     },
     "minimax-m4": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
+    "minimax-m4-highspeed": {
       "contextWindow": 1000000,
       "maxOutputTokens": 262144
     },
