@@ -382,7 +382,7 @@ async function test(id, fn) {
   timePages = [{ is_end: true, next: '', replies: [] }];
   threadPages.set('1', threadRows('1', 6, 5));
   threadPages.set('2', threadRows('2', 2, 5));
-  const narrowLimits = { contextWindow: 9_000, maxInputTokens: 6_000, maxOutputTokens: 512 };
+  const narrowLimits = { contextWindow: 9_000, maxInputTokens: 6300, maxOutputTokens: 512 };
   const originalProfiles = localStore.get('ps.modelProfiles.local');
   const originalMeta = localStore.get('ps.modelProfiles.meta');
   localStore.set('ps.modelProfiles.local', [{

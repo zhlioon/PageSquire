@@ -434,8 +434,10 @@ async function test(id, fn) {
   for (let segment = 1; segment <= 2; segment++) {
     for (let i = 0; i < 80; i++) texts.push(`分段${segment}观点${i}：` + '详细论述内容。'.repeat(5));
   }
-  // 实测首轮请求固定开销约 5046 token（系统提示＋工具定义＋问题），取刚好放得下的窄预算。
-  const narrowLimits = { contextWindow: 9_000, maxInputTokens: 6_000, maxOutputTokens: 512 };
+  // 实测首轮请求固定开销约 5560 token（系统提示＋工具定义＋问题；长文轮新增系统提示指引一句与
+  // read_chat_reference 的 chapter 参数说明后约 +510），取刚好放得下的窄预算。约束轮是携带全部
+  // 块笔记的最终证据轮：6000 档该轮已超限报「超出模型可用输入预算」，6300 档实测刚好通过。
+  const narrowLimits = { contextWindow: 9_000, maxInputTokens: 6300, maxOutputTokens: 512 };
   // 覆盖默认配置：本用例需要窄预算
   const originalProfiles = localStore.get('ps.modelProfiles.local');
   const originalMeta = localStore.get('ps.modelProfiles.meta');
