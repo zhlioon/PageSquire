@@ -134,14 +134,18 @@ function noteKeyOf(m: ChatMessage, index: number): string {
   return m.mid || `idx-${index}`;
 }
 
-/** 回复不完整徽标文案：stopped=用户停止；interrupted=服务端流式异常结束
- *  （sensitive/content_filter=内容安全拦截，其余原因按连接中断显示）；其余（truncated）=输出截断 */
+/** 回复不完整徽标文案：stopped=用户停止；interrupted=服务端流式异常结束，按原因分三档——
+ *  内容安全拦截（sensitive/content_filter/refusal/safety，大小写不敏感）、连接中断（network_error）、
+ *  其余原因与未知值按「回答提前结束」显示；其余（truncated）=输出截断 */
 function incompleteBadgeText(m: ChatMessage): string {
   if (m.incomplete === 'stopped') return '已停止 · 内容可能不完整';
   if (m.incomplete === 'interrupted') {
-    return m.incompleteDetail === 'sensitive' || m.incompleteDetail === 'content_filter'
-      ? '被服务端拦截 · 内容可能不完整'
-      : '连接中断 · 内容可能不完整';
+    const reason = (m.incompleteDetail ?? '').toLowerCase();
+    if (reason === 'sensitive' || reason === 'content_filter' || reason === 'refusal' || reason === 'safety') {
+      return '被服务端拦截 · 内容可能不完整';
+    }
+    if (reason === 'network_error') return '连接中断 · 内容可能不完整';
+    return '回答提前结束 · 内容可能不完整';
   }
   return '内容已截断';
 }

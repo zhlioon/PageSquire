@@ -49,9 +49,10 @@ export interface StreamUsage {
 
 /** 流式完成元信息 */
 export interface StreamDoneMeta {
-  /** SSE finish_reason：'stop'=完整完成；'length'=输出被 max_tokens 截断；'abnormal'=服务端异常结束
-   *  （sensitive／content_filter／network_error 等异常取值与未知取值，原始字符串见 finishDetail）；
-   *  null=流自然结束且未携带（按完成对待，部分服务不回该字段） */
+  /** SSE finish_reason（classifyFinishReason 归类）：'stop'=完整完成；'length'=输出被上限截断；
+   *  'abnormal'=服务端异常结束（sensitive／content_filter／network_error 等异常取值与未知取值，
+   *  原始字符串见 finishDetail）；null=无 finish_reason／空值／tool_calls 类工具结束
+   *  （按完成对待或以工具路径为准，部分服务不回该字段不得误报） */
   finishReason: 'stop' | 'length' | 'abnormal' | null;
   /** finish_reason 的原始取值（仅 'abnormal' 时携带，如 'sensitive'、'network_error'） */
   finishDetail?: string;
@@ -62,6 +63,26 @@ export interface StreamDoneMeta {
   /** 本次最终成功那次请求实际发出的输出上限：服务端 400 指名 max_tokens/max_output_tokens
    *  降档重试后为降档值；末档省略上限参数时不带该字段 */
   outputCap?: number;
+}
+
+/** finish_reason 归类（chat-completions 兼容层共用：流式 SSE 与无流兜底同口径）。
+ *  预设覆盖 35 个 chat-completions 服务商，兼容层对 finish_reason 的写法不统一
+ *  （大小写混杂、截断有 length/max_tokens 等同义写法），按大小写不敏感＋认同义写法归类：
+ *  - 'stop'：正常完成（stop／end_turn／stop_sequence）；
+ *  - 'length'：输出截断（length／max_tokens／max_output_tokens）；
+ *  - 'abnormal'：异常结束（sensitive／network_error／content_filter／safety 等与未知值），
+ *    finishDetail 保存原始字符串（不转小写，落盘供界面按原因分档）；
+ *  - null：tool_calls／function_call（不改变完成判定，工具调用经 onToolCalls 走），
+ *    以及空串／非字符串／null——维持现状按无 finish_reason 处理（部分服务不回该字段，不得误报）。
+ *  调用方的合并优先级不受本函数影响：abnormal 优先且不被其后 stop/length 覆盖、length 覆盖 stop。 */
+export function classifyFinishReason(raw: unknown): { finishReason: StreamDoneMeta['finishReason']; finishDetail?: string } {
+  if (typeof raw !== 'string') return { finishReason: null };
+  const key = raw.trim().toLowerCase();
+  if (!key) return { finishReason: null };
+  if (key === 'tool_calls' || key === 'function_call') return { finishReason: null };
+  if (key === 'stop' || key === 'end_turn' || key === 'stop_sequence') return { finishReason: 'stop' };
+  if (key === 'length' || key === 'max_tokens' || key === 'max_output_tokens') return { finishReason: 'length' };
+  return { finishReason: 'abnormal', finishDetail: raw };
 }
 
 export interface StreamHandlers {
@@ -301,6 +322,8 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
     handlers.onDelta(full);
   }
   let finishReason: StreamDoneMeta['finishReason'] = null;
+  // 异常结束时的原始 stop_reason（messages 协议 refusal/pause_turn，2026-12）
+  let finishDetail: string | undefined;
   let terminal = false;
   // 被动采集服务端用量（响应携带才有，请求体不做任何开启统计的改动）
   let usage: StreamUsage | undefined;
@@ -362,7 +385,14 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
         if (block && v.delta?.type === 'signature_delta') block.signature = String(block.signature ?? '') + String(v.delta.signature ?? '');
       }
       if (v.type === 'message_delta') {
-        if (v.delta?.stop_reason === 'max_tokens') finishReason = 'length'; else if (v.delta?.stop_reason) finishReason = 'stop';
+        // stop_reason 归类（2026-12 流异常收尾）：max_tokens=截断、refusal=安全拒绝、
+        // pause_turn=模型暂停内容未完——后两者是异常结束（半截内容），不得伪装成完成；
+        // end_turn/stop_sequence/tool_use 等其余取值维持现状按 stop
+        if (v.delta?.stop_reason === 'max_tokens') finishReason = 'length';
+        else if (v.delta?.stop_reason === 'refusal' || v.delta?.stop_reason === 'pause_turn') {
+          finishReason = 'abnormal';
+          finishDetail = v.delta.stop_reason;
+        } else if (v.delta?.stop_reason) finishReason = 'stop';
         const outTokens = intField(v.usage?.output_tokens);
         if (outTokens !== undefined) usage = { ...usage, outputTokens: outTokens };
       }
@@ -431,7 +461,7 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
     const orderedOutput = [...responseItems.entries()].sort((a,b)=>a[0]-b[0]).map(([,item])=>item);
     if (protocol === 'responses' && toolCalls.length && toolCalls.every(c => orderedOutput.some(i => i.type === 'function_call' && i.call_id === c.id))) toolCalls[0].responsesOutput = orderedOutput;
     if (toolCalls.some(c => c.function.name)) handlers.onToolCalls?.(toolCalls);
-    handlers.onDone(full, { finishReason, ...(orderedOutput.length ? {responsesOutput:orderedOutput} : {}), ...(sawSearch ? {search:snapshot()} : {}), ...(usage ? {usage} : {}), ...(outputCap === undefined ? {} : { outputCap }) });
+    handlers.onDone(full, { finishReason, ...(finishDetail ? { finishDetail } : {}), ...(orderedOutput.length ? {responsesOutput:orderedOutput} : {}), ...(sawSearch ? {search:snapshot()} : {}), ...(usage ? {usage} : {}), ...(outputCap === undefined ? {} : { outputCap }) });
   } catch (e) {
     if (signal?.aborted || (e instanceof Error && e.name === 'AbortError')) handlers.onAbort?.(full);
     else handlers.onError(`流式传输中断：${e instanceof Error ? e.message : String(e)}`);
@@ -580,10 +610,11 @@ export async function streamChat(
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     };
     const full = j.choices?.[0]?.message?.content ?? '';
-    const fr = j.choices?.[0]?.finish_reason;
+    // 与流式同口径归类（2026-12）：异常取值不再落 null 被当成完成
+    const fr = classifyFinishReason(j.choices?.[0]?.finish_reason);
     if (full) handlers.onDelta(full);
     const usage = buildUsage(intField(j.usage?.prompt_tokens), intField(j.usage?.completion_tokens), intField(j.usage?.total_tokens));
-    handlers.onDone(full, { finishReason: fr === 'length' ? 'length' : fr === 'stop' ? 'stop' : null, ...(usage ? { usage } : {}), ...(outputCap === undefined ? {} : { outputCap }) });
+    handlers.onDone(full, { finishReason: fr.finishReason, ...(fr.finishDetail ? { finishDetail: fr.finishDetail } : {}), ...(usage ? { usage } : {}), ...(outputCap === undefined ? {} : { outputCap }) });
     return;
   }
 
@@ -651,17 +682,18 @@ export async function streamChat(
               if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
               toolAcc.set(idx, cur);
             }
-            // finish_reason 归并（2026-12 流异常收尾）：stop/length 维持既有优先级（length 无条件覆盖、
-            // stop 仅在尚未记录时生效）；tool_calls/function_call 不改变完成判定（有工具调用走 onToolCalls，
-            // 最终回答的完成情况以最后一次非工具结束为准）；其余任何取值（sensitive/content_filter/
-            // network_error/insufficient_system_resource 及未知值）记为异常结束且优先级最高，
-            // 不被其后的 stop/length 覆盖——半截回答不得伪装成完整回答
-            const fr = choice?.finish_reason;
-            if (fr && fr !== 'stop' && fr !== 'length' && fr !== 'tool_calls' && fr !== 'function_call') {
+            // finish_reason 归并（2026-12 流异常收尾）：归类统一走 classifyFinishReason
+            // （大小写不敏感＋认同义写法）；stop/length 维持既有优先级（length 无条件覆盖、
+            // stop 仅在尚未记录时生效）；工具调用不改变完成判定（有工具调用走 onToolCalls，
+            // 最终回答的完成情况以最后一次非工具结束为准）；异常结束（sensitive/network_error/
+            // content_filter 等与未知值）优先级最高，不被其后的 stop/length 覆盖——
+            // 半截回答不得伪装成完整回答
+            const fr = classifyFinishReason(choice?.finish_reason);
+            if (fr.finishReason === 'abnormal') {
               finishReason = 'abnormal';
-              finishDetail = fr;
-            } else if (fr === 'length' && finishReason !== 'abnormal') finishReason = 'length';
-            else if (fr === 'stop' && finishReason === null) finishReason = 'stop';
+              finishDetail = fr.finishDetail;
+            } else if (fr.finishReason === 'length' && finishReason !== 'abnormal') finishReason = 'length';
+            else if (fr.finishReason === 'stop' && finishReason === null) finishReason = 'stop';
           } catch {
             // 忽略无法解析的片段（心跳、注释等）
           }
