@@ -56,11 +56,13 @@ const rec = (id, pass, detail = '') => {
 }
 
 // ---------- 2. 生成管线：分段 → 笔记 → （必要时）归并 ----------
+// 显式写窗口/输入上限：分块数断言不依赖未知模型的默认估算窗口（该兜底值可随产品调整变化）
 const SETTINGS = {
   llmBaseUrl: 'https://llm.mock/v1',
   llmApiKey: 'k',
   llmModel: 'qa-model',
   llmProtocol: 'chat-completions',
+  llmLimits: { contextWindow: 24_000, maxInputTokens: 14_000, maxOutputTokens: 1024 },
   restPort: 27123, restApiKey: '', noteDir: '', sessionRetentionDays: 30,
   autoExpand: false, sessionPerTab: true, archiveRawSubtitle: false,
   transcribePromptOverride: '', taskNotifications: false, obsidianVaultName: '',
