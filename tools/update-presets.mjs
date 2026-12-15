@@ -1,5 +1,5 @@
 // 本地一键更新模型预设名单（tools/update-model-presets.mjs 的日常入口）。
-// 用法：node tools/update-presets.mjs [快照文件.json] [--write-manifest]
+// 用法：node tools/update-presets.mjs [快照文件.json] [--write-manifest] [--no-build]
 //   （npm run presets:update 同义；快照为 models.dev v2 的 api.json）
 // 流程：
 //   1. 取数：优先使用命令行传入的快照文件路径（离线，不联网）；未传入时用系统 curl 下载
@@ -15,6 +15,12 @@
 //      CJS 在内存里执行后比较，不写磁盘）：预设端点新增/消失（含域名）、模型新增/移除
 //      （按来源分组，每组最多列 40 条，超出只显示计数）、上限数值变化的模型（旧→新）。
 //   5. 收尾：运行 npm run typecheck，失败以非零码退出。
+//   6. 构建：typecheck 通过后，若本次运行改变了 src/shared/model-presets.ts 或
+//      public/manifest.json（运行前后内容在内存里对比，不依赖 git 状态），自动构建扩展：
+//      构建命令默认 npm run build，可用环境变量 PS_PRESETS_BUILD_CMD 替换；PS_DIST 取当前
+//      环境变量（未设置时为 dist）并显式传给构建子进程（绝不回落到构建脚本默认的
+//      dist-migration）。构建失败以非零码退出；成功后提示到 edge://extensions 重载扩展。
+//      传 --no-build 只更新源码、跳过构建；名单无变化时同样不构建。
 import { createRequire } from 'node:module';
 import { execFileSync, execSync } from 'node:child_process';
 import { readFileSync, writeFileSync, statSync, rmSync } from 'node:fs';
@@ -30,13 +36,15 @@ const MIN_BYTES = 1_000_000;
 const MAX_BYTES = 40_000_000;
 const MAX_LISTED_MODELS = 40;
 
-// ---- 参数解析：一个位置参数（快照路径，可选）+ --write-manifest ----
+// ---- 参数解析：一个位置参数（快照路径，可选）+ --write-manifest + --no-build ----
 const args = process.argv.slice(2);
 let snapshotArg;
 let writeManifest = false;
+let noBuild = false;
 for (const arg of args) {
   if (arg === '--write-manifest') { writeManifest = true; continue; }
-  if (arg.startsWith('--')) { console.error(`[update-presets] 未知参数：${arg}（仅支持 --write-manifest）`); process.exit(2); }
+  if (arg === '--no-build') { noBuild = true; continue; }
+  if (arg.startsWith('--')) { console.error(`[update-presets] 未知参数：${arg}（仅支持 --write-manifest、--no-build）`); process.exit(2); }
   if (snapshotArg !== undefined) { console.error('[update-presets] 最多只能传一个快照文件路径。'); process.exit(2); }
   snapshotArg = arg;
 }
@@ -86,6 +94,11 @@ try {
   // ---- 2. 生成（必要时并入 manifest 域名后重跑） ----
   const generatorPath = path.join(repoRoot, 'tools', 'update-model-presets.mjs');
   const presetsRel = 'src/shared/model-presets.ts';
+  const presetsPath = path.join(repoRoot, presetsRel);
+  const manifestPath = path.join(repoRoot, 'public', 'manifest.json');
+  // 构建判定基准：运行前的生成文件内容（收尾时在内存里前后对比，不依赖 git 状态）。
+  const beforePresets = readFileSync(presetsPath, 'utf8');
+  const beforeManifest = readFileSync(manifestPath, 'utf8');
   const runGenerator = () => {
     try {
       const stdout = execFileSync(process.execPath, [generatorPath, snapshotPath], { cwd: repoRoot, stdio: 'pipe', encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -140,6 +153,27 @@ try {
   } catch {
     console.error('[update-presets] typecheck 失败，请检查生成数据与手写代码的契约。');
     process.exit(1);
+  }
+
+  // ---- 5. 构建：名单有变化时自动执行（--no-build 跳过；无变化不构建） ----
+  const changed = readFileSync(presetsPath, 'utf8') !== beforePresets
+    || readFileSync(manifestPath, 'utf8') !== beforeManifest;
+  if (!changed) {
+    console.log('[update-presets] 预设名单无变化，无需重新构建。');
+  } else if (noBuild) {
+    console.log('[update-presets] --no-build：已跳过构建。稍后请自行构建并到 edge://extensions 重载扩展。');
+  } else {
+    // PS_DIST 显式传给构建子进程：未设置时为 dist，绝不回落到构建脚本默认的 dist-migration。
+    const psDist = process.env.PS_DIST ?? 'dist';
+    const buildCmd = process.env.PS_PRESETS_BUILD_CMD || 'npm run build';
+    console.log(`[update-presets] 预设名单有变化，构建扩展（PS_DIST=${psDist}）…`);
+    try {
+      execSync(buildCmd, { cwd: repoRoot, stdio: 'inherit', env: { ...process.env, PS_DIST: psDist } });
+    } catch {
+      console.error('[update-presets] 预设名单源码已更新，但扩展构建失败。');
+      process.exit(1);
+    }
+    console.log(`已重新构建扩展：${psDist}。请到浏览器的扩展管理页（edge://extensions）点书童卡片上的「重新加载」，新名单才会出现在设置页的候选列表里。`);
   }
   console.log('[update-presets] 完成。');
 } finally {
