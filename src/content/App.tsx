@@ -70,9 +70,6 @@ import {
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
-
-/** 已读取原文分段浏览的每页记录数（路C）：只渲染当前页，防上万条原文整段拼装卡顿 */
-const PAGEFULL_FEEDBACK_PAGE_SIZE = 200;
 import { formatQuoteQuestionBody, hasQuoteQuestion } from '../shared/quote-followups';
 import { normalizeNoteTags } from '../shared/note-tags';
 import {
@@ -132,6 +129,8 @@ import {
 } from '../shared/shortcuts';
 import { Icon, Logo } from '../shared/ui/Icon';
 
+/** 已读取原文分段浏览的每页记录数（路C）：只渲染当前页，防上万条原文整段拼装卡顿 */
+const PAGEFULL_FEEDBACK_PAGE_SIZE = 200;
 /** 渲染期 materials 不属于当前会话时的统一空值（稳定引用，避免每帧新对象） */
 const EMPTY_SESSION_MATERIALS: SessionMaterials = {};
 
@@ -4384,7 +4383,7 @@ export function App({ setHostPos, drainPending }: Props) {
                     >
                       上一页
                     </button>
-                    <span class="layer-caption" style="margin:0;" data-testid="pagefull-page-indicator">
+                    <span class="layer-page-indicator" data-testid="pagefull-page-indicator">
                       第 {page} / {pageCount} 页
                     </span>
                     <button

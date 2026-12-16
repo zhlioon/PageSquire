@@ -811,6 +811,8 @@ const SHELL_CSS = `
 .layer-content h3 { font-size: var(--ps-font-label); font-weight: 600; margin: 24px 0 12px; }
 .layer-content h3:first-child { margin-top: 0; }
 .layer-caption { font-size: var(--ps-font-label); color: var(--ps-text-secondary); line-height: 1.8; margin: 0 0 18px; }
+/* layer-bottom 内的行内说明文字（如「已读取原文」的页码指示）：与 layer-caption 同字号同色，随弹层底部布局不另留外边距 */
+.layer-page-indicator { font-size: var(--ps-font-label); color: var(--ps-text-secondary); margin: 0; }
 .layer-bottom {
   padding: 14px 18px;
   border-top: 1px solid var(--ps-border-default);
