@@ -1719,7 +1719,7 @@ await test('D16-part-switch-and-feedback-pagination', '切换分P不混入旧分
   assert.equal(cmtTurn.terminal.type, 'done');
 
   // 3) 【重点测试 cursor + 缺陷探针：小预算下 append=true 和 rootId】
-  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
+  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 };
   setupEnv({ limits: tightCmtLimits });
   let savedNextCursor;
   const cursorRes = await runTurn('读评论并用游标续读同批剩余原文', (b, idx) => {
@@ -2128,7 +2128,7 @@ await test('D17-1-carry-resumes-from-unprovided', '①首批没送完就结束�
     rcount: 0,
     ctime: 1700000000 + i,
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1671, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2280,7 +2280,7 @@ await test('D17-5-legacy-cursor-cross-turn-still-works', '⑤上一轮留下的�
     rcount: 0,
     ctime: 1700000000 + i,
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1676, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2359,7 +2359,7 @@ await test('D17-7-no-new-no-pending-receipt-unchanged', '⑦没有新增、也�
     rcount: 0,
     ctime: 1700000000 + i,
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1678, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2453,7 +2453,7 @@ const CURSOR_FAILURE_RE = /游标已失效|游标与本次资料/;
 
 await test('D17-9-append-fabricated-cursor', '⑨append=true 带编造游标：忽略游标按续读处理，第一次调用就从上次未送完的那条接着读，之后各轮能读完、各条恰好一次', async () => {
   const pool = d17CarryPool();
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1681, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };

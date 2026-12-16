@@ -327,7 +327,11 @@ await test('whole-入口判定-弹幕整体与各局部组合', () => {
     [{ kind: 'danmaku', scope: 'all', fontSize: 25 }, false, '弹幕带 fontSize 是局部读取'],
     [{ kind: 'danmaku', scope: 'all', mode: 1 }, false, '弹幕带 mode 是局部读取'],
     [{ kind: 'danmaku', scope: 'all', cursor: 'x' }, false, '弹幕带 cursor 是局部读取'],
-    [{ kind: 'danmaku', scope: 'all', append: true }, false, '弹幕带 append 是局部续读'],
+    [{ kind: 'danmaku', scope: 'all', cursor: '  ' }, true, '弹幕 cursor 纯空白视同未携带（R5）'],
+    [{ kind: 'danmaku', scope: 'all', cursor: '' }, true, '弹幕 cursor 空串视同未携带（R5）'],
+    [{ kind: 'danmaku', scope: 'all', keyword: '  ' }, true, '弹幕 keyword 纯空白视同未携带（R5）'],
+    [{ kind: 'danmaku', scope: 'all', append: true }, true, '弹幕带 append 仍整体读取——续读由产品按已存进度决定（R5）'],
+    [{ kind: 'danmaku', scope: 'all', append: false }, true, '弹幕 append=false 不影响整体判定（R5）'],
     [{ kind: 'danmaku', scope: 'all', rootId: '9' }, false, '弹幕带 rootId 是局部读取'],
     [{ kind: 'danmaku', scope: 'all', full: true }, false, '弹幕 full=true 走显式读全分支'],
     [{ kind: 'danmaku', scope: 'all', full: false }, true, '弹幕 full=false 不影响整体判定'],
@@ -348,8 +352,12 @@ await test('whole-入口判定-评论整体与各局部组合', () => {
     [{ kind: 'comments', count: 200 }, false, '评论带 count 是局部读取'],
     [{ kind: 'comments', order: 'mixed', count: 100 }, false, '评论带 order+count 是局部读取'],
     [{ kind: 'comments', cursor: 'x' }, false, '评论带 cursor 是局部读取'],
-    [{ kind: 'comments', append: true }, false, '评论带 append 是局部续读'],
+    [{ kind: 'comments', cursor: '' }, true, '评论 cursor 空串视同未携带（R5）'],
+    [{ kind: 'comments', append: true }, true, '评论带 append 仍整体读取——续读由产品按已存进度决定（R5）'],
+    [{ kind: 'comments', append: false }, true, '评论 append=false 不影响整体判定（R5）'],
+    [{ kind: 'comments', order: 'mixed', count: 100, append: true }, false, '评论带 order/count＋append 仍是局部读取（R5）'],
     [{ kind: 'comments', keyword: '关键词' }, false, '评论带 keyword 是局部读取'],
+    [{ kind: 'comments', keyword: '  ' }, true, '评论 keyword 纯空白视同未携带（R5）'],
     [{ kind: 'comments', rootId: '1' }, false, '评论带 rootId 是楼中楼定向读取'],
     [{ kind: 'comments', position: 30 }, false, '评论带 position 是局部读取'],
     [{ kind: 'comments', startSec: 0, endSec: 60 }, false, '评论带时间段是局部读取'],
@@ -403,6 +411,14 @@ await test('prompt-full参数说明换为与整体读取同路径的表述', () 
   assert.ok(fullDesc.includes('模型会在本轮里连续续读直到读完'), 'full 说明应写明显式读全的连续续读');
   assert.ok(fullDesc.includes('未读完按回执提示带append=true续读'), 'full 说明应保留续读提示');
   assert.ok(!fullDesc.includes('仅当用户明确要求读取全部弹幕或全部评论'), '旧句「仅当用户明确要求读取全部…」不得再出现');
+});
+
+await test('prompt-append参数说明改为整体读取不需要带（R5）', () => {
+  const appendDesc = feedbackTool()?.parameters?.properties?.append?.description ?? '';
+  assert.ok(appendDesc.includes('按排序或数量读取评论时翻下一批'), `append 说明应保留评论局部翻批指引：${appendDesc}`);
+  assert.ok(appendDesc.includes('整体读取（弹幕 scope=all、评论只传 kind）不需要带'), 'append 说明应写明整体读取不需要带');
+  assert.ok(appendDesc.includes('产品会按已存进度自动从断点接着读'), 'append 说明应写明产品自动续读');
+  assert.ok(!appendDesc.includes('继续读取后续评论或读全断点'), '旧句「继续读取后续评论或读全断点」不得再出现');
 });
 
 // ===========================================================================
@@ -989,6 +1005,152 @@ await test('catalog-显式读全未读完评论-提示逐字不变', () => {
     const snapshot = feedbackStore(sessionId).find((item) => item.key === `danmaku-full:${CID}`);
     assert.equal(snapshot.complete, true, '显式 full 续读一轮读完');
     assert.equal(snapshot.full.auto, false, '显式 full 续读后 auto 标记应变为 false');
+  });
+}
+
+// ===========================================================================
+// R5. 整体读取的续读由产品按已存进度决定：append 不再把整体读取变成普通读取
+// ===========================================================================
+{
+  const sessionId = 'rd-auto-append-resume';
+  setupSession(sessionId, '这个视频的弹幕整体都在讨论什么');
+  resetBili();
+  bilibiliSegments = 30;
+  let firstReceipt = '';
+  let finalReceipt = '';
+  let segAfterTurn1 = 0;
+  turnHandler = (body) => {
+    if (isSummarizeRequest(body)) return chatAnswer('批笔记：本批弹幕要点。');
+    const msgs = body.messages ?? [];
+    const toolRounds = msgs.filter((m) => m.role === 'tool').length;
+    const userContinue = msgs.some((m) => m.role === 'user' && String(m.content ?? '').trim() === '继续');
+    // 「继续」时模型最自然的变体是带 append=true（真实冒烟发现）：入口判定后仍是整体读取，
+    // 续读由产品按已存进度决定。
+    if (toolRounds === 0) {
+      return chatTool('read_video_feedback', userContinue ? { kind: 'danmaku', scope: 'all', append: true } : { kind: 'danmaku', scope: 'all' }, 'call_aar_a');
+    }
+    if (!userContinue) {
+      firstReceipt = lastToolReceipt(body);
+      return chatAnswer('AAR_PARTIAL：已读完前 24 段，回复「继续」可以接着读。');
+    }
+    finalReceipt = lastToolReceipt(body);
+    return chatAnswer('AAR_DONE：已基于全部弹幕作答。');
+  };
+  requestIdx = 0;
+  const turn1 = await runTurn(sessionId);
+  segAfterTurn1 = segCalls.length;
+  addUserMessage(sessionId, '继续', 2000);
+  requestIdx = 0;
+  const turn2 = await runTurn(sessionId);
+  await test('auto-append-带append有未读完快照从断点只多读一批', () => {
+    requireCapable();
+    assert.equal(turn1.terminal.type, 'done', `第一轮应正常收尾：${turn1.terminal.message ?? ''}`);
+    assert.deepEqual(segCalls.slice(0, segAfterTurn1), Array.from({ length: 24 }, (_, i) => i + 1), '第一批读 1–24 段');
+    assert.equal(turn2.terminal.type, 'done', `第二轮应正常收尾：${turn2.terminal.message ?? ''}`);
+    assert.deepEqual(segCalls.slice(segAfterTurn1), Array.from({ length: 6 }, (_, i) => i + 25),
+      `带 append 的整体读取应从断点（第 25 段）接着读、每次只读一批：实际 ${JSON.stringify(segCalls.slice(segAfterTurn1))}`);
+    assert.ok(finalReceipt, '应捕获第二轮回执');
+    assert(finalReceipt.includes('【弹幕全量读取｜读全默认白盒视频'), '续读批仍走整体读取编排（读全回执）');
+    assert(finalReceipt.includes('已按顺序读完本分P全部 30 个 6 分钟分段'), '读完给最终证据');
+    assert(!finalReceipt.includes('该视频有未读完的读全进度，本次已从断点接着读'),
+      '模型自己带了 append 时不得加自动续读说明（现有规则不变）');
+    const snapshot = feedbackStore(sessionId).find((item) => item.key === `danmaku-full:${CID}`);
+    assert.equal(snapshot.complete, true, '续读批读完');
+    assert.equal(snapshot.full.auto, true, '整体读取续读后 auto 标记仍为 true');
+  });
+}
+{
+  const sessionId = 'rd-auto-append-nosnap';
+  setupSession(sessionId, '这个视频的弹幕都在说什么');
+  resetBili();
+  bilibiliSegments = 30;
+  let receipt = '';
+  turnHandler = (body) => {
+    if (isSummarizeRequest(body)) return chatAnswer('批笔记：本批弹幕要点。');
+    const toolRounds = (body.messages ?? []).filter((m) => m.role === 'tool').length;
+    if (toolRounds === 0) return chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all', append: true }, 'call_aan_a');
+    receipt = lastToolReceipt(body);
+    return chatAnswer('AAN_PARTIAL：已读完前 24 段。');
+  };
+  requestIdx = 0;
+  const res = await runTurn(sessionId);
+  await test('auto-append-没有快照时从头读取不报没有可继续', () => {
+    requireCapable();
+    assert.equal(res.terminal.type, 'done', `应正常收尾：${res.terminal.message ?? ''}`);
+    assert.deepEqual(segCalls, Array.from({ length: 24 }, (_, i) => i + 1), '没有快照时应从头顺序读取（忽略 append）');
+    assert.ok(receipt, '应捕获第一批回执');
+    assert(!receipt.includes('没有可继续的弹幕读全进度'), '整体读取不再出现「没有可继续的读全进度」回执');
+    assert(receipt.includes('本次是整体读取的第一批，尚未读完。'), '回执仍是整体读取的进度回执');
+    assert(!receipt.includes('游标与本次资料'), '不得误报游标不符');
+    const snapshot = feedbackStore(sessionId).find((item) => item.key === `danmaku-full:${CID}`);
+    assert.equal(snapshot.complete, false);
+    assert.equal(snapshot.full.batches, 1);
+  });
+}
+{
+  const sessionId = 'rd-auto-append-done';
+  setupSession(sessionId, '这个视频的弹幕都说了什么');
+  resetBili();
+  bilibiliSegments = 3;
+  let firstReceipt = '';
+  let secondReceipt = '';
+  turnHandler = (body) => {
+    if (isSummarizeRequest(body)) return chatAnswer('笔记：不应发生。');
+    const msgs = body.messages ?? [];
+    const toolRounds = msgs.filter((m) => m.role === 'tool').length;
+    const isSecondTurn = msgs.some((m) => m.role === 'user' && String(m.content ?? '').includes('再整体读一遍'));
+    if (toolRounds === 0) {
+      return chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all', append: true }, 'call_aad_a');
+    }
+    if (!isSecondTurn) {
+      firstReceipt = lastToolReceipt(body);
+      return chatAnswer('AAD_DONE：已基于全部弹幕原文作答。');
+    }
+    secondReceipt = lastToolReceipt(body);
+    return chatAnswer('AAD_DONE_2：已基于重新读取的原文作答。');
+  };
+  requestIdx = 0;
+  const turn1 = await runTurn(sessionId);
+  const segAfterTurn1 = segCalls.length;
+  addUserMessage(sessionId, '再整体读一遍弹幕（继续）', 2000);
+  requestIdx = 0;
+  const turn2 = await runTurn(sessionId);
+  await test('auto-append-已有快照已读完时从头重新读取', () => {
+    requireCapable();
+    assert.equal(turn1.terminal.type, 'done', `第一轮应正常收尾：${turn1.terminal.message ?? ''}`);
+    assert(firstReceipt.includes('【已读全｜'), '第一轮应原文直给');
+    assert.equal(turn2.terminal.type, 'done', `第二轮应正常收尾：${turn2.terminal.message ?? ''}`);
+    assert.deepEqual(segCalls.slice(segAfterTurn1), [1, 2, 3],
+      '快照已读完时带 append 的整体读取应从头重新读取（忽略 append 的续读语义）');
+    assert(secondReceipt.includes('【已读全｜'), '重新读取后同样原文直给');
+    assert(!secondReceipt.includes('没有可继续的弹幕读全进度'), '整体读取不再出现「没有可继续的读全进度」回执');
+    const snapshot = feedbackStore(sessionId).at(-1);
+    assert.equal(snapshot.complete, true);
+    assert.equal(snapshot.full.batches, 1, '从头开始 batches 回到 1');
+  });
+}
+{
+  const sessionId = 'rd-full-append-nosnap';
+  setupSession(sessionId, '把整个视频的弹幕都读全');
+  resetBili();
+  bilibiliSegments = 6;
+  let receipt = '';
+  turnHandler = (body) => {
+    if (isSummarizeRequest(body)) return chatAnswer('笔记：忽略。');
+    const toolRounds = (body.messages ?? []).filter((m) => m.role === 'tool').length;
+    if (toolRounds === 0) return chatTool('read_video_feedback', { kind: 'danmaku', full: true, append: true }, 'call_fan_a');
+    receipt = lastToolReceipt(body);
+    return chatAnswer('FAN_DONE');
+  };
+  requestIdx = 0;
+  const res = await runTurn(sessionId);
+  await test('full-append-显式full带append没有快照回执逐字不变', () => {
+    requireCapable();
+    assert.equal(res.terminal.type, 'done', `应正常收尾：${res.terminal.message ?? ''}`);
+    assert.equal(receipt,
+      '没有可继续的弹幕读全进度（找不到同视频、同分P的读全记录），请重新读取：不带续读参数重新发起读取全部弹幕。',
+      `显式 full 的既有回执应逐字保持：${receipt.slice(0, 200)}`);
+    assert.equal(segCalls.length, 0, '没有旧快照时不发任何分段请求');
   });
 }
 
