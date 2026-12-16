@@ -333,23 +333,30 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
     const previousFull = [...storedFeedback].reverse().find((item) =>
       item.kind === 'danmaku' && !!item.full && item.page === page &&
       (deps.bili.bvid ? item.bvid === deps.bili.bvid : item.aid === deps.bili.aid));
-    if (deps.append && !previousFull) {
+    if (!deps.auto && deps.append && !previousFull) {
       return {
         receipt: '没有可继续的弹幕读全进度（找不到同视频、同分P的读全记录），请重新读取：不带续读参数重新发起读取全部弹幕。',
         continue: true as const,
       };
     }
-    // 同视频同分P的读全快照未读完时，不论模型本轮有没有带 append 一律从断点续读：
-    // 下一轮请求里模型看不到上一轮的工具回执（「继续」能否成立不能依赖模型主动带 append=true），
-    // 不带 append 的调用若按从头开始处理会重新扫全部分段并覆盖原进度。
-    // 旧快照已读完或没有旧快照时仍从头开始，行为不变。
-    const autoResumed = !!previousFull && !deps.append && previousFull.complete === false;
+    // 是否从已有读全断点续读。路 D R5：整体读取（auto）由产品按已存进度决定——同视频同分P
+    // 存在未读完的读全快照就从断点续读（模型带不带 append 都一样，仍每次一批）；没有快照或
+    // 快照已读完则从头开始、忽略 append（因此不再出现「没有可继续的读全进度」回执）。
+    // 显式 full=true 语义不变：带 append 从断点续读；不带 append 且快照未读完时由产品自动
+    // 续读——下一轮请求里模型看不到上一轮的工具回执（「继续」能否成立不能依赖模型主动带
+    // append=true），不带 append 的调用若按从头开始处理会重新扫全部分段并覆盖原进度。
+    const resumeFromProgress = deps.auto
+      ? !!previousFull && previousFull.complete === false
+      : !!previousFull && (deps.append || previousFull.complete === false);
+    // 模型没带 append、由产品判定接着读时，回执最前加「已从断点接着读」说明；模型自己带了
+    // append 时不加（回执逐字保持）。
+    const autoResumed = resumeFromProgress && !deps.append;
     const request: VideoFeedbackRequest = {
       ref: deps.bili, url: deps.url, title: deps.title, kind: 'danmaku', full: true, append: deps.append,
       ...(deps.includeAuthor ? { includeAuthor: true } : {}),
       ...(deps.includeStyle ? { includeStyle: true } : {}),
     };
-    const { snapshot, addedRecords } = await readBiliFeedbackFull(request, deps.append || autoResumed ? previousFull : undefined, deps.signal);
+    const { snapshot, addedRecords } = await readBiliFeedbackFull(request, resumeFromProgress ? previousFull : undefined, deps.signal);
     deps.signal?.throwIfAborted();
     const state = snapshot.full!;
     // 路 D：每次读全调用（从头或续读）都把「本次是不是整体读取」写进进度——资料目录与
@@ -367,11 +374,11 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
 
     // 先保存进度（用户中途停止也不丢），再分块摘要，摘要完成后补存一次。
     const savedOnce = await setSessionVideoFeedback(deps.sessionId, snapshot);
-    // 路 D 2.1 原文直给：只适用于从头开始的那一次调用，这一批读完、全部单元都读成功且
-    // 原文没有被留存上限丢弃（条件见 eligibleForPlainFullText）时，先按普通读取的同一格式
-    // 排版全部原文；放得下就原文直给（零摘要请求），放不下才走分块摘要收尾，并在最终证据
-    // 说明头注明不是原文。
-    const fromStart = !deps.append && !autoResumed;
+    // 路 D 2.1 原文直给：只适用于从头开始的那一次调用（未从已有断点续读），这一批读完、
+    // 全部单元都读成功且原文没有被留存上限丢弃（条件见 eligibleForPlainFullText）时，先按
+    // 普通读取的同一格式排版全部原文；放得下就原文直给（零摘要请求），放不下才走分块摘要
+    // 收尾，并在最终证据说明头注明不是原文。
+    const fromStart = !resumeFromProgress;
     let plainNote: string | undefined;
     if (eligibleForPlainFullText(fromStart, snapshot)) {
       const label = `【已读全｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】本分P共 ${state.readCount} 条弹幕，已全部读取，以下为全部原文。`;
@@ -681,22 +688,24 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
     const previousFull = [...storedFeedback].reverse().find((item) =>
       item.kind === 'comments' && !!item.full &&
       (deps.bili.bvid ? item.bvid === deps.bili.bvid : item.aid === deps.bili.aid));
-    if (deps.append && !previousFull) {
+    if (!deps.auto && deps.append && !previousFull) {
       return {
         receipt: '没有可继续的评论读全进度（找不到同视频的评论读全记录），请重新读取：不带续读参数重新发起读取全部评论。',
         continue: true as const,
       };
     }
-    // 与弹幕读全一致：同视频的读全快照未读完时，不论模型本轮有没有带 append 一律从断点续读，
-    // 避免下一轮「继续」被当成从头开始（重新扫主评论两路、重读楼中楼并覆盖原进度）；
-    // 旧快照已读完或没有旧快照时仍从头开始，行为不变。
-    const autoResumed = !!previousFull && !deps.append && previousFull.complete === false;
+    // 与弹幕读全一致（R5）：整体读取（auto）由产品按已存进度决定续读与否；显式 full=true
+    // 语义不变（带 append 续读、不带 append 且快照未读完时产品自动续读）。
+    const resumeFromProgress = deps.auto
+      ? !!previousFull && previousFull.complete === false
+      : !!previousFull && (deps.append || previousFull.complete === false);
+    const autoResumed = resumeFromProgress && !deps.append;
     const request: VideoFeedbackRequest = {
       ref: deps.bili, url: deps.url, title: deps.title, kind: 'comments', full: true, append: deps.append,
       ...(deps.includeAuthor ? { includeAuthor: true } : {}),
       ...(deps.includeStyle ? { includeStyle: true } : {}),
     };
-    const { snapshot, addedRecords, login } = await readCommentsFull(request, deps.append || autoResumed ? previousFull : undefined, deps.signal);
+    const { snapshot, addedRecords, login } = await readCommentsFull(request, resumeFromProgress ? previousFull : undefined, deps.signal);
     deps.signal?.throwIfAborted();
     const state = snapshot.full!;
     // 路 D：与弹幕读全一致，每次调用（从头或续读）都按本次入口重写 auto 标记。
@@ -716,7 +725,7 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
     // 调用读完、全部楼都读成功且原文无留存丢弃（评论另排除主评论去重上限与放弃通道的缺口）
     // 时，先按普通读取的同一格式排版全部原文；放得下就原文直给（零摘要请求，含楼中楼），
     // 放不下才走分块摘要收尾并注明不是原文。
-    const fromStart = !deps.append && !autoResumed;
+    const fromStart = !resumeFromProgress;
     let plainNote: string | undefined;
     if (eligibleForPlainFullText(fromStart, snapshot)) {
       const cursors = snapshot.comments;

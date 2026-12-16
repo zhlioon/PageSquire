@@ -167,7 +167,7 @@ export const CHAT_TOOLS: LlmToolDef[] = [
           cursor: { type: 'string', description: '上一结果的 next_cursor，续读本地已读取的一批原文。' },
           count: { type: 'integer', enum: [100, 200], description: '本批主评论数量，默认100，弹幕自动按范围设上限。' },
           order: { type: 'string', enum: ['mixed', 'hot', 'time'], description: '评论排序，续读缺省沿用上一批。' },
-          append: { type: 'boolean', description: '继续读取后续评论或读全断点。' },
+          append: { type: 'boolean', description: '按排序或数量读取评论时翻下一批；整体读取（弹幕 scope=all、评论只传 kind）不需要带，产品会按已存进度自动从断点接着读。' },
           keyword: { type: 'string', description: '可选，要找的弹幕或评论关键词。' },
           color: { type: 'integer', description: '按颜色筛弹幕，RGB整数，如红色16711680。' },
           fontSize: { type: 'integer', description: '按字号筛选弹幕。' },
@@ -258,14 +258,16 @@ function parsedToolArgs(value?: string): Record<string, unknown> {
 
 /** 路 D「读全改默认」的整体读取判定：用户整体问弹幕或评论、不带任何局部筛选与定位参数时，
  *  自动走读全编排（量小一次读全原文直给、量大先读一批提示继续）。弹幕要求 scope=all；
- *  评论要求不带 order、count。cursor/append/keyword/rootId/position/startSec/endSec/color/
- *  fontSize/mode 任一携带都算局部读取（false/空串等显式传参也照此处理——模型显式传了参数
- *  就走普通路径，与基线行为一致）；includeAuthor/includeStyle 只是展示选项，不影响入口。
- *  full=true 是显式读全，走现有 full 分支，不算整体读取。 */
+ *  评论要求不带 order、count。append 不参与判定——「继续」时模型自然带着它，整体读取是否
+ *  续读由产品按已存进度决定（R5）；cursor/keyword 去首尾空白后非空才算携带（空串视同未
+ *  携带，与普通读取路径把空游标视同未携带同口径）；rootId/position/startSec/endSec/color/
+ *  fontSize/mode 与评论的 order/count 任一携带都算局部读取。includeAuthor/includeStyle 只是
+ *  展示选项，不影响入口。full=true 是显式读全，走现有 full 分支，不算整体读取。 */
 export function isWholeVideoFeedbackRead(args: Partial<VideoFeedbackRequest> & { cursor?: string }): boolean {
   if (args.full === true) return false;
   const carried = (value: unknown) => value !== undefined && value !== null;
-  if (carried(args.cursor) || carried(args.append) || carried(args.keyword) || carried(args.rootId) ||
+  const carriedText = (value: string | undefined) => typeof value === 'string' && value.trim() !== '';
+  if (carriedText(args.cursor) || carriedText(args.keyword) || carried(args.rootId) ||
     carried(args.position) || carried(args.startSec) || carried(args.endSec) ||
     carried(args.color) || carried(args.fontSize) || carried(args.mode)) {
     return false;
