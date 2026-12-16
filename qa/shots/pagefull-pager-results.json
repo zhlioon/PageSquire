@@ -1,0 +1,72 @@
+[
+  {
+    "id": "big-sources-show-feedback",
+    "pass": true,
+    "detail": "items=[\"视频评论【引用1】千条评论视频（视频评论）千条覆盖说明 · 进入上下文查看已读取\"]"
+  },
+  {
+    "id": "big-page1-200-records",
+    "pass": true,
+    "detail": "page1 原文条数=200 含原文199=true 含原文200=false"
+  },
+  {
+    "id": "big-indicator-page1",
+    "pass": true,
+    "detail": "indicator=第 1 / 5 页"
+  },
+  {
+    "id": "big-first-page-prev-disabled",
+    "pass": true,
+    "detail": "prev=true next=false"
+  },
+  {
+    "id": "big-page2-scroll-top",
+    "pass": true,
+    "detail": "scrollTop=0 indicator=第 2 / 5 页"
+  },
+  {
+    "id": "big-last-page-next-disabled",
+    "pass": true,
+    "detail": "indicator=第 5 / 5 页 next=true 含原文999=true 含原文799=false"
+  },
+  {
+    "id": "big-copy-all-1000",
+    "pass": true,
+    "detail": "clipLen=32682 expectedLen=30681 equal=true"
+  },
+  {
+    "id": "big-escape-back-to-sources",
+    "pass": true,
+    "detail": "layerGone=true sourcesBack=true"
+  },
+  {
+    "id": "switch-session-materials-not-crossed",
+    "pass": true,
+    "detail": "items=[\"视频评论【引用1】八十条评论视频（视频评论）八十条覆盖说明 · 进入上下文查看已\"]"
+  },
+  {
+    "id": "small-no-pager-controls",
+    "pass": true,
+    "detail": "controls=[0,0,0]"
+  },
+  {
+    "id": "small-text-identical",
+    "pass": true,
+    "detail": "equal=true len=2297/2297"
+  },
+  {
+    "id": "small-copy-all-80",
+    "pass": true,
+    "detail": "equal=true"
+  },
+  {
+    "id": "sub-sources-show-subtitle",
+    "pass": true,
+    "detail": "items=[\"视频字幕 · 已引入（中文（自动生成））【引用1】分段浏览字幕视频（视频字幕）字幕 3 条 · 45 字符 · 进入上下\"]"
+  },
+  {
+    "id": "sub-fulltext-opens",
+    "pass": true,
+    "detail": "head=[00:00]字幕行1[00:05]字幕行2[00:10]字幕行3"
+  }
+]

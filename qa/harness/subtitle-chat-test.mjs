@@ -184,9 +184,11 @@ try {
   // ---------- S4. 仅字幕空会话不被「新对话」清理 ----------
   await p.getByTestId('btn-new-chat').click();
   await p.waitForTimeout(600);
+  // 路 C：字幕在独立键 ps.sub.<会话id>（会话记录仍在即视为未被清理；旧内联回落一并检查）
   const alive = await ctrl.evaluate(async () => {
     const s = (await chrome.storage.local.get('ps.s.subchat-only'))['ps.s.subchat-only'];
-    return !!s?.subtitleSource;
+    const sub = (await chrome.storage.local.get('ps.sub.subchat-only'))['ps.sub.subchat-only'];
+    return !!s && (!!sub || !!s?.subtitleSource);
   });
   rec.record('S4-subtitle-only-session-kept', alive, '新对话后 ps.s.subchat-only 仍在');
   await p.close();
@@ -224,8 +226,14 @@ try {
       let stored = null;
       for (let i = 0; i < 50 && !stored; i++) {
         await p3.waitForTimeout(500);
+        // 路 C：字幕在独立键 ps.sub.<会话id>（旧内联字段作为未搬家旧数据的回落一并检查）
         stored = await ctrl.evaluate(async ({ url, t0 }) => {
           const all = await chrome.storage.local.get(null);
+          for (const k of Object.keys(all)) {
+            if (!k.startsWith('ps.sub.')) continue;
+            const sub = all[k];
+            if (sub?.url?.includes(url) && sub.fetchedAt > t0 && sub.lines > 0) return sub;
+          }
           for (const k of Object.keys(all)) {
             if (!k.startsWith('ps.s.')) continue;
             const sub = all[k]?.subtitleSource;
