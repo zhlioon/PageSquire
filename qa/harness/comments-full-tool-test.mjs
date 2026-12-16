@@ -666,6 +666,8 @@ async function test(id, fn) {
 }
 
 // ---- 用例 9：不带 full 的普通评论读取行为不变 ----
+// 路 D 后「只传 kind=comments」是整体读取入口；普通 mixed 读取需显式带 order、count
+// （与缺省值相同），本用例用显式参数钉住普通读取路径与基线逐字一致。
 {
   const sessionId = 'cf9';
   setupSession(sessionId, '看看评论');
@@ -680,7 +682,7 @@ async function test(id, fn) {
   turnHandler = (body) => {
     if (isSummarizeRequest(body)) return chatAnswer('笔记：忽略。');
     const toolRounds = (body.messages ?? []).filter((m) => m.role === 'tool').length;
-    if (toolRounds === 0) return chatTool('read_video_feedback', { kind: 'comments' }, 'call_cf9_a');
+    if (toolRounds === 0) return chatTool('read_video_feedback', { kind: 'comments', order: 'mixed', count: 100 }, 'call_cf9_a');
     seenReceipt = lastToolReceipt(body);
     return chatAnswer('CF9_DONE');
   };

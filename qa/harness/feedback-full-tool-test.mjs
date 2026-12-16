@@ -389,6 +389,8 @@ async function test(id, fn) {
 }
 
 // ---- 用例 5：comments + full=true 走真实评论读全路径（分发到 runCommentsFullRead）----
+// 路 D 后显式 full=true 一批读完且放得下时原文直给：本用例夹具两通道一次到头（0 条评论），
+// 回执为「已读全」说明头＋coverage＋原文区说明（不再走批次笔记归并的最终证据）。
 {
   const sessionId = 'ff5';
   setupSession(sessionId, '把全部评论都读一遍');
@@ -405,13 +407,14 @@ async function test(id, fn) {
     return chatAnswer('FF5_DONE');
   };
   requestIdx = 0;
-  await test('comments-full-分发到评论读全并返回最终证据', async () => {
+  await test('comments-full-分发到评论读全且一批读完放得下时原文直给', async () => {
     requireCapable();
     const res = await runTurn(sessionId, pageCtx);
     assert.equal(res.terminal.type, 'done');
-    assert.ok(seenReceipt.includes('【评论全量读取｜读全白盒视频'), `评论读全证据抬头：${seenReceipt.slice(0, 200)}`);
-    assert(seenReceipt.includes('已读完主评论热门与近期两路（共 0 条）'), `夹具两通道一次到头：${seenReceipt.slice(0, 300)}`);
-    assert(seenReceipt.includes('不保证等于站点统计的总数'), '证据应交代读全口径');
+    assert.ok(seenReceipt.includes('【已读全｜读全白盒视频'), `读全直给抬头：${seenReceipt.slice(0, 200)}`);
+    assert(seenReceipt.includes('共读取主评论 0 条、楼中楼回复 0 条'), `夹具两通道一次到头（0 条）：${seenReceipt.slice(0, 300)}`);
+    assert(seenReceipt.includes('以下为全部原文'), '直给回执应说明以下为原文');
+    assert(seenReceipt.includes('不保证等于站点统计的总数'), 'coverage 应交代读全口径');
     assert.ok(biliCalls > 0, `应发出B站请求（view/nav/主评论两通道），实际 ${biliCalls}`);
     const snapshot = localStore.get(`ps.fb.${sessionId}`)?.at(-1);
     assert.ok(snapshot, '评论读全快照应落盘');
@@ -436,8 +439,10 @@ async function test(id, fn) {
   }
   // 实测首轮请求固定开销约 5560 token（系统提示＋工具定义＋问题；长文轮新增系统提示指引一句与
   // read_chat_reference 的 chapter 参数说明后约 +510），取刚好放得下的窄预算。约束轮是携带全部
-  // 块笔记的最终证据轮：6000 档该轮已超限报「超出模型可用输入预算」，6300 档实测刚好通过。
-  const narrowLimits = { contextWindow: 9_000, maxInputTokens: 6300, maxOutputTokens: 512 };
+  // 块笔记的最终证据轮：6000 档该轮已超限报「超出模型可用输入预算」。路 D 后系统提示与工具
+  // 描述写明整体读取指引，固定开销再增约 80 字：6300 档最终证据放不下、被归并摘要与回执压缩
+  // 掩盖，6900 档实测刚好通过（原文 240 条仍远放不下，分块摘要的用例意图不变）。
+  const narrowLimits = { contextWindow: 12_000, maxInputTokens: 6900, maxOutputTokens: 512 };
   // 覆盖默认配置：本用例需要窄预算
   const originalProfiles = localStore.get('ps.modelProfiles.local');
   const originalMeta = localStore.get('ps.modelProfiles.meta');
