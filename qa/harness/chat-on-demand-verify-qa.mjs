@@ -220,7 +220,7 @@ async function runTurn(sessionId, text, handler, { pageCtx = biliPageCtx, stamp 
     ...(terminal.note ? { note: terminal.note } : {}),
     ...(terminal.search ? { search: terminal.search } : {}),
   });
-  return { terminal, requests: outgoing.slice(startIdx).map((r) => r.body), newBiliHits: biliHits - startBili };
+  return { terminal, requests: outgoing.slice(startIdx).map((r) => r.body), newBiliHits: biliHits - startBili, mid };
 }
 
 // ---- 结构判定辅助（按两种协议的真实形态判断，不做字符串猜测）----
@@ -608,8 +608,12 @@ async function measureExceptions() {
       pageCtx: { isBili: false, title: '搜索页', url: 'https://example.invalid/news' },
       stamp: { title: '搜索页', url: 'https://example.invalid/news', text: '', mode: 'failed' },
     });
-    assert(res1.terminal.search?.output?.length, 'EX5a turn1 must persist search.output');
-    const storedOutputJsonChars = JSON.stringify(res1.terminal.search.output).length;
+    // 路 C：原始记录先于 done 落盘到 ps.srch.<会话id>[mid]；消息上的 output 恒为空、queries 随行
+    const srchRecord = localStore.get('ps.srch.qa5')?.[res1.mid];
+    assert(Array.isArray(srchRecord) && srchRecord.length > 0, 'EX5a turn1 must persist search.output（ps.srch.<会话id>[mid]）');
+    assert.equal(res1.terminal.search?.output?.length, 0, 'EX5a turn1 消息上的 search.output 必须恒为空');
+    assert((res1.terminal.search?.queries ?? []).includes('page squire qa'), 'EX5a turn1 消息应携带 queries 供每轮历史清单');
+    const storedOutputJsonChars = JSON.stringify(srchRecord).length;
     const res2 = await runTurn('qa5', '追问：刚才的结论再展开一点。', () => chatAnswerFallbackForResponses(), {
       pageCtx: { isBili: false, title: '搜索页', url: 'https://example.invalid/news' },
       stamp: { title: '搜索页', url: 'https://example.invalid/news', text: '', mode: 'failed' },
@@ -661,7 +665,7 @@ async function measureExceptions() {
       pageCtx: { isBili: false, title: '搜索页B', url: 'https://example.invalid/news-b' },
       stamp: { title: '搜索页B', url: 'https://example.invalid/news-b', text: '', mode: 'failed' },
     });
-    const storedChars = JSON.stringify(res1.terminal.search?.output ?? []).length;
+    const storedChars = JSON.stringify(localStore.get('ps.srch.qa6')?.[res1.mid] ?? []).length;
     const res2 = await runTurn('qa6', '追问：再说说细节。', () => responsesAnswer('EX5B_T2_ANSWER'), {
       pageCtx: { isBili: false, title: '搜索页B', url: 'https://example.invalid/news-b' },
       stamp: { title: '搜索页B', url: 'https://example.invalid/news-b', text: '', mode: 'failed' },

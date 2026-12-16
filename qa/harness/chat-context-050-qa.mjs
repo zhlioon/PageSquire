@@ -44,6 +44,7 @@ export {
   saveModelProfile,
   settingsFromProfile,
 } from './src/shared/model-profiles';
+export { getSubtitleSource, getSessionFeedback } from './src/shared/storage';
 export { catalogModelLimits } from './src/shared/model-presets';
 `,
     resolveDir: root,
@@ -78,6 +79,8 @@ const {
   appendMessage,
   editUserMessageAndRegenerate,
   getSession,
+  getSubtitleSource,
+  getSessionFeedback,
   replaceMessageByMid,
   getModelProfiles,
 } = mod;
@@ -887,7 +890,7 @@ await test('B7-bug-probe-oversized-then-tool', 'P1-4 复测与挑刺：超长输
   assert(round1System.includes('已缓存 1 条字幕'), '续答轮 system 目录应反映新写入的 subtitleSource');
   assertAllRequestsWithinLimits(res2.requests, tightLimits);
   const sess2 = await getSession('qa');
-  assert(sess2.subtitleSource?.text.includes('实测数值为 99'), '持久化会话应保存新拉取的 subtitleSource');
+  assert((await getSubtitleSource('qa'))?.text.includes('实测数值为 99'), '持久化会话应保存新拉取的 subtitleSource（ps.sub.<id>）');
   assert.equal(sess2.messages[0].content, longPrompt2, '更新持久化 session 后，原超长用户输入仍必须完整无损');
 });
 
@@ -969,7 +972,7 @@ await test('C8-subtitle-boundary-priority', '字幕切点优先级：章节边�
     pageCtx: { isBili: true, title: '章节透传', url: BASE_URL, bili: { bvid: BV, page: 1 } },
   });
   assert.equal(chRes.terminal.type, 'done');
-  const savedSub = (await getSession('qa')).subtitleSource;
+  const savedSub = await getSubtitleSource('qa');
   assert.equal(savedSub?.chapters?.length, 2, 'B站 view_points 必须解析并保存到 subtitleSource.chapters');
   assert.equal(savedSub.chapters[1].from, 100);
 });
@@ -1419,14 +1422,14 @@ await test('D14-edit-old-turn-branch-isolation', '编辑旧问题并重生成：
   // 第 1 轮：拉 subtitleSource
   const r1 = await runTurn('第一轮看视频字幕', (_b, i) => i === 0 ? chatTool('import_subtitle', { scope: 'full' }, 'd14_1') : chatAnswer('第一轮答复完毕'), { pageCtx: biliCtx });
   assert.equal(r1.terminal.type, 'done');
-  assert((await getSession('qa')).subtitleSource, '第1轮后应有 subtitleSource');
+  assert(await getSubtitleSource('qa'), '第1轮后应有 subtitleSource（ps.sub.<id>）');
   await new Promise((r) => setTimeout(r, 15)); // 确保第 2 轮真实时间戳晚于第 1 轮 subtitleSource.fetchedAt
 
   // 第 2 轮：拉 videoFeedback
   const r2 = await runTurn('第二轮看评论区', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments' }, 'd14_2') : chatAnswer('第二轮答复完毕'), { pageCtx: biliCtx });
   assert.equal(r2.terminal.type, 'done');
-  const sAfter2 = await getSession('qa');
-  assert(sAfter2.subtitleSource && sAfter2.videoFeedback?.length === 1);
+  assert(await getSubtitleSource('qa') && (await getSessionFeedback('qa')).length === 1,
+    '第2轮后字幕与一份弹幕快照均应已落盘（ps.sub./ps.fb.）');
 
   // 编辑第 2 轮问题（index = 2）并重生成
   const edit2 = await runTurn('改写第二轮：只谈字幕主题不看评论', () => chatAnswer('改写第二轮新答复'), { pageCtx: biliCtx, editIndex: 2 });
@@ -1436,18 +1439,18 @@ await test('D14-edit-old-turn-branch-isolation', '编辑旧问题并重生成：
   assert(!edit2Txt.includes('D14_SUB'), '保留的 subtitleSource 不得自动重发正文');
   assert(!edit2Txt.includes('视频评论'), '第2轮失效分支拉取的 videoFeedback 不得进入新请求目录');
   assert(!edit2Txt.includes('第二轮看评论区') && !edit2Txt.includes('第二轮答复完毕'), '第2轮旧问答应被替换');
-  const sAfterEdit2 = await getSession('qa');
-  assert(sAfterEdit2.subtitleSource, '持久化会话应保留第1轮 subtitleSource');
-  assert(!sAfterEdit2.videoFeedback?.length, '持久化会话应清除第2轮失效 videoFeedback');
+  assert(await getSubtitleSource('qa'), '持久化会话应保留第1轮 subtitleSource（ps.sub.<id>）');
+  assert.equal((await getSessionFeedback('qa')).length, 0, '持久化会话应清除第2轮失效 videoFeedback（ps.fb.<id> 已清）');
 
   // 重新拉一次第 2 轮 videoFeedback，然后编辑第 1 轮问题（index = 0）并重生成
   await runTurn('第三轮再看评论', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments' }, 'd14_3') : chatAnswer('第三轮答复'), { pageCtx: biliCtx });
-  assert((await getSession('qa')).videoFeedback?.length === 1);
+  assert((await getSessionFeedback('qa')).length === 1);
 
   // 确认第 1 轮 user message 的 ts <= subtitleSource.fetchedAt（真实情况下 user 先发消息再调工具）
   const sBeforeEdit1 = await getSession('qa');
-  assert(sBeforeEdit1.messages[0].ts <= sBeforeEdit1.subtitleSource.fetchedAt,
-    `前提校验：第1轮消息ts(${sBeforeEdit1.messages[0].ts})应 <= subtitleSource.fetchedAt(${sBeforeEdit1.subtitleSource.fetchedAt})`);
+  const subBeforeEdit1 = await getSubtitleSource('qa');
+  assert(sBeforeEdit1.messages[0].ts <= subBeforeEdit1.fetchedAt,
+    `前提校验：第1轮消息ts(${sBeforeEdit1.messages[0].ts})应 <= subtitleSource.fetchedAt(${subBeforeEdit1.fetchedAt})`);
 
   const edit1 = await runTurn('重写第一轮：改聊别的话题', () => chatAnswer('全新第一轮答复'), {
     pageCtx: { isBili: false, title: '普通页', url: 'https://example.invalid/new' },
@@ -1459,8 +1462,8 @@ await test('D14-edit-old-turn-branch-isolation', '编辑旧问题并重生成：
   assert(!edit1Txt.includes('视频评论'), '编辑第1轮后，后续拉取的 videoFeedback 必须清除');
   assert(!edit1Txt.includes('第一轮答复完毕') && !edit1Txt.includes('改写第二轮'), '后续全部问答必须清除');
   const sAfterEdit1 = await getSession('qa');
-  assert.equal(sAfterEdit1.subtitleSource, undefined);
-  assert.equal(sAfterEdit1.videoFeedback, undefined);
+  assert.equal(await getSubtitleSource('qa'), undefined);
+  assert.equal(localStore.get('ps.fb.qa'), undefined);
   assert.equal(sAfterEdit1.messages.length, 2);
 });
 
@@ -1506,7 +1509,7 @@ await test('D15-legacy-truncated-subtitle-refetch', '旧截断字幕缓存重取
     return chatAnswer('结尾是 LEG_TAIL_499');
   }, { pageCtx: biliCtx });
   assert.equal(okRefetch.terminal.type, 'done');
-  assert.equal((await getSession('qa')).subtitleSource.truncated, false, '重取成功后会话缓存 truncated 应更新为 false');
+  assert.equal((await getSubtitleSource('qa'))?.truncated, false, '重取成功后字幕缓存 truncated 应更新为 false（ps.sub.<id>）');
 
   // 2) 重取失败（大窗口查后续/全文）→ 说明失败原因 + 旧缓存覆盖范围与缺失范围
   onBiliRequest = (url) => {
@@ -2319,10 +2322,10 @@ await test('D17-6-legacy-snapshot-without-pending-field', '⑥升级前旧快照
   assert(first.ids.length >= 1, '首批应送达部分评论');
 
   // 模拟升级前的旧快照：抹掉新字段
-  const sess = localStore.get('ps.s.qa');
-  assert(sess?.videoFeedback?.length, '快照应已落盘');
-  for (const item of sess.videoFeedback) if (item.comments) delete item.comments.pendingIds;
-  localStore.set('ps.s.qa', sess);
+  const fb = localStore.get('ps.fb.qa');
+  assert(Array.isArray(fb) && fb.length, '快照应已落盘（ps.fb.<id>）');
+  for (const item of fb) if (item.comments) delete item.comments.pendingIds;
+  localStore.set('ps.fb.qa', fb);
 
   // 续读按「没有已知的未送完」处理：只提供新增（13..20），绝不能把已提供过的（乃至没提供过的旧条目）当成未送完重吐
   const newIds = Array.from({ length: 8 }, (_, i) => `hh_${13 + i}`);
@@ -2514,7 +2517,7 @@ await test('D17-11-fabricated-cursor-no-append', '⑪只带编造游标（不带
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
   const first = await runReadTurn('读一下评论', pageCtx, 'f3', { kind: 'comments', order: 'hot', count: 12 });
   assert(first.ids.length >= 1 && first.ids.length < 12, `首批应部分送达，实际送达 ${first.ids.length} 条`);
-  const snapshotBefore = localStore.get('ps.s.qa').videoFeedback;
+  const snapshotBefore = localStore.get('ps.fb.qa');
   const requestsBefore = biliRequests.length;
 
   const t = await runReadTurn('接着读', pageCtx, 'f3_c', { kind: 'comments', cursor: FABRICATED_CURSOR });
@@ -2524,7 +2527,7 @@ await test('D17-11-fabricated-cursor-no-append', '⑪只带编造游标（不带
   assert.equal(t.receipts[0].trim(), '这批原文的游标已失效，请重新读取所需的弹幕或评论；要接着上次的进度读取，请以 append=true（不带游标）调用本工具。',
     `失效回执应只含该句、不带原文与游标: ${t.receipts[0]}`);
   assert.equal(biliRequests.length - requestsBefore, 0, '失效游标不取新批（本轮 B 站请求数为 0）');
-  assert.deepEqual(localStore.get('ps.s.qa').videoFeedback, snapshotBefore, '失效游标不改动快照');
+  assert.deepEqual(localStore.get('ps.fb.qa'), snapshotBefore, '失效游标不改动快照');
   assert.equal(t.ids.length, 0, '失效游标不提供任何原文');
 
   // 随后 append=true 能从上次没送完处接着读
@@ -2624,7 +2627,7 @@ export const instanceId = 'guest-note';
     assert(txt.includes('登录 B 站后可读取全部'), '回执应说明登录后可读取全部');
     assert(txt.includes('请向用户明确说明这一点'), '回执应带转述指令');
     // 快照：coverage/warnings 都不含指令（它们会显示给用户）；guest 标记为 true
-    const snap = localStore.get('ps.s.qa').videoFeedback.at(-1);
+    const snap = (localStore.get('ps.fb.qa') ?? []).at(-1);
     assert.ok(!snap.coverage.includes('请向用户明确说明'), `快照 coverage 不得包含指令: ${snap.coverage}`);
     assert.ok(snap.warnings.every((w) => !w.includes('请向用户明确说明')), `快照 warnings 不得包含指令: ${snap.warnings.join(' | ')}`);
     assert.equal(snap.guest, true, 'guest 标记应为 true');

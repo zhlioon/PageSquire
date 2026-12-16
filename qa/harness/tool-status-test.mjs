@@ -364,12 +364,14 @@ customElements.define('bwp-video', BwpVideo);
 
   // ---------- T2 终答为回喂轮文字、字幕源落盘、气泡消失 ----------
   const { ai: t2Ai, s: t2S } = await waitAnswer(Q1, 30000);
+  // 路 C：字幕落盘在 ps.sub.<会话id>，不再挂在会话记录上
+  const t2Sub = t2S ? await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.sub.' + id))['ps.sub.' + id] ?? null, t2S.id) : null;
   const t2Snap = await snapshot();
   const t2ToolMsg = captured.some((r) => Array.isArray(r?.messages) && r.messages.some((m) => m.role === 'tool'));
   rec.record(
     'T2-restored-after-tool',
-    !!t2Ai && !t2Ai.error && (t2Ai.content ?? '').includes('MRKT2') && t2S?.subtitleSource?.lines === 40 && !t2Snap.streaming && t2ToolMsg,
-    `final=${t2Ai ? (t2Ai.error ? `错误:${t2Ai.error}` : 'ok') : '缺失'} sub=${t2S?.subtitleSource ? `${t2S.subtitleSource.lines}条` : '未落盘'} 回喂轮=${t2ToolMsg ? '已到' : '未到'} 气泡=${t2Snap.streaming ? '仍在' : '已消失'}`,
+    !!t2Ai && !t2Ai.error && (t2Ai.content ?? '').includes('MRKT2') && t2Sub?.lines === 40 && !t2Snap.streaming && t2ToolMsg,
+    `final=${t2Ai ? (t2Ai.error ? `错误:${t2Ai.error}` : 'ok') : '缺失'} sub=${t2Sub ? `${t2Sub.lines}条` : '未落盘'} 回喂轮=${t2ToolMsg ? '已到' : '未到'} 气泡=${t2Snap.streaming ? '仍在' : '已消失'}`,
   );
 
   // ================= T3 中途停止不残留（含 C：停止后旧流不再回喂） =================

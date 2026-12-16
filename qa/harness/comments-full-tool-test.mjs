@@ -297,10 +297,10 @@ async function test(id, fn) {
     assert(evidenceReceipt.includes('第 1 批') && evidenceReceipt.includes('批笔记1'), '证据含第 1 批笔记');
     assert(evidenceReceipt.includes('第 2 批') && evidenceReceipt.includes('批笔记2'), '证据含第 2 批笔记');
     assert(evidenceReceipt.includes('不保证等于站点统计的总数'), '证据交代读全口径');
-    const session = localStore.get(`ps.s.${sessionId}`);
-    const fullSnapshots = (session.videoFeedback ?? []).filter((item) => item.key === `comments-full:${AID}`);
-    assert.equal(fullSnapshots.length, 1, `同 key 只保留一份读全快照，实际 ${session.videoFeedback?.length}`);
-    const snapshot = session.videoFeedback.at(-1);
+    const snapshots = localStore.get('ps.fb.' + sessionId) ?? [];
+    const fullSnapshots = snapshots.filter((item) => item.key === `comments-full:${AID}`);
+    assert.equal(fullSnapshots.length, 1, `同 key 只保留一份读全快照，实际 ${snapshots.length}`);
+    const snapshot = snapshots.at(-1);
     assert.equal(snapshot.key, `comments-full:${AID}`);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.readCount, 520);
@@ -319,7 +319,7 @@ async function test(id, fn) {
     is_end: isEnd, next: isEnd ? '' : String(offset + 1),
     replies: Array.from({ length: 20 }, (_, i) => {
       const id = offset * 20 + i + 1;
-      const previews = Array.from({ length: 12 }, (_, k) => replyComment(60000 + id * 12 + k, id));
+      const previews = Array.from({ length: 209 }, (_, k) => replyComment(60000 + id * 209 + k, id));
       return mainComment(id, 1, 0, previews);
     }),
   });
@@ -339,7 +339,7 @@ async function test(id, fn) {
   };
   requestIdx = 0;
   const res2 = await runTurn(sessionId, pageCtx);
-  await test('cf2-单批新增3120条超留存上限：被裁掉的原文也全部进过摘要', () => {
+  await test('cf2-单批新增50400条超留存保险丝：被裁掉的原文也全部进过摘要', () => {
     requireCapable();
     assert.equal(res2.terminal.type, 'done', `应正常收尾：${res2.terminal.message ?? ''}`);
     const texts = [];
@@ -347,17 +347,17 @@ async function test(id, fn) {
       for (let i = 0; i < 20; i++) {
         const id = p * 20 + i + 1;
         texts.push(`主评论${id}`);
-        for (let k = 0; k < 12; k++) texts.push(`回复${60000 + id * 12 + k}`);
+        for (let k = 0; k < 209; k++) texts.push(`回复${60000 + id * 209 + k}`);
       }
     }
     const allPayload = summarizePayloads.join('\n');
     assert.ok(summarizePayloads.length >= 2, `超预算应分块摘要，实际 ${summarizePayloads.length} 次`);
     const missing = texts.filter((text) => !allPayload.includes(text));
     assert.deepEqual(missing.slice(0, 5), [], `每条新增记录（含被裁掉的）都进过摘要，缺失 ${missing.length} 条`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
-    assert.equal(snapshot.readCount, 3120, '累计读取数不随裁剪减少');
-    assert.equal(snapshot.records.length, 3000, '快照只保留 3000 条原文');
-    assert(snapshot.warnings.some((text) => text.includes('最早的 120 条原文已丢弃')));
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).at(-1);
+    assert.equal(snapshot.readCount, 50400, '累计读取数不随裁剪减少');
+    assert.equal(snapshot.records.length, 50000, '快照只保留 50000 条原文（路C 留存保险丝）');
+    assert(snapshot.warnings.some((text) => text.includes('最早的 400 条原文已丢弃')));
     assert(snapshot.coverage.includes('回复仍保留所属主评论原文'));
     assert(evidenceReceipt.includes('块笔记'), '最终证据带本批笔记');
   });
@@ -424,7 +424,7 @@ async function test(id, fn) {
     const top1 = (allPayload.match(/顶\n所属主评论 1：/g) ?? []).length;
     const top2 = (allPayload.match(/顶\n所属主评论 2：/g) ?? []).length;
     assert.ok(top1 >= 1 && top2 >= 1, `两楼的「顶」应各自成行，楼1 ${top1} 行、楼2 ${top2} 行`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).at(-1);
     assert.equal(snapshot.full.notes.length, summarizePayloads.length, '每块各存一条笔记');
     assert(snapshot.full.notes[0].label.includes('楼中楼第 1'), `块标签按评论口径：${snapshot.full.notes[0].label}`);
     assert(snapshot.complete, true);
@@ -472,7 +472,7 @@ async function test(id, fn) {
     assert(summarizeQuestions[0].includes('观众对结局的讨论'), '首批摘要带真实问题');
     assert(summarizeQuestions[1].includes('观众对结局的讨论'), '续读摘要沿用首次读全的问题');
     assert(!summarizeQuestions[1].includes('用户的问题：继续'), '不能把「继续」当摘要问题');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).at(-1);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.full.question, '这个视频里观众对结局的讨论有哪些');
   });
@@ -528,7 +528,7 @@ async function test(id, fn) {
     assert(throttleReceipt.includes('不要立刻重试'));
     assert(throttleReceipt.indexOf('append=true') === throttleReceipt.lastIndexOf('append=true'), '参数提示只出现在最后的提示里');
     assert.equal(resumeReceipt.includes('【评论全量读取｜评论读全白盒视频'), true, '用户「继续」后按回执提示续读并得到证据');
-    const resumed = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
+    const resumed = (localStore.get('ps.fb.' + sessionId) ?? []).at(-1);
     assert.equal(resumed.complete, true);
     assert.equal(resumed.comments.threads['1'].readCount, 40);
     assert.equal(resumed.readCount, 42);
@@ -639,7 +639,7 @@ async function test(id, fn) {
     if (toolRounds === 0) return chatTool('read_video_feedback', { kind: 'comments', full: true }, 'call_cf8_a');
     if (toolRounds === 1) {
       phase = 1;
-      const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
+      const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).at(-1);
       cursorValue = JSON.stringify([snapshot.key, snapshot.fetchedAt]).slice(0, -1) + ',';
       return chatTool('read_video_feedback', { kind: 'comments', rootId: '1' }, 'call_cf8_b');
     }
@@ -695,7 +695,7 @@ async function test(id, fn) {
     assert(seenReceipt.includes('按热门与近期混合排序'), `回执保留基线覆盖文案：${seenReceipt.slice(0, 200)}`);
     assert(seenReceipt.includes('[评论 '), '回执带原文样本行');
     assert(!seenReceipt.includes('未登录') && !seenReceipt.includes('请向用户明确说明'), `登录态未知时回执不带未登录事实或指令：${seenReceipt.slice(0, 200)}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).at(-1);
     assert.equal(snapshot.key, `comments:${AID}:mixed`);
     assert.equal(snapshot.full, undefined, '普通读取不写读全状态');
     assert.equal(snapshot.readCount, 100);
@@ -747,7 +747,7 @@ async function test(id, fn) {
     assert(evidenceReceipt.includes('已读到的主评论下面的楼中楼已读完'), '楼中楼描述限定为已读主评论之下');
     assert(evidenceReceipt.includes('请基于已读内容作答并如实说明缺口'), '证据带如实说明缺口的指示');
     assert(!/（续读参数：[^）]*）/.test(evidenceReceipt.slice(0, Math.max(0, evidenceReceipt.indexOf('读全指')))), '证据开头段不出现内部参数');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).at(-1);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.truncated, true);
     assert.deepEqual(snapshot.full.laneAbandoned, ['hot']);
@@ -808,7 +808,7 @@ async function test(id, fn) {
     assert.ok(evidenceReceipt.includes('B站当前未登录，只读到未登录状态下可读的全部评论'), `最终证据抬头应限定到未登录可读范围：${evidenceReceipt.slice(0, 260)}`);
     assert.ok(!evidenceReceipt.includes('已读完主评论热门与近期两路'), '未登录最终证据不得声称两路读完');
     assert.ok(evidenceReceipt.includes('站点统计该视频共 800 条评论'), '最终证据保留站点统计总数');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.at(-1);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).at(-1);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.readCount, 42);
     // coverage 只写事实（界面显示），转述指令不进快照（coverage/warnings 都会显示给用户），

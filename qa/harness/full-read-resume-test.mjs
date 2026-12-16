@@ -319,7 +319,7 @@ async function test(id, fn) {
   const turn2 = await runTurn(sessionId, pageCtxDan);
   segAfterTurn2 = segCalls.length;
   const afterTurn2 = (() => {
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `danmaku-full:${CID_DAN}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `danmaku-full:${CID_DAN}`);
     return { done: snapshot.full.doneUnits.length, batches: snapshot.full.batches, question: snapshot.full.question };
   })();
   addUserMessage(sessionId, '继续', 3000);
@@ -347,13 +347,13 @@ async function test(id, fn) {
     assert.equal(afterTurn2.question, '把整个视频的弹幕都读全', 'full.question 应保持首次读全时的问题');
     assert.ok(summarizeQuestions.every((q) => q.includes('把整个视频的弹幕都读全')), '续读批次的摘要沿用首次读全的问题');
     assert(!summarizeQuestions.some((q) => q.includes('用户的问题：继续')), '不能把「继续」当摘要问题');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `danmaku-full:${CID_DAN}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `danmaku-full:${CID_DAN}`);
     assert.equal(snapshot.complete, true);
   });
   await test('dan-自动续读读到完成-最终证据带说明且回复是模型文字', () => {
     assert.equal(turn3.terminal.type, 'done', `轮3 应正常收尾：${turn3.terminal.message ?? ''}`);
     assert.equal(segCalls.length, 60, `三批恰好读完 60 段，实际 ${segCalls.length}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `danmaku-full:${CID_DAN}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `danmaku-full:${CID_DAN}`);
     assert.equal(snapshot.complete, true, '自动续读应一路读到完成');
     assert.ok(finalReceipt, '应捕获最终证据回执');
     assert(finalReceipt.startsWith(AUTO_RESUME_NOTICE), `最终证据最前应带自动续读说明：${finalReceipt.slice(0, 120)}`);
@@ -403,7 +403,7 @@ async function test(id, fn) {
       `append=false 应与不带 append 相同从断点续读：实际 ${JSON.stringify(turn2Segments)}`);
     assert.ok(finalReceipt, '应捕获最终证据回执');
     assert(finalReceipt.startsWith(AUTO_RESUME_NOTICE), 'append=false 属于自动续读，最终证据最前应带说明');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `danmaku-full:${CID_DAN}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `danmaku-full:${CID_DAN}`);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.full.batches, 2, 'batches 应续接为 2');
   });
@@ -443,7 +443,7 @@ async function test(id, fn) {
     assert.ok(finalReceipt, '应捕获最终证据回执');
     assert(!finalReceipt.includes(AUTO_RESUME_NOTICE), '模型自己带 append=true 时不加自动续读说明');
     assert(finalReceipt.startsWith('【弹幕全量读取｜'), `回执应保持既有结构（以标题行开头）：${finalReceipt.slice(0, 120)}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `danmaku-full:${CID_DAN}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `danmaku-full:${CID_DAN}`);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.full.batches, 2);
   });
@@ -473,7 +473,7 @@ async function test(id, fn) {
     assert.equal(turn2.terminal.type, 'done', `轮2 应正常收尾：${turn2.terminal.message ?? ''}`);
     assert.deepEqual(segCalls, [...Array.from({ length: 6 }, (_, i) => i + 1), ...Array.from({ length: 6 }, (_, i) => i + 1)],
       '已读完的读全快照＋不带 append 应从头开始重读');
-    const snapshots = localStore.get(`ps.s.${sessionId}`).videoFeedback.filter((item) => item.key === `danmaku-full:${CID_DAN}`);
+    const snapshots = (localStore.get('ps.fb.' + sessionId) ?? []).filter((item) => item.key === `danmaku-full:${CID_DAN}`);
     assert.equal(snapshots.length, 1, '同 key 只保留一份读全快照');
     const snapshot = snapshots[0];
     assert.equal(snapshot.complete, true);
@@ -551,7 +551,7 @@ async function test(id, fn) {
   requestIdx = 0;
   const turn2 = await runTurn(sessionId, pageCtxDan);
   segAfterTurn2 = segCalls.length;
-  throttledSnapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `danmaku-full:${CID_DAN}`);
+  throttledSnapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `danmaku-full:${CID_DAN}`);
   addUserMessage(sessionId, '继续', 3000);
   requestIdx = 0;
   throttleSegment = 0;
@@ -567,7 +567,7 @@ async function test(id, fn) {
     const turn3Segments = segCalls.slice(segAfterTurn2);
     assert.deepEqual(turn3Segments, Array.from({ length: 6 }, (_, i) => i + 25),
       `被限流的快照未读完：不带 append 应从断点（第 25 段）续读，不得重取 1–24：实际 ${JSON.stringify(turn3Segments)}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `danmaku-full:${CID_DAN}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `danmaku-full:${CID_DAN}`);
     assert.equal(snapshot.complete, true);
     assert.ok(finalReceipt.startsWith(AUTO_RESUME_NOTICE), '限流快照的自动续读最终证据最前应带说明');
   });
@@ -653,7 +653,7 @@ function setupCommentFixture(mainPages, withThreads, threadPageCount) {
   mainCallsAfterTurn2 = mainCalls.length;
   threadCallsAfterTurn2 = threadCalls.length;
   const afterTurn2 = (() => {
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `comments-full:${AID_CMT}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `comments-full:${AID_CMT}`);
     return { done: snapshot.full.doneUnits.length, batches: snapshot.full.batches, question: snapshot.full.question };
   })();
   addUserMessage(sessionId, '继续', 3000);
@@ -685,7 +685,7 @@ function setupCommentFixture(mainPages, withThreads, threadPageCount) {
   });
   await test('cmt-自动续读读到完成-最终证据带说明且回复是模型文字', () => {
     assert.equal(turn3.terminal.type, 'done', `轮3 应正常收尾：${turn3.terminal.message ?? ''}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `comments-full:${AID_CMT}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `comments-full:${AID_CMT}`);
     assert.equal(snapshot.complete, true, '自动续读应一路读到完成');
     assert.equal(snapshot.full.doneUnits.length, 50);
     assert.ok(finalReceipt, '应捕获最终证据回执');
@@ -740,7 +740,7 @@ function setupCommentFixture(mainPages, withThreads, threadPageCount) {
       `append=false 应从楼清单断点（单元 22–30 → rootId 9..1）接着读：实际 ${JSON.stringify(turn2Roots)}`);
     assert.ok(finalReceipt, '应捕获最终证据回执');
     assert(finalReceipt.startsWith(AUTO_RESUME_NOTICE), 'append=false 属于自动续读，最终证据最前应带说明');
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `comments-full:${AID_CMT}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `comments-full:${AID_CMT}`);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.full.batches, 2, 'batches 应续接为 2');
   });
@@ -784,7 +784,7 @@ function setupCommentFixture(mainPages, withThreads, threadPageCount) {
     assert.ok(finalReceipt, '应捕获最终证据回执');
     assert(!finalReceipt.includes(AUTO_RESUME_NOTICE), '模型自己带 append=true 时不加自动续读说明');
     assert(finalReceipt.startsWith('【评论全量读取｜'), `回执应保持既有结构（以标题行开头）：${finalReceipt.slice(0, 120)}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `comments-full:${AID_CMT}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `comments-full:${AID_CMT}`);
     assert.equal(snapshot.complete, true);
     assert.equal(snapshot.full.batches, 2);
   });
@@ -814,7 +814,7 @@ function setupCommentFixture(mainPages, withThreads, threadPageCount) {
     assert.equal(turn1.terminal.type, 'done');
     assert.equal(turn2.terminal.type, 'done', `轮2 应正常收尾：${turn2.terminal.message ?? ''}`);
     assert.equal(mainCalls.length, mainCallsAfterTurn1 * 2, '已读完的读全快照＋不带 append 应从头重扫主评论两路');
-    const snapshots = localStore.get(`ps.s.${sessionId}`).videoFeedback.filter((item) => item.key === `comments-full:${AID_CMT}`);
+    const snapshots = (localStore.get('ps.fb.' + sessionId) ?? []).filter((item) => item.key === `comments-full:${AID_CMT}`);
     assert.equal(snapshots.length, 1, '同 key 只保留一份读全快照');
     const snapshot = snapshots[0];
     assert.equal(snapshot.complete, true);
@@ -891,7 +891,7 @@ function setupCommentFixture(mainPages, withThreads, threadPageCount) {
     // 被限流停批的快照：单元 1（楼2，点赞更高）停在第 2 页，单元 2（楼1）未开始。
     assert.deepEqual(turn2Calls, [{ root: '2', pn: 2 }, { root: '1', pn: 1 }, { root: '1', pn: 2 }],
       `被限流的快照未读完：不带 append 应从断点（楼2 第 2 页）续读且不重读已读页：实际 ${JSON.stringify(turn2Calls)}`);
-    const snapshot = localStore.get(`ps.s.${sessionId}`).videoFeedback.find((item) => item.key === `comments-full:${AID_CMT}`);
+    const snapshot = (localStore.get('ps.fb.' + sessionId) ?? []).find((item) => item.key === `comments-full:${AID_CMT}`);
     assert.equal(snapshot.complete, true);
     assert.ok(finalReceipt.startsWith(AUTO_RESUME_NOTICE), '限流快照的自动续读最终证据最前应带说明');
   });

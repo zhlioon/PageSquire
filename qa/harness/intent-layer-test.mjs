@@ -352,8 +352,16 @@ try {
   toolName = 'import_subtitle';
   await ask('把这个视频的字幕引入进来');
   const f3Reply = await waitLastAi(p, '本批提供 40 / 40 条');
-  const f3Sessions = await readSessionsMap(ctrl);
-  const f3Sub = Object.values(f3Sessions).find((s) => s.subtitleSource)?.subtitleSource;
+  // 路 C：字幕在独立键 ps.sub.<会话id>，不再挂在会话记录上
+  const f3Sub = await ctrl.evaluate(async (bv) => {
+    const all = await chrome.storage.local.get(null);
+    for (const k of Object.keys(all)) {
+      if (!k.startsWith('ps.sub.')) continue;
+      const sub = all[k];
+      if (sub?.lines === 40 && sub?.bvid === bv) return sub;
+    }
+    return null;
+  }, BVID);
   rec.record('F3-model-subtitle', !!f3Reply && !!f3Sub && f3Sub.lines === 40 && f3Sub.bvid === BVID,
     `reply=${f3Reply ? 'ok' : '缺失'} subtitle=${f3Sub ? `${f3Sub.lines}条/${f3Sub.lang}` : '未落盘'}`);
   await shot(p, 'intent-layer-03-subtitle.png');
@@ -536,7 +544,12 @@ try {
   const f13Sid = await ctrl.evaluate(async () =>
     (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'],
   );
-  const f13Sub = f13Sid ? (await readSessionsMap(ctrl))[f13Sid]?.subtitleSource : undefined;
+  const f13Sub = f13Sid ? await ctrl.evaluate(async (id) => {
+    const sub = (await chrome.storage.local.get('ps.sub.' + id))['ps.sub.' + id];
+    if (sub) return sub;
+    const rec = (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id];
+    return rec?.subtitleSource ?? null; // 未搬家的旧会话回落内联字段
+  }, f13Sid) : null;
   rec.record('F13-tool-result-feed',
     f13FinalIsAnswer && !!f13R2 && f13ToolHasSub && f13SysHasCatalog && f13SysNoRaw && !!f13Sub && f13Sub.lines === 40,
     `final=${f13Reply ? 'answer' : '缺失'} round2=${f13R2 ? '有tool轮' : '无'} toolHasSub=${f13ToolHasSub} sysHasCatalog=${f13SysHasCatalog} sysNoRaw=${f13SysNoRaw} sub=${f13Sub ? `${f13Sub.lines}条` : '未落盘'}`);

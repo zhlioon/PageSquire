@@ -291,7 +291,12 @@ customElements.define('bwp-video', BwpVideo);
     const r2 = reqs.find((r) => (r.messages ?? []).some((m) => m.role === 'tool'));
     return { r2, text: (r2?.messages ?? []).find((m) => m.role === 'tool')?.content ?? '' };
   };
-  const activeSub = async () => (await latestSession())?.subtitleSource;
+  const activeSub = async () => {
+    const s = await latestSession();
+    if (!s) return undefined;
+    const sub = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.sub.' + id))['ps.sub.' + id] ?? undefined, s.id);
+    return sub ?? s.subtitleSource; // 独立键优先，旧内联回落（未搬家的旧对话）
+  };
 
   // ================= A 组（mock LLM） =================
   const GUARD = 'BV1GUARDA1';
@@ -674,8 +679,10 @@ customElements.define('bwp-video', BwpVideo);
     const user = [...msgs].reverse().find((m) => m.role === 'user' && (m.content ?? '').includes(q.slice(0, 8)));
     const toolFed = user ? msgs.slice(msgs.indexOf(user) + 1).length > 0 && captured.some((r, i) => i >= 0 && Array.isArray(r?.messages) && (r.messages ?? []).some((m) => m.role === 'tool')) : false;
     const ok = checks(answer);
-    bTranscripts.push({ id, q, answer, sub: !!s?.subtitleSource, note });
-    rec.record(id, ok, `answer=${(answer || '（空）').slice(0, 70).replace(/\s+/g, ' ')}… sub=${s?.subtitleSource ? '已引入' : '无'} err=${ai?.error ? '有' : '无'}`);
+    const sub = s ? await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.sub.' + id))['ps.sub.' + id] ?? null, s.id) : null;
+    const subOk = !!sub || !!s?.subtitleSource;
+    bTranscripts.push({ id, q, answer, sub: subOk, note });
+    rec.record(id, ok, `answer=${(answer || '（空）').slice(0, 70).replace(/\s+/g, ' ')}… sub=${subOk ? '已引入' : '无'} err=${ai?.error ? '有' : '无'}`);
   };
   const noSubSetup = () => {
     signedBehavior = 'empty';
