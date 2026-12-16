@@ -68,5 +68,30 @@
     "id": "sub-fulltext-opens",
     "pass": true,
     "detail": "head=[00:00]字幕行1[00:05]字幕行2[00:10]字幕行3"
+  },
+  {
+    "id": "mat-a-drawer-has-own-entries",
+    "pass": true,
+    "detail": "items=[\"视频评论【引用1】隔离快照视频（视频评论）隔离覆盖说明 · \",\"视频字幕 · 已引入（中文（自动生成））【引用2】分段浏览字\"] openSub=1"
+  },
+  {
+    "id": "mat-a-citation-from-subtitle",
+    "pass": true,
+    "detail": "A 主对话 btn-citation=1（用户消息无 stamp，按钮只因字幕成立）"
+  },
+  {
+    "id": "mat-b-drawer-no-a-entries",
+    "pass": true,
+    "detail": "items=[] openSub=0"
+  },
+  {
+    "id": "mat-b-no-citation",
+    "pass": true,
+    "detail": "B 主对话 btn-citation=0（B 没有任何材料）"
+  },
+  {
+    "id": "mat-a-restored-after-switch-back",
+    "pass": true,
+    "detail": "items=2 openSub=1 btn-citation=1"
   }
 ]

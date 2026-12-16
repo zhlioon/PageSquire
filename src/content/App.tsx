@@ -132,6 +132,9 @@ import {
 } from '../shared/shortcuts';
 import { Icon, Logo } from '../shared/ui/Icon';
 
+/** 渲染期 materials 不属于当前会话时的统一空值（稳定引用，避免每帧新对象） */
+const EMPTY_SESSION_MATERIALS: SessionMaterials = {};
+
 /** A3 layer 清单：null=主对话；transcript/pagefull 返回时先回 sources */
 type LayerName = 'history' | 'sources' | 'transcript' | 'pagefull' | 'tasks';
 
@@ -215,11 +218,10 @@ export function App({ setHostPos, drainPending }: Props) {
    *  参考资料/查看全文/复制从本状态取；随活动会话切换加载，发送时增量更新 */
   const [pageStore, setPageStore] = useState<PageSourceMap>({});
   /** 当前会话的原材料（路C：字幕原文 ps.sub.<id> / 弹幕快照 ps.fb.<id>，不入会话记录）。
-   *  参考资料里的字幕行、弹幕评论条目与「查看全文」从本状态取；随活动会话切换装载，
-   *  独立键有写入（后台工具保存进度等）时经 storage 事件重新装载。切会话不清旧值——
-   *  新会话材料装载完成前沿用上一会话已装载的值（与 pageStore 同策略），避免
-   *  「视频字幕」引用按钮先出现又消失的闪烁；装载完成即以新会话数据为准。 */
-  const [materials, setMaterials] = useState<SessionMaterials>({});
+   *  状态带所属会话 id：渲染只认 sid === active.id 的结果——切换会话后、新会话材料装载
+   *  完成前（含读取失败）一律按「没有材料」渲染。宁可比作短暂没有字幕行，也不能把
+   *  上一会话的字幕/快照显示出来（串会话）；装载与存储事件监听见下方两个 effect。 */
+  const [materials, setMaterials] = useState<{ sid: string; data: SessionMaterials }>({ sid: '', data: {} });
   const [streamText, setStreamText] = useState('');
   const [searchStage, setSearchStage] = useState<'search' | 'read' | null>(null);
   /** 正在执行的工具状态文案（tool.status 端口消息驱动；null = 无工具在执行） */
@@ -1525,17 +1527,18 @@ export function App({ setHostPos, drainPending }: Props) {
   }, [sessionsReady, active?.id]);
 
   // 活动会话的原材料（路C）：随会话切换装载一次；后台工具写 ps.sub./ps.fb.（保存弹幕
-  // 读取进度、引入字幕等）时经 storage 事件重新装载，界面与存储保持一致
+  // 读取进度、引入字幕等）时经 storage 事件重新装载，界面与存储保持一致。
+  // 写入状态一律带 sid；读失败时保留旧值无害——旧值带旧 sid，不会被当成当前会话的数据渲染
   useEffect(() => {
     const sid = active?.id;
     if (!sid) {
-      setMaterials({});
+      setMaterials({ sid: '', data: {} });
       return;
     }
     let cancelled = false;
     void getSessionMaterials(sid)
       .then((m) => {
-        if (!cancelled) setMaterials(m);
+        if (!cancelled) setMaterials({ sid, data: m });
       })
       .catch(() => undefined);
     return () => {
@@ -1550,7 +1553,10 @@ export function App({ setHostPos, drainPending }: Props) {
     return onStorageChanged((changedKey) => {
       if (!keys.has(changedKey)) return;
       void getSessionMaterials(sid)
-        .then((m) => setMaterials(m))
+        .then((m) => {
+          // 只写入仍属于当前活动会话的结果：快速切换会话时，旧会话迟到的装载不得覆盖新会话
+          if (activeRef.current?.id === sid) setMaterials({ sid, data: m });
+        })
         .catch(() => undefined);
     });
   }, [sessionsReady, active?.id]);
@@ -3130,11 +3136,14 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   const msgs = active?.messages ?? [];
+  // 路 C：materials 状态带所属会话 id，只有属于当前活动会话才使用；否则按「没有材料」
+  // 渲染（切换后、装载完成前短暂没有字幕行可接受，显示别的会话的字幕/快照不可接受）
+  const activeMaterials = active && materials.sid === active.id ? materials.data : EMPTY_SESSION_MATERIALS;
   // 引用集（C3：与 SW 组装上下文同源的纯函数计算；引用编号 = 进入上下文的顺序号）。
   // R2：页面正文从页面记录（pageStore）合并，旧会话无记录时回退消息上的 stamp.text；
   // 路 C：字幕与弹幕快照从 materials（独立键装载）取，会话记录里已没有
   const sources: SourceEntry[] = active
-    ? collectSources(active.messages, active.pinnedSources ?? [], materials.subtitleSource, undefined, materials.videoFeedback, pageStore)
+    ? collectSources(active.messages, active.pinnedSources ?? [], activeMaterials.subtitleSource, undefined, activeMaterials.videoFeedback, pageStore)
     : [];
   const sourceRows: Array<{ s: SourceEntry; ref: number | null }> = [];
   {
@@ -3258,7 +3267,7 @@ export function App({ setHostPos, drainPending }: Props) {
           </details>
         )}
         {/* 来源 citation 徽标：该轮问题引用的页面（点击开 sources layer） */}
-        {!m.error && m.content && (cite?.title || materials.subtitleSource) && (
+        {!m.error && m.content && (cite?.title || activeMaterials.subtitleSource) && (
           <button class="citation" onClick={() => openLayer('sources')} data-testid="btn-citation">
             <Icon name="source" size={13} />
             {cite?.title || '视频字幕'}
@@ -4232,7 +4241,7 @@ export function App({ setHostPos, drainPending }: Props) {
                               class="reference-open"
                               data-testid="btn-open-subtitle"
                               onClick={() => {
-                                const sub = materials.subtitleSource;
+                                const sub = activeMaterials.subtitleSource;
                                 if (sub) openSubtitlePreview(sub);
                               }}
                             >

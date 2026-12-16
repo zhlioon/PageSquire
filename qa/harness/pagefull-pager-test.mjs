@@ -76,14 +76,40 @@ async function seedStorage(ctrl, activeId) {
   await writeSessionRecord(ctrl, { id: 'pf-big', title: '千条快照会话', createdAt: Date.now() - 300e3, updatedAt: Date.now() - 30e3, messages: [] });
   await writeSessionRecord(ctrl, { id: 'pf-small', title: '八十条快照会话', createdAt: Date.now() - 200e3, updatedAt: Date.now() - 20e3, messages: [] });
   await writeSessionRecord(ctrl, { id: 'pf-sub', title: '字幕会话', createdAt: Date.now() - 100e3, updatedAt: Date.now() - 10e3, messages: [] });
+  // 材料隔离用例：A 有字幕＋快照＋一组问答（用户消息不带 stamp，引用按钮只可能因字幕成立）；
+  // B 只有同名结构的问答、没有任何材料——切到 B 绝不能显示 A 的条目
+  await writeSessionRecord(ctrl, {
+    id: 'pf-mat-a', title: '材料A会话', createdAt: Date.now() - 90e3, updatedAt: Date.now() - 9e3,
+    messages: [
+      { role: 'user', content: 'A的问题', ts: 1000 },
+      { role: 'assistant', content: 'A会话的回答', ts: 1001, mid: 'pf-mat-a-m1' },
+    ],
+  });
+  await writeSessionRecord(ctrl, {
+    id: 'pf-mat-b', title: '材料B会话', createdAt: Date.now() - 80e3, updatedAt: Date.now() - 8e3,
+    messages: [
+      { role: 'user', content: 'B的问题', ts: 2000 },
+      { role: 'assistant', content: 'B会话的回答', ts: 2001, mid: 'pf-mat-b-m1' },
+    ],
+  });
   // 材料按路C 独立键播种（不经会话记录内联字段，验证主读取路径）；ps.fb.<id> 存快照数组
-  await ctrl.evaluate(async ({ big, small, sub, subId }) => {
+  await ctrl.evaluate(async ({ big, small, sub, subId, matSub, matFb }) => {
     await chrome.storage.local.set({
       'ps.fb.pf-big': [big],
       'ps.fb.pf-small': [small],
       ['ps.sub.' + subId]: sub,
+      'ps.sub.pf-mat-a': matSub,
+      'ps.fb.pf-mat-a': matFb,
     });
-  }, { big: bigSnapshot, small: smallSnapshot, sub: subSource, subId: 'pf-sub' });
+  }, {
+    big: bigSnapshot, small: smallSnapshot, sub: subSource, subId: 'pf-sub',
+    matSub: subSource,
+    matFb: [makeSnapshot({
+      key: 'comments:55:mixed', title: '隔离快照视频', coverage: '隔离覆盖说明', warnings: [],
+      readCount: 1, scannedCount: 1, matchedCount: 1,
+      records: [makeRecord(0, '隔离原文')],
+    })],
+  });
 }
 
 /** 开新页 → 展开浮窗 → 打开参考资料抽屉 */
@@ -230,6 +256,58 @@ try {
     await shot(p, 'pagefull-pager-04-subtitle.png');
     await p.close();
   }
+  // ============ 5. 材料按会话 id 隔离：A 有字幕＋快照、B 没有 → 切到 B 不显示 A 的条目，切回恢复 ============
+  {
+    const p = await openSourcesDrawer(ctrl, 'pf-mat-a');
+    let items = await p.locator('[data-testid=source-item]').allTextContents();
+    let openSub = await p.getByTestId('btn-open-subtitle').count();
+    rec.record('mat-a-drawer-has-own-entries',
+      items.length === 2 && items.some((t) => t.includes('分段浏览字幕视频')) && items.some((t) => t.includes('隔离快照视频'))
+        && openSub === 1,
+      `items=${JSON.stringify(items.map((t) => t.slice(0, 30)))} openSub=${openSub}`);
+    await p.locator('[data-testid="ps-sources-drawer"] .layer-top .icon-button').first().click();
+    await p.waitForTimeout(300);
+    let cite = await p.getByTestId('btn-citation').count();
+    rec.record('mat-a-citation-from-subtitle', cite === 1, `A 主对话 btn-citation=${cite}（用户消息无 stamp，按钮只因字幕成立）`);
+
+    // 切到 B：抽屉零条目、无 btn-open-subtitle；主对话无 btn-citation
+    await ctrl.evaluate(async (id) => { await chrome.storage.local.set({ 'ps.activeSessionId': id }); }, 'pf-mat-b');
+    await p.waitForTimeout(1000); // 装载完成（旧会话迟到的结果不得覆盖 B）
+    await p.getByTestId('btn-plus').click();
+    await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
+    await p.getByTestId('btn-sources').click();
+    await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
+    await p.waitForTimeout(400);
+    items = await p.locator('[data-testid=source-item]').allTextContents();
+    openSub = await p.getByTestId('btn-open-subtitle').count();
+    rec.record('mat-b-drawer-no-a-entries',
+      items.length === 0 && !items.some((t) => t.includes('分段浏览字幕视频') || t.includes('隔离快照视频')) && openSub === 0,
+      `items=${JSON.stringify(items.map((t) => t.slice(0, 30)))} openSub=${openSub}`);
+    await p.locator('[data-testid="ps-sources-drawer"] .layer-top .icon-button').first().click();
+    await p.waitForTimeout(300);
+    cite = await p.getByTestId('btn-citation').count();
+    rec.record('mat-b-no-citation', cite === 0, `B 主对话 btn-citation=${cite}（B 没有任何材料）`);
+
+    // 切回 A：条目与按钮恢复
+    await ctrl.evaluate(async (id) => { await chrome.storage.local.set({ 'ps.activeSessionId': id }); }, 'pf-mat-a');
+    await p.waitForTimeout(1000);
+    await p.getByTestId('btn-plus').click();
+    await p.getByTestId('plus-pop').waitFor({ timeout: 3000 });
+    await p.getByTestId('btn-sources').click();
+    await p.getByTestId('ps-sources-drawer').waitFor({ timeout: 3000 });
+    await p.waitForTimeout(400);
+    items = await p.locator('[data-testid=source-item]').allTextContents();
+    openSub = await p.getByTestId('btn-open-subtitle').count();
+    const backOk = items.length === 2 && items.some((t) => t.includes('分段浏览字幕视频')) && items.some((t) => t.includes('隔离快照视频')) && openSub === 1;
+    await p.locator('[data-testid="ps-sources-drawer"] .layer-top .icon-button').first().click();
+    await p.waitForTimeout(300);
+    cite = await p.getByTestId('btn-citation').count();
+    rec.record('mat-a-restored-after-switch-back', backOk && cite === 1,
+      `items=${items.length} openSub=${openSub} btn-citation=${cite}`);
+    await shot(p, 'pagefull-pager-05-materials-isolation.png');
+    await p.close();
+  }
+
 } catch (e) {
   rec.record('SUITE-ERROR', false, String(e).slice(0, 300));
 } finally {
