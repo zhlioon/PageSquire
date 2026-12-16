@@ -256,7 +256,26 @@ function parsedToolArgs(value?: string): Record<string, unknown> {
   } catch { return {}; }
 }
 
-function presentSourceResult(label: string, coverage: string, result: SourceReadResult, text = result.text): string {
+/** 路 D「读全改默认」的整体读取判定：用户整体问弹幕或评论、不带任何局部筛选与定位参数时，
+ *  自动走读全编排（量小一次读全原文直给、量大先读一批提示继续）。弹幕要求 scope=all；
+ *  评论要求不带 order、count。cursor/append/keyword/rootId/position/startSec/endSec/color/
+ *  fontSize/mode 任一携带都算局部读取（false/空串等显式传参也照此处理——模型显式传了参数
+ *  就走普通路径，与基线行为一致）；includeAuthor/includeStyle 只是展示选项，不影响入口。
+ *  full=true 是显式读全，走现有 full 分支，不算整体读取。 */
+export function isWholeVideoFeedbackRead(args: Partial<VideoFeedbackRequest> & { cursor?: string }): boolean {
+  if (args.full === true) return false;
+  const carried = (value: unknown) => value !== undefined && value !== null;
+  if (carried(args.cursor) || carried(args.append) || carried(args.keyword) || carried(args.rootId) ||
+    carried(args.position) || carried(args.startSec) || carried(args.endSec) ||
+    carried(args.color) || carried(args.fontSize) || carried(args.mode)) {
+    return false;
+  }
+  if (args.kind === 'danmaku') return args.scope === 'all';
+  if (args.kind === 'comments') return !carried(args.order) && !carried(args.count);
+  return false;
+}
+
+export function presentSourceResult(label: string, coverage: string, result: SourceReadResult, text = result.text): string {
   const range = subtitleRange(result);
   const blocks = result.fromBlock !== undefined && result.toBlock !== undefined
     ? (result.fromBlock === result.toBlock ? `第 ${result.fromBlock} 段` : `第 ${result.fromBlock}–${result.toBlock} 段`)
@@ -443,11 +462,15 @@ async function executeChatTool(
       return { receipt: '弹幕评论读取失败：参数无效，请明确要读取弹幕还是评论', continue: true };
     }
     // 读全模式（用户明确要求读取全部弹幕）走独立步骤：进度与逐批摘要存读全快照，可断点续读。
-    if (args.full === true) {
+    // 路 D「读全改默认」：用户整体问弹幕或评论（不带任何局部筛选，弹幕 scope=all／评论不带
+    // order、count）同样走这条编排，auto=true——量小一批读完且放得下时原文直给，量大每轮
+    // 只读一批并提示用户回复「继续」接着读；显式 full=true 保持「同轮立刻续读直到读完」。
+    if (args.full === true || isWholeVideoFeedbackRead(args)) {
       const deps = {
         sessionId, bili: pc.bili, url: pc.url, title: cleanBiliTitle(pc.title),
         settings: ctx.settings, fitsResult: ctx.fitsResult, signal: ctx.signal,
         question: latestQuestion(ctx.session)?.content ?? '', append: args.append === true,
+        auto: args.full !== true,
       };
       try {
         return args.kind === 'comments'

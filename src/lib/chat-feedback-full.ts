@@ -4,10 +4,11 @@ import { readCommentsFull } from './bili-comments-full';
 import { SEGMENT_OUTPUT_TOKENS, reduceNotesToFit, runSummarize, summarizeMessages } from './chat-long-read';
 import { getSession, setSessionVideoFeedback, withSessionLock } from './sessions';
 import { getSessionFeedback } from '../shared/storage';
+import { readVideoFeedbackSource } from './chat-sources';
 import { fitsLlmRequest } from './llm';
 import { GUEST_COMMENTS_FACT, GUEST_COMMENTS_INSTRUCTION, formatFeedbackRecord, timeLabel, type FeedbackFullProgress, type VideoFeedbackRecord, type VideoFeedbackRequest, type VideoFeedbackSnapshot } from '../shared/video-feedback';
 import type { Settings } from '../shared/types';
-import type { ChatStartSession } from '../background/chat';
+import { presentSourceResult, type ChatStartSession } from '../background/chat';
 
 // 读全模式的工具编排层（chat.ts 只做薄分发）：弹幕与评论各一个步骤函数。
 // runDanmakuFullRead：读取层在 bili-feedback-full.ts，逐批分块摘要与最终归并在此。
@@ -27,6 +28,10 @@ export interface FullFeedbackReadDeps {
   question: string;
   /** append=true 从断点续读；false 从头开始（替换同视频同分P的读全快照）。 */
   append: boolean;
+  /** 路 D：true=整体读取（用户没有显式说「读全」，产品自动走读全）——一批读不到末尾时
+   *  本轮到此为止并提示用户回复「继续」接着读；false=显式 full=true——保持「同轮立刻
+   *  续读直到读完」。原文直给规则对两者都适用。 */
+  auto: boolean;
 }
 
 export interface FullFeedbackReadResult {
@@ -41,6 +46,23 @@ const SEGMENT_SPAN = 360;
  *  产品不论模型本轮有没有带 append 一律从断点接着读；下一轮请求里模型看不到上一轮的
  *  工具回执，需要这句事实说明没有发生重读。模型自己带 append=true 时不追加（回执逐字不变）。 */
 const AUTO_RESUME_NOTICE = '该视频有未读完的读全进度，本次已从断点接着读，没有从头重读。';
+
+/** 路 D 2.1：一批原文放不下时的最终证据说明头附加句（弹幕与评论共用）。 */
+const PLAIN_TEXT_NOTE = '原文较长，以下为按顺序整理的全部笔记，不是原文；原文可在参考资料中查看。';
+
+/** 路 D 2.2：auto（整体读取）未读完时的收尾提示。进度回执的最后提示分三种：正常停批
+ *  （「请立刻再次调用…」）、被限流（「请不要立刻重试…」）、断网（「请向用户说明…」）。
+ *  auto 时正常停批的提示句整体替换为「基于本批笔记作答＋末尾如实说明进度＋用户回复继续」；
+ *  限流与断网提示沿用现有写法，前面加一句本批说明。fromStart 时说「第一批」，自动续读批
+ *  说「一批」。显式 full=true（auto=false）逐字沿用现有提示。 */
+function autoStopHint(existingHint: string, auto: boolean, fromStart: boolean): string {
+  if (!auto) return existingHint;
+  const batchLine = fromStart ? '本次是整体读取的第一批，尚未读完。' : '本次是整体读取的一批，尚未读完。';
+  if (existingHint.startsWith('请立刻再次调用')) {
+    return `${batchLine}请先基于本批笔记回应用户的问题，并在回答末尾用一句话如实说明进度：已读 a／共 b（及已读条数），回复「继续」可以接着读。不要在本轮自行继续读取，也不要把本批结论说成覆盖全部。`;
+  }
+  return `${batchLine}${existingHint}`;
+}
 
 function segmentOf(position: number | undefined): number {
   return Math.max(1, Math.floor((position ?? 0) / SEGMENT_SPAN) + 1);
@@ -222,9 +244,11 @@ function annotateNotes(state: FeedbackFullProgress): Array<{ label: string; text
   return items;
 }
 
-/** 读完全部后的最终证据：归并各批笔记；归并失败或放不下时按顺序回落，并说明未能带入的批次。 */
+/** 读完全部后的最终证据：归并各批笔记；归并失败或放不下时按顺序回落，并说明未能带入的批次。
+ *  plainNote：路 D 原文直给判定放不下时在说明头附加「不是原文」说明（其余场景省略）。 */
 async function finalEvidence(deps: FullFeedbackReadDeps, snapshot: VideoFeedbackSnapshot,
-  state: FeedbackFullProgress, budget: ReturnType<typeof resolveChatBudget>, fits: (text: string, merge: boolean) => boolean): Promise<string> {
+  state: FeedbackFullProgress, budget: ReturnType<typeof resolveChatBudget>, fits: (text: string, merge: boolean) => boolean,
+  plainNote?: string): Promise<string> {
   const duration = snapshot.range?.to ?? 0;
   const failedAll = state.failedUnits.map((item) => item.unit);
   const completeAll = !failedAll.length && state.doneUnits.length === state.totalUnits;
@@ -237,7 +261,8 @@ async function finalEvidence(deps: FullFeedbackReadDeps, snapshot: VideoFeedback
   const heading = `【弹幕全量读取｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】${headRange}，` +
     `累计读取 ${state.readCount} 条弹幕${totalsText(snapshot)}。${failureText}` +
     `读全指读完弹幕接口当前返回的全部时间段，不保证等于站点统计的总数。以下为全部批次笔记归并的证据；` +
-    `${state.readCount > snapshot.records.length ? `最早的 ${state.readCount - snapshot.records.length} 条原文已丢弃，这些内容只见于各批笔记，无法核对原话。` : '核对原话可读取已保存的原文。'}`;
+    `${state.readCount > snapshot.records.length ? `最早的 ${state.readCount - snapshot.records.length} 条原文已丢弃，这些内容只见于各批笔记，无法核对原话。` : '核对原话可读取已保存的原文。'}` +
+    `${plainNote ?? ''}`;
   const result = (body: string) => `${heading}\n${body}`;
   const annotated = annotateNotes(state);
   try {
@@ -308,6 +333,24 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
 
     // 先保存进度（用户中途停止也不丢），再分块摘要，摘要完成后补存一次。
     const savedOnce = await setSessionVideoFeedback(deps.sessionId, snapshot);
+    // 路 D 2.1 原文直给：只适用于从头开始的那一次调用（既非 append 续读、也非自动续读——
+    // 不用批次数猜），这一批读完、全部单元都读成功时，先按普通读取的同一格式排版全部原文；
+    // 放得下就原文直给（零摘要请求），放不下才走分块摘要收尾，并在最终证据说明头注明不是
+    // 原文。续读批次不适用：前面批次的原文已不在本轮上下文，直给会让「已读全」与实际提供的
+    // 内容不符；有失败分段时也不适用——缺口会让「已读全」不成立。
+    const fromStart = !deps.append && !autoResumed;
+    let plainNote: string | undefined;
+    if (fromStart && snapshot.complete && !state.failedUnits.length) {
+      const label = `【已读全｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】本分P共 ${state.readCount} 条弹幕，已全部读取，以下为全部原文。`;
+      const coverage = [snapshot.coverage, ...snapshot.warnings].join('\n');
+      const result = readVideoFeedbackSource(snapshot, {}, (text) =>
+        deps.fitsResult(`${label}\n${coverage}\n${snapshot.key}\n${text}` + '范围和游标'.repeat(25)));
+      if (!result.nextCursor && !result.reason) {
+        if (!savedOnce) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
+        return { receipt: presentSourceResult(label, coverage, result), continue: true, session: savedOnce };
+      }
+      plainNote = PLAIN_TEXT_NOTE;
+    }
     // M1：摘要基于本批完整新增记录（原文留存裁剪之前），被裁掉的原文也必须进过笔记。
     const batchRecords = addedRecords;
     let noteSaved = false;
@@ -350,9 +393,12 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
         if (!deps.fitsResult(candidate)) break;
         parts = [...parts, note];
       }
-      return { receipt: [...parts, sections.hint].join('\n\n'), continue: true, session: updated };
+      // 路 D：整体读取（auto）一批读不到末尾时本轮到此为止，提示句改为「基于本批笔记作答、
+      // 末尾说明进度、用户回复继续接着读」；限流与断网的现有提示保留、前面加本批说明；
+      // 显式 full=true 的提示句逐字不变。
+      return { receipt: [...parts, autoStopHint(sections.hint, deps.auto, fromStart)].join('\n\n'), continue: true, session: updated };
     }
-    const evidence = await finalEvidence(deps, snapshot, state, budget, fits);
+    const evidence = await finalEvidence(deps, snapshot, state, budget, fits, plainNote);
     return { receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
   });
 }
@@ -506,10 +552,10 @@ function commentProgressSections(snapshot: VideoFeedbackSnapshot, state: Feedbac
 
 /** 评论读完全部后的最终证据：归并各批笔记；放不下时按顺序回落并说明未能带入的批次。
  *  未登录时抬头如实说明只读到未登录状态下可读的全部评论、不得暗示已读全整个视频
- *  （登录态未知与已登录时逐字不变）。 */
+ *  （登录态未知与已登录时逐字不变）。plainNote：路 D 原文直给判定放不下时的说明头附加句。 */
 async function commentFinalEvidence(deps: FullFeedbackReadDeps, snapshot: VideoFeedbackSnapshot,
   state: FeedbackFullProgress, question: string, budget: ReturnType<typeof resolveChatBudget>,
-  fits: (text: string, merge: boolean) => boolean, login: boolean | null): Promise<string> {
+  fits: (text: string, merge: boolean) => boolean, login: boolean | null, plainNote?: string): Promise<string> {
   const cursors = snapshot.comments;
   const mainCount = cursors?.seenIds.length ?? 0;
   const replyCount = Math.max(0, state.readCount - mainCount);
@@ -552,7 +598,8 @@ async function commentFinalEvidence(deps: FullFeedbackReadDeps, snapshot: VideoF
   const heading = `【评论全量读取｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】${headCore}` +
     `${failureText}${seenLimitText}${abandonedText}` +
     `读全指读完评论接口当前可读范围内的主评论与楼中楼回复，评论接口可读范围不保证等于站点统计的总数。以下为全部批次笔记归并的证据；` +
-    `${state.readCount > snapshot.records.length ? `最早的 ${state.readCount - snapshot.records.length} 条原文已丢弃，这些内容只见于各批笔记，无法核对原话。` : '核对原话可读取已保存的原文。'}`;
+    `${state.readCount > snapshot.records.length ? `最早的 ${state.readCount - snapshot.records.length} 条原文已丢弃，这些内容只见于各批笔记，无法核对原话。` : '核对原话可读取已保存的原文。'}` +
+    `${plainNote ?? ''}`;
   const result = (body: string) => `${heading}\n${body}`;
   const annotated = annotateNotes(state);
   try {
@@ -620,6 +667,35 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
 
     // 先保存进度（用户中途停止也不丢），再分块摘要，摘要完成后补存一次。
     const savedOnce = await setSessionVideoFeedback(deps.sessionId, snapshot);
+    // 路 D 2.1 原文直给（口径与弹幕一致）：从头开始的那一次调用读完、全部楼都读成功时，
+    // 先按普通读取的同一格式排版全部原文；放得下就原文直给（零摘要请求，含楼中楼），放不下
+    // 才走分块摘要收尾并注明不是原文。续读批次与有失败楼的批次不适用（同弹幕的理由）。
+    const fromStart = !deps.append && !autoResumed;
+    let plainNote: string | undefined;
+    if (fromStart && snapshot.complete && !state.failedUnits.length) {
+      const cursors = snapshot.comments;
+      const mainCount = cursors?.seenIds.length ?? 0;
+      const replyCount = Math.max(0, state.readCount - mainCount);
+      const totals = snapshot.totals?.comments !== undefined ? `；站点统计该视频共 ${snapshot.totals.comments} 条评论（含楼中楼）` : '';
+      const label = `【已读全｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】共读取主评论 ${mainCount} 条、楼中楼回复 ${replyCount} 条${totals}。以下为全部原文。`;
+      // 转述指令按既有规则由模型侧入口按 guest 标记追加（未登录的「已读全」只对可读范围成立）。
+      const coverage = [snapshot.coverage, ...snapshot.warnings, ...(snapshot.guest ? [GUEST_COMMENTS_INSTRUCTION] : [])].join('\n');
+      const result = readVideoFeedbackSource(snapshot, {}, (text) =>
+        deps.fitsResult(`${label}\n${coverage}\n${snapshot.key}\n${text}` + '范围和游标'.repeat(25)));
+      if (!result.nextCursor && !result.reason) {
+        if (!savedOnce) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
+        // 全部原文已直接提供：按普通读取的同一规则把已提供记录记为「已提供」（评论区清空
+        // pendingIds；弹幕无送达状态）。补一次落盘让送达状态与回执一致。
+        let session = savedOnce;
+        if (snapshot.comments) {
+          snapshot.comments = { ...snapshot.comments, pendingIds: [] };
+          session = (await setSessionVideoFeedback(deps.sessionId, snapshot)) ?? savedOnce;
+          if (!session) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
+        }
+        return { receipt: presentSourceResult(label, coverage, result), continue: true, session };
+      }
+      plainNote = PLAIN_TEXT_NOTE;
+    }
     // 摘要基于本批完整新增记录（主评论＋回复，原文留存裁剪之前），被裁掉的原文也必须进过笔记。
     let noteSaved = false;
     if (addedRecords.length) {
@@ -659,9 +735,11 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
         if (!deps.fitsResult(candidate)) break;
         parts = [...parts, note];
       }
-      return { receipt: [...parts, sections.hint].join('\n\n'), continue: true, session: updated };
+      // 路 D：整体读取（auto）一批读不到末尾时本轮到此为止，提示句替换/加前缀（同弹幕口径）；
+      // 显式 full=true 的提示句逐字不变。
+      return { receipt: [...parts, autoStopHint(sections.hint, deps.auto, fromStart)].join('\n\n'), continue: true, session: updated };
     }
-    const evidence = await commentFinalEvidence(deps, snapshot, state, question, budget, fits, login);
+    const evidence = await commentFinalEvidence(deps, snapshot, state, question, budget, fits, login, plainNote);
     return { receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
   });
 }
