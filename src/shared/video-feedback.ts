@@ -88,6 +88,11 @@ export interface FeedbackFullProgress {
   lastBatch?: { from: number; to: number; throttled: boolean };
   /** 首次发起读全时的用户问题；后续批次（含新一轮对话里的「继续」）的摘要沿用它。 */
   question?: string;
+  /** 本次调用是不是整体读取发起（路 D）：true=整体读取（自动走读全）——未读完时资料目录与
+   *  提示按「用相同参数再调、每次读一批」指引续读；false/省略=显式 full=true——保持「同轮
+   *  立刻续读直到读完」与 full=true、append=true 的续读指引。每次读全调用（从头或续读）都
+   *  按本次入口重写。 */
+  auto?: boolean;
   /** 仅评论读全：楼清单（单元序号 1..totalUnits → 主评论 ID），主评论两通道读完时按点赞从高到低确定并落盘，续读沿用。 */
   threadIds?: string[];
   /** 仅评论读全：主评论 ID → 已随主评论附带展示的回复条数（判断哪些楼的回复还没读全）。 */

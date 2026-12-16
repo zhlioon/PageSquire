@@ -624,13 +624,24 @@ export function videoFeedbackCatalog(snapshot: VideoFeedbackSnapshot): string {
   // 资料目录需要直接给出断点进度与续读参数）。资料目录只进模型请求，不显示在界面上。
   // 用条件句而非命令句：这一行会留在之后每一次请求的 system 里，避免用户没有要求继续时
   // 模型也主动续读。
+  // 路 D：整体读取（full.auto）未读完时指引「相同参数再调、每次读一批」——模型若照旧带
+  // full=true、append=true 会走显式读全分支、在一轮里连续续读完，绕开「每次读一批」的
+  // 设计；显式 full=true 的提示逐字不变。
   const full = snapshot.full;
+  const autoFull = full?.auto === true;
+  const fullResumeTail = '，每次读一批；用户明确要求一次读完时才用 full=true、append=true';
   const resume = full && snapshot.complete === false
     ? snapshot.kind === 'danmaku'
-      ? `读全未完成（已读 ${full.doneUnits.length}/${full.totalUnits} 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读`
+      ? autoFull
+        ? `读全未完成（已读 ${full.doneUnits.length}/${full.totalUnits} 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、scope=all）从断点接着读${fullResumeTail}`
+        : `读全未完成（已读 ${full.doneUnits.length}/${full.totalUnits} 个分段），用户要求继续读取时用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读`
       : full.threadIds
-        ? `读全未完成（楼中楼已读完 ${full.doneUnits.length}/${full.totalUnits} 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读`
-        : '读全未完成（主评论尚未读完），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'
+        ? autoFull
+          ? `读全未完成（楼中楼已读完 ${full.doneUnits.length}/${full.totalUnits} 个楼），用户要求继续读取时用 read_video_feedback（kind=comments）从断点接着读${fullResumeTail}`
+          : `读全未完成（楼中楼已读完 ${full.doneUnits.length}/${full.totalUnits} 个楼），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读`
+        : autoFull
+          ? `读全未完成（主评论尚未读完），用户要求继续读取时用 read_video_feedback（kind=comments）从断点接着读${fullResumeTail}`
+          : '读全未完成（主评论尚未读完），用户要求继续读取时用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读'
     : '';
   return `${snapshot.title.slice(0, 180)}（${snapshot.bvid} / ${type}）已存 ${snapshot.records.length} 条原文，匹配 ${snapshot.matchedCount} 条${total}${range}${partial}。${resume}`;
 }

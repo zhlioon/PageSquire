@@ -32,6 +32,10 @@ export interface FullFeedbackReadDeps {
    *  本轮到此为止并提示用户回复「继续」接着读；false=显式 full=true——保持「同轮立刻
    *  续读直到读完」。原文直给规则对两者都适用。 */
   auto: boolean;
+  /** 路 D：整体读取可携带的展示选项（includeAuthor 评论署名、includeStyle 弹幕样式），
+   *  原样传给读全读取层；显式 full=true 忽略其他参数，入口不传。 */
+  includeAuthor?: boolean;
+  includeStyle?: boolean;
 }
 
 export interface FullFeedbackReadResult {
@@ -49,6 +53,22 @@ const AUTO_RESUME_NOTICE = '该视频有未读完的读全进度，本次已从�
 
 /** 路 D 2.1：一批原文放不下时的最终证据说明头附加句（弹幕与评论共用）。 */
 const PLAIN_TEXT_NOTE = '原文较长，以下为按顺序整理的全部笔记，不是原文；原文可在参考资料中查看。';
+
+/**
+ * 路 D 2.1 原文直给的前提（弹幕与评论共用，导出供单测逐条钉住）：
+ * fromStart=从头开始的那一次调用（既非 append 续读、也非自动续读——续读批前面的原文已不在
+ * 本轮上下文，直给会让「已读全」与实际提供的内容不符）；complete 且全部单元读成功（有失败
+ * 分段／楼时缺口会让「已读全」不成立）；读到的原文全部留存、没有被留存上限丢弃；评论的主
+ * 评论去重上限（seenLimitReached）与放弃通道（laneAbandoned）同样留下缺口，不满足直给。
+ */
+export function eligibleForPlainFullText(fromStart: boolean, snapshot: VideoFeedbackSnapshot): boolean {
+  const state = snapshot.full;
+  if (!state) return false;
+  if (!fromStart || !snapshot.complete || state.failedUnits.length) return false;
+  if (state.readCount > snapshot.records.length) return false;
+  if (state.seenLimitReached || state.laneAbandoned?.length) return false;
+  return true;
+}
 
 /** 路 D 2.2：auto（整体读取）未读完时的收尾提示。进度回执的最后提示分三种：正常停批
  *  （「请立刻再次调用…」）、被限流（「请不要立刻重试…」）、断网（「请向用户说明…」）。
@@ -213,9 +233,18 @@ function progressSections(snapshot: VideoFeedbackSnapshot, state: FeedbackFullPr
   if (!state.interrupted && unread.length) {
     body.push(`尚未读取${unitSpanLabel(unread[0]!, unread[unread.length - 1]!, duration)}；进度已保存。`);
   }
-  const networkHint = '请向用户说明读取遇到网络问题；稍后用户要求继续时，再调用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读。';
+  // 路 D：整体读取（state.auto）的限流／断网提示不给「full=true、append=true」的续读参数——
+  // 模型照该参数调用会走显式读全分支、在一轮里连续续读完，绕开「每次读一批」的设计；
+  // 改为「相同参数再调、每次读一批」。显式 full=true 的提示逐字不变。
+  const autoResume = state.auto === true;
+  const networkHint = autoResume
+    ? '请向用户说明读取遇到网络问题；用户要求继续时用与本次相同的参数再次调用，每次读一批，从断点接着读。'
+    : '请向用户说明读取遇到网络问题；稍后用户要求继续时，再调用 read_video_feedback（kind=danmaku、full=true、append=true）从断点接着读。';
+  const throttleTail = autoResume
+    ? '（续读：用户要求继续时用与本次相同的参数再次调用，每次读一批）'
+    : '（续读参数：kind=danmaku、full=true、append=true）';
   const hint = state.throttled
-    ? '请不要立刻重试，短时间内可能仍被限制；等用户稍后要求继续时再从断点读取，此刻请基于已读取的内容回应用户并如实说明暂停位置。（续读参数：kind=danmaku、full=true、append=true）'
+    ? `请不要立刻重试，短时间内可能仍被限制；等用户稍后要求继续时再从断点读取，此刻请基于已读取的内容回应用户并如实说明暂停位置。${throttleTail}`
     : state.interrupted || networkUnread.length
       ? networkHint
       : '请立刻再次调用 read_video_feedback（kind=danmaku、full=true、append=true）继续读取下一段区间；全部读完后再向用户作答，不要把部分结果当作完整结论。';
@@ -317,10 +346,15 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
     const autoResumed = !!previousFull && !deps.append && previousFull.complete === false;
     const request: VideoFeedbackRequest = {
       ref: deps.bili, url: deps.url, title: deps.title, kind: 'danmaku', full: true, append: deps.append,
+      ...(deps.includeAuthor ? { includeAuthor: true } : {}),
+      ...(deps.includeStyle ? { includeStyle: true } : {}),
     };
     const { snapshot, addedRecords } = await readBiliFeedbackFull(request, deps.append || autoResumed ? previousFull : undefined, deps.signal);
     deps.signal?.throwIfAborted();
     const state = snapshot.full!;
+    // 路 D：每次读全调用（从头或续读）都把「本次是不是整体读取」写进进度——资料目录与
+    // 续读提示据此分流（整体读取 → 相同参数再调、每次读一批；显式 full → full=true 续读）。
+    state.auto = deps.auto;
     // S1：读全状态记住首次读全时的问题；后续批次（含新一轮对话里的「继续」）沿用，
     // 避免续读批次的摘要以「继续」为题。
     const fallbackQuestion = deps.question.trim() || '总结当前视频的全部弹幕';
@@ -333,14 +367,13 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
 
     // 先保存进度（用户中途停止也不丢），再分块摘要，摘要完成后补存一次。
     const savedOnce = await setSessionVideoFeedback(deps.sessionId, snapshot);
-    // 路 D 2.1 原文直给：只适用于从头开始的那一次调用（既非 append 续读、也非自动续读——
-    // 不用批次数猜），这一批读完、全部单元都读成功时，先按普通读取的同一格式排版全部原文；
-    // 放得下就原文直给（零摘要请求），放不下才走分块摘要收尾，并在最终证据说明头注明不是
-    // 原文。续读批次不适用：前面批次的原文已不在本轮上下文，直给会让「已读全」与实际提供的
-    // 内容不符；有失败分段时也不适用——缺口会让「已读全」不成立。
+    // 路 D 2.1 原文直给：只适用于从头开始的那一次调用，这一批读完、全部单元都读成功且
+    // 原文没有被留存上限丢弃（条件见 eligibleForPlainFullText）时，先按普通读取的同一格式
+    // 排版全部原文；放得下就原文直给（零摘要请求），放不下才走分块摘要收尾，并在最终证据
+    // 说明头注明不是原文。
     const fromStart = !deps.append && !autoResumed;
     let plainNote: string | undefined;
-    if (fromStart && snapshot.complete && !state.failedUnits.length) {
+    if (eligibleForPlainFullText(fromStart, snapshot)) {
       const label = `【已读全｜${snapshot.title.slice(0, 120)}｜${snapshot.bvid} P${snapshot.page}】本分P共 ${state.readCount} 条弹幕，已全部读取，以下为全部原文。`;
       const coverage = [snapshot.coverage, ...snapshot.warnings].join('\n');
       const result = readVideoFeedbackSource(snapshot, {}, (text) =>
@@ -385,18 +418,18 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
       // A3/C6：进度说明在前，预算内尽量带上本批笔记，参数提示固定放最后。
       // 自动续读（模型没有带 append、由产品判定接着读）时在最前面加一句事实说明。
       const sections = progressSections(snapshot, state);
+      // 路 D：先算出最终提示句（auto 时替换/加前缀后更长），预算判定与回执都用它，
+      // 避免边界情况下回执超出预算。
+      const hint = autoStopHint(sections.hint, deps.auto, fromStart);
       const batchNotes = state.notes.filter((note) => note.batch === state.batches && note.text !== null)
         .map((note) => `[第 ${note.batch} 批｜${note.label}] ${note.text}`);
       let parts: string[] = [...(autoResumed ? [AUTO_RESUME_NOTICE] : []), sections.heading, ...sections.body];
       for (const note of batchNotes) {
-        const candidate = [...parts, note, sections.hint].join('\n\n');
+        const candidate = [...parts, note, hint].join('\n\n');
         if (!deps.fitsResult(candidate)) break;
         parts = [...parts, note];
       }
-      // 路 D：整体读取（auto）一批读不到末尾时本轮到此为止，提示句改为「基于本批笔记作答、
-      // 末尾说明进度、用户回复继续接着读」；限流与断网的现有提示保留、前面加本批说明；
-      // 显式 full=true 的提示句逐字不变。
-      return { receipt: [...parts, autoStopHint(sections.hint, deps.auto, fromStart)].join('\n\n'), continue: true, session: updated };
+      return { receipt: [...parts, hint].join('\n\n'), continue: true, session: updated };
     }
     const evidence = await finalEvidence(deps, snapshot, state, budget, fits, plainNote);
     return { receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
@@ -541,9 +574,17 @@ function commentProgressSections(snapshot: VideoFeedbackSnapshot, state: Feedbac
     body.push(`尚未读取第 ${unread[0]}${unread.length > 1 ? `–${unread[unread.length - 1]}` : ''} 个楼；进度已保存。`);
   }
   if (login === false) body.push(`${GUEST_COMMENTS_FACT}${GUEST_COMMENTS_INSTRUCTION}`);
-  const networkHint = '请向用户说明读取遇到网络问题；稍后用户要求继续时，再调用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读。';
+  // 路 D：与弹幕口径一致——整体读取（state.auto）的限流／断网提示改为「相同参数再调、
+  // 每次读一批」；显式 full=true 的提示逐字不变。
+  const autoResume = state.auto === true;
+  const networkHint = autoResume
+    ? '请向用户说明读取遇到网络问题；用户要求继续时用与本次相同的参数再次调用，每次读一批，从断点接着读。'
+    : '请向用户说明读取遇到网络问题；稍后用户要求继续时，再调用 read_video_feedback（kind=comments、full=true、append=true）从断点接着读。';
+  const throttleTail = autoResume
+    ? '（续读：用户要求继续时用与本次相同的参数再次调用，每次读一批）'
+    : '（续读参数：kind=comments、full=true、append=true）';
   const hint = state.throttled
-    ? '请不要立刻重试，短时间内可能仍被限制；等用户稍后要求继续时再从断点读取，此刻请基于已读取的内容回应用户并如实说明暂停位置。（续读参数：kind=comments、full=true、append=true）'
+    ? `请不要立刻重试，短时间内可能仍被限制；等用户稍后要求继续时再从断点读取，此刻请基于已读取的内容回应用户并如实说明暂停位置。${throttleTail}`
     : state.interrupted || networkUnread.length
       ? networkHint
       : '请立刻再次调用 read_video_feedback（kind=comments、full=true、append=true）继续读取；全部读完后再向用户作答，不要把部分结果当作完整结论。';
@@ -652,10 +693,14 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
     const autoResumed = !!previousFull && !deps.append && previousFull.complete === false;
     const request: VideoFeedbackRequest = {
       ref: deps.bili, url: deps.url, title: deps.title, kind: 'comments', full: true, append: deps.append,
+      ...(deps.includeAuthor ? { includeAuthor: true } : {}),
+      ...(deps.includeStyle ? { includeStyle: true } : {}),
     };
     const { snapshot, addedRecords, login } = await readCommentsFull(request, deps.append || autoResumed ? previousFull : undefined, deps.signal);
     deps.signal?.throwIfAborted();
     const state = snapshot.full!;
+    // 路 D：与弹幕读全一致，每次调用（从头或续读）都按本次入口重写 auto 标记。
+    state.auto = deps.auto;
     // 与弹幕读全一致：读全状态记住首次读全时的问题，后续批次（含新一轮对话里的「继续」）沿用。
     const fallbackQuestion = deps.question.trim() || '总结当前视频的全部评论与楼中楼回复';
     const question = state.question?.trim() || fallbackQuestion;
@@ -667,12 +712,13 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
 
     // 先保存进度（用户中途停止也不丢），再分块摘要，摘要完成后补存一次。
     const savedOnce = await setSessionVideoFeedback(deps.sessionId, snapshot);
-    // 路 D 2.1 原文直给（口径与弹幕一致）：从头开始的那一次调用读完、全部楼都读成功时，
-    // 先按普通读取的同一格式排版全部原文；放得下就原文直给（零摘要请求，含楼中楼），放不下
-    // 才走分块摘要收尾并注明不是原文。续读批次与有失败楼的批次不适用（同弹幕的理由）。
+    // 路 D 2.1 原文直给（口径与弹幕一致，条件见 eligibleForPlainFullText）：从头开始的那一次
+    // 调用读完、全部楼都读成功且原文无留存丢弃（评论另排除主评论去重上限与放弃通道的缺口）
+    // 时，先按普通读取的同一格式排版全部原文；放得下就原文直给（零摘要请求，含楼中楼），
+    // 放不下才走分块摘要收尾并注明不是原文。
     const fromStart = !deps.append && !autoResumed;
     let plainNote: string | undefined;
-    if (fromStart && snapshot.complete && !state.failedUnits.length) {
+    if (eligibleForPlainFullText(fromStart, snapshot)) {
       const cursors = snapshot.comments;
       const mainCount = cursors?.seenIds.length ?? 0;
       const replyCount = Math.max(0, state.readCount - mainCount);
@@ -727,17 +773,17 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
       // 进度说明在前，预算内尽量带上本批笔记，参数提示固定放最后（收尾轮可能原样展示给用户）。
       // 自动续读（模型没有带 append、由产品判定接着读）时在最前面加一句事实说明。
       const sections = commentProgressSections(snapshot, state, login);
+      // 路 D：先算出最终提示句（auto 时替换/加前缀后更长），预算判定与回执都用它（同弹幕）。
+      const hint = autoStopHint(sections.hint, deps.auto, fromStart);
       const batchNotes = state.notes.filter((note) => note.batch === state.batches && note.text !== null)
         .map((note) => `[第 ${note.batch} 批｜${note.label}] ${note.text}`);
       let parts: string[] = [...(autoResumed ? [AUTO_RESUME_NOTICE] : []), sections.heading, ...sections.body];
       for (const note of batchNotes) {
-        const candidate = [...parts, note, sections.hint].join('\n\n');
+        const candidate = [...parts, note, hint].join('\n\n');
         if (!deps.fitsResult(candidate)) break;
         parts = [...parts, note];
       }
-      // 路 D：整体读取（auto）一批读不到末尾时本轮到此为止，提示句替换/加前缀（同弹幕口径）；
-      // 显式 full=true 的提示句逐字不变。
-      return { receipt: [...parts, autoStopHint(sections.hint, deps.auto, fromStart)].join('\n\n'), continue: true, session: updated };
+      return { receipt: [...parts, hint].join('\n\n'), continue: true, session: updated };
     }
     const evidence = await commentFinalEvidence(deps, snapshot, state, question, budget, fits, login, plainNote);
     return { receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };

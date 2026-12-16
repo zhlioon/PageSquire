@@ -464,13 +464,20 @@ async function executeChatTool(
     // 读全模式（用户明确要求读取全部弹幕）走独立步骤：进度与逐批摘要存读全快照，可断点续读。
     // 路 D「读全改默认」：用户整体问弹幕或评论（不带任何局部筛选，弹幕 scope=all／评论不带
     // order、count）同样走这条编排，auto=true——量小一批读完且放得下时原文直给，量大每轮
-    // 只读一批并提示用户回复「继续」接着读；显式 full=true 保持「同轮立刻续读直到读完」。
-    if (args.full === true || isWholeVideoFeedbackRead(args)) {
+    // 只读一批并提示用户回复「继续」接着读；显式 full=true 保持「同轮立刻续读直到读完」，
+    // 忽略其他参数（含展示选项）。整体读取可携带 includeAuthor／includeStyle 展示选项，
+    // 原样传给读全读取层。
+    const autoRead = isWholeVideoFeedbackRead(args);
+    if (args.full === true || autoRead) {
       const deps = {
         sessionId, bili: pc.bili, url: pc.url, title: cleanBiliTitle(pc.title),
         settings: ctx.settings, fitsResult: ctx.fitsResult, signal: ctx.signal,
         question: latestQuestion(ctx.session)?.content ?? '', append: args.append === true,
-        auto: args.full !== true,
+        auto: autoRead,
+        ...(autoRead ? {
+          includeAuthor: args.includeAuthor === true || undefined,
+          includeStyle: args.includeStyle === true || undefined,
+        } : {}),
       };
       try {
         return args.kind === 'comments'
@@ -478,8 +485,10 @@ async function executeChatTool(
           : await runDanmakuFullRead(deps);
       } catch (error) {
         ctx.signal?.throwIfAborted();
+        // 路 D：整体读取的兜底提示不给 full=true 续读参数（避免模型下一轮照做、一轮读完全部
+        // 绕开「每次读一批」），改为相同参数再调；显式 full=true 逐字不变。
         return {
-          receipt: `弹幕评论读取失败：${error instanceof Error ? error.message : String(error)}。若此前已有读取进度则已保存，稍后可继续读取。（续读参数：full=true、append=true）`,
+          receipt: `弹幕评论读取失败：${error instanceof Error ? error.message : String(error)}。若此前已有读取进度则已保存，稍后可继续读取。${autoRead ? '（续读：用户要求继续时用与本次相同的参数再次调用）' : '（续读参数：full=true、append=true）'}`,
           continue: true,
         };
       }

@@ -127,10 +127,11 @@ function coverageOf(video: VideoIdentity, state: FeedbackFullProgress, totals: V
 function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, state: FeedbackFullProgress,
   addedRecords: VideoFeedbackRecord[], retained: VideoFeedbackRecord[], droppedTotal: number,
   complete: boolean, timedOut: boolean): VideoFeedbackSnapshot {
-  // 读全忽略 scope、时间范围与筛选参数：统一按无关键词、无样式筛选的全片口径。
+  // 读全忽略 scope、时间范围与筛选参数：统一按无关键词的全片口径。includeStyle 是展示选项，
+  // 路 D 起随 request 穿透（整体读取可带）；includeAuthor 保持 undefined——弹幕不反查发送者。
   const base = snapshotBase({
     ...request, keyword: undefined, color: undefined, fontSize: undefined, mode: undefined,
-    includeAuthor: undefined, includeStyle: false,
+    includeAuthor: undefined,
   }, video);
   const warnings: string[] = [];
   // 「读取失败」只指拿到了服务器应答的分段；请求发不出去（断网）的分段由后面的网络说明承担。

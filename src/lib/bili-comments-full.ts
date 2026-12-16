@@ -197,8 +197,8 @@ function buildSnapshot(request: VideoFeedbackRequest, video: VideoIdentity, curs
   state: FeedbackFullProgress, addedRecords: VideoFeedbackRecord[], retained: VideoFeedbackRecord[],
   droppedTotal: number, complete: boolean, timedOut: boolean, stop: MainStop, lanesComplete: boolean,
   mainWarnings: string[], login: boolean | null): VideoFeedbackSnapshot {
-  // 读全统一按无关键词、不反查作者的完整口径（与弹幕读全一致，忽略筛选参数）。
-  const base = snapshotBase({ ...request, keyword: undefined, includeAuthor: undefined }, video);
+  // 读全忽略关键词等筛选参数；includeAuthor 是展示选项，路 D 起随 request 穿透（整体读取可带）。
+  const base = snapshotBase({ ...request, keyword: undefined }, video);
   const warnings: string[] = [...mainWarnings];
   // 「读取失败」只指拿到了服务器应答的楼；请求发不出去（断网）的楼由后面的网络说明承担。
   for (const failure of [...state.failedUnits].sort((a, b) => a.unit - b.unit)) {
