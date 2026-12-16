@@ -363,56 +363,87 @@ export async function deleteSessionRecord(id: string): Promise<void> {
  *  天然原子）——中途崩溃重跑不丢数据：独立键只写「尚不存在」的，srch 条目只补「尚没有」
  *  的 mid，标记与数据同批落盘，标记在即整轮搬完、启动不再遍历。读取处处回落旧内联字段，
  *  搬家没轮到也不影响使用。返回是否本次执行了迁移（幂等，标记存在即直接返回 false）。 */
-export async function migrateSessionMaterials(): Promise<boolean> {
+export async function migrateSessionMaterials(
+  /** 会话锁（如 lib/sessions 的 withSessionLock）：每个会话的「重读 → 组装 → set」在锁内
+   *  执行，启动期间并发的会话写入（session.op 全走同一把锁）不会被搬家用旧副本覆盖。
+   *  shared 层不反向依赖 lib，由调用方（background/index.ts）传入；缺省不锁（Node 单测）。 */
+  lock?: (sessionId: string, fn: () => Promise<void>) => Promise<void>,
+): Promise<boolean> {
   const flag = (await chrome.storage.local.get(KEYS.materialsMigrated))[KEYS.materialsMigrated];
   if (flag === true) return false;
   const idx = await readIndex(KEYS.sessions);
-  const keys = idx.map(sessionKey);
-  const records = keys.length
-    ? (await chrome.storage.local.get(keys)) as Record<string, unknown>
-    : {};
-  const existing = keys.length
-    ? await chrome.storage.local.get([...new Set(idx.flatMap((id) => [subtitleKey(id), feedbackKey(id), searchTraceKey(id)]))])
-    : {};
-  const write: Record<string, unknown> = {};
+  // 粗筛（锁外）：只对记录里还有旧内联材料或未搬迁搜索原始记录的会话取锁；
+  // 锁内还会重读定案——粗筛读到的旧副本不作为写入依据
+  const needs: string[] = [];
   for (const id of idx) {
-    const raw = records[sessionKey(id)] as
+    const raw = (await chrome.storage.local.get(sessionKey(id)))[sessionKey(id)] as
       | (Session & { subtitleSource?: SessionSubtitleSource; videoFeedback?: VideoFeedbackSnapshot[]; messages?: ChatMessage[] })
       | undefined;
-    if (!raw) continue;
-    const messages = Array.isArray(raw.messages) ? raw.messages : [];
-    const inlineSub = raw.subtitleSource;
-    const inlineFb = raw.videoFeedback;
-    // 带 search 的消息：output 非空（旧内联）才需要搬；必须有 mid 才能落到 ps.srch.<id>[mid]
-    const searchMsgs = messages.filter(
-      (m) => m.search && Array.isArray(m.search.output) && m.search.output.length > 0 && !!m.mid,
-    );
-    if (inlineSub === undefined && inlineFb === undefined && searchMsgs.length === 0) continue;
-    const record: Session = { ...raw, messages };
-    delete (record as { subtitleSource?: unknown }).subtitleSource;
-    delete (record as { videoFeedback?: unknown }).videoFeedback;
-    record.messages = messages.map((m) => {
-      if (!(m.search && Array.isArray(m.search.output) && m.search.output.length > 0 && !!m.mid)) return m;
-      const srchMap = (existing[searchTraceKey(id)] ?? {}) as Record<string, unknown[]>;
-      if (srchMap[m.mid!] === undefined) {
-        const nextMap = { ...srchMap, [m.mid!]: m.search!.output };
-        existing[searchTraceKey(id)] = nextMap;
-        write[searchTraceKey(id)] = nextMap;
-      }
-      const queries = Array.isArray(m.search!.queries) ? m.search!.queries : searchQueriesFromOutput(m.search!.output);
-      return { ...m, search: { ...m.search!, output: [], queries } };
-    });
-    if (inlineSub !== undefined && existing[subtitleKey(id)] === undefined) {
-      write[subtitleKey(id)] = inlineSub;
-    }
-    if (inlineFb !== undefined && existing[feedbackKey(id)] === undefined) {
-      write[feedbackKey(id)] = inlineFb;
-    }
-    write[sessionKey(id)] = record;
+    if (!hasLegacyMaterials(raw)) continue;
+    needs.push(id);
   }
-  write[KEYS.materialsMigrated] = true;
-  await chrome.storage.local.set(write);
+  for (const id of needs) {
+    const run = async (): Promise<void> => {
+      // 锁内重读定案：并发的会话写入若先于本轮进入同一把锁，这里读到的已包含；
+      // 若记录已被并发写剥净（或本轮已搬过），跳过不写
+      const raw = (await chrome.storage.local.get(sessionKey(id)))[sessionKey(id)] as
+        | (Session & { subtitleSource?: SessionSubtitleSource; videoFeedback?: VideoFeedbackSnapshot[]; messages?: ChatMessage[] })
+        | undefined;
+      if (!raw || !hasLegacyMaterials(raw)) return;
+      const messages = Array.isArray(raw.messages) ? raw.messages : [];
+      const inlineSub = raw.subtitleSource;
+      const inlineFb = raw.videoFeedback;
+      // 带 search 的消息：output 非空（旧内联）才需要搬；必须有 mid 才能落到 ps.srch.<id>[mid]
+      const searchMsgs = messages.filter(
+        (m) => m.search && Array.isArray(m.search.output) && m.search.output.length > 0 && !!m.mid,
+      );
+      if (inlineSub === undefined && inlineFb === undefined && searchMsgs.length === 0) return;
+      const record: Session = { ...raw, messages };
+      delete (record as { subtitleSource?: unknown }).subtitleSource;
+      delete (record as { videoFeedback?: unknown }).videoFeedback;
+      // 独立键「已存在不覆盖」也按锁内现状判断，绝不拿粗筛时的旧快照做依据
+      const existing = await chrome.storage.local.get([subtitleKey(id), feedbackKey(id), searchTraceKey(id)]);
+      const write: Record<string, unknown> = {};
+      record.messages = messages.map((m) => {
+        if (!(m.search && Array.isArray(m.search.output) && m.search.output.length > 0 && !!m.mid)) return m;
+        const srchMap = (existing[searchTraceKey(id)] ?? {}) as Record<string, unknown[]>;
+        if (srchMap[m.mid!] === undefined) {
+          const nextMap = { ...srchMap, [m.mid!]: m.search!.output };
+          write[searchTraceKey(id)] = nextMap;
+        }
+        const queries = Array.isArray(m.search!.queries) ? m.search!.queries : searchQueriesFromOutput(m.search!.output);
+        return { ...m, search: { ...m.search!, output: [], queries } };
+      });
+      if (inlineSub !== undefined && existing[subtitleKey(id)] === undefined) {
+        write[subtitleKey(id)] = inlineSub;
+      }
+      if (inlineFb !== undefined && existing[feedbackKey(id)] === undefined) {
+        write[feedbackKey(id)] = inlineFb;
+      }
+      write[sessionKey(id)] = record;
+      // 会话记录与其独立键一次原子 set（对不同键同一次 set 天然原子）
+      await chrome.storage.local.set(write);
+    };
+    if (lock) await lock(id, run);
+    else await run();
+  }
+  // 搬完标记在全部会话处理完后写；标记与各会话数据不在同一 set 也不影响幂等——
+  // 中途崩溃时标记未落，下次启动对已搬会话重入（锁内重读发现已剥净即跳过），不丢数据
+  await chrome.storage.local.set({ [KEYS.materialsMigrated]: true });
   return true;
+}
+
+/** 会话记录是否还带着路C 前的旧数据（旧内联材料，或消息上未搬进 ps.srch. 的搜索原始记录）。
+ *  raw 按不可信输入处理：messages 非数组、search.output 非数组都按「没有」对待。 */
+function hasLegacyMaterials(
+  raw?: (Session & { subtitleSource?: SessionSubtitleSource; videoFeedback?: VideoFeedbackSnapshot[]; messages?: ChatMessage[] }) | undefined,
+): boolean {
+  if (!raw) return false;
+  if (raw.subtitleSource !== undefined || raw.videoFeedback !== undefined) return true;
+  const messages = Array.isArray(raw.messages) ? raw.messages : [];
+  return messages.some(
+    (m) => m.search && Array.isArray(m.search.output) && m.search.output.length > 0 && !!m.mid,
+  );
 }
 
 /** 旧记录的内联材料字段（路C 升级前的形状）：读取路径的回落数据源 */

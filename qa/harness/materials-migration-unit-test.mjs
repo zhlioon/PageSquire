@@ -232,6 +232,38 @@ const migrated = await migrateSessionMaterials();
   setGetKeysAvailable(true);
 }
 
+
+// ---------- 6. 搬家在会话锁内进行：锁内先发生的另一次写入不丢 ----------
+{
+  saved.clear();
+  saved.set('ps.sessions', ['m6']);
+  saved.set('ps.s.m6', legacySession('m6', true));
+  // 模拟另一个经同一把会话锁的写入（session.op 全走 withSessionLock）：先于搬家进入锁，
+  // 往会话追加一条用户消息。搬家在锁内重读记录，这次写入必须保留在最终结果里；
+  // 若实现退化成「锁外读旧副本 → 锁内直接写」，这次写入会被旧副本覆盖（丢更新）。
+  const concurrentWrite = async (sessionId, fn) => {
+    if (sessionId === 'm6') {
+      const rec = structuredClone(saved.get('ps.s.m6'));
+      rec.messages.push({ role: 'user', content: '搬家期间新来的问题', ts: 99 });
+      saved.set('ps.s.m6', rec);
+    }
+    await fn();
+  };
+  saved.delete(KEYS.materialsMigrated);
+  await migrateSessionMaterials(concurrentWrite);
+  const stored = await getSessionRecord('m6');
+  const sub = await getSubtitleSource('m6');
+  const srch = await getSearchOutputs('m6');
+  rec('migrate-under-lock-keeps-concurrent-write',
+    stored.messages.length === 3 && stored.messages[2].content === '搬家期间新来的问题'
+      && stored.subtitleSource === undefined && stored.videoFeedback === undefined
+      && sub?.fetchedAt === 50 && !!srch['m6-m1']
+      && saved.get(KEYS.materialsMigrated) === true,
+    JSON.stringify({ msgLen: stored.messages.length, last: stored.messages.at(-1)?.content,
+      stripped: stored.subtitleSource === undefined && stored.videoFeedback === undefined,
+      subAt: sub?.fetchedAt, srchMids: Object.keys(srch) }));
+  saved.set(KEYS.materialsMigrated, true);
+}
 const failedCount = results.filter((r) => !r.pass).length;
 console.log(`\n=== materials-migration-unit: ${results.length - failedCount}/${results.length} passed ===`);
 process.exit(failedCount === 0 ? 0 : 1);

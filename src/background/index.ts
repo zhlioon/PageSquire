@@ -13,6 +13,7 @@ import {
   sweepOrphans,
   KEYS,
 } from '../shared/storage';
+import { withSessionLock } from '../lib/sessions';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { registerChatPort } from './chat';
 import {
@@ -112,9 +113,11 @@ async function bootstrap(): Promise<void> {
   await sweepOrphans().catch(() => undefined);
   // D4 一次性升级迁移（幂等）：升级后先于面板挂载落盘「已看」，角标不因旧任务先亮再灭
   await ensureTaskCardSeenMigrated().catch(() => undefined);
-  // 路C 材料搬家（幂等，标记后不再遍历）：把旧内联材料与消息上的搜索原始记录搬进独立键；
-  // 失败只吞错、不阻塞启动——读取处处回落旧位置，下次启动再搬
-  await migrateSessionMaterials().catch(() => undefined);
+  // 路C 材料搬家（幂等，标记后不再遍历）：把旧内联材料与消息上的搜索原始记录搬进独立键。
+  // 传会话锁：每个会话「重读 → 组装 → set」都在会话锁里，与 session.op 的并发写串行，
+  // 不会用粗筛读到的旧副本覆盖启动期间的写入；失败只吞错、不阻塞启动——读取处处回落
+  // 旧位置，下次启动再搬
+  await migrateSessionMaterials(withSessionLock).catch(() => undefined);
   await cleanupSessions().catch(() => undefined);
   await recoverStaleTasks();
   kickPipeline();
