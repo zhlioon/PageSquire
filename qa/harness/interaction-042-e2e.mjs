@@ -90,7 +90,9 @@ const llmServer = http.createServer((req, res) => {
                     index: 0,
                     id: 'call_fb_1',
                     type: 'function',
-                    function: { name: 'read_video_feedback', arguments: JSON.stringify({ scope: 'all', kind: 'danmaku' }) },
+                    // 路 D 后不带局部参数的 scope=all 是整体读取入口；本场景验证工具运行状态 UI，
+                    // 改用窗口读取的等价局部调用（提问「大家都在刷什么弹幕」对应播放点附近语义）
+                    function: { name: 'read_video_feedback', arguments: JSON.stringify({ kind: 'danmaku', scope: 'window', position: 10 }) },
                   },
                 ],
               },

@@ -382,7 +382,10 @@ async function test(id, fn) {
   timePages = [{ is_end: true, next: '', replies: [] }];
   threadPages.set('1', threadRows('1', 6, 5));
   threadPages.set('2', threadRows('2', 2, 5));
-  const narrowLimits = { contextWindow: 9_000, maxInputTokens: 6300, maxOutputTokens: 512 };
+  // 路 D 后系统提示与工具描述写明整体读取指引，首轮固定开销增约 80 字：6300 档最终证据
+  // 放不下、被归并摘要与回执压缩掩盖（与 feedback-full-tool-test 用例 6 同因），6900 档
+  // 实测刚好通过；原文总量仍远超预算，分块摘要的用例意图不变。
+  const narrowLimits = { contextWindow: 12_000, maxInputTokens: 6900, maxOutputTokens: 512 };
   const originalProfiles = localStore.get('ps.modelProfiles.local');
   const originalMeta = localStore.get('ps.modelProfiles.meta');
   localStore.set('ps.modelProfiles.local', [{

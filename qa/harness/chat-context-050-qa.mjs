@@ -1348,7 +1348,7 @@ await test('D13-separation-reread-and-priority', '无关话题不重发旧字幕
   // 2) 在 B 站拉字幕与评论
   const biliCtx = { isBili: true, title: 'D13视频', url: BASE_URL, bili: { bvid: BV, page: 1 } };
   await runTurn('读字幕', (_b, i) => i === 0 ? chatTool('import_subtitle', { scope: 'full' }, 'd13_s') : chatAnswer('已读字幕。'), { pageCtx: biliCtx });
-  await runTurn('读评论', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments' }, 'd13_c') : chatAnswer('已读评论。'), { pageCtx: biliCtx });
+  await runTurn('读评论', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments', order: 'mixed', count: 100 }, 'd13_c') : chatAnswer('已读评论。'), { pageCtx: biliCtx });
 
   // 3) 插入无关问题（切到一个空白页）→ 保留最近完整问答，旧字幕/旧网页A/旧评论正文均不自动重发！
   const unrelated = await runTurn('地球到月球多远？', () => chatAnswer('约 38 万公里。'), {
@@ -1426,7 +1426,7 @@ await test('D14-edit-old-turn-branch-isolation', '编辑旧问题并重生成：
   await new Promise((r) => setTimeout(r, 15)); // 确保第 2 轮真实时间戳晚于第 1 轮 subtitleSource.fetchedAt
 
   // 第 2 轮：拉 videoFeedback
-  const r2 = await runTurn('第二轮看评论区', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments' }, 'd14_2') : chatAnswer('第二轮答复完毕'), { pageCtx: biliCtx });
+  const r2 = await runTurn('第二轮看评论区', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments', order: 'mixed', count: 100 }, 'd14_2') : chatAnswer('第二轮答复完毕'), { pageCtx: biliCtx });
   assert.equal(r2.terminal.type, 'done');
   assert(await getSubtitleSource('qa') && (await getSessionFeedback('qa')).length === 1,
     '第2轮后字幕与一份弹幕快照均应已落盘（ps.sub./ps.fb.）');
@@ -1443,7 +1443,7 @@ await test('D14-edit-old-turn-branch-isolation', '编辑旧问题并重生成：
   assert.equal((await getSessionFeedback('qa')).length, 0, '持久化会话应清除第2轮失效 videoFeedback（ps.fb.<id> 已清）');
 
   // 重新拉一次第 2 轮 videoFeedback，然后编辑第 1 轮问题（index = 0）并重生成
-  await runTurn('第三轮再看评论', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments' }, 'd14_3') : chatAnswer('第三轮答复'), { pageCtx: biliCtx });
+  await runTurn('第三轮再看评论', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'comments', order: 'mixed', count: 100 }, 'd14_3') : chatAnswer('第三轮答复'), { pageCtx: biliCtx });
   assert((await getSessionFeedback('qa')).length === 1);
 
   // 确认第 1 轮 user message 的 ts <= subtitleSource.fetchedAt（真实情况下 user 先发消息再调工具）
@@ -1682,7 +1682,8 @@ await test('D16-part-switch-and-feedback-pagination', '切换分P不混入旧分
   const p2Ctx = { isBili: true, title: '多P分页测试视频', url: `${BASE_URL}?p=2`, bili: { bvid: BV, page: 2 } };
 
   await runTurn('读 P1 字幕', (_b, i) => i === 0 ? chatTool('import_subtitle', { scope: 'full' }, 'p1_s') : chatAnswer('P1字幕'), { pageCtx: p1Ctx });
-  await runTurn('读 P1 弹幕', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all' }, 'p1_d') : chatAnswer('P1弹幕'), { pageCtx: p1Ctx });
+  // 路 D 后不带局部参数的 scope=all 是整体读取入口；本用例验证分 P 隔离，改带时间范围的等价局部调用
+  await runTurn('读 P1 弹幕', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all', startSec: 0, endSec: 150 }, 'p1_d') : chatAnswer('P1弹幕'), { pageCtx: p1Ctx });
 
   const p2Sub = await runTurn('切到 P2 读字幕', (b, i) => {
     if (i === 0) return chatTool('import_subtitle', { scope: 'full' }, 'p2_s');
@@ -1693,7 +1694,7 @@ await test('D16-part-switch-and-feedback-pagination', '切换分P不混入旧分
   assert.equal(p2Sub.terminal.type, 'done');
 
   const p2Dm = await runTurn('切到 P2 读弹幕', (b, i) => {
-    if (i === 0) return chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all' }, 'p2_d');
+    if (i === 0) return chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all', startSec: 0, endSec: 150 }, 'p2_d');
     const txt = allText(b);
     assert(txt.includes('P2_ONLY_DANMAKU') && !txt.includes('P1_ONLY_DANMAKU'), 'P2 弹幕不得混入 P1');
     return chatAnswer('P2弹幕');
@@ -1742,7 +1743,8 @@ await test('D16-part-switch-and-feedback-pagination', '切换分P不混入旧分
 await test('D16-bug-probe-append-under-tight-budget', 'P1-1 复测与挑刺：小预算下首批一次送达、append 新批如实说明剩余并可用「继续」补完、到末尾无新增不重吐已提供评论', async () => {
   // 前 16 条为短评论（首批一次就能全部提供完），新增的 17..24 为长评论（一轮读不完，
   // 需带 cursor 分步并在下一轮「继续」时先补送未送完的）。6600 输入预算下系统指令+工具
-  // 定义约占大头，短评论条数按实测一次能装下校准。（长文轮系统提示+工具说明较 0.5.7 前约增 320 token，紧预算档整体 +320 同步校准）
+  // 定义约占大头，短评论条数按实测一次能装下校准。（长文轮系统提示+工具说明较 0.5.7 前约增 320 token，紧预算档整体 +320 同步校准；
+  // 路 D 系统提示与工具描述写明整体读取指引，固定开销再增约百 token，紧预算档再 +320 同步校准）
   const allHot = [
     ...Array.from({ length: 16 }, (_, i) => ({
       rpid_str: `hh_${i + 1}`,
@@ -1777,7 +1779,7 @@ await test('D16-bug-probe-append-under-tight-budget', 'P1-1 复测与挑刺：�
       });
     }
   };
-  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
+  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 };
   const pageCtx = { isBili: true, title: '分页探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
   setupEnv({ limits: tightCmtLimits });
 
@@ -1933,7 +1935,8 @@ await test('D16-bug-probe-rootId-under-tight-budget', 'P1-2 复测与挑刺：�
       });
     }
   };
-  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 7720, maxOutputTokens: 1024 };
+  // 路 D 固定开销增约百 token：紧预算档 7720 → 8040 同步校准（7 条楼中楼仍需分步送达）
+  const tightCmtLimits = { contextWindow: 18_000, maxInputTokens: 8040, maxOutputTokens: 1024 };
   const pageCtx = { isBili: true, title: '分页探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
   setupEnv({ limits: tightCmtLimits });
 
@@ -2154,7 +2157,7 @@ await test('D17-1-carry-resumes-from-unprovided', '①首批没送完就结束�
   assertMonotonicFirstAppearance(allIds, pool.map((c) => c.rpid_str), '跨轮续读');
 });
 
-await test('D17-2-append-batch-continuation-two-budgets', '②append 批没送完→下一轮续读补完（紧预算 6920 与更紧 6620 两档）', async () => {
+await test('D17-2-append-batch-continuation-two-budgets', '②append 批没送完→下一轮续读补完（紧预算 7240 与更紧 6940 两档）', async () => {
   const buildScenario = async (aid, limits, label) => {
     const shorts = Array.from({ length: 12 }, (_, i) => ({
       rpid_str: `hh_${i + 1}`,
@@ -2197,8 +2200,10 @@ await test('D17-2-append-batch-continuation-two-budgets', '②append 批没送�
     assertEachExactlyOnce(allIds, [...shorts, ...longs].map((c) => c.rpid_str), `${label} 跨轮续读`);
     assertMonotonicFirstAppearance(allIds, [...shorts, ...longs].map((c) => c.rpid_str), `${label} 跨轮续读`);
   };
-  await buildScenario(1672, { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 }, '6920 档');
-  await buildScenario(1673, { contextWindow: 18_000, maxInputTokens: 6620, maxOutputTokens: 1024 }, '6620 档');
+  // 路 D 固定开销增约百 token：两档同步 +320（6920→7240、6620→6940），保持「一档刚好过、
+  // 一档更紧也能在轮次上限内补完」的结构
+  await buildScenario(1672, { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 }, '7240 档');
+  await buildScenario(1673, { contextWindow: 18_000, maxInputTokens: 6940, maxOutputTokens: 1024 }, '6940 档');
 });
 
 await test('D17-3-wide-budget-single-call-unchanged', '③宽松预算（16000）一轮读完：请求序列与回执文字与改前相同', async () => {
@@ -2242,7 +2247,8 @@ await test('D17-4-keyword-partial-then-carry', '④带关键词同样成立：�
       ctime: 1700000000 + 100 + i,
     })),
   ];
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
+  // 路 D 固定开销增约百 token：紧预算档 6920 → 7240 同步校准
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1675, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2382,7 +2388,8 @@ await test('D17-8-threads-not-split-when-segmented', '⑧带楼中楼的评论�
       ctime: 1700000100 + j,
     })),
   }));
-  const tightLimits = { contextWindow: 18_000, maxInputTokens: 6920, maxOutputTokens: 1024 };
+  // 路 D 固定开销增约百 token：紧预算档 6920 → 7240 同步校准（楼层仍必然跨轮拆分）
+  const tightLimits = { contextWindow: 18_000, maxInputTokens: 7240, maxOutputTokens: 1024 };
   setupEnv({ limits: tightLimits });
   setupHotCommentsMock(1679, pool);
   const pageCtx = { isBili: true, title: 'D17补送探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
@@ -2571,7 +2578,8 @@ await test('D17-13-danmaku-append-fabricated-cursor', '⑬弹幕 append=true 带
   const wideLimits = { contextWindow: 120_000, maxInputTokens: 90_000, maxOutputTokens: 2048 };
   setupEnv({ limits: wideLimits });
   const pageCtx = { isBili: true, title: '弹幕游标探针', url: BASE_URL, bili: { bvid: BV, page: 1 } };
-  const first = await runTurn('读一下弹幕', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all' }, 'f5_0') : chatAnswer('第一批弹幕读完'), { pageCtx });
+  // 路 D 后不带局部参数的 scope=all 是整体读取入口；本用例验证编造游标兜底（普通路径），改带时间范围的等价局部调用
+  const first = await runTurn('读一下弹幕', (_b, i) => i === 0 ? chatTool('read_video_feedback', { kind: 'danmaku', scope: 'all', startSec: 0, endSec: 120 }, 'f5_0') : chatAnswer('第一批弹幕读完'), { pageCtx });
   assert.equal(first.terminal.type, 'done', first.terminal.message);
   assert.equal(segCounter, 1, '首轮应扫描 1 个弹幕分段');
 

@@ -238,7 +238,7 @@ const listBlock = (content) => {
 const maskDate = (s) => String(s).replace(/当前日期：\d{4}-\d{2}-\d{2}（[^）]*）/g, '当前日期：DATE');
 const BASELINE_NO_SEARCH_FILE = 'qa/harness/fixtures/search-list-baseline-no-search.json';
 const BASELINE_SAME_TURN_FILE = 'qa/harness/fixtures/search-list-baseline-same-turn.json';
-const BASELINE_NOTE_TAIL = '录制依据：提交 b9198cb（2026-12-11），用 --record-baseline 按当前代码实录；系统提示词在 e0b9249 之后随功能更新，旧基线（e0b9249 实录）已过时，故重录。';
+const BASELINE_NOTE_TAIL = '录制依据：路 D「读全改默认」分支（feat/read-full-default，2026-12-16），用 --record-baseline 按当前代码实录；系统提示词在 b9198cb 之后随路 D 更新（read_video_feedback 整体读取指引），旧基线（b9198cb 实录）已过时，故重录。';
 const NOTE_SAME_TURN = `同轮搜索续答第 2 个请求的完整 input（responses 协议，经真实 chat Port；日期行掩码）。${BASELINE_NOTE_TAIL}`;
 const NOTE_NO_SEARCH = `buildLlmMessages 无搜索会话输出（JSON.stringify(messages, null, 1)），日期行掩码。${BASELINE_NOTE_TAIL}`;
 const baselineNoSearch = JSON.parse(fs.readFileSync(path.join(root, BASELINE_NO_SEARCH_FILE), 'utf8'));
