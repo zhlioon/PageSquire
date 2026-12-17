@@ -23,7 +23,6 @@ import {
   feedbackKey,
   pagesKey,
   QUICK_COMMANDS,
-  SELECTION_TTL_MS,
   STAMP_TEXT_LIMIT,
   subtitleKey,
   taskKey,
@@ -70,16 +69,24 @@ import {
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
-import { formatQuoteQuestionBody, hasQuoteQuestion } from '../shared/quote-followups';
+import {
+  composeSelectionStampText,
+  dropExpiredQuotes,
+  formatQuoteQuestionBody,
+  hasQuoteQuestion,
+  isPageSelection,
+} from '../shared/quote-followups';
+import type { SelectionStampBody } from '../shared/quote-followups';
 import { normalizeNoteTags } from '../shared/note-tags';
 import {
   captureStamp,
-  clearTrackedSelection,
+  clearLiveSelection,
   initSelectionTracker,
   inspectPlaylist,
   inspectVideoStats,
   pageRecordFromStamp,
-  subscribeEffectiveSelection,
+  selectionTtlMs,
+  subscribeSelectionSettled,
   suppressSelectionTracking,
 } from './stamp';
 import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups, useQuoteSelection, type QuoteAnchor } from './QuoteFollowups';
@@ -242,10 +249,14 @@ export function App({ setHostPos, drainPending }: Props) {
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
   const [cmdForm, setCmdForm] = useState(false);
   const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
-  // 框选提示：数据源必须是 captureStamp() 将采用的选区（stamp.ts 的 effectiveSelection 订阅，
-  // 含 TTL 过期变 null）。null = 当前没有生效的框选文字
-  const [selChipText, setSelChipText] = useState<string | null>(null);
-  useEffect(() => subscribeEffectiveSelection(setSelChipText), []);
+  // 网页选中条目（A5）：内容脚本内存、按标签页保存，不写会话草稿——切换会话/新建对话后
+  // 仍在，刷新或关闭标签页后消失。回答引用（quoteDrafts）仍随会话草稿保存（现行）。
+  const [pageSelections, setPageSelections] = useState<QuoteFollowup[]>([]);
+  const pageSelectionsRef = useRef(pageSelections);
+  pageSelectionsRef.current = pageSelections;
+  /** 输入区「N 处引用」清单（A4）：回答引用在前、网页选中在后，各组内按加入先后；
+   *  N = 总数（现行）。胶囊、悬浮清单、发送条件都按本清单。 */
+  const allComposerQuotes: QuoteFollowup[] = [...quoteDrafts, ...pageSelections];
   /** A3 layer：顶栏标题→history；source-trigger/引用管理→sources；字幕→transcript；
    *  页面全文→pagefull；更多菜单→tasks；任务卡→note。null=主对话 */
   const [layer, setLayer] = useState<LayerName | null>(null);
@@ -468,6 +479,31 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => {
     if (!visible) setQuoteEditor(null);
   }, [visible]);
+
+  // 网页选中 → 引用清单（A1–A3、D1–D3）：选区落定即加入（内容脚本内存），同段未过期不重复；
+  // 每条自落定起按各自 TTL 到点自动移除（多条各自计时），该条的追问编辑小窗开着时随之关闭。
+  useEffect(() => {
+    const unsubscribe = subscribeSelectionSettled((text) => {
+      const ttl = selectionTtlMs();
+      setPageSelections((prev) => {
+        // A3：同一段文字已在清单里（未过期）时不重复添加；被移除或过期后再次划选会重新加入
+        if (dropExpiredQuotes(prev, Date.now(), ttl).some((q) => q.text === text)) return prev;
+        return [...prev, { id: uid('quote_'), text, question: '', origin: 'page', at: Date.now() }];
+      });
+    });
+    return unsubscribe;
+  }, []);
+
+  // 每条网页选中条目各自的过期定时器：条目变化时重排；到点移除并按需关闭编辑小窗（D3）
+  useEffect(() => {
+    const timers = pageSelections.map((entry) =>
+      setTimeout(() => {
+        setPageSelections((prev) => prev.filter((q) => q.id !== entry.id));
+        setQuoteEditor((prev) => (prev?.id === entry.id ? null : prev));
+      }, Math.max(0, (entry.at ?? 0) + selectionTtlMs() - Date.now()) + 15),
+    );
+    return () => timers.forEach((t) => clearTimeout(t));
+  }, [pageSelections]);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const workspaceOf = () => panelRef.current?.querySelector<HTMLElement>('.workspace') ?? null;
   const activeRef = useRef<Session | null>(null);
@@ -846,10 +882,11 @@ export function App({ setHostPos, drainPending }: Props) {
       if (m?.type === 'task.locate' || m?.type === 'ui.openReview') void locateTaskCard(m.taskId);
       if (m?.type === 'page.recapture') {
         // refresh_page：现场重抓当前页快照（captureStamp 同步执行、自带 STAMP_TEXT_LIMIT
-        // 截断）；提取失败（mode failed/空正文）→ ok:false。return true 走异步 sendResponse
+        // 截断；清单里有未过期的网页选中时按选中文字走，与发送同一规则）；提取失败
+        // （mode failed/空正文）→ ok:false。return true 走异步 sendResponse
         setTimeout(() => {
           try {
-            const st = captureStamp();
+            const st = captureStamp(activeSelectionBody());
             sendResponse(st.mode === 'failed' || !st.text ? { ok: false } : { ok: true, ...st });
           } catch {
             sendResponse({ ok: false });
@@ -1155,12 +1192,12 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  // 内容变化（输入/粘贴/删除/失败回填/发送清空）与弹层开合（＋弹出层/自定义指令表单/框选提示
+  // 内容变化（输入/粘贴/删除/失败回填/发送清空）与弹层开合（＋弹出层/自定义指令表单/引用清单
   // 改变 extra→上限）立即重测；面板尺寸变化（拖宽/调窗口/浏览器缩放）经 ResizeObserver 重算夹紧
   useEffect(() => {
     if (!visible) return;
     syncComposerHeight();
-  }, [visible, input, quoteDrafts, plusOpen, cmdForm, selChipText]);
+  }, [visible, input, quoteDrafts, pageSelections, plusOpen, cmdForm]);
 
   useEffect(() => {
     if (!visible) return;
@@ -1895,9 +1932,19 @@ export function App({ setHostPos, drainPending }: Props) {
     portRef.current = null;
   }
 
-  async function ensureSession(): Promise<Session> {
+  /** 发送/快照共用的选中文字（E1/E6）：清单里未过期的网页选中条目按加入先后空行连接、
+   *  超 STAMP_TEXT_LIMIT 截断（见 composeSelectionStampText）；没有可携带的选中文字返回
+   *  null（按整页走，E2）。 */
+  function activeSelectionBody(): SelectionStampBody | null {
+    return composeSelectionStampText(
+      dropExpiredQuotes(pageSelectionsRef.current, Date.now(), selectionTtlMs()).map((q) => q.text),
+      STAMP_TEXT_LIMIT,
+    );
+  }
+
+  async function ensureSession(selection?: SelectionStampBody | null): Promise<Session> {
     if (activeRef.current) return activeRef.current;
-    const s = await createSession(captureStamp());
+    const s = await createSession(captureStamp(selection));
     // 钉住规则：懒建首建即绑定本页面（perTab 关时照写，作"本页上次会话"记录，无害）
     bindSidToPage(pageKey(), s.id);
     return s;
@@ -1905,7 +1952,11 @@ export function App({ setHostPos, drainPending }: Props) {
 
   async function send(text: string, fromComposer = false) {
     const q = text.trim();
-    const quotes = fromComposer ? quoteDraftRef.current : [];
+    // 携带的条目（E4）：回答引用（快捷指令发送不消费、不携带，现行）＋网页选中（主输入框
+    // 与快捷指令发送都携带）；显示顺序回答引用在前、网页选中在后（A4）
+    const draftQuotes = fromComposer ? quoteDraftRef.current : [];
+    const pageSels = dropExpiredQuotes(pageSelectionsRef.current, Date.now(), selectionTtlMs());
+    const quotes = [...draftQuotes, ...pageSels];
     if ((!q && !hasQuoteQuestion(quotes)) || streaming || sendingRef.current) return;
     sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
     const fromDraftSid = activeDraftSidRef.current;
@@ -1913,8 +1964,9 @@ export function App({ setHostPos, drainPending }: Props) {
     const clearDraft = fromComposer || !quoteDraftRef.current.length;
     try {
       const wasBlank = activeRef.current == null;
-      const session = await ensureSession();
-      const stamp = captureStamp();
+      const selBody = activeSelectionBody();
+      const session = await ensureSession(selBody);
+      const stamp = captureStamp(selBody);
       // R2：整页提问的正文搬入页面记录（ps.pages.<sessionId>，同文本复用旧记录），
       // 消息上的 stamp.text 置空、chars/truncated 保留；框选/失败邮戳照旧随消息走
       const record = pageRecordFromStamp(stamp);
@@ -2240,7 +2292,7 @@ export function App({ setHostPos, drainPending }: Props) {
     setCmdForm(false);
     setMenuOpen(false);
     setLayer(null);
-    const s = await createSession(captureStamp());
+    const s = await createSession(captureStamp(activeSelectionBody()));
     await refreshSessions(false);
     activeRef.current = s;
     setActive(s);
@@ -3681,12 +3733,20 @@ export function App({ setHostPos, drainPending }: Props) {
         </button>
       )}
 
-      {quoteEditor && panelRef.current && quoteDrafts.find((quote) => quote.id === quoteEditor.id) && (
+      {quoteEditor && panelRef.current && allComposerQuotes.find((quote) => quote.id === quoteEditor.id) && (
         <QuoteEditor
-          quote={quoteDrafts.find((quote) => quote.id === quoteEditor.id)!}
+          quote={allComposerQuotes.find((quote) => quote.id === quoteEditor.id)!}
           anchor={quoteEditor.anchor}
           panel={panelRef.current}
-          onQuestion={(question) => onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === quoteEditor.id ? { ...quote, question } : quote))}
+          onQuestion={(question) => {
+            const target = allComposerQuotes.find((q) => q.id === quoteEditor.id);
+            if (target && isPageSelection(target)) {
+              // 网页选中条目的追问：条目在内容脚本内存里（不写会话草稿），就地更新
+              setPageSelections((prev) => prev.map((q) => (q.id === quoteEditor.id ? { ...q, question } : q)));
+            } else {
+              onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === quoteEditor.id ? { ...quote, question } : quote));
+            }
+          }}
           onClose={() => { setQuoteEditor(null); inputRef.current?.focus({ preventScroll: true }); }}
           onDismiss={() => setQuoteEditor(null)}
         />
@@ -3888,38 +3948,22 @@ export function App({ setHostPos, drainPending }: Props) {
             </div>
           )}
           <div class="composer-box">
-            {selChipText && (
-              <div
-                class="selection-chip"
-                data-testid="selection-chip"
-                title={`${selChipText.length > 120 ? `${selChipText.slice(0, 120)}…` : selChipText}\n发送时会带上这段文字（不带整页内容），${Math.round(SELECTION_TTL_MS / 60000)} 分钟内有效；点「取消」可改用整页内容。`}
-              >
-                <span class="quote-summary selection-chip-label">
-                  <span data-testid="selection-chip-text">
-                    已框选 {selChipText.length} 字
-                    {selChipText.length > STAMP_TEXT_LIMIT && `（超出上限，只带前 ${STAMP_TEXT_LIMIT} 字）`}
-                  </span>
-                </span>
-                <button
-                  class="text-button"
-                  data-testid="selection-chip-cancel"
-                  aria-label="取消使用框选的文字"
-                  onClick={() => {
-                    clearTrackedSelection(); // 提示随之消失；之后发送按整页（mode='page'）
-                    inputRef.current?.focus({ preventScroll: true });
-                  }}
-                >
-                  取消
-                </button>
-              </div>
-            )}
             <ComposerQuoteFollowups
               key={active?.id ?? BLANK_DRAFT_SESSION_ID}
-              quotes={quoteDrafts}
+              quotes={allComposerQuotes}
               onRemove={(id) => {
-                onComposerInput(inputRefValue.current, quoteDraftRef.current.filter((quote) => quote.id !== id));
+                const removed = allComposerQuotes.find((quote) => quote.id === id);
+                if (removed && isPageSelection(removed)) {
+                  // B4：网页选中条目移除时同时清掉网页上当前的选区高亮（现行「取消」的做法），
+                  // 避免一松开鼠标又被加回来；条目在内存清单里就地移除
+                  clearLiveSelection();
+                  setPageSelections((prev) => prev.filter((quote) => quote.id !== id));
+                } else {
+                  onComposerInput(inputRefValue.current, quoteDraftRef.current.filter((quote) => quote.id !== id));
+                }
                 if (quoteEditor?.id === id) setQuoteEditor(null);
-                if (quoteDraftRef.current.length === 0) inputRef.current?.focus({ preventScroll: true });
+                // B4：移除最后一条后胶囊消失、焦点回主输入框（现行）
+                if (allComposerQuotes.length === 1) inputRef.current?.focus({ preventScroll: true });
               }}
               onEdit={editQuoteFollowup}
             />
@@ -4014,7 +4058,7 @@ export function App({ setHostPos, drainPending }: Props) {
                 data-testid={streaming ? 'btn-stop' : 'btn-send'}
                 aria-label={streaming ? '停止生成' : '发送问题'}
                 title={streaming ? '停止生成（保留已生成部分）' : '发送问题'}
-                disabled={!streaming && !input.trim() && !hasQuoteQuestion(quoteDrafts)}
+                disabled={!streaming && !input.trim() && !hasQuoteQuestion(allComposerQuotes)}
                 onClick={() => (streaming ? onStopStreaming() : void send(input, true))}
               >
                 <Icon name={streaming ? 'stop' : 'up'} size={17} />

@@ -9,9 +9,9 @@
 import type { BiliStampState, ChatMessage, NoteCardData, PageSourceRecord, SearchSource, SearchTrace, Session, SessionMaterials, Settings } from '../shared/types';
 import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
-import { formatQuoteFollowups } from '../shared/quote-followups';
+import { formatQuoteFollowups, formatSelectionQuoteBlock, pageSelectionQuestions } from '../shared/quote-followups';
 import { getSettings, getPageSources, getSessionMaterials, type PageSourceMap } from '../shared/storage';
-import { LONG_TEXT_THRESHOLD } from '../shared/constants';
+import { LONG_TEXT_THRESHOLD, STAMP_TEXT_LIMIT } from '../shared/constants';
 import { buildPageBrief } from '../lib/page-brief';
 import { generatePageSummary, PAGE_SUMMARY_TIMEOUT_MS, shouldGeneratePageSummary } from '../lib/page-summary';
 import { streamChat, fitsLlmRequest, isDeepSeekFlashResponses, LlmConfigError, LlmInputBudgetError, type LlmChatMessage, type LlmToolDef, type LlmToolCall, type StreamDoneMeta } from '../lib/llm';
@@ -1185,8 +1185,11 @@ function conversationEntries(session: ChatStartSession): Array<Array<{ msg: LlmC
   const rawGroups: Array<Array<{ msg: LlmChatMessage; source?: ChatMessage; listTurn: number }>> = [];
   for (const message of session.messages) {
     if (message.role === 'user') {
+      // F1/F2：选中文字块来自清单条目（quotes 里 origin='page' 的网页选中，原文+追问）；
+      // 旧消息（并入引用清单前）没有 origin 条目，回退 stamp.text 维持现行字符串逐字相同。
+      // 非最新一轮不带选中文字（F3，isLatest 判定保持现行）。
       const selection = message.stamp?.mode === 'selection' && message.stamp.text
-        ? `【用户在页面选中的文字】\n${message.stamp.text}` : '';
+        ? formatSelectionQuoteBlock(message.quotes, STAMP_TEXT_LIMIT, message.stamp.text) : '';
       const isLatest = message === latest;
       const content = [message.content, formatQuoteFollowups(message.quotes), isLatest ? selection : ''].filter(Boolean).join('\n\n');
       rawGroups.push([{ msg: { role: 'user', content }, source: message, listTurn: 0 }]);
@@ -1728,8 +1731,12 @@ export function registerChatPort(): void {
                 }, { fits: fitsMessages, pageStore }))
               );
 
+              // F5：归并时把网页选中的追问一并作为「问题」交给提炼路径（选中的原文正文已
+              // 连接在 stamp.text 里，追问在清单条目上）
+              const pageQuestions = pageSelectionQuestions(current.quotes);
+              const pageQuestionSuffix = pageQuestions.length ? `\n${pageQuestions.join('\n')}` : '';
               const classified = selectionOversized
-                ? classifyOversizedUserInput(current.content, current.content.trim() || '请分析选中的文字', current.stamp!.text)
+                ? classifyOversizedUserInput(current.content, (current.content.trim() || '请分析选中的文字') + pageQuestionSuffix, current.stamp!.text)
                 : quotesOversized
                   ? classifyOversizedUserInput(current.content, current.content.trim() || '请回答以上引用追问', quotesText)
                   : classifyOversizedUserInput(current.content);

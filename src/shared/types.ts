@@ -188,6 +188,10 @@ export interface QuoteFollowup {
   text: string;
   question: string;
   sourceMid?: string;
+  /** 网页选中条目（内容脚本按标签页保存）；缺省 = 书童回答引用（随会话草稿） */
+  origin?: 'page';
+  /** 网页选中条目的落定时刻（毫秒）；有效期自此刻起算 */
+  at?: number;
 }
 
 export interface ChatMessage {

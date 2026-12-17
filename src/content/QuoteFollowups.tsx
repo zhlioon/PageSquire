@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import type { QuoteFollowup } from '../shared/types';
+import { isPageSelection } from '../shared/quote-followups';
+import { SELECTION_TTL_MS, STAMP_TEXT_LIMIT } from '../shared/constants';
 import { Icon } from '../shared/ui/Icon';
 
 const ACTION_WIDTH = 104;
@@ -314,6 +316,8 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
 
   if (!quotes.length) return null;
   const firstSnippet = quotes[0]!.text.replace(/\s+/g, ' ').trim();
+  // B5：未发送清单里只要有网页选中条目，就在标题行下方显示一行说明（已发送清单不显示）
+  const hasPageEntry = quotes.some(isPageSelection);
   const handleEditClick = (quote: QuoteFollowup, button: HTMLButtonElement) => {
     if (!onEdit || !panel) return;
     const bounds = panel.getBoundingClientRect();
@@ -366,10 +370,21 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
           onMouseLeave={() => { hoveredRef.current = false; scheduleClose(true); }}
           onFocus={cancelClose} onBlur={() => scheduleClose(false)}>
           <div class="quote-popover-label">{sent ? '引用内容' : `本次将携带 ${quotes.length} 处引用`}</div>
+          {!sent && hasPageEntry && (
+            <p class="quote-popover-note" data-testid="quote-page-note">
+              网页选中的文字发送时只带该文字、不带整页内容；选中 {Math.round(SELECTION_TTL_MS / 60000)} 分钟后自动移除。
+            </p>
+          )}
           <ol class="quote-popover-list">
             {quotes.map((quote, index) => <li key={quote.id} data-testid="composer-quote-row">
               <span class="quote-number">{index + 1}</span>
-              <div class="quote-popover-content"><blockquote>{quote.text}</blockquote>{quote.question.trim() && <p>{quote.question}</p>}</div>
+              <div class="quote-popover-content">
+                {isPageSelection(quote) && <p class="quote-origin-note" data-testid="quote-origin-page">网页选中</p>}
+                {isPageSelection(quote) && quote.text.length > STAMP_TEXT_LIMIT && (
+                  <p class="quote-origin-note" data-testid="quote-page-oversize">超出上限，发送时只带前 {STAMP_TEXT_LIMIT} 字</p>
+                )}
+                <blockquote>{quote.text}</blockquote>{quote.question.trim() && <p>{quote.question}</p>}
+              </div>
               {onEdit && <button type="button" class="icon-button" data-testid="btn-quote-edit" aria-label={`编辑第 ${index + 1} 处引用的追问`}
                 onClick={(event) => handleEditClick(quote, event.currentTarget)}><Icon name="edit" size={14} /></button>}
               {onRemove && <button type="button" class="icon-button" data-testid="btn-quote-remove" aria-label={`移除第 ${index + 1} 处引用`}
