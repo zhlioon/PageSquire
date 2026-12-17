@@ -22,6 +22,8 @@
 //      text=前 200000、chars=200500
 //  S11 A5：新建对话、切换会话后网页选中仍在；刷新标签页后消失
 //  S12 版式：清单＋说明行 1280×900 与 480×800 截图
+//  S13 R3：有效期按条目加入时算——桥设短后已有条目不受影响
+//  S14 R4：历史空轮的旧对话照常发出（占位文字、不报错、不拦截）
 // 反向验证（由主控在基线构建执行）：S1/S2/S3/S4/S5/S6/S8/S9/S10/S11 的清单类断言在基线失败。
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot } from './lib.mjs';
 import http from 'node:http';
@@ -84,23 +86,41 @@ const waitUntil = async (fn, timeoutMs = 8000) => {
 try {
   const extId = await getExtId(ctx);
   const ctrl = await openExtPage(ctx, extId, 'options.html');
-  // 播种：清会话、mock 模型档案、关自动展开与会话绑定（口径同 msg-edit-switch）
+  // 播种：清会话、mock 模型档案、关自动展开与会话绑定（口径同 msg-edit-switch）。
+  // 全新 profile 的已知竞态（任务书 1）：设置页首次初始化可能晚于假模型档案写入并覆盖它
+  //（表现＝「未配置模型」，套件中段某次发送起全部失效）——写后复读 activeId 与 llmBaseUrl，
+  // 被覆盖就等一会重写，直到连续两次读回稳定为止。
   await ctrl.evaluate(async ({ p }) => {
     const all = await chrome.storage.local.get(null);
     const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.') || k.startsWith('ps.d.'));
     rm.push('ps.sessions', 'ps.activeSessionId');
     await chrome.storage.local.remove(rm);
-    const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
-    const ui = (await chrome.storage.local.get('ps.ui'))['ps.ui'] ?? {};
     const pid = 'qa-suite-mock';
-    await chrome.storage.local.set({
-      'ps.modelProfiles.local': [
-        { id: pid, name: 'QA套件mock', provider: '自定义', protocol: 'chat-completions', baseUrl: `http://127.0.0.1:${p}`, apiKey: 'k', model: 'm' },
-      ],
-      'ps.modelProfiles.meta': { sync: false, initialized: true, activeId: pid },
-      'ps.settings': { ...s, autoExpand: false, sessionPerTab: false, llmBaseUrl: `http://127.0.0.1:${p}`, llmApiKey: 'k', llmModel: 'm' },
-      'ps.ui': { ...ui, floatingVisible: false },
-    });
+    const baseUrl = `http://127.0.0.1:${p}`;
+    const writeAll = async () => {
+      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      const ui = (await chrome.storage.local.get('ps.ui'))['ps.ui'] ?? {};
+      await chrome.storage.local.set({
+        'ps.modelProfiles.local': [
+          { id: pid, name: 'QA套件mock', provider: '自定义', protocol: 'chat-completions', baseUrl, apiKey: 'k', model: 'm' },
+        ],
+        'ps.modelProfiles.meta': { sync: false, initialized: true, activeId: pid },
+        'ps.settings': { ...s, autoExpand: false, sessionPerTab: false, llmBaseUrl: baseUrl, llmApiKey: 'k', llmModel: 'm' },
+        'ps.ui': { ...ui, floatingVisible: false },
+      });
+    };
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await writeAll();
+      await new Promise((r) => setTimeout(r, 700));
+      const meta = (await chrome.storage.local.get('ps.modelProfiles.meta'))['ps.modelProfiles.meta'];
+      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      if (meta?.activeId === pid && s.llmBaseUrl === baseUrl) {
+        await new Promise((r) => setTimeout(r, 500));
+        const meta2 = (await chrome.storage.local.get('ps.modelProfiles.meta'))['ps.modelProfiles.meta'];
+        const s2 = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+        if (meta2?.activeId === pid && s2.llmBaseUrl === baseUrl) return; // 连续两次稳定
+      }
+    }
   }, { p: port });
 
   const p = await ctx.newPage();
@@ -440,7 +460,10 @@ try {
     }
     return false;
   }, 15000);
-  const s4AfterCount = await quoteCount();
+  // 发送后回答引用清掉、网页选中保留（E4）：清草稿发生在 assistant 占位落库之后，
+  // 轮询等清单收敛到 2（避免在落库满足的瞬间读到清空前的 3）
+  const s4AfterSettled = await waitUntil(async () => (await quoteCount()) === 2, 3000);
+  const s4AfterCount = s4AfterSettled ? 2 : await quoteCount();
   await openPanel();
   const s4ReqOk = await waitUntil(() => bodies.length > s4Before, 5000);
   const s4ReqContent = lastRequestUserContent() ?? '';
@@ -507,8 +530,9 @@ try {
     `appeared=${s6Appeared} gone=${s6Gone} stamp=${JSON.stringify(s6Msg?.stamp)}`,
   );
 
-  // D3：编辑小窗开着时该条过期 → 小窗随之关闭
-  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '5000'));
+  // D3：编辑小窗开着时该条过期 → 小窗随之关闭。TTL 给 8 秒：拖选→打开清单→点 ✎ 的
+  // 累计耗时在慢环境下可能逼近 5 秒，窗口太短会让条目在点击瞬间过期（按钮 detach）。
+  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '8000'));
   await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
   await openPanel();
   const s6bAppeared = await waitQuoteCount(1);
@@ -522,7 +546,7 @@ try {
       const root = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="quote-editor"]'));
       const count = await quoteCount();
       return !root && count === 0;
-    }, 8000);
+    }, 13000);
   }
   await p.evaluate(() => document.documentElement.removeAttribute('data-ps-sel-ttl'));
   rec.record('S6b-editor-closes-on-expiry', s6bAppeared && s6bClosed, `appeared=${s6bAppeared} closed=${s6bClosed}`);
@@ -597,12 +621,16 @@ try {
 
   // ==================== S9：落定规则（A2） ====================
   // a) 拖选中途停顿再继续不拆成两条
+  // b) 脚本设选区的偶发说明（firstTry=false 时走重试）：无头环境下程序化 addRange 偶发
+  //    不被 300ms debounce 落定跟踪到。怀疑为测试侧时序组合——S8 结尾焦点回到面板输入框、
+  //    S9a 在宿主页按下又收起面板，此组合下无头渲染对 programmatic 选区的 selectionchange
+  //    偶发节流；按住路径（S9a/S6b/S8）与其它程序化路径均稳定，未证实产品侧漏事件，
+  //    如复现请主控判断。重试只补一次选区、断言语义不变。
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4, { pause: 700 });
   await openPanel();
   const s9aOk = await waitQuoteCount(1);
-  // b) 非按住方式（脚本设置选区）：选区停止变化 300ms 后落定。
-  //    无头下脚本设选区偶发不被跟踪到（渲染/事件合并时序），失败时重设一次再等；
-  //    断言语义不变（最终在 300ms debounce 后落定即通过）。
+  await p.bringToFront();
+  // 非按住方式（脚本设置选区）：选区停止变化 300ms 后落定。
   await hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
   let s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 3000);
   const s9bFirstTry = s9bOk;
@@ -762,6 +790,44 @@ try {
     'S13-per-entry-expiry',
     s13Two && s13Three && s13AfterTtl && s13Kept && s13StampOk,
     `two=${s13Two} three=${s13Three} backToTwo=${s13AfterTtl} kept=${JSON.stringify(s13Rows)} stamp=${JSON.stringify(s13Msg ? { mode: s13Msg.stamp.mode, text: s13Msg.stamp.text, chars: s13Msg.stamp.chars } : null)}`,
+  );
+
+  // ==================== S14：历史空轮的旧对话照常发出（R4） ====================
+  // 往当前活动会话种一条空的用户消息（旧数据形态：正文空、无 quotes/stamp）→ 下一轮提问
+  // 照常发出（不报错、无 err toast）；请求里该历史轮是固定占位「（这一轮没有文字内容）」
+  // 而非空串，且请求里没有空 user 消息。
+  const s14Seeded = await ctrl.evaluate(async () => {
+    const aid = (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'];
+    if (!aid) return false;
+    const recS = (await chrome.storage.local.get('ps.s.' + aid))['ps.s.' + aid];
+    if (!recS) return false;
+    recS.messages.push({ role: 'user', content: '', ts: Date.now() });
+    await chrome.storage.local.set({ ['ps.s.' + aid]: recS });
+    return true;
+  });
+  // 种消息写 ps.s.* → 面板监听到变化走 refreshSessions(false)，等它落定再填输入发送
+  if (s14Seeded) await sleep(1200);
+  const s14Before = bodies.length;
+  const s14Msg = s14Seeded ? await askAndAwait('占位轮之后提问') : null;
+  // askAndAwait 在落库时刻即返回，SW 组装发出的请求此刻可能还在路上——等 mock 收到本次请求
+  const s14ReqArrived = await waitUntil(() => bodies.length > s14Before, 5000);
+  let s14ErrToast = false;
+  {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 2000) {
+      const cls = await p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="ps-toast"]')?.className ?? null);
+      if (cls && String(cls).includes('err')) { s14ErrToast = true; break; }
+      await sleep(150);
+    }
+  }
+  const s14Body = bodies[bodies.length - 1];
+  const s14Users = s14ReqArrived ? (s14Body?.messages ?? []).filter((m) => m.role === 'user') : [];
+  const s14Placeholder = s14Users.some((m) => m.content === '（这一轮没有文字内容）');
+  const s14NoEmpty = s14Users.every((m) => String(m.content ?? '').trim().length > 0);
+  rec.record(
+    'S14-history-empty-turn-continues',
+    s14Seeded && !!s14Msg && s14ReqArrived && !s14ErrToast && s14Placeholder && s14NoEmpty,
+    `seeded=${s14Seeded} sent=${!!s14Msg} reqArrived=${s14ReqArrived} errToast=${s14ErrToast} placeholder=${s14Placeholder} noEmpty=${s14NoEmpty}`,
   );
 
   await p.close();

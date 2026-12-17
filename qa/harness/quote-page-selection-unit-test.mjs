@@ -56,6 +56,9 @@ const missingQuoteQuestions = typeof mod.pickChatExport('missingQuoteQuestions')
 const emptyUserTurnIndexes = typeof mod.pickChatExport('emptyUserTurnIndexes') === 'function'
   ? mod.pickChatExport('emptyUserTurnIndexes')
   : null;
+const emptyTurnPlaceholder = typeof mod.pickChatExport('EMPTY_TURN_PLACEHOLDER') === 'string'
+  ? mod.pickChatExport('EMPTY_TURN_PLACEHOLDER')
+  : null;
 
 const LIMIT = 200000; // STAMP_TEXT_LIMIT
 const NOW = 1_800_000_000_000;
@@ -314,6 +317,34 @@ record('P18-empty-user-turn-invariant-pure-function', () => {
   ]), [3, 5]);
   assert.deepEqual(emptyUserTurnIndexes([{ role: 'user', content: '只有一轮且非空' }]), []);
   assert.deepEqual(emptyUserTurnIndexes([]), []);
+  // R4：emptyUserTurnIndexes 保留为全量口径的纯函数（白盒钉住）；发送前主循环只对
+  // 最新一轮拦截，历史空轮由 EMPTY_TURN_PLACEHOLDER 占位、不锁死旧对话
+});
+
+record('P21-history-empty-turn-gets-placeholder', () => {
+  const placeholder = typeof emptyTurnPlaceholder === 'string' ? emptyTurnPlaceholder : null;
+  assert.equal(placeholder, '（这一轮没有文字内容）');
+  // 旧数据形态一：历史轮 content 为空、无任何 quotes/stamp
+  const s1 = mkSession([
+    { role: 'user', content: '', ts: NOW - 2000 },
+    { role: 'assistant', content: '旧回答', ts: NOW - 1900 },
+    { role: 'user', content: '新问题', ts: NOW },
+  ]);
+  const m1 = buildLlmMessages(s1);
+  const first1 = m1.find((m) => m.role === 'user');
+  assert.equal(first1.content, '（这一轮没有文字内容）');
+  assert.deepEqual(emptyUserTurnIndexes(m1), []);
+  // 旧数据形态二：追问条目缺 id/text 被真实拼装丢弃（2026-12-08 自检注释描述的形态）
+  const s2 = mkSession([
+    { role: 'user', content: '', ts: NOW - 2000, quotes: [{ text: '回答选段', question: '旧的追问' }] },
+    { role: 'assistant', content: '旧回答', ts: NOW - 1900 },
+    { role: 'user', content: '新问题', ts: NOW },
+  ]);
+  const m2 = buildLlmMessages(s2);
+  const first2 = m2.find((m) => m.role === 'user');
+  assert.equal(first2.content, '（这一轮没有文字内容）');
+  assert.ok(!first2.content.includes('旧的追问'));
+  assert.deepEqual(emptyUserTurnIndexes(m2), []);
 });
 
 record('P19-multi-turn-invariant-no-empty-user-turn', () => {

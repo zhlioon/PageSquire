@@ -375,6 +375,52 @@ await test('pure-i-存储追问带首尾空白', '存储里的追问首尾带空
   });
 }
 
+// (o) R4 历史空轮占位：旧数据里存过的空用户消息（无 quotes/stamp，或追问条目缺 id/text
+//     被拼装丢弃）不再把整场对话锁死——历史轮用固定占位补位、下一轮照常发出；空轮拦截
+//     只针对最新一轮。
+{
+  const sessionId = 'qo';
+  setupSession(sessionId, [
+    { role: 'user', content: '', ts: 1000 },
+    { role: 'assistant', content: '旧回答。', ts: 2000 },
+    { role: 'user', content: '接着说说这一页的要点。', ts: 3000, stamp: pageStamp },
+    { role: 'assistant', content: '', mid: `mid_${sessionId}`, ts: 3001 },
+  ]);
+  await test('port-o-历史空轮占位照常发出', '历史里有空轮的旧会话：正常收尾（done）、≥1 次请求、无 error，历史轮 user content 为固定占位「（这一轮没有文字内容）」、请求里无空 user 消息', async () => {
+    turnHandler = () => chatAnswer('QO_DONE');
+    const res = await runQuoteTurn(sessionId);
+    assert.equal(res.terminal.type, 'done', `应正常收尾，实际 ${res.terminal.type}：${res.terminal.message ?? ''}`);
+    assert.ok(res.requests.length >= 1, `应发出请求，实际 ${res.requests.length}`);
+    assert.equal(res.events.filter((e) => e.type === 'error').length, 0, '不应发出任何错误');
+    const body = res.requests[res.requests.length - 1];
+    const users = (body.messages ?? []).filter((m) => m.role === 'user');
+    const placeholderTurn = users.find((m) => m.content === '（这一轮没有文字内容）');
+    assert.ok(placeholderTurn, '历史空轮应为固定占位文字');
+    const emptyUsers = users.filter((m) => !String(m.content ?? '').trim());
+    assert.deepEqual(emptyUsers, [], '请求里不应有空 user 消息');
+    const lastUser = lastUserOf(body);
+    assert.ok(String(lastUser.content).includes('接着说说这一页的要点。'), '最新一轮照常携带');
+  });
+}
+
+// (p) R4 拦截口径收窄：只有最新一轮 user 消息为空才拦下（本次拼装丢了内容）；
+//     历史空轮不触发。
+{
+  const sessionId = 'qp';
+  setupSession(sessionId, [
+    { role: 'user', content: '', ts: 1000 },
+    { role: 'assistant', content: '', mid: `mid_${sessionId}`, ts: 1001 },
+  ]);
+  await test('port-p-最新一轮为空拦截零请求', '最新一轮 user 消息为空（无任何追问）→ error 文案逐字、fetch 0 次、error 是唯一事件', async () => {
+    turnHandler = () => chatAnswer('P不应被发到模型');
+    const res = await runQuoteTurn(sessionId);
+    assert.equal(res.terminal.type, 'error', `应以 error 收尾，实际 ${res.terminal.type}`);
+    assert.equal(res.terminal.message, '最新一轮的用户消息拼装后为空，本次已在发送前拦下（没有发给模型）。请把问题直接输入到下方输入框重新发送；如果再次出现，请保留这场对话并反馈。', '错误文案应逐字相等');
+    assert.equal(res.requests.length, 0, `不应发出任何网络请求，实际 fetch ${res.requests.length} 次`);
+    assert.equal(res.events.length, 1, `error 应是唯一事件，实际 ${res.events.length} 个`);
+  });
+}
+
 const failed = results.filter((r) => !r.pass);
 console.log(`\nASSERTIONS total=${results.length} pass=${results.length - failed.length} fail=${failed.length}`);
 if (failed.length) process.exitCode = 1;
