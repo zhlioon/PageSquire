@@ -801,7 +801,8 @@ const SHELL_CSS = `
 .layer-detail { font-size: var(--ps-font-caption); margin-left: auto; color: var(--ps-text-secondary); white-space: nowrap; }
 .layer-content {
   padding: 22px;
-  overflow: auto;
+  /* 横向一律不许滚动：触控板左右滑动不得把整列平移出去；纵向照常滚动 */
+  overflow: hidden auto;
   flex: 1;
   overscroll-behavior: contain;
   touch-action: pan-y;
@@ -841,7 +842,8 @@ const SHELL_CSS = `
 .history-item .info { flex: 1; min-width: 0; }
 .history-name { display: block; font-size: var(--ps-font-label); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-item.active .history-name { color: var(--ps-action-text); font-weight: 500; }
-.history-preview { font-size: var(--ps-font-caption); color: var(--ps-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 预览行须为块级，行内元素的 nowrap/ellipsis 截断不生效，会把滚动区撑出横向可滚范围 */
+.history-preview { display: block; font-size: var(--ps-font-caption); color: var(--ps-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-item .chev { width: 13px; height: 13px; color: var(--ps-icon-muted); flex: none; }
 .history-del {
   width: 32px;
