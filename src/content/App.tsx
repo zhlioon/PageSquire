@@ -71,7 +71,7 @@ import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
 import {
   composeSelectionStampText,
-  dropExpiredQuotes,
+  dropExpiredQuotesAt,
   formatQuoteQuestionBody,
   hasQuoteQuestion,
   isPageSelection,
@@ -481,27 +481,38 @@ export function App({ setHostPos, drainPending }: Props) {
   }, [visible]);
 
   // 网页选中 → 引用清单（A1–A3、D1–D3）：选区落定即加入（内容脚本内存），同段未过期不重复；
-  // 每条自落定起按各自 TTL 到点自动移除（多条各自计时），该条的追问编辑小窗开着时随之关闭。
+  // 每条自落定起按各自有效期到点自动移除（多条各自计时），该条的追问编辑小窗开着时随之关闭。
+  // 有效期在加入时刻一次读定记入 pageSelectionExpiresRef（id → 绝对到期时刻）：清单后续变化
+  // 不重读（测试桥 data-ps-sel-ttl 改动只影响新加入的条目，已有条目按自己的到期时刻照常）。
+  const pageSelectionExpiresRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     const unsubscribe = subscribeSelectionSettled((text) => {
+      const now = Date.now();
       const ttl = selectionTtlMs();
       setPageSelections((prev) => {
         // A3：同一段文字已在清单里（未过期）时不重复添加；被移除或过期后再次划选会重新加入
-        if (dropExpiredQuotes(prev, Date.now(), ttl).some((q) => q.text === text)) return prev;
-        return [...prev, { id: uid('quote_'), text, question: '', origin: 'page', at: Date.now() }];
+        if (dropExpiredQuotesAt(prev, now, (q) => pageSelectionExpiresRef.current.get(q.id)).some((q) => q.text === text)) return prev;
+        const id = uid('quote_');
+        pageSelectionExpiresRef.current.set(id, now + ttl);
+        return [...prev, { id, text, question: '', origin: 'page', at: now }];
       });
     });
     return unsubscribe;
   }, []);
 
-  // 每条网页选中条目各自的过期定时器：条目变化时重排；到点移除并按需关闭编辑小窗（D3）
+  // 每条网页选中条目各自的过期定时器：按加入时记下的到期时刻安排（清单变化时重排也读到
+  // 同一时刻，不会因桥改动而提前过期）；到点移除并按需关闭编辑小窗（D3）。
   useEffect(() => {
-    const timers = pageSelections.map((entry) =>
-      setTimeout(() => {
+    const timers = pageSelections.map((entry) => {
+      const expiresAt = pageSelectionExpiresRef.current.get(entry.id);
+      // 到期时刻缺失（不应发生）：视为已过期，下一拍移除
+      const delay = typeof expiresAt === 'number' ? Math.max(0, expiresAt - Date.now()) + 15 : 0;
+      return setTimeout(() => {
+        pageSelectionExpiresRef.current.delete(entry.id);
         setPageSelections((prev) => prev.filter((q) => q.id !== entry.id));
         setQuoteEditor((prev) => (prev?.id === entry.id ? null : prev));
-      }, Math.max(0, (entry.at ?? 0) + selectionTtlMs() - Date.now()) + 15),
-    );
+      }, delay);
+    });
     return () => timers.forEach((t) => clearTimeout(t));
   }, [pageSelections]);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1932,12 +1943,13 @@ export function App({ setHostPos, drainPending }: Props) {
     portRef.current = null;
   }
 
-  /** 发送/快照共用的选中文字（E1/E6）：清单里未过期的网页选中条目按加入先后空行连接、
+  /** 发送/快照共用的选中文字（E1/E6）：清单里未过期的网页选中条目（每条按各自加入时
+   *  记下的到期时刻过滤，见 pageSelectionExpiresRef）按加入先后空行连接、
    *  超 STAMP_TEXT_LIMIT 截断（见 composeSelectionStampText）；没有可携带的选中文字返回
    *  null（按整页走，E2）。 */
   function activeSelectionBody(): SelectionStampBody | null {
     return composeSelectionStampText(
-      dropExpiredQuotes(pageSelectionsRef.current, Date.now(), selectionTtlMs()).map((q) => q.text),
+      dropExpiredQuotesAt(pageSelectionsRef.current, Date.now(), (q) => pageSelectionExpiresRef.current.get(q.id)).map((q) => q.text),
       STAMP_TEXT_LIMIT,
     );
   }
@@ -1955,7 +1967,7 @@ export function App({ setHostPos, drainPending }: Props) {
     // 携带的条目（E4）：回答引用（快捷指令发送不消费、不携带，现行）＋网页选中（主输入框
     // 与快捷指令发送都携带）；显示顺序回答引用在前、网页选中在后（A4）
     const draftQuotes = fromComposer ? quoteDraftRef.current : [];
-    const pageSels = dropExpiredQuotes(pageSelectionsRef.current, Date.now(), selectionTtlMs());
+    const pageSels = dropExpiredQuotesAt(pageSelectionsRef.current, Date.now(), (q) => pageSelectionExpiresRef.current.get(q.id));
     const quotes = [...draftQuotes, ...pageSels];
     if ((!q && !hasQuoteQuestion(quotes)) || streaming || sendingRef.current) return;
     sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
@@ -3955,8 +3967,9 @@ export function App({ setHostPos, drainPending }: Props) {
                 const removed = allComposerQuotes.find((quote) => quote.id === id);
                 if (removed && isPageSelection(removed)) {
                   // B4：网页选中条目移除时同时清掉网页上当前的选区高亮（现行「取消」的做法），
-                  // 避免一松开鼠标又被加回来；条目在内存清单里就地移除
+                  // 避免一松开鼠标又被加回来；条目在内存清单里就地移除（连同其到期时刻）
                   clearLiveSelection();
+                  pageSelectionExpiresRef.current.delete(id);
                   setPageSelections((prev) => prev.filter((quote) => quote.id !== id));
                 } else {
                   onComposerInput(inputRefValue.current, quoteDraftRef.current.filter((quote) => quote.id !== id));
