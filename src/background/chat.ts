@@ -1178,14 +1178,14 @@ function formatSearchFullRecord(turn: number, search: SearchTrace, storedOutput?
   return lines.join('\n');
 }
 
-/** 会话按提问分组：每个 user 消息开启一轮（turn = 组序号，与 read_chat_reference 的 turn 编号一致），
- *  该轮的 assistant 消息附到同组。返回原始条目，供请求历史（含清单预算）与 turn=N 全文读取共用。 */
 /** 历史空轮占位（R4）：旧会话里存过的空用户消息（如旧数据「正文为空、追问条目缺 id/text
  *  被拼装丢弃」的那一轮）拼装后仍为空时，用这句固定中性占位代替，保证请求里不出现空的
  *  user 消息。历史轮不拦截——历史脏数据不得把整场对话锁死（「明确而可恢复」）；只有
  *  最新一轮为空（＝本次拼装丢了内容）才在发送前拦下。导出供白盒逐字断言。 */
 export const EMPTY_TURN_PLACEHOLDER = '（这一轮没有文字内容）';
 
+/** 会话按提问分组：每个 user 消息开启一轮（turn = 组序号，与 read_chat_reference 的 turn 编号一致），
+ *  该轮的 assistant 消息附到同组。返回原始条目，供请求历史（含清单预算）与 turn=N 全文读取共用。 */
 function conversationEntries(session: ChatStartSession): Array<Array<{ msg: LlmChatMessage; source?: ChatMessage; listTurn: number }>> {
   const latest = latestQuestion(session);
   const rawGroups: Array<Array<{ msg: LlmChatMessage; source?: ChatMessage; listTurn: number }>> = [];
