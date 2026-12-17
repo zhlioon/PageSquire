@@ -1,6 +1,6 @@
 {
   "suite": "note-card-unit",
-  "timestamp": "2026-12-02T14:01:38.936Z",
+  "timestamp": "2026-12-17T03:43:56.106Z",
   "total": 98,
   "pass": 98,
   "fail": 0,
@@ -305,7 +305,7 @@
     },
     {
       "group": "composeNote",
-      "name": "title 与 tags 含引号/换行/超长截断的 YAML 安全转义（限长 40）",
+      "name": "title 沿用 40 字限制，tags 安全转义并完整保留长值",
       "ok": true,
       "detail": ""
     },

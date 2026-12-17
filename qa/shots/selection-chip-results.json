@@ -7,7 +7,7 @@
   {
     "id": "S1-stamp-request-verbatim",
     "pass": true,
-    "detail": "stamp={\"chars\":4,\"mode\":\"selection\",\"text\":\"金色麦田\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8861/\"} quotes=[{\"at\":1797475023979,\"id\":\"quote_mxqy7wx7dwn6432r\",\"origin\":\"page\",\"question\":\"\",\"text\":\"金色麦田\"}] req=true"
+    "detail": "stamp={\"chars\":4,\"mode\":\"selection\",\"text\":\"金色麦田\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8718/\"} quotes=[{\"at\":1797478843211,\"id\":\"quote_mxr0hruzglgzf9qw\",\"origin\":\"page\",\"question\":\"\",\"text\":\"金色麦田\"}] req=true"
   },
   {
     "id": "S2-two-selections-two-rows",
@@ -17,7 +17,7 @@
   {
     "id": "S3-question-edit-and-empty-send",
     "pass": true,
-    "detail": "focus=true enabled=true sent=true quotes=[{\"at\":1797475023979,\"id\":\"quote_mxqy7wx7dwn6432r\",\"origin\":\"page\",\"question\":\"\",\"text\":\"金色麦田\"},{\"at\":1797475036664,\"id\":\"quote_mxqy86pkzowco9jy\",\"origin\":\"page\",\"question\":\"葡萄园的第二段追问\",\"text\":\"紫色葡萄园连绵不绝\"}] req=\"【用户在页面选中的文字】\\n【选中文字 1】\\n金色麦田\\n\\n【选中文字 2】\\n紫色葡萄园连绵不绝\\n针对该段的问题：葡萄园的第二段追问\""
+    "detail": "focus=true enabled=true sent=true quotes=[{\"at\":1797478843211,\"id\":\"quote_mxr0hruzglgzf9qw\",\"origin\":\"page\",\"question\":\"\",\"text\":\"金色麦田\"},{\"at\":1797478853791,\"id\":\"quote_mxr0i00vkw9z74m3\",\"origin\":\"page\",\"question\":\"葡萄园的第二段追问\",\"text\":\"紫色葡萄园连绵不绝\"}] req=\"【用户在页面选中的文字】\\n【选中文字 1】\\n金色麦田\\n\\n【选中文字 2】\\n紫色葡萄园连绵不绝\\n针对该段的问题：葡萄园的第二段追问\""
   },
   {
     "id": "S4-mixed-list-and-post-send-retention",
@@ -25,14 +25,19 @@
     "detail": "order=[false,true,true] sent=true after=2 quotes=[[null,\"mid\",\"专门用来在书\"],[\"page\",\"nomid\",\"金色麦田\"],[\"page\",\"nomid\",\"紫色葡萄园连\"]] reqHit=true"
   },
   {
+    "id": "S4b-history-turn-invariant",
+    "pass": true,
+    "detail": "users=3 noEmpty=true prevOk=true prev=\"【针对选中文字的追问】\\n2. 葡萄园的第二段追问\""
+  },
+  {
     "id": "S5-remove-one-then-all",
     "pass": true,
-    "detail": "mid=true gone=true focus=true stampA={\"chars\":9,\"mode\":\"selection\",\"text\":\"紫色葡萄园连绵不绝\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8861/\"} stampB={\"chars\":200532,\"mode\":\"page\",\"text\":\"\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8861/\"}"
+    "detail": "mid=true gone=true focus=true stampA={\"chars\":9,\"mode\":\"selection\",\"text\":\"紫色葡萄园连绵不绝\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8718/\"} stampB={\"chars\":200545,\"mode\":\"page\",\"text\":\"\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8718/\"}"
   },
   {
     "id": "S6-ttl-expiry-clears-and-page-mode",
     "pass": true,
-    "detail": "appeared=true gone=true stamp={\"chars\":200532,\"mode\":\"page\",\"text\":\"\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8861/\"}"
+    "detail": "appeared=true gone=true stamp={\"chars\":200545,\"mode\":\"page\",\"text\":\"\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8718/\"}"
   },
   {
     "id": "S6b-editor-closes-on-expiry",
@@ -52,12 +57,12 @@
   {
     "id": "S9-settle-rules",
     "pass": true,
-    "detail": "pauseOne=true scriptSettleTwo=true"
+    "detail": "pauseOne=true scriptSettleTwo=true firstTry=false"
   },
   {
     "id": "S10-oversize-note-and-stamp",
     "pass": true,
-    "detail": "appeared=true note=true stamp={\"chars\":200500,\"mode\":\"selection\",\"text\":\"200023字\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8861/\"}"
+    "detail": "appeared=true note=true stamp={\"chars\":200500,\"mode\":\"selection\",\"text\":\"200023字\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8718/\"}"
   },
   {
     "id": "S11-survives-chat-switch-dies-on-reload",
@@ -73,5 +78,10 @@
     "id": "S12-layout-narrow",
     "pass": true,
     "detail": "layout={\"present\":true,\"insideBox\":true,\"overlapsTextarea\":false,\"noteOk\":true}"
+  },
+  {
+    "id": "S13-per-entry-expiry",
+    "pass": true,
+    "detail": "two=true three=true backToTwo=true kept=[{\"page\":true,\"text\":\"金色麦田\",\"question\":\"\"},{\"page\":true,\"text\":\"紫色葡萄园连绵不绝\",\"question\":\"\"}] stamp={\"mode\":\"selection\",\"text\":\"金色麦田\\n\\n紫色葡萄园连绵不绝\",\"chars\":15}"
   }
 ]

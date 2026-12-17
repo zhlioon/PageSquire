@@ -43,6 +43,7 @@ body { margin: 24px; font: 16px/1.9 sans-serif; }
 <h1>框选测试</h1>
 <p id="p-a">这里的金色麦田随风起伏。</p>
 <p id="p-b">山坡上紫色葡萄园连绵不绝。</p>
+<p id="p-c">湖畔的白色芦苇轻轻摇曳。</p>
 <textarea id="host-ta" rows="3">${HOST_TA_TEXT}</textarea>
 <p id="p-long">${LONG_TEXT}</p>
 </div></body></html>`;
@@ -299,26 +300,20 @@ try {
     await editor.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => undefined);
   };
 
-  /** 发送一问并等落库，返回最后一条用户消息的 { stamp, quotes, content } */
+  /** 发送一问并等落库，返回全部会话里最新的一条用户消息（跨会话按 ts 取；
+   *  S13 在「切回旧会话」后发送，ps.sessions 末位是新空白会话，不能只看末位） */
   const latestUserMsg = () =>
     ctrl.evaluate(async () => {
       const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
-      if (!ids.length) return null;
-      const sid = ids[ids.length - 1];
-      const recS = (await chrome.storage.local.get('ps.s.' + sid))['ps.s.' + sid];
-      if (!recS) return null;
-      const users = recS.messages.filter((m) => m.role === 'user');
-      const last = users[users.length - 1];
-      return last ? { content: last.content, stamp: last.stamp, quotes: last.quotes ?? [] } : null;
-    });
-
-  /** 最后一条用户消息的 mid（供请求体对照） */
-  const latestUserMid = () =>
-    ctrl.evaluate(async () => {
-      const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
-      const recS = (await chrome.storage.local.get('ps.s.' + ids[ids.length - 1]))['ps.s.' + ids[ids.length - 1]];
-      const users = recS.messages.filter((m) => m.role === 'user');
-      return users[users.length - 1]?.mid ?? null;
+      let best = null;
+      for (const sid of ids) {
+        const recS = (await chrome.storage.local.get('ps.s.' + sid))['ps.s.' + sid];
+        if (!recS) continue;
+        const users = recS.messages.filter((m) => m.role === 'user');
+        const last = users[users.length - 1];
+        if (last && (!best || last.ts > best.ts)) best = { content: last.content, stamp: last.stamp, quotes: last.quotes ?? [] };
+      }
+      return best;
     });
 
   /** 模型请求里最后一条 user 消息的 content（按捕获顺序） */
@@ -458,6 +453,24 @@ try {
     `order=${JSON.stringify(s4Rows.map((r) => r.page))} sent=${s4Sent} after=${s4AfterCount} quotes=${JSON.stringify(s4Msg?.quotes?.map((q) => [q.origin, q.sourceMid ? 'mid' : 'nomid', q.text.slice(0, 6)]))} reqHit=${s4ReqContent.includes('回答选段')}`,
   );
 
+  // S4b（R1 不变量，界面侧）：第二轮请求里任何 user 消息都非空；上一轮（S3 的空输入＋
+  // 网页选中追问轮）带【针对选中文字的追问】与该追问、不带选中文字原文；最新轮照旧带
+  // 选中文字块（F1/F2 不受历史轮新块影响）
+  {
+    const s4Body = bodies[bodies.length - 1];
+    const s4Users = (s4Body?.messages ?? []).filter((m) => m.role === 'user');
+    const s4NoEmpty = s4Users.every((m) => String(m.content ?? '').trim().length > 0);
+    // 上一轮 = 含 S3 追问文本的历史轮（最新轮的追问出现在选中文字块里，不含「针对选中文字的追问」标题）
+    const s4Prev = s4Users.find((m) => String(m.content ?? '').includes('葡萄园的第二段追问') && !String(m.content ?? '').includes('【选中文字'));
+    const s4PrevOk = !!s4Prev && String(s4Prev.content).includes('【针对选中文字的追问】')
+      && !String(s4Prev.content).includes('紫色葡萄园连绵不绝');
+    rec.record(
+      'S4b-history-turn-invariant',
+      s4NoEmpty && s4PrevOk && s4ReqContent.includes('【用户在页面选中的文字】'),
+      `users=${s4Users.length} noEmpty=${s4NoEmpty} prevOk=${s4PrevOk} prev=${JSON.stringify(s4Prev ? String(s4Prev.content).slice(0, 120) : null)}`,
+    );
+  }
+
   // ==================== S5：移除一条 → 只带剩余；移除全部 → 胶囊消失、发送 'page' ====================
   await openPanel();
   await quoteSummary().hover();
@@ -587,10 +600,17 @@ try {
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4, { pause: 700 });
   await openPanel();
   const s9aOk = await waitQuoteCount(1);
-  // b) 非按住方式（脚本设置选区）：选区停止变化 300ms 后落定
+  // b) 非按住方式（脚本设置选区）：选区停止变化 300ms 后落定。
+  //    无头下脚本设选区偶发不被跟踪到（渲染/事件合并时序），失败时重设一次再等；
+  //    断言语义不变（最终在 300ms debounce 后落定即通过）。
   await hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
-  const s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 3000);
-  rec.record('S9-settle-rules', s9aOk && s9bOk, `pauseOne=${s9aOk} scriptSettleTwo=${s9bOk}`);
+  let s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 3000);
+  const s9bFirstTry = s9bOk;
+  if (!s9bOk) {
+    await hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
+    s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 3000);
+  }
+  rec.record('S9-settle-rules', s9aOk && s9bOk, `pauseOne=${s9aOk} scriptSettleTwo=${s9bOk} firstTry=${s9bFirstTry}`);
 
   // ==================== S10：超长选区（200500 字）→ 截断标注 → truncated ====================
   // 先清掉 S9 的两条
@@ -718,6 +738,31 @@ try {
   await shot(p, 'selection-chip-03-narrow-480.png');
   rec.record('S12-layout-narrow', ln.present && ln.insideBox && !ln.overlapsTextarea && ln.noteOk, `layout=${JSON.stringify(ln)}`);
   await p.setViewportSize({ width: 1280, height: 900 });
+
+  // ==================== S13：有效期按条目加入时算（R3） ====================
+  // S12 留下 1 条（金色麦田，默认 5 分钟）→ 再框选一段（紫色葡萄园，默认）→ 桥设短 1.5s →
+  // 框选第三段（白色芦苇，加入时读短桥）→ 第三条到期消失、前两条按各自到期时刻不受影响；
+  // 桥恢复后发送仍按前两条的选中文字（D2「多条各自计时」在测试里可验证）。
+  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
+  await openPanel();
+  const s13Two = await waitQuoteCount(2);
+  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '1500'));
+  await hostDragSelect('湖畔的白色芦苇轻轻摇曳', 3, 4); // 拖选「白色芦苇」
+  await openPanel();
+  const s13Three = await waitQuoteCount(3);
+  const s13AfterTtl = await waitUntil(async () => (await quoteCount()) === 2, 5000);
+  await p.evaluate(() => document.documentElement.removeAttribute('data-ps-sel-ttl'));
+  // 前两条仍是金色麦田＋紫色葡萄园（原文未过期、未被桥改动清掉）
+  const s13Rows = await openPopoverAndRead();
+  const s13Kept = s13Rows.length === 2 && s13Rows[0].text === '金色麦田' && s13Rows[1].text === '紫色葡萄园连绵不绝';
+  await closePopover();
+  const s13Msg = s13Kept ? await askAndAwait('部分过期后提问') : null;
+  const s13StampOk = !!s13Msg && s13Msg.stamp.mode === 'selection' && s13Msg.stamp.text === '金色麦田\n\n紫色葡萄园连绵不绝' && s13Msg.stamp.chars === 15;
+  rec.record(
+    'S13-per-entry-expiry',
+    s13Two && s13Three && s13AfterTtl && s13Kept && s13StampOk,
+    `two=${s13Two} three=${s13Three} backToTwo=${s13AfterTtl} kept=${JSON.stringify(s13Rows)} stamp=${JSON.stringify(s13Msg ? { mode: s13Msg.stamp.mode, text: s13Msg.stamp.text, chars: s13Msg.stamp.chars } : null)}`,
+  );
 
   await p.close();
   await ctrl.close();

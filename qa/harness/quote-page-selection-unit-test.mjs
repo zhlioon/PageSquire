@@ -53,6 +53,9 @@ const { buildLlmMessages, clampText, qf } = mod;
 const missingQuoteQuestions = typeof mod.pickChatExport('missingQuoteQuestions') === 'function'
   ? mod.pickChatExport('missingQuoteQuestions')
   : null;
+const emptyUserTurnIndexes = typeof mod.pickChatExport('emptyUserTurnIndexes') === 'function'
+  ? mod.pickChatExport('emptyUserTurnIndexes')
+  : null;
 
 const LIMIT = 200000; // STAMP_TEXT_LIMIT
 const NOW = 1_800_000_000_000;
@@ -261,7 +264,7 @@ record('P15-latest-multi-with-questions-keeps-them', () => {
   if (missingQuoteQuestions) assert.deepEqual(missingQuoteQuestions(session, messages), []);
 });
 
-record('P16-history-turn-omits-selection-and-page-questions', () => {
+record('P16-history-turn-carries-page-question-block-only', () => {
   const session = mkSession([
     { role: 'user', content: '', ts: NOW - 1000, stamp: { title: '页面', url: 'https://e.com', text: '历史轮的选中文字', mode: 'selection', chars: 8, truncated: false }, quotes: [answerQuote('历史回答选段', { id: 'a1', question: '历史追问' }), pageSel('历史轮的选中文字', { id: 'p1', question: '历史网页追问' })] },
     { role: 'assistant', content: '历史回答', ts: NOW - 900 },
@@ -269,11 +272,92 @@ record('P16-history-turn-omits-selection-and-page-questions', () => {
   ]);
   const messages = buildLlmMessages(session);
   const firstUser = messages.find((m) => m.role === 'user');
+  // F3（修订）：历史轮仍不带选中文字原文，但带上网页选中的追问块（让模型看懂上一轮在问什么）
   assert.ok(firstUser.content.includes('历史回答选段'));
   assert.ok(firstUser.content.includes('历史追问'));
+  assert.ok(firstUser.content.includes('【针对选中文字的追问】\n1. 历史网页追问'));
   assert.ok(!firstUser.content.includes('用户在页面选中的文字'));
-  assert.ok(!firstUser.content.includes('历史网页追问'));
   assert.ok(!firstUser.content.includes('历史轮的选中文字'));
+  // 不变量：拼装结果里没有空的用户消息
+  assert.deepEqual(emptyUserTurnIndexes(messages), []);
+});
+
+record('P17-page-question-block-numbering-and-filtering', () => {
+  // 编号＝该条在网页选中条目里的顺序（与最新轮【选中文字 n】同号，可跳号）；空白追问不列
+  const quotes = [
+    answerQuote('回答引用', { question: '回答引用的问题' }), // 不占网页选中序号
+    pageSel('网1', { id: 'p1' }), // 无追问
+    pageSel('网2', { id: 'p2', question: ' 第二条追问 ' }),
+    pageSel('网3', { id: 'p3' }),
+    pageSel('网4', { id: 'p4', question: '第四条追问' }),
+  ];
+  assert.equal(
+    qf.formatPageSelectionQuestionBlock(quotes),
+    '【针对选中文字的追问】\n2. 第二条追问\n4. 第四条追问',
+  );
+  // 全部无追问 / 空清单 → 块不出现（历史轮与现在完全一样）
+  assert.equal(qf.formatPageSelectionQuestionBlock([pageSel('网', { id: 'p1' })]), '');
+  assert.equal(qf.formatPageSelectionQuestionBlock([]), '');
+  assert.equal(qf.formatPageSelectionQuestionBlock(undefined), '');
+});
+
+record('P18-empty-user-turn-invariant-pure-function', () => {
+  if (!emptyUserTurnIndexes) throw new Error('emptyUserTurnIndexes 导出缺失');
+  assert.deepEqual(emptyUserTurnIndexes([
+    { role: 'system', content: 's' },
+    { role: 'user', content: '第一轮' },
+    { role: 'assistant', content: '答' },
+    { role: 'user', content: '' },
+    { role: 'assistant', content: '答2' },
+    { role: 'user', content: '   \n ' },
+    { role: 'assistant', content: '答3' },
+  ]), [3, 5]);
+  assert.deepEqual(emptyUserTurnIndexes([{ role: 'user', content: '只有一轮且非空' }]), []);
+  assert.deepEqual(emptyUserTurnIndexes([]), []);
+});
+
+record('P19-multi-turn-invariant-no-empty-user-turn', () => {
+  // 探针场景：网页选两条、给第二条写追问、主输入框留空发送一轮 → 再发一轮
+  // （发送后网页选中条目留在清单继续生效，第二轮发送仍是 selection 邮戳、quotes 保存全部条目）
+  const pageEntries = [pageSel('第一段', { id: 'p1' }), pageSel('第二段', { id: 'p2', question: '第二段的追问' })];
+  const selStamp = { title: '页面', url: 'https://e.com', text: '第一段\n\n第二段', mode: 'selection', chars: 11, truncated: false };
+  const session = mkSession([
+    { role: 'user', content: '', ts: NOW - 1000, stamp: { ...selStamp }, quotes: structuredClone(pageEntries) },
+    { role: 'assistant', content: '上一轮回答', ts: NOW - 900 },
+    { role: 'user', content: '第二段再展开讲讲', ts: NOW, stamp: { ...selStamp }, quotes: structuredClone(pageEntries) },
+  ]);
+  const messages = buildLlmMessages(session);
+  // 不变量：任何一轮 user 消息去空白后非空
+  assert.deepEqual(emptyUserTurnIndexes(messages), []);
+  // 历史轮（只填网页选中追问的那轮）：非空、带追问块、不带原文
+  const firstUser = messages.find((m) => m.role === 'user');
+  assert.ok(firstUser.content.trim().length > 0);
+  assert.ok(firstUser.content.includes('【针对选中文字的追问】\n2. 第二段的追问'));
+  assert.ok(!firstUser.content.includes('第一段'));
+  assert.ok(!firstUser.content.includes('第二段\n针对'));
+  // 最新一轮照旧带选中文字块（F1 多条格式）
+  const lastUser = messages[messages.length - 1];
+  assert.ok(lastUser.content.includes('【用户在页面选中的文字】'));
+  assert.ok(lastUser.content.includes('【选中文字 2】\n第二段\n针对该段的问题：第二段的追问'));
+  assert.ok(lastUser.content.includes('第二段再展开讲讲'));
+});
+
+record('P20-per-entry-expiry-by-expires-at', () => {
+  // R3：每条按加入时记下的绝对到期时刻判定，清单后续变化不重读有效期
+  const q1 = pageSel('网1', { id: 'p1', at: 1000 });
+  const q2 = pageSel('网2', { id: 'p2', at: 2000 });
+  const q3 = pageSel('网3', { id: 'p3', at: 3000 });
+  const expiresOf = (id, at) => (id === 'p1' ? at + 500 : id === 'p2' ? at + 5000 : undefined);
+  const now = 1600;
+  assert.equal(qf.isQuoteExpiredAt(q1, now, expiresOf('p1', 1000)), true); // 到期时刻 1500 < now
+  assert.equal(qf.isQuoteExpiredAt(q2, now, expiresOf('p2', 2000)), false); // 到期 7000 > now
+  assert.equal(qf.isQuoteExpiredAt(q3, now, expiresOf('p3', 3000)), true); // 到期时刻缺失 → 不得永生
+  assert.equal(qf.isQuoteExpiredAt(answerQuote('答'), now, undefined), false); // 回答引用永不过期
+  const kept = qf.dropExpiredQuotesAt([answerQuote('答', { id: 'a1' }), q1, q2, q3], now, (q) => expiresOf(q.id, q.at));
+  assert.deepEqual(kept.map((q) => q.id), ['a1', 'p2']);
+  // 边界：恰好等于到期时刻即过期
+  assert.equal(qf.isQuoteExpiredAt(pageSel('x', { id: 'x', at: 1000 }), 1500, 1500), true);
+  assert.equal(qf.isQuoteExpiredAt(pageSel('x', { id: 'x', at: 1000 }), 1499, 1500), false);
 });
 
 const failed = results.filter((r) => !r.pass);

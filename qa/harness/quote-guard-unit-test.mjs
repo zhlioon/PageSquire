@@ -100,12 +100,12 @@ globalThis.fetch = async (address, options = {}) => {
   throw new Error(`unexpected fetch: ${url.href}`);
 };
 
-function setupSession(sessionId, messages) {
+function setupSession(sessionId, messages, limitsOverride) {
   localStore.clear();
   syncStore.clear();
   localStore.set('ps.modelProfiles.local', [{
     id: 'qg-p', name: 'QG', provider: '自定义', protocol: 'chat-completions',
-    baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKey: 'synthetic-key', model: 'qg-model', limits: LIMITS,
+    baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKey: 'synthetic-key', model: 'qg-model', limits: limitsOverride ?? LIMITS,
   }]);
   localStore.set('ps.modelProfiles.meta', { sync: false, initialized: true, activeId: 'qg-p' });
   localStore.set('ps.sessions', [sessionId]);
@@ -337,6 +337,40 @@ await test('pure-i-存储追问带首尾空白', '存储里的追问首尾带空
       assert.ok(lastUser && String(lastUser.content).includes(`针对该段的问题：${Q}`),
         `第 ${i + 1} 次请求的最后一条用户消息应带追问`);
     }
+    assert.equal(res.events.filter((e) => e.type === 'error').length, 0, '不应发出任何错误');
+  });
+}
+
+// (n) 超长选区归并路径（R2）：selection 邮戳正文超出预算 → 走超长分支分段归并（分段摘要
+//     请求与正式回答请求都由桩应答）——归并把 stamp.text 清空后，网页选中的追问不得随之
+//     丢失：最终请求的最后一条用户消息须带「【针对选中文字的追问】」，且没有空的 user 轮。
+{
+  const sessionId = 'qn';
+  // ~57000 中文字 ×1.5 token/字 ≈ 86000 tokens，加上 system+工具定义后超默认输入预算
+  //（窗口 128k 的输入额度约 92k），触发超长分支；窗口不缩——缩太小连最小上下文探针
+  // （system+工具定义）都放不下，走不到归并。文本按段落编号分块（连续无分隔长文会被
+  // 分类器判为不可拆分）。分段摘要与正式回答请求都由桩即时应答。
+  const bigText = Array.from({ length: 2200 }, (_, i) => `第${i + 1}段：这里是一段用于超长归并路径验证的正文内容，本段字符数足够多，整份选区文本合计超出默认输入预算。`).join('\n\n');
+  setupSession(
+    sessionId,
+    [
+      { role: 'user', content: '', ts: 1000, stamp: { title: '超长选区页', url: 'https://example.invalid/long', text: bigText, mode: 'selection', chars: bigText.length, truncated: false }, quotes: [{ id: 'qn-1', text: bigText, question: '网页选中追问甲', origin: 'page', at: 1 }] },
+      { role: 'assistant', content: '', mid: `mid_${sessionId}`, ts: 1001 },
+    ],
+  );
+  await test('port-n-超长选区归并保留网页选中追问', '超长分支触发（≥2 次请求：分段摘要＋正式回答）、最后一条用户消息带【针对选中文字的追问】与追问文本、不含超长原文、无空 user 轮、无错误', async () => {
+    turnHandler = () => chatAnswer('归并摘要桩文本');
+    const res = await runQuoteTurn(sessionId);
+    assert.equal(res.terminal.type, 'done', `应正常收尾，实际 ${res.terminal.type}：${res.terminal.message ?? ''}`);
+    assert.ok(res.requests.length >= 2, `超长分支应至少发出分段摘要＋正式回答 2 次请求，实际 ${res.requests.length}`);
+    const lastBody = res.requests[res.requests.length - 1];
+    const lastUser = lastUserOf(lastBody);
+    assert.ok(lastUser, '最终请求里应有用户消息');
+    assert.ok(String(lastUser.content).includes('【针对选中文字的追问】'), '最终请求应带【针对选中文字的追问】块（R2：归并清空 stamp.text 后追问不丢失）');
+    assert.ok(String(lastUser.content).includes('网页选中追问甲'), '最终请求应包含网页选中的追问文本');
+    assert.ok(!String(lastUser.content).includes(bigText), '超长原文应被归并摘要替代，不再随请求发送');
+    const emptyUsers = (lastBody.messages ?? []).filter((m) => m.role === 'user' && !String(m.content ?? '').trim());
+    assert.deepEqual(emptyUsers, [], '最终请求里不应有空的用户消息');
     assert.equal(res.events.filter((e) => e.type === 'error').length, 0, '不应发出任何错误');
   });
 }
