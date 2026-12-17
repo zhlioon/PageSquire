@@ -1,0 +1,87 @@
+[
+  {
+    "id": "I01-subtitle-login-e2e",
+    "pass": false,
+    "detail": "receipt=字幕引入失败：未取到字幕：B 站未返回可用的字幕（CC 或 AI 字幕）。请在当前浏览器登录 B 站后重试。请按实际拿到的信息回答，说明不能确认的部分。"
+  },
+  {
+    "id": "I02-status-unified-style",
+    "pass": true,
+    "detail": "think={\"text\":\"思考中...\",\"testid\":\"stream-placeholder\",\"fontSize\":\"15px\",\"color\":\"rgb(119, 115, 111)\",\"dotAnim\":\"ps-status-dot\",\"hasBrandDot\":true,\"gapTop\":12} sub={\"text\":\"正在提取字幕...\",\"testid\":\"stream-tool-status\",\"fontSize\":\"15px\",\"color\":\"rgb(119, 115, 111)\",\"dotAnim\":\"ps-status-dot\",\"hasBrandDot\":true,\"gapTop\":12} fb={\"text\":\"正在读取弹幕与评论...\",\"testid\":\"stream-tool-status\",\"fontSize\":\"15px\",\"color\":\"rgb(119, 115, 111)\",\"dotAnim\":\"ps-status-dot\",\"hasBrandDot\":true,\"gapTop\":12} reduced=none"
+  },
+  {
+    "id": "I03-quote-editor-top-and-bottom-avoidance",
+    "pass": true,
+    "detail": "top={\"focused\":true,\"insidePanel\":true,\"belowSelection\":true} bot={\"insidePanel\":true,\"aboveSelection\":true} residual=0"
+  },
+  {
+    "id": "I04-composer-quote-popover-hover-focus-esc",
+    "pass": true,
+    "detail": "summary=2 处引用 hoverFocus=ps-composer stayedOpen=true afterEsc={\"panel\":true,\"active\":\"ps-composer\"}"
+  },
+  {
+    "id": "I05-quote-edit-origin-and-legacy-fallback",
+    "pass": true,
+    "detail": "editStillOpen=true legacyRowY=656 legacyEdY=451"
+  },
+  {
+    "id": "I07-sent-bubble-single-line-and-fixed-height",
+    "pass": true,
+    "detail": "summary=引用 2 处 · 顶部核心结论：缓存默认保留 24 小时后自动刷 h=96.375->96.375"
+  },
+  {
+    "id": "I08-sent-bubble-quote-questions-only",
+    "pass": true,
+    "detail": "single=仅逐段单问：两次重试间隔多久？ multi=\"1. 逐段问A\\n2. 逐段问B\" reloadSnapshot=true"
+  },
+  {
+    "id": "I06-quote-remove-focus-and-long-scroll",
+    "pass": true,
+    "detail": "afterOne={\"rows\":2,\"inPanel\":true} longScrollable=true focusLast=ps-composer"
+  },
+  {
+    "id": "I12-narrow-viewport-layout",
+    "pass": true,
+    "detail": "editor={\"inside\":true,\"noXOverflow\":true} popoverInside=true"
+  },
+  {
+    "id": "I14-quote-editor-visual-layers",
+    "pass": true,
+    "detail": "editor={\"borderTopWidth\":\"1px\",\"borderTopColor\":\"rgb(196, 191, 180)\",\"backgroundColor\":\"rgb(248, 247, 245)\",\"boxShadow\":\"rgba(48, 36, 26, 0.125) 0px 16px 60px 0px, rgba(48, 36, 26, 0.04) 0px 0px 0px 1px\"} input={\"backgroundColor\":\"rgb(255, 255, 255)\",\"borderTopColor\":\"rgb(221, 213, 203)\",\"paddingTop\":\"10px\",\"paddingLeft\":\"11px\",\"borderRadius\":\"8px\",\"fontSize\":\"13px\"} quote={\"borderLeftWidth\":\"2px\",\"borderLeftColor\":\"rgb(221, 213, 203)\"} panelBg=rgb(255, 255, 255)"
+  },
+  {
+    "id": "I15-quote-editor-enter-save-to-composer",
+    "pass": true,
+    "detail": "value=\"I15 第一行\\n第二行\" noSaveBeforeEnter=true reqDelta=0 summary=1 focus=ps-composer"
+  },
+  {
+    "id": "I16-quote-editor-empty-enter-saves-quote",
+    "pass": true,
+    "detail": "reqDelta=0 summary=2 处引用 focus=ps-composer"
+  },
+  {
+    "id": "I17-quote-entries-aggregate-single-send",
+    "pass": true,
+    "detail": "summary3=3 处引用 reqDelta=1 head=I17 总问题\n\n【本轮引用的书童回答选段】下列摘录是此前的 qCount=2 summaryLeft=0 composer=\"\" focus=ps-composer"
+  },
+  {
+    "id": "I09-blur-collapse-blank-and-iframe",
+    "pass": true,
+    "detail": "blank=true iframe=true internal=true"
+  },
+  {
+    "id": "I10-tab-and-window-switch-keep-panel",
+    "pass": true,
+    "detail": "tab: kept=true draft=true back=true composer=草稿-I10-切标签 | win: kept=true draft=true back=true"
+  },
+  {
+    "id": "I11-blur-collapse-popup-and-action-debounce",
+    "pass": true,
+    "detail": "popup=true debounce=true shortcut=true"
+  },
+  {
+    "id": "I13-reload-preserves-panel-and-subpreview-login-and-ime",
+    "pass": true,
+    "detail": "reload={\"panel\":true,\"v\":1} imeEd=true altXPanel=true msgEditIme=true subWarn=未能取回完整字幕（未取到字幕：B 站未返回可用的字幕（CC 或 AI 字幕）。请在当前浏览器登录 B 站后重试），以下为"
+  }
+]

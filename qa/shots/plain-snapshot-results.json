@@ -2,12 +2,12 @@
   {
     "id": "R5-ext-loaded-sw-alive",
     "pass": true,
-    "detail": "sw=alive extId=nccfmellmkgjmhfidlkckconibbhljen manifestVersion=0.3.0"
+    "detail": "sw=alive extId=lkicimooegdhfacjhmnghfnccgipcocb manifestVersion=0.5.9"
   },
   {
     "id": "R1-plain-page-readability",
     "pass": true,
-    "detail": "mode=page body=true noNav=true chars=94 title=普通文章页·回归"
+    "detail": "mode=page stampEmpty=true body=true noNav=true chars=94 title=普通文章页·回归"
   },
   {
     "id": "R2-selection-first-unchanged",
@@ -22,6 +22,6 @@
   {
     "id": "R4-bili-fallback-readability",
     "pass": true,
-    "detail": "mode=page body=true chars=119"
+    "detail": "mode=page stampEmpty=true body=true chars=119"
   }
 ]

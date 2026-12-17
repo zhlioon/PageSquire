@@ -1,60 +1,60 @@
-// 「框选网页文字提问」修复验证（去 20 字门槛 + 面板内划选排除 + 已框选 N 字提示）：
-//  S1 真实鼠标拖选 4 个字 → 打开面板 → 提示出现且字数正确 → 发送 → stamp.mode='selection'、text=所选、chars=4
-//  S8 先选一段再换另一段（字数不同）→ 提示字数跟着变
-//  S2 点「取消」→ 提示消失、焦点回底部输入框 → 发送 → 'page'
-//  S6 data-ps-sel-ttl 设很短 → 提示到期自动消失 → 发送 → 'page'
-//  S3 在书童回答文字里划选 ≥20 字（Shadow DOM 内）→ 无提示 → 发送 → 'page'
-//  S4 在底部输入框里划选文字 → 无提示 → 发送 → 'page'
-//  S5 复制兜底：经 CDP 在内容脚本 isolated world 把 clipboard.writeText 换成必拒绝的桩 →
-//     点「复制」走 textarea+execCommand 兜底 → 无提示 → 发送 → 'page'
-//  S9 超长选区（>200000 字）→ 提示带「超出上限」→ 发送 → stamp.truncated===true、chars=全选长度、text=前 200000
-//  S7 版式：提示＋「N 处引用」同显，1280×900 与 480×800 截图；提示完整可见、不溢出、不遮挡输入框
-//  S10 宿主网页 <textarea> 里划选（B.5 保持现状）；S11 宿主网页 <input> 同样验证。
-//     短选（<20 字）紧跟 S2：此刻两构建都无有效记住选区，基线走 20 字门槛回落 'page'、
-//     新构建任意长度生效（提示 + 'selection'），各自符合预期即通过；随后新构建用产品自身
-//     的「取消」清掉记住选区再进 S3，保证 S3 发送回落整页。
-//     长选（≥20 字）在 S6 之后：两构建都必须 stamp.mode='selection' 且 text=所选（证明
-//     既有行为保持）；新构建还须「已框选」提示出现（chip 单独成条，基线无提示功能属预期缺失）
-// 走真实发送链路（本地随机端口 mock 模型 + 测试页），断言落库消息的 stamp。
-// 反向验证：PS_DIST=dist-baseline 时 S1/S3/S6/S8/S9 必须失败；S7「提示存在」断言失败；
-// S10/S11 的 long-chip 与 S12-chip-kept（基线无提示功能）预期失败；
-// S10/S11 的 long-stamp（宿主页输入框划选 ≥20 字保持现状）两构建都必须通过；
-// S2（基线无提示，取消按钮不存在）、S4/S5/S12-stamp 记录基线实际表现；
-// S10/S11 的 short-by-build 按构建分支断言：新构建 selection、基线 page，各自符合预期即通过。
+// 「网页框选文字并入引用清单」验证（取代旧「已框选 N 字」提示的套件；文件名保留）：
+// 网页框选与回答引用走同一个「N 处引用」胶囊与悬浮清单：每条可见原文、可写追问、可逐条
+// 移除；发送仍只带选中文字、不带整页内容；保留「落定后 5 分钟自动移除」（D1）与
+// data-ps-sel-ttl 测试桥。旧提示（selection-chip）已删除。
+// 用例（对应任务书 3.3 A–F）：
+//  S1 A1/B1/B2/E1/F1/F2：拖选「金色麦田」→ 清单 1 条（网页选中标注＋说明行＋原文完整可见）→
+//     发送 → stamp 逐字段=现行（mode=selection/text/chars=4/truncated=false）＋落库 quotes 带
+//     origin='page' 条目 → 模型请求最后一条 user content 含【用户在页面选中的文字】\n金色麦田、
+//     无「书童回答选段」标题
+//  S2 A4：连续框选两段 → 清单 2 条（序号 1/2，均为网页选中）
+//  S3 B3/E3/F4：第二条写追问（✎ → 输入 → Enter 保存、焦点回输入框）→ 主输入框为空可发送 →
+//     请求含【选中文字 2】＋针对该段的问题；落库 quotes 第二条带追问
+//  S4 A4/E4：回答引用与网页选中同列（回答引用在前）→ 发送后回答引用清掉、网页选中仍在 →
+//     落库 quotes 三条齐全 → 续问仍带选中文字块（历史轮不带，F3）
+//  S5 B4/D4：移除一条 → 发送只带剩余一条；再移除全部 → 胶囊消失、焦点回输入框 → 发送 'page'
+//  S6 D1/D3：data-ps-sel-ttl 设短 → 条目到期自动消失 → 发送 'page'；编辑小窗开着时条目
+//     过期 → 小窗随之关闭
+//  S7 C1/C2：面板内划选（回答正文／输入框／复制兜底）不进清单
+//  S8 C4：宿主页 <textarea> 里划选照常进清单
+//  S9 A2 落定规则：拖选中途停顿再继续不拆成两条；程序化选区（非按住）停止变化后落定
+//  S10 B6/E1：超长选区（200500 字）→ 条目带「超出上限」标注 → 发送 truncated=true、
+//      text=前 200000、chars=200500
+//  S11 A5：新建对话、切换会话后网页选中仍在；刷新标签页后消失
+//  S12 版式：清单＋说明行 1280×900 与 480×800 截图
+// 反向验证（由主控在基线构建执行）：S1/S2/S3/S4/S5/S6/S8/S9/S10/S11 的清单类断言在基线失败。
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot } from './lib.mjs';
 import http from 'node:http';
 
 const rec = makeRecorder('selection-chip');
 const ctx = await launchEdge();
 
-// 固定回答素材（面板内划选 / 引用追问的划选对象），确保 ≥20 字
+// 固定回答素材（面板内划选 / 引用追问的划选对象）
 const ANSWER_TEXT = '这是一段足够长的回答正文，专门用来在书童面板内部划选验证面板内划选不会被记成网页框选，同时作为引用追问与版式检查的固定素材。';
-const PANEL_NEEDLE = '专门用来在书童面板内部划选验证面板内划选不会被记成网页框选'; // 28 字（≥20）
-const QUOTE_NEEDLE = '这是一段足够长的回答正文'; // S7 建引用用
-const LONG_TEXT = '麦'.repeat(200500); // S9：超过 STAMP_TEXT_LIMIT(200000)
-// S10/S11：宿主页自己的输入框（B.5 保持现状验证对象）
+const PANEL_NEEDLE = '专门用来在书童面板内部划选验证面板内划选不会被记成网页框选'; // 28 字
+const LONG_TEXT = '麦'.repeat(200500); // S10：超过 STAMP_TEXT_LIMIT(200000)
 const HOST_TA_TEXT = '这是宿主页输入框里的一段足够长的文字内容，用来验证宿主输入框划选的既有行为保持不变，后面再补充一些字数确保长度足够。';
-const HOST_INPUT_TEXT = '宿主页单行输入框里的另一段足够长的文字，用于验证输入框划选既有行为保持不变并补充长度足够';
 
 const pageHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>框选测试页</title><style>
 body { margin: 24px; font: 16px/1.9 sans-serif; }
 .col { max-width: 400px; }
-#host-ta, #host-input { width: 360px; font: 16px/1.6 sans-serif; }
+#host-ta { width: 360px; font: 16px/1.6 sans-serif; }
 </style></head><body><div class="col">
 <h1>框选测试</h1>
 <p id="p-a">这里的金色麦田随风起伏。</p>
 <p id="p-b">山坡上紫色葡萄园连绵不绝。</p>
 <textarea id="host-ta" rows="3">${HOST_TA_TEXT}</textarea>
-<input id="host-input" value="${HOST_INPUT_TEXT}" />
 <p id="p-long">${LONG_TEXT}</p>
 </div></body></html>`;
 
-// ---------- 本地随机端口：GET / 测试页；POST 模型桩（chatUrl 为 {base}/chat/completions，SSE 回显固定素材） ----------
+// ---------- 本地随机端口：GET / 测试页；POST 模型桩（SSE 回显固定素材；捕获请求体） ----------
+const bodies = []; // 捕获的模型请求体（JSON）
 const mock = http.createServer((req, res) => {
   if (req.method === 'POST') {
     let bodyStr = '';
     req.on('data', (c) => (bodyStr += c));
     req.on('end', () => {
+      try { bodies.push(JSON.parse(bodyStr)); } catch { bodies.push(null); }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `回答：${ANSWER_TEXT}` } }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
@@ -116,8 +116,9 @@ try {
     }
   };
 
-  /** 宿主页真实鼠标拖选：在含 paraText 的文本节点里从 startIdx 起拖选 len 个字符 */
-  const hostDragSelect = async (paraText, startIdx, len) => {
+  /** 宿主页真实鼠标拖选：在含 paraText 的文本节点里从 startIdx 起拖选 len 个字符。
+   *  opts.pause：拖到一半停顿 pauseMs 再继续（A2 中途停顿用例）；opts.noUp：不松开（自检用） */
+  const hostDragSelect = async (paraText, startIdx, len, opts = {}) => {
     const pts = await p.evaluate(({ paraText, startIdx, len }) => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -131,6 +132,7 @@ try {
         return {
           x1: rects[0].left + 1,
           y1: rects[0].top + rects[0].height / 2,
+          xm: rects[Math.floor(rects.length / 2)].left + 1,
           x2: rects[rects.length - 1].right - 1,
           y2: rects[rects.length - 1].top + rects[0].height / 2,
         };
@@ -141,13 +143,17 @@ try {
     await p.bringToFront();
     await p.mouse.move(pts.x1, pts.y1);
     await p.mouse.down();
-    await p.mouse.move(pts.x2, pts.y2, { steps: 8 });
-    await p.mouse.up();
+    await p.mouse.move(pts.xm ?? pts.x2, pts.y2, { steps: 6 });
+    if (opts.pause) {
+      await sleep(opts.pause);
+      await p.mouse.move(pts.x2, pts.y2, { steps: 6 });
+    } else {
+      await p.mouse.move(pts.x2, pts.y2, { steps: 8 });
+    }
+    if (!opts.noUp) await p.mouse.up();
   };
 
-  /** 面板内（Shadow DOM 回答正文）真实鼠标拖选；短暂重试以越过流式收尾的重渲染。
-   *  策略与 S7 一致：先把消息区滚到底（最新回答完整可见、无需中途滚动），再倒序从
-   *  最新回答取坐标立即拖选，避免中途滚动导致坐标漂移。 */
+  /** 面板内（Shadow DOM 回答正文）真实鼠标拖选；倒序从最新回答取坐标，先滚到底确保可见 */
   const panelDragSelect = async (needle) => {
     await p.evaluate(() => {
       const el = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('.messages');
@@ -162,32 +168,16 @@ try {
       pts = await dragPointFor(needle);
       if (!pts) await sleep(200);
     }
-    if (!pts) {
-      const diag = await p.evaluate(() => {
-        const root = document.querySelector('#__pagesquire_host__').shadowRoot;
-        const panel = root.querySelector('.panel');
-        const srcs = [...root.querySelectorAll('[data-quote-source]')];
-        return {
-          panelVisible: !!panel && panel.getBoundingClientRect().width > 0,
-          srcCount: srcs.length,
-          srcHeads: srcs.slice(0, 3).map((s) => (s.textContent ?? '').slice(0, 30)),
-          streamAnswer: !!root.querySelector('[data-testid=stream-answer]'),
-          msgCount: root.querySelectorAll('.question').length,
-        };
-      });
-      throw new Error(`面板内未找到可划选文本: ${needle} diag=${JSON.stringify(diag)}`);
-    }
+    if (!pts) throw new Error(`面板内未找到可划选文本: ${needle}`);
     await p.bringToFront();
     await p.mouse.move(pts.x1, pts.y1);
     await p.mouse.down();
     await p.mouse.move(pts.x2, pts.y2, { steps: 12 });
     await p.mouse.up();
     await sleep(150);
-    const picked = await p.evaluate(() => String(document.getSelection()));
-    return picked;
+    return p.evaluate(() => String(document.getSelection()));
   };
 
-  /** 在面板回答正文里定位 needle 的拖选坐标：倒序（最新消息优先），只取完整可见的目标 */
   const dragPointFor = (needle) =>
     p.evaluate((needle) => {
       const root = document.querySelector('#__pagesquire_host__').shadowRoot;
@@ -204,7 +194,7 @@ try {
           r.setEnd(n, idx + needle.length);
           const rect = r.getBoundingClientRect();
           if (!bounds) continue;
-          if (rect.top < bounds.top + 2 || rect.bottom > bounds.bottom - 2) break; // 该回答不可见，看更早的
+          if (rect.top < bounds.top + 2 || rect.bottom > bounds.bottom - 2) break;
           const rects = [...r.getClientRects()].filter((x) => x.width > 0);
           if (!rects.length) continue;
           return {
@@ -218,8 +208,7 @@ try {
       return null;
     }, needle);
 
-  /** 底部输入框内真实鼠标拖选（表单控件选区不进 document 选区模型）；
-   *  拖到接近整行，S12 需要 ≥20 字的草稿选区以区分基线行为 */
+  /** 底部输入框内真实鼠标拖选（表单控件选区不进 document 选区模型） */
   const composerDragSelect = async () => {
     const pt = await p.evaluate(() => {
       const root = document.querySelector('#__pagesquire_host__').shadowRoot;
@@ -233,7 +222,7 @@ try {
     await p.mouse.up();
   };
 
-  /** 宿主页表单控件（textarea/input）内程序化选区：聚焦 + setSelectionRange */
+  /** 宿主页表单控件内程序化选区（聚焦 + setSelectionRange；非按住方式） */
   const hostFieldSelect = (id, start, end) =>
     p.evaluate(({ id, start, end }) => {
       const el = document.getElementById(id);
@@ -241,52 +230,76 @@ try {
       el.setSelectionRange(start, end);
     }, { id, start, end });
 
-  /** 读取提示文字（无提示返回 null；文字按去空白比较） */
-  const readChipText = async () => {
-    if ((await p.getByTestId('selection-chip-text').count()) === 0) return null;
-    return await p.getByTestId('selection-chip-text').textContent({ timeout: 1000 }).catch(() => null);
-  };
+  /** 宿主页程序化 document 选区（脚本设置选区，非按住方式；A2 落定规则的另一种） */
+  const hostScriptSelect = (paraText, startIdx, len) =>
+    p.evaluate(({ paraText, startIdx, len }) => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const idx = (n.textContent ?? '').indexOf(paraText);
+        if (idx < 0) continue;
+        const r = document.createRange();
+        r.setStart(n, idx + startIdx);
+        r.setEnd(n, idx + startIdx + len);
+        const sel = document.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        return true;
+      }
+      return false;
+    }, { paraText, startIdx, len });
+
   const norm = (t) => (t ?? '').replace(/\s+/g, '');
-  /** detail 用的 stamp 摘要：text 只留长度与前 12 字，避免整页正文刷爆日志 */
-  const briefStamp = (st) =>
-    st ? JSON.stringify({ ...st, text: `${(st.text ?? '').length}字:${(st.text ?? '').slice(0, 12)}` }) : 'null';
-  /** 等提示出现且文字等于期望值 */
-  const waitChip = async (expected, timeoutMs = 4000) => {
-    const t0 = Date.now();
-    while (Date.now() - t0 < timeoutMs) {
-      const t = await readChipText();
-      if (t !== null && norm(t) === norm(expected)) return t;
-      await sleep(120);
-    }
-    return null;
+
+  /** 引用胶囊与悬浮清单的读取/操作 */
+  const quoteSummary = () => p.getByTestId('composer-quotes').getByTestId('quote-summary');
+  const quoteCount = async () => {
+    const t = await quoteSummary().textContent({ timeout: 1000 }).catch(() => null);
+    const m = t?.match(/(\d+)\s*处引用/);
+    return m ? Number(m[1]) : 0;
   };
-  /** 等提示消失 */
-  const waitChipGone = async (timeoutMs = 2500) => {
+  const waitQuoteCount = async (expected, timeoutMs = 4000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) {
-      if ((await p.getByTestId('selection-chip').count()) === 0) return true;
+      if ((await quoteCount()) === expected) return true;
       await sleep(120);
     }
     return false;
   };
-
-  /** 发送一问并等落库，返回最后一条用户消息的 stamp */
-  const askAndAwait = async (question) => {
-    await p.getByTestId('ps-composer').fill(question);
-    await p.getByTestId('btn-send').click();
-    let stamp = null;
-    const ok = await waitUntil(async () => {
-      const last = await latestUserMsg();
-      if (last && last.content === question) {
-        stamp = last.stamp;
-        return true;
-      }
-      return false;
-    }, 15000);
-    if (!ok) throw new Error(`发送后未找到落库消息: ${question}`);
-    return stamp;
+  /** 悬停胶囊打开清单，返回清单行数据（序号/标注/原文/追问） */
+  const openPopoverAndRead = async () => {
+    await quoteSummary().hover();
+    await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+    return p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      const rows = [...root.querySelectorAll('[data-testid="quote-popover"] [data-testid="composer-quote-row"]')];
+      return rows.map((row) => ({
+        page: !!row.querySelector('[data-testid="quote-origin-page"]'),
+        text: (row.querySelector('blockquote')?.textContent ?? '').trim(),
+        question: [...row.querySelectorAll('.quote-popover-content p')].filter((el) => !el.hasAttribute('data-testid')).map((el) => el.textContent.trim()).join('|'),
+      }));
+    });
+  };
+  const closePopover = async () => {
+    await p.mouse.move(60, 300); // 移出胶囊与浮层，等自动关闭
+    await waitUntil(async () => {
+      const root = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="quote-popover"]'));
+      return !root;
+    }, 2000);
   };
 
+  /** 打开第 n 条（1 起）的追问编辑小窗并保存追问；断言焦点回输入框 */
+  const editRowQuestion = async (n, question) => {
+    await quoteSummary().hover();
+    await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+    await p.getByTestId('btn-quote-edit').nth(n - 1).click();
+    const editor = p.getByTestId('quote-editor');
+    await editor.waitFor({ state: 'visible', timeout: 4000 });
+    await p.getByTestId('quote-question').fill(question);
+    await p.keyboard.press('Enter'); // B3：Enter 保存并关闭、焦点回主输入框
+    await editor.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => undefined);
+  };
+
+  /** 发送一问并等落库，返回最后一条用户消息的 { stamp, quotes, content } */
   const latestUserMsg = () =>
     ctrl.evaluate(async () => {
       const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
@@ -296,7 +309,45 @@ try {
       if (!recS) return null;
       const users = recS.messages.filter((m) => m.role === 'user');
       const last = users[users.length - 1];
-      return last ? { content: last.content, stamp: last.stamp } : null;
+      return last ? { content: last.content, stamp: last.stamp, quotes: last.quotes ?? [] } : null;
+    });
+
+  /** 最后一条用户消息的 mid（供请求体对照） */
+  const latestUserMid = () =>
+    ctrl.evaluate(async () => {
+      const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
+      const recS = (await chrome.storage.local.get('ps.s.' + ids[ids.length - 1]))['ps.s.' + ids[ids.length - 1]];
+      const users = recS.messages.filter((m) => m.role === 'user');
+      return users[users.length - 1]?.mid ?? null;
+    });
+
+  /** 模型请求里最后一条 user 消息的 content（按捕获顺序） */
+  const lastRequestUserContent = () => {
+    const body = bodies[bodies.length - 1];
+    const users = (body?.messages ?? []).filter((m) => m.role === 'user');
+    return users.length ? users[users.length - 1].content : null;
+  };
+
+  const askAndAwait = async (question) => {
+    await p.getByTestId('ps-composer').fill(question);
+    await p.getByTestId('btn-send').click();
+    let msg = null;
+    const ok = await waitUntil(async () => {
+      const last = await latestUserMsg();
+      if (last && last.content === question) {
+        msg = last;
+        return true;
+      }
+      return false;
+    }, 15000);
+    if (!ok) throw new Error(`发送后未找到落库消息: ${question}`);
+    return msg;
+  };
+
+  const composerFocused = () =>
+    p.evaluate(() => {
+      const a = document.querySelector('#__pagesquire_host__')?.shadowRoot?.activeElement;
+      return a?.getAttribute?.('data-testid') === 'ps-composer';
     });
 
   /** 等回答完成落库并按持久化形态渲染（带 data-quote-source；流式占位无该属性，不算） */
@@ -308,117 +359,180 @@ try {
       }, needle);
     }, timeoutMs);
 
-  const composerFocused = () =>
-    p.evaluate(() => {
-      const a = document.querySelector('#__pagesquire_host__')?.shadowRoot?.activeElement;
-      return a?.getAttribute?.('data-testid') === 'ps-composer';
-    });
-
-  // ==================== S1：真实鼠标拖选 4 字 → 提示 → 发送 → stamp 为选区 ====================
+  // ==================== S1：拖选 → 清单出现 → 悬停看原文与标注 → 发送逐字段 ====================
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4); // 拖选「金色麦田」
   await openPanel();
-  const s1Chip = await waitChip('已框选 4 字');
-  await shot(p, 'selection-chip-01-s1-short.png');
-  rec.record('S1-chip-4-chars', s1Chip !== null, `chip=${JSON.stringify(s1Chip)}`);
-  const s1Stamp = await askAndAwait('短选区提问');
+  await quoteSummary().waitFor({ state: 'visible', timeout: 5000 });
+  const s1Count = await quoteCount();
+  const s1Rows = await openPopoverAndRead();
+  const noteVisible = await p.getByTestId('quote-page-note').isVisible().catch(() => false);
+  await shot(p, 'selection-chip-01-s1-list.png');
   rec.record(
-    'S1-stamp-selection',
-    !!s1Stamp && s1Stamp.mode === 'selection' && s1Stamp.text === '金色麦田' && s1Stamp.chars === 4 && s1Stamp.truncated === false,
-    `stamp=${briefStamp(s1Stamp)}`,
+    'S1-list-entry-annotated',
+    s1Count === 1 && s1Rows.length === 1 && s1Rows[0].page && s1Rows[0].text === '金色麦田' && noteVisible,
+    `count=${s1Count} rows=${JSON.stringify(s1Rows)} note=${noteVisible}`,
+  );
+  await closePopover();
+  // E1/F1：单条无追问 → 邮戳与请求逐字段=现行
+  const s1Msg = await askAndAwait('短选区提问');
+  const s1StampOk = !!s1Msg.stamp && s1Msg.stamp.mode === 'selection' && s1Msg.stamp.text === '金色麦田' && s1Msg.stamp.chars === 4 && s1Msg.stamp.truncated === false;
+  const s1QuotesOk = s1Msg.quotes.length === 1 && s1Msg.quotes[0].origin === 'page' && s1Msg.quotes[0].text === '金色麦田' && !s1Msg.quotes[0].question && typeof s1Msg.quotes[0].at === 'number';
+  const s1ReqOk = (await waitUntil(() => bodies.length > 0, 3000)) && String(lastRequestUserContent()).includes('【用户在页面选中的文字】\n金色麦田') && !String(lastRequestUserContent()).includes('书童回答选段');
+  rec.record(
+    'S1-stamp-request-verbatim',
+    s1StampOk && s1QuotesOk && s1ReqOk,
+    `stamp=${JSON.stringify(s1Msg.stamp)} quotes=${JSON.stringify(s1Msg.quotes)} req=${s1ReqOk}`,
   );
 
-  // ==================== S8：换一段（字数不同）→ 字数跟着变 ====================
-  // 注：面板展开时在宿主页按下主键会收起面板（产品行为：框选后再打开书童），每次拖选后重开面板
-  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
-  await openPanel();
-  const s8a = await waitChip('已框选 4 字');
+  // ==================== S2：连续框选两段 → 清单 2 条 ====================
   await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9); // 拖选「紫色葡萄园连绵不绝」
   await openPanel();
-  const s8b = await waitChip('已框选 9 字');
-  rec.record('S8-chip-count-updates', s8a !== null && s8b !== null, `afterA=${JSON.stringify(s8a)} afterB=${JSON.stringify(s8b)}`);
+  const s2Ok = await waitQuoteCount(2);
+  const s2Rows = s2Ok ? await openPopoverAndRead() : [];
+  rec.record(
+    'S2-two-selections-two-rows',
+    s2Ok && s2Rows.length === 2 && s2Rows.every((r) => r.page) && s2Rows[0].text === '金色麦田' && s2Rows[1].text === '紫色葡萄园连绵不绝',
+    `ok=${s2Ok} rows=${JSON.stringify(s2Rows)}`,
+  );
+  await closePopover();
 
-  // ==================== S2：点「取消」→ 提示消失、焦点回输入框 → 发送 → 'page' ====================
+  // ==================== S3：第二条写追问 → 主输入框为空可发送 → 请求带原文与追问 ====================
+  await editRowQuestion(2, '葡萄园的第二段追问');
+  const s3Focus = await composerFocused();
+  // 主输入框为空：发送按钮可用（E3，与回答引用一致）
+  const s3SendEnabled = await p.getByTestId('btn-send').isEnabled();
+  const s3Before = bodies.length;
+  await p.getByTestId('btn-send').click();
+  let s3Msg = null;
+  const s3Sent = await waitUntil(async () => {
+    const last = await latestUserMsg();
+    if (last && last.content === '' && last.quotes.length >= 2) {
+      s3Msg = last;
+      return true;
+    }
+    return false;
+  }, 15000);
+  const s3ReqOk = await waitUntil(() => bodies.length > s3Before, 5000);
+  const s3ReqContent = lastRequestUserContent() ?? '';
+  rec.record(
+    'S3-question-edit-and-empty-send',
+    s3Focus && s3SendEnabled && s3Sent && s3ReqOk
+      && s3Msg.quotes[1]?.question === '葡萄园的第二段追问'
+      && s3ReqContent.includes('【选中文字 2】\n紫色葡萄园连绵不绝\n针对该段的问题：葡萄园的第二段追问')
+      && s3ReqContent.includes('【选中文字 1】\n金色麦田'),
+    `focus=${s3Focus} enabled=${s3SendEnabled} sent=${s3Sent} quotes=${JSON.stringify(s3Msg?.quotes)} req=${JSON.stringify(s3ReqContent).slice(0, 160)}`,
+  );
+
+  // ==================== S4：回答引用与网页选中同列 → 发送后回答引用清掉、网页选中仍在 ====================
+  const s4Answer = await waitAnswer('专门用来在书童面板内部划选验证');
+  await panelDragSelect(PANEL_NEEDLE);
+  const quoteBtn = p.getByTestId('btn-quote-followup');
+  await quoteBtn.waitFor({ state: 'visible', timeout: 5000 });
+  await quoteBtn.click();
+  const s4CountOk = await waitQuoteCount(3);
+  const s4Rows = s4CountOk ? await openPopoverAndRead() : [];
+  const s4OrderOk = s4Rows.length === 3 && !s4Rows[0].page && s4Rows[1].page && s4Rows[2].page; // 回答引用在前（A4）
+  await closePopover();
+  const s4Before = bodies.length;
+  await p.getByTestId('ps-composer').fill('第三轮提问');
+  await p.getByTestId('btn-send').click();
+  let s4Msg = null;
+  const s4Sent = await waitUntil(async () => {
+    const last = await latestUserMsg();
+    if (last && last.content === '第三轮提问') {
+      s4Msg = last;
+      return true;
+    }
+    return false;
+  }, 15000);
+  const s4AfterCount = await quoteCount();
+  await openPanel();
+  const s4ReqOk = await waitUntil(() => bodies.length > s4Before, 5000);
+  const s4ReqContent = lastRequestUserContent() ?? '';
+  rec.record(
+    'S4-mixed-list-and-post-send-retention',
+    s4OrderOk && s4Sent && s4AfterCount === 2 && !!s4Msg
+      && s4Msg.quotes.length === 3 && typeof s4Msg.quotes[0].sourceMid === 'string' && !s4Msg.quotes[0].origin
+      && s4Msg.quotes.filter((q) => q.origin === 'page').length === 2
+      && s4ReqContent.includes('【用户在页面选中的文字】') && s4ReqContent.includes('回答选段'),
+    `order=${JSON.stringify(s4Rows.map((r) => r.page))} sent=${s4Sent} after=${s4AfterCount} quotes=${JSON.stringify(s4Msg?.quotes?.map((q) => [q.origin, q.sourceMid ? 'mid' : 'nomid', q.text.slice(0, 6)]))} reqHit=${s4ReqContent.includes('回答选段')}`,
+  );
+
+  // ==================== S5：移除一条 → 只带剩余；移除全部 → 胶囊消失、发送 'page' ====================
+  await openPanel();
+  await quoteSummary().hover();
+  await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+  await p.getByTestId('btn-quote-remove').first().click(); // 移除第 1 条（金色麦田）
+  const s5MidCount = await waitQuoteCount(1);
+  await closePopover();
+  const s5MsgA = await askAndAwait('移除后提问');
+  await quoteSummary().waitFor({ state: 'visible', timeout: 5000 });
+  await quoteSummary().hover();
+  await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+  await p.getByTestId('btn-quote-remove').first().click(); // 移除最后一条
+  const s5Gone = await waitUntil(async () => (await p.getByTestId('composer-quotes').count()) === 0, 3000);
+  const s5Focus = s5Gone ? await composerFocused() : false;
+  const s5MsgB = s5Gone ? await askAndAwait('清空后提问') : null;
+  rec.record(
+    'S5-remove-one-then-all',
+    s5MidCount && s5Gone && s5Focus
+      && !!s5MsgA?.stamp && s5MsgA.stamp.mode === 'selection' && s5MsgA.stamp.text === '紫色葡萄园连绵不绝'
+      && !!s5MsgB?.stamp && s5MsgB.stamp.mode === 'page',
+    `mid=${s5MidCount} gone=${s5Gone} focus=${s5Focus} stampA=${JSON.stringify(s5MsgA?.stamp)} stampB=${JSON.stringify(s5MsgB?.stamp)}`,
+  );
+
+  // ==================== S6：很短的 TTL → 到期自动消失 → 发送 'page'；编辑窗随之关闭 ====================
+  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '1200'));
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
   await openPanel();
-  const s2Chip = await waitChip('已框选 4 字');
-  if (s2Chip !== null) await p.getByTestId('selection-chip-cancel').click();
-  const s2Gone = await waitChipGone();
-  const s2Focus = s2Gone ? await composerFocused() : false;
-  const s2Stamp = s2Gone ? await askAndAwait('取消后提问') : null;
+  const s6Appeared = await waitQuoteCount(1);
+  const s6Gone = s6Appeared ? await waitUntil(async () => (await quoteCount()) === 0, 4000) : false;
+  const s6Msg = s6Gone ? await askAndAwait('过期后提问') : null;
   rec.record(
-    'S2-cancel-clears-focus-and-page-mode',
-    s2Chip !== null && s2Gone && s2Focus && !!s2Stamp && s2Stamp.mode === 'page',
-    `chip=${JSON.stringify(s2Chip)} gone=${s2Gone} focusComposer=${s2Focus} stamp=${briefStamp(s2Stamp)}`,
+    'S6-ttl-expiry-clears-and-page-mode',
+    s6Appeared && s6Gone && !!s6Msg?.stamp && s6Msg.stamp.mode === 'page',
+    `appeared=${s6Appeared} gone=${s6Gone} stamp=${JSON.stringify(s6Msg?.stamp)}`,
   );
 
-  // ==================== S10-short / S11-short：宿主页输入框里短选（<20 字，B.5 门槛行为） ====================
-  // 放在所有 ≥20 字记录类用例之前：此刻两构建都无有效记住选区（S2 已取消、S1/S8 的 4 字
-  // 在基线不足门槛不会记录）——基线走 20 字门槛回落 'page'、新构建任意长度生效
-  // 'selection'（提示出现），各自符合预期即通过。长选（S10-long/S11-long）在 S6 之后。
-  await hostFieldSelect('host-ta', 2, 6);
-  const s10ShortChip = await waitChip('已框选 4 字');
-  const s10ShortStamp = await askAndAwait('宿主输入框短选提问');
-  rec.record(
-    'S10-ta-short-by-build',
-    (s10ShortChip !== null && !!s10ShortStamp && s10ShortStamp.mode === 'selection' && s10ShortStamp.text === HOST_TA_TEXT.slice(2, 6)) ||
-      (s10ShortChip === null && !!s10ShortStamp && s10ShortStamp.mode === 'page'),
-    `chip=${JSON.stringify(s10ShortChip)} stamp=${briefStamp(s10ShortStamp)} expect=${JSON.stringify(HOST_TA_TEXT.slice(2, 6))}`,
-  );
-
-  await hostFieldSelect('host-input', 2, 6);
-  const s11ShortChip = await waitChip('已框选 4 字');
-  const s11ShortStamp = await askAndAwait('宿主单行输入框短选提问');
-  rec.record(
-    'S11-input-short-by-build',
-    (s11ShortChip !== null && !!s11ShortStamp && s11ShortStamp.mode === 'selection' && s11ShortStamp.text === HOST_INPUT_TEXT.slice(2, 6)) ||
-      (s11ShortChip === null && !!s11ShortStamp && s11ShortStamp.mode === 'page'),
-    `chip=${JSON.stringify(s11ShortChip)} stamp=${briefStamp(s11ShortStamp)} expect=${JSON.stringify(HOST_INPUT_TEXT.slice(2, 6))}`,
-  );
-
-  // 新构建在短选阶段记住的选区，用产品自身的「取消」清掉，保证 S3 发送回落整页；
-  // 基线在短选阶段不会记录任何选区（<20 字），无需也无从清理
-  if ((await p.getByTestId('selection-chip-cancel').count()) > 0) {
-    await p.getByTestId('selection-chip-cancel').click();
-    await waitChipGone();
+  // D3：编辑小窗开着时该条过期 → 小窗随之关闭
+  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '5000'));
+  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
+  await openPanel();
+  const s6bAppeared = await waitQuoteCount(1);
+  let s6bClosed = false;
+  if (s6bAppeared) {
+    await quoteSummary().hover();
+    await p.getByTestId('btn-quote-edit').first().click();
+    await p.getByTestId('quote-editor').waitFor({ state: 'visible', timeout: 4000 });
+    await p.keyboard.type('占位');
+    s6bClosed = await waitUntil(async () => {
+      const root = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="quote-editor"]'));
+      const count = await quoteCount();
+      return !root && count === 0;
+    }, 8000);
   }
+  await p.evaluate(() => document.documentElement.removeAttribute('data-ps-sel-ttl'));
+  rec.record('S6b-editor-closes-on-expiry', s6bAppeared && s6bClosed, `appeared=${s6bAppeared} closed=${s6bClosed}`);
 
-  // ==================== S3：面板内回答文字划选 ≥20 字（Shadow DOM）→ 无提示 → 发送 → 'page' ====================
-  // （新构建的记住选区已在上方用「取消」清掉，本段发送须回落整页）
-  await askAndAwait('面板划选前置提问');
-  const s3Answer = await waitAnswer('专门用来在书童面板内部划选验证');
-  const s3Picked = await panelDragSelect(PANEL_NEEDLE);
-  await sleep(1500); // 留出提示可能出现的时机（rAF 合并后约一帧）
-  const s3Chip = await readChipText();
-  const s3Stamp = await askAndAwait('面板划选后提问');
-  rec.record(
-    'S3-panel-answer-selection-ignored',
-    s3Answer && s3Chip === null && !!s3Stamp && s3Stamp.mode === 'page',
-    `answer=${s3Answer} picked=${JSON.stringify(s3Picked.slice(0, 30))} chip=${JSON.stringify(s3Chip)} stamp=${briefStamp(s3Stamp)}`,
-  );
-
-  // ==================== S4：底部输入框里划选 → 无提示 → 发送 → 'page' ====================
-  await p.getByTestId('ps-composer').fill('在输入框里划选这段文字再提问');
+  // ==================== S7：面板内划选（回答正文／输入框／复制兜底）不进清单 ====================
+  // 清单此刻为空；面板内划选后仍为空 → 发送 'page'（C5：不得误删已有网页选中由 S4 覆盖）
+  const s7a = await panelDragSelect(PANEL_NEEDLE);
+  await sleep(800);
+  const s7CountA = await quoteCount();
+  const s7MsgA = await askAndAwait('面板划选后提问');
+  await p.getByTestId('ps-composer').fill('在输入框里划选这段文字再提问超过二十个字');
   await composerDragSelect();
-  await sleep(1200);
-  const s4Chip = await readChipText();
-  const s4Stamp = await askAndAwait('输入框划选后提问');
-  rec.record(
-    'S4-composer-selection-ignored',
-    s4Chip === null && !!s4Stamp && s4Stamp.mode === 'page',
-    `chip=${JSON.stringify(s4Chip)} stamp=${briefStamp(s4Stamp)}`,
-  );
-
-  // ==================== S5：复制兜底（clipboard API 失败）→ 无提示 → 发送 → 'page' ====================
-  // 内容脚本跑在 isolated world，页面世界 stub 不到它的 JS API——经 CDP 找到扩展 origin 的
-  // 执行上下文（即内容脚本自己的 world），把 clipboard.writeText 换成必拒绝的桩，强制 copyText
-  // 走 textarea+execCommand 兜底。兜底会临时插 textarea 并全选——这正是要验证不被记成网页框选的场景。
+  await sleep(800);
+  const s7CountB = await quoteCount();
+  const s7MsgB = await askAndAwait('输入框划选后提问');
+  // 复制兜底：经 CDP 在内容脚本 world 换掉 clipboard.writeText，强制走 textarea+execCommand 兜底
   const cdp = await ctx.newCDPSession(p);
   const contexts = [];
   const onCtx = (e) => contexts.push(e.context);
   cdp.on('Runtime.executionContextCreated', onCtx);
   await cdp.send('Runtime.enable');
   await sleep(800);
-  let s5Patched = 0;
+  let s7Patched = 0;
   for (const c of contexts) {
     if (!String(c.origin).startsWith(`chrome-extension://${extId}`)) continue;
     await cdp
@@ -428,7 +542,7 @@ try {
         returnByValue: true,
       })
       .catch(() => undefined);
-    s5Patched += 1;
+    s7Patched += 1;
   }
   cdp.off('Runtime.executionContextCreated', onCtx);
   await cdp.detach().catch(() => undefined);
@@ -437,83 +551,57 @@ try {
     const btns = root.querySelectorAll('[data-testid=btn-copy]');
     btns[btns.length - 1].click();
   });
-  let s5ToastText = null;
   await waitUntil(async () => {
     const t = await p.getByTestId('ps-toast').textContent({ timeout: 400 }).catch(() => null);
-    if (t) s5ToastText = t;
     return !!t;
   }, 4000);
-  const s5Chip = await readChipText();
-  await p.bringToFront();
-  await sleep(1200); // 越过 1 秒屏蔽窗后再发送
-  const s5Stamp = await askAndAwait('复制兜底后提问');
+  await sleep(1200); // 越过 1 秒屏蔽窗
+  const s7CountC = await quoteCount();
+  const s7MsgC = await askAndAwait('复制兜底后提问');
   rec.record(
-    'S5-copy-fallback-not-tracked',
-    s5Patched > 0 && s5Chip === null && !!s5Stamp && s5Stamp.mode === 'page',
-    `patched=${s5Patched} toast=${JSON.stringify(s5ToastText)} chip=${JSON.stringify(s5Chip)} stamp=${briefStamp(s5Stamp)}`,
+    'S7-panel-selections-not-tracked',
+    s7Patched > 0 && s7CountA === 0 && s7CountB === 0 && s7CountC === 0
+      && s7MsgA.stamp?.mode === 'page' && s7MsgB.stamp?.mode === 'page' && s7MsgC.stamp?.mode === 'page',
+    `patched=${s7Patched} counts=${s7CountA}/${s7CountB}/${s7CountC} stamps=${JSON.stringify([s7MsgA.stamp?.mode, s7MsgB.stamp?.mode, s7MsgC.stamp?.mode])}`,
   );
 
-  // ==================== S6：很短的有效期 → 提示到期自动消失 → 发送 → 'page' ====================
-  // 发送时保持短 TTL（过期回落整页的判定依据），发送完成后再还原默认 TTL，
-  // 不影响后续步骤（S9 走实时选区、S7 需要记住的选区在重开面板后仍有效）。
-  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '800'));
-  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
+  // ==================== S8：宿主页 <textarea> 里划选照常进清单（C4） ====================
+  await hostFieldSelect('host-ta', 2, 6);
   await openPanel();
-  const s6Chip = await waitChip('已框选 4 字');
-  const s6Gone = s6Chip !== null ? await waitChipGone(4000) : false;
-  const s6Stamp = s6Gone ? await askAndAwait('过期后提问') : null;
-  await p.evaluate(() => document.documentElement.removeAttribute('data-ps-sel-ttl')); // 还原默认 TTL
+  const s8Appeared = await waitQuoteCount(1);
+  const s8Rows = s8Appeared ? await openPopoverAndRead() : [];
   rec.record(
-    'S6-ttl-expiry-hides-chip-and-page-mode',
-    s6Chip !== null && s6Gone && !!s6Stamp && s6Stamp.mode === 'page',
-    `chip=${JSON.stringify(s6Chip)} gone=${s6Gone} stamp=${briefStamp(s6Stamp)}`,
+    'S8-host-textarea-selection-tracked',
+    s8Appeared && s8Rows.length === 1 && s8Rows[0].page && s8Rows[0].text === HOST_TA_TEXT.slice(2, 6),
+    `appeared=${s8Appeared} rows=${JSON.stringify(s8Rows)}`,
   );
+  // 清掉：移除（顺带覆盖 × 清选区高亮路径）
+  await quoteSummary().hover();
+  await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+  await p.getByTestId('btn-quote-remove').first().click();
+  await waitUntil(async () => (await quoteCount()) === 0, 3000);
+  await closePopover();
 
-  // ==================== S10-long / S11-long：宿主页输入框里长选（≥20 字，B.5 保持现状） ====================
-  // 既有行为是记入选区快照——两构建都必须 stamp.mode='selection' 且 text=所选；
-  // 新构建还须「已框选」提示出现（chip 单独成条，基线无提示功能属预期缺失、如实记录）
-  await hostFieldSelect('host-ta', 2, 32);
-  const s10LongChip = await waitChip('已框选 30 字');
-  const s10LongStamp = await askAndAwait('宿主输入框长选提问');
-  rec.record('S10-ta-long-chip', s10LongChip !== null, `chip=${JSON.stringify(s10LongChip)}`);
-  rec.record(
-    'S10-ta-long-stamp-status-quo',
-    !!s10LongStamp && s10LongStamp.mode === 'selection' && s10LongStamp.text === HOST_TA_TEXT.slice(2, 32),
-    `stamp=${briefStamp(s10LongStamp)} expect=${JSON.stringify(HOST_TA_TEXT.slice(2, 32))}`,
-  );
-
-  await hostFieldSelect('host-input', 2, 32);
-  const s11LongChip = await waitChip('已框选 30 字');
-  const s11LongStamp = await askAndAwait('宿主单行输入框长选提问');
-  rec.record('S11-input-long-chip', s11LongChip !== null, `chip=${JSON.stringify(s11LongChip)}`);
-  rec.record(
-    'S11-input-long-stamp-status-quo',
-    !!s11LongStamp && s11LongStamp.mode === 'selection' && s11LongStamp.text === HOST_INPUT_TEXT.slice(2, 32),
-    `stamp=${briefStamp(s11LongStamp)} expect=${JSON.stringify(HOST_INPUT_TEXT.slice(2, 32))}`,
-  );
-
-  // ==================== S12：面板内划选不得遮掉/取消已有网页框选 ====================
-  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
+  // ==================== S9：落定规则（A2） ====================
+  // a) 拖选中途停顿再继续不拆成两条
+  await hostDragSelect('这里的金色麦田随风起伏', 3, 4, { pause: 700 });
   await openPanel();
-  const s12ChipBefore = await waitChip('已框选 4 字');
-  await p.getByTestId('ps-composer').fill('面板内草稿划选不应遮掉已有的网页框选且超过二十字');
-  await composerDragSelect();
-  await sleep(1200);
-  const s12ChipAfter = await readChipText();
-  const s12Stamp = await askAndAwait('框选保持提问');
-  rec.record(
-    'S12-chip-kept',
-    s12ChipBefore !== null && s12ChipAfter !== null && norm(s12ChipAfter) === norm('已框选 4 字'),
-    `chipBefore=${JSON.stringify(s12ChipBefore)} chipAfter=${JSON.stringify(s12ChipAfter)}`,
-  );
-  rec.record(
-    'S12-stamp-keeps-page-selection',
-    !!s12Stamp && s12Stamp.mode === 'selection' && s12Stamp.text === '金色麦田',
-    `stamp=${briefStamp(s12Stamp)}`,
-  );
+  const s9aOk = await waitQuoteCount(1);
+  // b) 非按住方式（脚本设置选区）：选区停止变化 300ms 后落定
+  await hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
+  const s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 3000);
+  rec.record('S9-settle-rules', s9aOk && s9bOk, `pauseOne=${s9aOk} scriptSettleTwo=${s9bOk}`);
 
-  // ==================== S9：超长选区（200500 字）→ 提示带「超出上限」→ truncated ====================
-  const S9_SEL = 200500; // 超过 STAMP_TEXT_LIMIT(200000)
+  // ==================== S10：超长选区（200500 字）→ 截断标注 → truncated ====================
+  // 先清掉 S9 的两条
+  await quoteSummary().hover();
+  await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+  while ((await p.getByTestId('btn-quote-remove').count()) > 0) {
+    await p.getByTestId('btn-quote-remove').first().click();
+    await sleep(150);
+  }
+  await closePopover();
+  await waitUntil(async () => (await quoteCount()) === 0, 3000);
   await p.evaluate((selLen) => {
     const walker = document.createTreeWalker(document.getElementById('p-long'), NodeFilter.SHOW_TEXT);
     const n = walker.nextNode();
@@ -523,71 +611,112 @@ try {
     const sel = document.getSelection();
     sel.removeAllRanges();
     sel.addRange(r);
-  }, S9_SEL);
-  const s9Chip = await waitChip(`已框选 ${S9_SEL} 字（超出上限，只带前 200000 字）`);
-  const s9Stamp = s9Chip !== null ? await askAndAwait('超长选区提问') : null;
-  // clampText 截断后会在 200000 字后附加「正文已截断」说明（22 字符），断言前 200000 字为所选内容
-  const s9TextOk = !!s9Stamp && (s9Stamp.text ?? '').slice(0, 200000) === LONG_TEXT.slice(0, 200000);
-  rec.record(
-    'S9-oversize-selection-truncated',
-    s9Chip !== null && !!s9Stamp && s9Stamp.mode === 'selection' && s9Stamp.truncated === true && s9Stamp.chars === S9_SEL && s9TextOk,
-    `chip=${JSON.stringify(s9Chip)} textLen=${s9Stamp ? (s9Stamp.text ?? '').length : null} stamp=${briefStamp(s9Stamp)}`,
-  );
-  // S9 断言完毕：折叠 200k 段落（fullPage 截图对超大文本节点会长时间光栅化，S7 不再需要它）
+  }, 200500);
+  await openPanel();
+  const s10Appeared = await waitQuoteCount(1);
+  // B6 标注在悬浮清单行内：悬停打开清单后读取
+  let s10OversizeNote = false;
+  if (s10Appeared) {
+    await quoteSummary().hover();
+    await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+    s10OversizeNote = await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      return !!root.querySelector('[data-testid="quote-page-oversize"]');
+    });
+    await closePopover();
+  }
+  // S10 断言完毕：折叠 200k 段落（fullPage 截图对超大文本节点会长时间光栅化）
   await p.evaluate(() => {
     const long = document.getElementById('p-long');
     if (long) long.textContent = '（超长段落已折叠）';
     window.getSelection()?.removeAllRanges();
   });
+  await closePopover();
+  const s10Msg = s10Appeared ? await askAndAwait('超长选区提问') : null;
+  const s10TextOk = !!s10Msg && (s10Msg.stamp.text ?? '').slice(0, 200000) === LONG_TEXT.slice(0, 200000);
+  rec.record(
+    'S10-oversize-note-and-stamp',
+    s10Appeared && s10OversizeNote && !!s10Msg && s10Msg.stamp.mode === 'selection' && s10Msg.stamp.truncated === true && s10Msg.stamp.chars === 200500 && s10TextOk,
+    `appeared=${s10Appeared} note=${s10OversizeNote} stamp=${JSON.stringify(s10Msg ? { ...s10Msg.stamp, text: `${s10Msg.stamp.text.length}字` } : null)}`,
+  );
 
-  // ==================== S7：提示＋「N 处引用」同显；1280×900 与 480×800 版式 ====================
-  await panelDragSelect(QUOTE_NEEDLE);
-  const quoteBtn = p.getByTestId('btn-quote-followup');
-  await quoteBtn.waitFor({ state: 'visible', timeout: 5000 });
-  await quoteBtn.click();
-  await p.getByTestId('quote-summary').waitFor({ state: 'visible', timeout: 5000 });
+  // ==================== S11：新建对话与切换会话后仍在；刷新后消失（A5） ====================
+  // 先清掉 S10 遗留的超长条目，让计数从 0 开始
+  await quoteSummary().hover();
+  await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+  while ((await p.getByTestId('btn-quote-remove').count()) > 0) {
+    await p.getByTestId('btn-quote-remove').first().click();
+    await sleep(150);
+  }
+  await closePopover();
+  await waitUntil(async () => (await quoteCount()) === 0, 3000);
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
   await openPanel();
-  const s7Chip = await waitChip('已框选 4 字');
+  const s11Base = await waitQuoteCount(1);
+  await p.getByTestId('btn-new-chat').click();
+  await sleep(600);
+  await openPanel();
+  const s11AfterNewChat = await quoteCount();
+  // 切回原会话（第一个会话 = 本次发送的会话；history 层按数据渲染，用 data-sid 精确定位）
+  const firstSid = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.sessions'))['ps.sessions'][0]);
+  await p.getByTestId('btn-history').click();
+  await p.getByTestId('ps-history-layer').waitFor({ state: 'visible', timeout: 5000 });
+  await p.locator(`[data-sid="${firstSid}"]`).click();
+  await sleep(600);
+  await openPanel();
+  const s11AfterSwitch = await quoteCount();
+  // 刷新标签页：清单消失（内容脚本内存）。浮窗展开状态按标签页记忆（DESIGN 7.1），
+  // 刷新后可能直接恢复展开面板（球隐藏），openPanel 两种状态都能进
+  await p.reload({ waitUntil: 'load' });
+  await openPanel();
+  await sleep(400);
+  const s11AfterReload = await quoteCount();
+  rec.record(
+    'S11-survives-chat-switch-dies-on-reload',
+    s11Base && s11AfterNewChat === 1 && s11AfterSwitch === 1 && s11AfterReload === 0,
+    `base=${s11Base} newChat=${s11AfterNewChat} switch=${s11AfterSwitch} reload=${s11AfterReload}`,
+  );
 
-  /** 版式检查：提示存在、完整落在 composer-box 内、不遮挡输入框（无矩形相交） */
+  // ==================== S12：版式两档截图（清单＋说明行同显） ====================
+  // S11 的 reload 会还原被折叠的超长段落（200500 字），fullPage 截图对超大文本节点
+  // 光栅化耗时过长，先再折叠一次
+  await p.evaluate(() => {
+    const long = document.getElementById('p-long');
+    if (long && (long.textContent ?? '').length > 1000) long.textContent = '（超长段落已折叠）';
+  });
+  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
+  await openPanel();
+  await waitQuoteCount(1);
+  /** 版式检查：胶囊存在、说明行可见且完整落在 composer-box 内、不遮挡输入框 */
   const layoutCheck = () =>
     p.evaluate(() => {
       const root = document.querySelector('#__pagesquire_host__').shadowRoot;
-      const chip = root.querySelector('[data-testid=selection-chip]');
+      const pill = root.querySelector('[data-testid=composer-quotes]');
+      const note = root.querySelector('[data-testid=quote-page-note]');
       const box = root.querySelector('.composer-box');
       const ta = root.querySelector('[data-testid=ps-composer]');
-      const quotes = root.querySelector('[data-testid=quote-summary]');
-      if (!chip || !box || !ta) return { present: false };
-      const cb = chip.getBoundingClientRect();
+      if (!pill || !box || !ta) return { present: false };
+      const pb = pill.getBoundingClientRect();
       const bb = box.getBoundingClientRect();
       const tb = ta.getBoundingClientRect();
-      const overlap = !(cb.right <= tb.left + 0.5 || tb.right <= cb.left + 0.5 || cb.bottom <= tb.top + 0.5 || tb.bottom <= cb.top + 0.5);
+      const overlap = !(pb.right <= tb.left + 0.5 || tb.right <= pb.left + 0.5 || pb.bottom <= tb.top + 0.5 || tb.bottom <= tb.top + 0.5);
+      const noteOk = !note || (note.getBoundingClientRect().width > 0);
       return {
-        present: cb.width > 0 && cb.height > 0,
-        insideBox: cb.left >= bb.left - 1 && cb.right <= bb.right + 1 && cb.top >= bb.top - 1 && cb.bottom <= bb.bottom + 1,
+        present: pb.width > 0 && pb.height > 0,
+        insideBox: pb.left >= bb.left - 1 && pb.right <= bb.right + 1 && pb.top >= bb.top - 1 && pb.bottom <= bb.bottom + 1,
         overlapsTextarea: overlap,
-        quotesVisible: !!quotes && quotes.getBoundingClientRect().width > 0,
+        noteOk,
       };
     });
-
-  const lw = s7Chip !== null ? await layoutCheck() : { present: false };
+  const lw = await layoutCheck();
   await shot(p, 'selection-chip-02-wide-1280.png');
-  rec.record(
-    'S7-layout-wide',
-    lw.present && lw.insideBox && !lw.overlapsTextarea && lw.quotesVisible,
-    `chip=${JSON.stringify(s7Chip)} layout=${JSON.stringify(lw)}`,
-  );
+  rec.record('S12-layout-wide', lw.present && lw.insideBox && !lw.overlapsTextarea && lw.noteOk, `layout=${JSON.stringify(lw)}`);
 
   await p.setViewportSize({ width: 480, height: 800 });
-  await sleep(500); // 等面板随窗口变化重新夹紧位置
+  await sleep(500);
   const ln = await layoutCheck();
   await shot(p, 'selection-chip-03-narrow-480.png');
-  rec.record(
-    'S7-layout-narrow',
-    ln.present && ln.insideBox && !ln.overlapsTextarea && ln.quotesVisible,
-    `layout=${JSON.stringify(ln)}`,
-  );
+  rec.record('S12-layout-narrow', ln.present && ln.insideBox && !ln.overlapsTextarea && ln.noteOk, `layout=${JSON.stringify(ln)}`);
   await p.setViewportSize({ width: 1280, height: 900 });
 
   await p.close();

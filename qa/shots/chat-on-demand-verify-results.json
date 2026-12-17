@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T02:14:37.153Z",
+  "generatedAt": "2026-12-17T02:25:23.206Z",
   "script": "qa/harness/chat-on-demand-verify-qa.mjs",
   "branch": "codex/chat-context-management",
   "mode": "full",
@@ -72,8 +72,8 @@
     {
       "turn": "T1",
       "req": 0,
-      "totalChars": 6100,
-      "estTokens": 5018,
+      "totalChars": 6934,
+      "estTokens": 6059,
       "userMsgCount": 1,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 0,
@@ -82,8 +82,8 @@
     {
       "turn": "T1",
       "req": 1,
-      "totalChars": 14884,
-      "estTokens": 13607,
+      "totalChars": 15718,
+      "estTokens": 14648,
       "userMsgCount": 1,
       "sentinelCount": 150,
       "catalogSubtitleEntries": 1,
@@ -92,8 +92,8 @@
     {
       "turn": "T2",
       "req": 0,
-      "totalChars": 6321,
-      "estTokens": 5205,
+      "totalChars": 7155,
+      "estTokens": 6246,
       "userMsgCount": 2,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -102,8 +102,8 @@
     {
       "turn": "T3",
       "req": 0,
-      "totalChars": 6426,
-      "estTokens": 5279,
+      "totalChars": 7260,
+      "estTokens": 6320,
       "userMsgCount": 3,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -112,8 +112,8 @@
     {
       "turn": "T4",
       "req": 0,
-      "totalChars": 6531,
-      "estTokens": 5352,
+      "totalChars": 7365,
+      "estTokens": 6393,
       "userMsgCount": 4,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -122,8 +122,8 @@
     {
       "turn": "T4",
       "req": 1,
-      "totalChars": 15244,
-      "estTokens": 13883,
+      "totalChars": 16078,
+      "estTokens": 14924,
       "userMsgCount": 4,
       "sentinelCount": 150,
       "catalogSubtitleEntries": 1,
@@ -132,8 +132,8 @@
     {
       "turn": "T5a",
       "req": 0,
-      "totalChars": 6639,
-      "estTokens": 5430,
+      "totalChars": 7473,
+      "estTokens": 6471,
       "userMsgCount": 5,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -142,8 +142,8 @@
     {
       "turn": "T5b",
       "req": 0,
-      "totalChars": 7236,
-      "estTokens": 5924,
+      "totalChars": 8070,
+      "estTokens": 6965,
       "userMsgCount": 6,
       "sentinelCount": 0,
       "catalogSubtitleEntries": 1,
@@ -163,8 +163,8 @@
       "branch": "普通网页",
       "stampTextChars": 9758,
       "autoCarriedBlockChars": 9772,
-      "requestTotalChars": 15753,
-      "ratio": 0.6203262870564337,
+      "requestTotalChars": 16587,
+      "ratio": 0.5891360704165913,
       "tailMarkerPresent": true,
       "biliBranch": {
         "turns": 5,
@@ -173,11 +173,11 @@
     },
     "ex3": {
       "turn": "T5b",
-      "cardsListBlockChars": 1060,
+      "cardsListBlockChars": 1183,
       "defaultCardFullTextChars": 55,
       "cardBodyChars": 33,
-      "requestTotalChars": 7236,
-      "ratio": 0.0076008844665561084,
+      "requestTotalChars": 8070,
+      "ratio": 0.006815365551425031,
       "earlierTurnsWithCards": 0
     },
     "ex1": {
@@ -194,8 +194,8 @@
       "quoteBlockChars": 283,
       "formattedLengthForReference": 283,
       "presentInHistoryRequest": true,
-      "requestTotalChars": 6458,
-      "ratio": 0.04382161659956643,
+      "requestTotalChars": 7292,
+      "ratio": 0.03880965441579814,
       "blockHeader": "【本轮引用的书童回答选段】"
     },
     "ex5a": {
@@ -204,10 +204,10 @@
       "storedOutputJsonChars": 256,
       "replayedItems": 0,
       "replayRemoved": true,
-      "requestTotalChars": 6234,
+      "requestTotalChars": 7068,
       "answerTextPreserved": true,
       "newListBlockChars": 85,
-      "ratio": 0.013634905357715752,
+      "ratio": 0.012026032823995473,
       "listHeader": "【第 1 轮联网搜索结果清单】",
       "searchCallItemsReplayed": 0
     },
@@ -218,7 +218,7 @@
       "listBudget": 36000,
       "degradedToSummary": false,
       "summaryChars": 0,
-      "requestTotalChars": 41410,
+      "requestTotalChars": 42244,
       "ratio": 0
     }
   }

@@ -1,0 +1,62 @@
+[
+  {
+    "id": "record-written-message-body-empty",
+    "pass": true,
+    "detail": "{\"stampText\":\"\",\"chars\":200091,\"recLen\":200023}"
+  },
+  {
+    "id": "record-outline-and-lead",
+    "pass": true,
+    "detail": "{\"chapters\":2,\"lead\":\"这是编辑撰写的文章摘要，\",\"source\":\"jsonld\"}"
+  },
+  {
+    "id": "request-carries-brief-not-deep-body",
+    "pass": true,
+    "detail": "{\"hasBrief\":true,\"deep\":false,\"sysLen\":2860}"
+  },
+  {
+    "id": "chapter-tool-end-to-end",
+    "pass": true,
+    "detail": "{\"answer\":\"按章读取结果：CH1-MARKER\"}"
+  },
+  {
+    "id": "same-text-reuses-record-in-browser",
+    "pass": true,
+    "detail": "{\"beforeAt\":1797474164124,\"afterAt\":1797474164124}"
+  },
+  {
+    "id": "drawer-long-row-labels",
+    "pass": true,
+    "detail": "{\"hasLong\":true,\"brief\":true,\"included\":true,\"summary\":false,\"drawerHead\":\"参考资料本次对话本次对话可参考的内容（1/1 进入上下文）。页面正文 · 长文【引用1】长文验收页长文 · 200091 字 · 每轮带简介 · 已截断 · 简介进入上下文查看全文复制全文固定回到对话\"}"
+  },
+  {
+    "id": "drawer-nohead-summary-state",
+    "pass": true,
+    "detail": "{\"brief\":true,\"state\":\"自动概要已有\"}"
+  },
+  {
+    "id": "drawer-selection-entry-separated",
+    "pass": true,
+    "detail": "{\"hasSel\":true,\"hasPage\":true}"
+  },
+  {
+    "id": "selection-request-no-body-block",
+    "pass": true,
+    "detail": "{\"bodyBlock\":false,\"catalog\":true}"
+  },
+  {
+    "id": "B6-summary-state-live-refresh",
+    "pass": true,
+    "detail": "{\"liveOk\":true}"
+  },
+  {
+    "id": "B5-summary-state-kept-after-same-text-ask",
+    "pass": true,
+    "detail": "{\"kept\":true}"
+  },
+  {
+    "id": "empty-state-mentions-brief-policy",
+    "pass": true,
+    "detail": "{\"head\":\"当前没有页面参考资料，可以直接提问。发送消息后，提问页面的正\"}"
+  }
+]

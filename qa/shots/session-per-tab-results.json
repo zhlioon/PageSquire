@@ -17,7 +17,7 @@
   {
     "id": "T1d-new-tab-blank-with-chips",
     "pass": true,
-    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 12-10 13:482026-12-10 13:48更多 →"
+    "detail": "msgs=0 chips=1 chip0=1 chip1=0 more=1 text=继续最近会话QA-P1-起始页 · 12-17 10:382026-12-17 10:38更多 →"
   },
   {
     "id": "T1e-no-session-before-send",
@@ -42,7 +42,7 @@
   {
     "id": "T2a-chip0-is-most-recent",
     "pass": true,
-    "detail": "blank=true chip0=QA-P2-跨源页 · 12-10 13:482026-12-10 13:48"
+    "detail": "blank=true chip0=QA-P2-跨源页 · 12-17 10:382026-12-17 10:38"
   },
   {
     "id": "T2b-chip-click-continues",
@@ -87,7 +87,7 @@
   {
     "id": "T8b-B-unaffected-by-A",
     "pass": true,
-    "detail": "A2发送=true sessions=3 全局active=s_mxh4z50jsj（≠S_B=s_mxh4z35huh） B显示T8B1=true B混入A消息=false B msgs=2"
+    "detail": "A2发送=true sessions=3 全局active=s_mxqya5h148（≠S_B=s_mxqya3l3h4） B显示T8B1=true B混入A消息=false B msgs=2"
   },
   {
     "id": "T6a-off-follows-global-active",
@@ -117,7 +117,7 @@
   {
     "id": "T9a-layer-open-marks-seen-clears-reminder",
     "pass": true,
-    "detail": "返回后 count=/0 dot=false seen={orphan:1796881717837, nullborn:1796881717837, born:1796881717837}（开层记已看：ready①④+failed② 消除；queued③ 不在 ack 范围，层开着被 ack 记为已看时期望=0，读数为空串）"
+    "detail": "返回后 count=/0 dot=false seen={orphan:1797475135869, nullborn:1797475135869, born:1797475135869}（开层记已看：ready①④+failed② 消除；queued③ 不在 ack 范围，层开着被 ack 记为已看时期望=0，读数为空串）"
   },
   {
     "id": "T9b-live-flip-still-excluded",
@@ -147,7 +147,7 @@
   {
     "id": "T9d-5-scroll-card-read-clears-and-persists",
     "pass": true,
-    "detail": "滚入视野后 dot=false count= seen[t9d_r1]=1796881727016（卡片露出达标 → 落盘已读并清提醒；刷新/重载后保持）"
+    "detail": "滚入视野后 dot=false count= seen[t9d_r1]=1797475145172（卡片露出达标 → 落盘已读并清提醒；刷新/重载后保持）"
   },
   {
     "id": "T9d-5b-below-viewport-still-reminded",
@@ -157,22 +157,22 @@
   {
     "id": "T9d-5c-scrolled-down-reads",
     "pass": true,
-    "detail": "滚到下方卡片后 dot=false count= seen[t9d_r6]=1796881729131（滚入视野读到 → 清除并落盘）"
+    "detail": "滚到下方卡片后 dot=false count= seen[t9d_r6]=1797475147235（滚入视野读到 → 清除并落盘）"
   },
   {
     "id": "T9d-6-switch-session-read-clears",
     "pass": true,
-    "detail": "切换前 dot=true count=1 → 切到 T9d2 并看到卡片后 dot=false count= seen[t9d_s1]=1796881730963（其它会话的未读卡片持续提醒直到读到）"
+    "detail": "切换前 dot=true count=1 → 切到 T9d2 并看到卡片后 dot=false count= seen[t9d_s1]=1797475149040（其它会话的未读卡片持续提醒直到读到）"
   },
   {
     "id": "T9d-2-layer-open-marks-seen-clears-all",
     "pass": true,
-    "detail": "开层前 dot=true count=1 → 返回后 dot=false count= badge=\"\" seen[t9d_r2]=1796881733465（开层记已看：面板点/计数/绿✓全消）"
+    "detail": "开层前 dot=true count=1 → 返回后 dot=false count= badge=\"\" seen[t9d_r2]=1797475151574（开层记已看：面板点/计数/绿✓全消）"
   },
   {
     "id": "T9d-3-menu-open-no-clear",
     "pass": true,
-    "detail": "开/关菜单前后 dot=true/true count=1/1 seen {\"t9d_r1\":1796881727016,\"t9d_r2\":1796881733465,\"t9d_r6\":1796881729131,\"t9d_s1\":1796881730963}→{\"t9d_r1\":1796881727016,\"t9d_r2\":1796881733465,\"t9d_r6\":1796881729131,\"t9d_s1\":1796881730963}（只开菜单不清除）"
+    "detail": "开/关菜单前后 dot=true/true count=1/1 seen {\"t9d_r1\":1797475145172,\"t9d_r2\":1797475151574,\"t9d_r6\":1797475147235,\"t9d_s1\":1797475149040}→{\"t9d_r1\":1797475145172,\"t9d_r2\":1797475151574,\"t9d_r6\":1797475147235,\"t9d_s1\":1797475149040}（只开菜单不清除）"
   },
   {
     "id": "T9d-4-pane-unread-mark-and-first",
@@ -182,7 +182,7 @@
   {
     "id": "T9d-4b-layer-open-acks-while-open-completions",
     "pass": true,
-    "detail": "关层后 dot=false count= seen={u1:1796881738052, u2:1796881738337}（层开着期间新完成的也算看过，D2）"
+    "detail": "关层后 dot=false count= seen={u1:1797475156107, u2:1797475156396}（层开着期间新完成的也算看过，D2）"
   },
   {
     "id": "T9d-7-done-not-reminded",
@@ -202,7 +202,7 @@
   {
     "id": "T9d-10-upgrade-migration-v2",
     "pass": true,
-    "detail": "升级挂载后 count= dot=false seen={old:1796881755721, new:1796881755721} marker=true taskAckAt=removed（存量 ready 全部记为已看：升级首帧不亮，只提醒之后新出现的；标记落盘、退役键清除）"
+    "detail": "升级挂载后 count= dot=false seen={old:1797475173709, new:1797475173709} marker=true taskAckAt=removed（存量 ready 全部记为已看：升级首帧不亮，只提醒之后新出现的；标记落盘、退役键清除）"
   },
   {
     "id": "T9d-10b-migration-marker-runs-once",

@@ -1,97 +1,77 @@
 [
   {
-    "id": "S1-chip-4-chars",
-    "pass": false,
-    "detail": "chip=null"
-  },
-  {
-    "id": "S1-stamp-selection",
-    "pass": false,
-    "detail": "stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:3345/\"}"
-  },
-  {
-    "id": "S8-chip-count-updates",
-    "pass": false,
-    "detail": "afterA=null afterB=null"
-  },
-  {
-    "id": "S2-cancel-clears-focus-and-page-mode",
-    "pass": false,
-    "detail": "chip=null gone=true focusComposer=true stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:3345/\"}"
-  },
-  {
-    "id": "S10-ta-short-by-build",
+    "id": "S1-list-entry-annotated",
     "pass": true,
-    "detail": "chip=null stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:3345/\"} expect=\"宿主页输\""
+    "detail": "count=1 rows=[{\"page\":true,\"text\":\"金色麦田\",\"question\":\"\"}] note=true"
   },
   {
-    "id": "S11-input-short-by-build",
+    "id": "S1-stamp-request-verbatim",
     "pass": true,
-    "detail": "chip=null stamp={\"chars\":13032,\"mode\":\"page\",\"text\":\"12022字:框选测试\\n这里的金色麦田\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:3345/\"} expect=\"页单行输\""
+    "detail": "stamp={\"chars\":4,\"mode\":\"selection\",\"text\":\"金色麦田\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8861/\"} quotes=[{\"at\":1797475023979,\"id\":\"quote_mxqy7wx7dwn6432r\",\"origin\":\"page\",\"question\":\"\",\"text\":\"金色麦田\"}] req=true"
   },
   {
-    "id": "S3-panel-answer-selection-ignored",
-    "pass": false,
-    "detail": "answer=true picked=\"专门用来在书童面板内部划选验证面板内划选不会被记成网页框选\" chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"}"
-  },
-  {
-    "id": "S4-composer-selection-ignored",
-    "pass": false,
-    "detail": "chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"}"
-  },
-  {
-    "id": "S5-copy-fallback-not-tracked",
-    "pass": false,
-    "detail": "patched=1 toast=\"已复制\" chip=null stamp={\"chars\":29,\"mode\":\"selection\",\"text\":\"29字:专门用来在书童面板内部划\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"}"
-  },
-  {
-    "id": "S6-ttl-expiry-hides-chip-and-page-mode",
-    "pass": false,
-    "detail": "chip=null gone=false stamp=null"
-  },
-  {
-    "id": "S10-ta-long-chip",
-    "pass": false,
-    "detail": "chip=null"
-  },
-  {
-    "id": "S10-ta-long-stamp-status-quo",
+    "id": "S2-two-selections-two-rows",
     "pass": true,
-    "detail": "stamp={\"chars\":30,\"mode\":\"selection\",\"text\":\"30字:宿主页输入框里的一段足够\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"} expect=\"宿主页输入框里的一段足够长的文字内容，用来验证宿主输入框划选\""
+    "detail": "ok=true rows=[{\"page\":true,\"text\":\"金色麦田\",\"question\":\"\"},{\"page\":true,\"text\":\"紫色葡萄园连绵不绝\",\"question\":\"\"}]"
   },
   {
-    "id": "S11-input-long-chip",
-    "pass": false,
-    "detail": "chip=null"
-  },
-  {
-    "id": "S11-input-long-stamp-status-quo",
+    "id": "S3-question-edit-and-empty-send",
     "pass": true,
-    "detail": "stamp={\"chars\":30,\"mode\":\"selection\",\"text\":\"30字:页单行输入框里的另一段足\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"} expect=\"页单行输入框里的另一段足够长的文字，用于验证输入框划选既有行\""
+    "detail": "focus=true enabled=true sent=true quotes=[{\"at\":1797475023979,\"id\":\"quote_mxqy7wx7dwn6432r\",\"origin\":\"page\",\"question\":\"\",\"text\":\"金色麦田\"},{\"at\":1797475036664,\"id\":\"quote_mxqy86pkzowco9jy\",\"origin\":\"page\",\"question\":\"葡萄园的第二段追问\",\"text\":\"紫色葡萄园连绵不绝\"}] req=\"【用户在页面选中的文字】\\n【选中文字 1】\\n金色麦田\\n\\n【选中文字 2】\\n紫色葡萄园连绵不绝\\n针对该段的问题：葡萄园的第二段追问\""
   },
   {
-    "id": "S12-chip-kept",
-    "pass": false,
-    "detail": "chipBefore=null chipAfter=null"
+    "id": "S4-mixed-list-and-post-send-retention",
+    "pass": true,
+    "detail": "order=[false,true,true] sent=true after=2 quotes=[[null,\"mid\",\"专门用来在书\"],[\"page\",\"nomid\",\"金色麦田\"],[\"page\",\"nomid\",\"紫色葡萄园连\"]] reqHit=true"
   },
   {
-    "id": "S12-stamp-keeps-page-selection",
-    "pass": false,
-    "detail": "stamp={\"chars\":24,\"mode\":\"selection\",\"text\":\"24字:面板内草稿划选不应遮掉已\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:3345/\"}"
+    "id": "S5-remove-one-then-all",
+    "pass": true,
+    "detail": "mid=true gone=true focus=true stampA={\"chars\":9,\"mode\":\"selection\",\"text\":\"紫色葡萄园连绵不绝\",\"title\":\"框选测试页\",\"truncated\":false,\"url\":\"http://127.0.0.1:8861/\"} stampB={\"chars\":200532,\"mode\":\"page\",\"text\":\"\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8861/\"}"
   },
   {
-    "id": "S9-oversize-selection-truncated",
-    "pass": false,
-    "detail": "chip=null textLen=null stamp=null"
+    "id": "S6-ttl-expiry-clears-and-page-mode",
+    "pass": true,
+    "detail": "appeared=true gone=true stamp={\"chars\":200532,\"mode\":\"page\",\"text\":\"\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8861/\"}"
   },
   {
-    "id": "S7-layout-wide",
-    "pass": false,
-    "detail": "chip=null layout={\"present\":false}"
+    "id": "S6b-editor-closes-on-expiry",
+    "pass": true,
+    "detail": "appeared=true closed=true"
   },
   {
-    "id": "S7-layout-narrow",
-    "pass": false,
-    "detail": "layout={\"present\":false}"
+    "id": "S7-panel-selections-not-tracked",
+    "pass": true,
+    "detail": "patched=1 counts=0/0/0 stamps=[\"page\",\"page\",\"page\"]"
+  },
+  {
+    "id": "S8-host-textarea-selection-tracked",
+    "pass": true,
+    "detail": "appeared=true rows=[{\"page\":true,\"text\":\"宿主页输\",\"question\":\"\"}]"
+  },
+  {
+    "id": "S9-settle-rules",
+    "pass": true,
+    "detail": "pauseOne=true scriptSettleTwo=true"
+  },
+  {
+    "id": "S10-oversize-note-and-stamp",
+    "pass": true,
+    "detail": "appeared=true note=true stamp={\"chars\":200500,\"mode\":\"selection\",\"text\":\"200023字\",\"title\":\"框选测试页\",\"truncated\":true,\"url\":\"http://127.0.0.1:8861/\"}"
+  },
+  {
+    "id": "S11-survives-chat-switch-dies-on-reload",
+    "pass": true,
+    "detail": "base=true newChat=1 switch=1 reload=0"
+  },
+  {
+    "id": "S12-layout-wide",
+    "pass": true,
+    "detail": "layout={\"present\":true,\"insideBox\":true,\"overlapsTextarea\":false,\"noteOk\":true}"
+  },
+  {
+    "id": "S12-layout-narrow",
+    "pass": true,
+    "detail": "layout={\"present\":true,\"insideBox\":true,\"overlapsTextarea\":false,\"noteOk\":true}"
   }
 ]

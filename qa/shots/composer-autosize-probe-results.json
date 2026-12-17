@@ -56,13 +56,13 @@
   },
   {
     "id": "R5-newchat-retains-input-height",
-    "pass": true,
-    "detail": "valLen 28→28 h 119→119 expected=119"
+    "pass": false,
+    "detail": "valLen 28→0 h 119→32 expected=32"
   },
   {
     "id": "R5-collapse-reopen-consistent",
-    "pass": true,
-    "detail": "panelHidden=true valLen=28 h=119 expected=119"
+    "pass": false,
+    "detail": "panelHidden=true valLen=0 h=32 expected=32"
   },
   {
     "id": "R5-refresh-height-matches-content",

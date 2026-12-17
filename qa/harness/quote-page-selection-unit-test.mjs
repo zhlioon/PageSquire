@@ -1,0 +1,281 @@
+// 白盒单测：网页框选文字并入「引用」清单的纯函数与拼装口径（不联网、不开浏览器）。
+// 写法沿 quote-guard-unit-test.mjs：esbuild 内存打包真实 TS 模块（shared/quote-followups.ts
+// 与 background/chat.ts 的导出），断言给模型的文字与判定结果。
+// 覆盖（对应任务书 3.3 的 E1/F1–F5 与数据字段规则）：
+//   纯函数（shared/quote-followups.ts）：
+//     P1 F1 单条无追问的选中文字块与现行字符串逐字相等
+//     P2 F1 单条无追问且超长 → 正文=clampText 产物（截断说明随附）
+//     P3 F1 单条有追问 → 新格式（【选中文字 1】＋针对该段的问题）
+//     P4 F1 多条 → 逐条编号，无追问不写问题行
+//     P5 F1 多条超限 → 原文总量按邮戳同一上限截断（截断说明随附）
+//     P6 F1 无网页选中条目 → 回退 fallbackText（旧消息）；无回退 → 空串
+//     P7 F2 formatQuoteFollowups 只排回答引用（跳过网页选中；全是网页选中 → 空串）
+//     P8 E1 composeSelectionStampText：空行连接／截断／字数；空白条目跳过；空清单 → null
+//     P9 过期判定 isQuoteExpired（边界值、非网页选中永不过期、at 非法视为过期）
+//     P10 dropExpiredQuotes + splitQuoteFollowups（分组与顺序）
+//     P11 readQuoteFollowups 保留合法 origin/at、丢弃非法值、旧条目不受影响
+//     P12 pageSelectionQuestions 汇总网页选中追问（回答引用不计、去首尾空白）
+//   经 chat.ts 真实拼装：
+//     P13 F4 missingQuoteQuestions 对网页选中的追问同样生效（丢失拦下、出现放行）
+//     P14 F1+F2 单条无追问的最新轮：选中文字块逐字相同、不出现「书童回答选段」标题
+//     P15 F1+F4 多条带追问的最新轮：逐条编号＋追问随请求发出、自检通过
+//     P16 F3 历史轮：不带选中文字块与网页选中追问，回答引用块照常
+// 用法：node qa/harness/quote-page-selection-unit-test.mjs
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const srcRoot = process.env.PS_SRC_ROOT ? path.resolve(process.env.PS_SRC_ROOT) : path.resolve(import.meta.dirname, '../..');
+const { build } = createRequire(path.join(import.meta.dirname, '../../package.json'))('esbuild');
+
+const bundle = await build({
+  stdin: {
+    contents: `
+import * as chatModule from './src/background/chat';
+export { buildLlmMessages } from './src/background/chat';
+export const pickChatExport = (name) => chatModule[name];
+export * as qf from './src/shared/quote-followups';
+export { clampText } from './src/shared/util';
+`,
+    resolveDir: srcRoot,
+    loader: 'ts',
+  },
+  bundle: true,
+  write: false,
+  platform: 'browser',
+  format: 'esm',
+  target: 'es2022',
+});
+const mod = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+);
+const { buildLlmMessages, clampText, qf } = mod;
+const missingQuoteQuestions = typeof mod.pickChatExport('missingQuoteQuestions') === 'function'
+  ? mod.pickChatExport('missingQuoteQuestions')
+  : null;
+
+const LIMIT = 200000; // STAMP_TEXT_LIMIT
+const NOW = 1_800_000_000_000;
+const pageSel = (text, { question = '', at = NOW, id = 'q1' } = {}) => ({ id, text, question, origin: 'page', at });
+const answerQuote = (text, { question = '', id = 'a1', sourceMid = 'm_1' } = {}) => ({ id, text, question, sourceMid });
+
+// ---- 结果收集 ----
+const results = [];
+function record(id, fn) {
+  try {
+    fn();
+    results.push({ id, pass: true });
+    console.log(`PASS  ${id}`);
+  } catch (e) {
+    results.push({ id, pass: false, detail: String(e?.message ?? e) });
+    console.log(`FAIL  ${id}  -- ${String(e?.message ?? e).slice(0, 300)}`);
+  }
+}
+
+// ==================== P1–P6：F1 选中文字块 ====================
+record('P1-f1-single-no-question-verbatim', () => {
+  const block = qf.formatSelectionQuoteBlock([pageSel('金色麦田')], LIMIT);
+  assert.equal(block, '【用户在页面选中的文字】\n金色麦田');
+});
+
+record('P2-f1-single-oversize-uses-clamp-text', () => {
+  const text = '麦'.repeat(LIMIT + 500);
+  const block = qf.formatSelectionQuoteBlock([pageSel(text)], LIMIT);
+  assert.equal(block, `【用户在页面选中的文字】\n${clampText(text, LIMIT)}`);
+  assert.ok(block.includes('[正文已截断，原文共 200500 字符]'));
+});
+
+record('P3-f1-single-with-question-new-format', () => {
+  const block = qf.formatSelectionQuoteBlock([pageSel('第一段原文', { question: ' 这段什么意思？ ' })], LIMIT);
+  assert.equal(block, '【用户在页面选中的文字】\n【选中文字 1】\n第一段原文\n针对该段的问题：这段什么意思？');
+});
+
+record('P4-f1-multi-numbered-no-empty-question', () => {
+  const block = qf.formatSelectionQuoteBlock(
+    [pageSel('第一段', { id: 'a' }), pageSel('第二段', { id: 'b', question: '第二段的问题' })],
+    LIMIT,
+  );
+  assert.equal(
+    block,
+    '【用户在页面选中的文字】\n【选中文字 1】\n第一段\n\n【选中文字 2】\n第二段\n针对该段的问题：第二段的问题',
+  );
+});
+
+record('P5-f1-multi-oversize-truncated-in-order', () => {
+  const first = '甲'.repeat(70000);
+  const second = '乙'.repeat(70000);
+  const third = '丙'.repeat(70000); // 超出 200000：第三条只带剩余部分
+  const block = qf.formatSelectionQuoteBlock([pageSel(first, { id: 'a' }), pageSel(second, { id: 'b' }), pageSel(third, { id: 'c' })], LIMIT);
+  assert.ok(block.includes('【选中文字 1】') && block.includes('【选中文字 3】'));
+  assert.ok(block.includes('[选中文字过长，以上为截断后进入上下文的部分]'));
+  // 顺序与邮戳一致：第一条完整在前，第三条被截断在后
+  assert.ok(block.indexOf('【选中文字 1】') < block.indexOf('【选中文字 2】') && block.indexOf('【选中文字 2】') < block.indexOf('【选中文字 3】'));
+  // 前两条完整保留，第三条原文只带剩余部分（200000 - 140000）
+  const tail = block.slice(block.indexOf('【选中文字 3】'));
+  assert.ok(tail.startsWith(`【选中文字 3】\n${'丙'.repeat(LIMIT - 140000)}\n\n[选中文字过长，以上为截断后进入上下文的部分]`));
+});
+
+record('P6-f1-no-page-entry-fallback', () => {
+  // 旧消息：无 origin 条目，回退 stamp.text → 与现行字符串逐字相同
+  assert.equal(qf.formatSelectionQuoteBlock([answerQuote('旧回答')], LIMIT, '旧选中文本'), '【用户在页面选中的文字】\n旧选中文本');
+  assert.equal(qf.formatSelectionQuoteBlock([answerQuote('旧回答')], LIMIT), '');
+  assert.equal(qf.formatSelectionQuoteBlock([], LIMIT, '  '), '');
+});
+
+// ==================== P7：F2 回答引用块 ====================
+record('P7-f2-quote-block-skips-page-entries', () => {
+  const mixed = [answerQuote('回答选段甲', { id: 'a1', question: '甲的问题' }), pageSel('网页选中乙', { id: 'p1' })];
+  const block = qf.formatQuoteFollowups(mixed);
+  assert.ok(block.includes('【本轮引用的书童回答选段】'));
+  assert.ok(block.includes('回答选段甲') && block.includes('甲的问题'));
+  assert.ok(!block.includes('网页选中乙'));
+  assert.equal(qf.formatQuoteFollowups([pageSel('只有网页选中')]), '');
+  assert.equal(qf.formatQuoteFollowups([]), '');
+});
+
+// ==================== P8：E1 拼邮戳正文 ====================
+record('P8a-e1-single-identical-fields', () => {
+  const body = qf.composeSelectionStampText(['金色麦田'], LIMIT);
+  assert.deepEqual(body, { text: '金色麦田', chars: 4, truncated: false });
+});
+
+record('P8b-e1-multi-joins-blank-line-in-order', () => {
+  const body = qf.composeSelectionStampText(['第一段', '第二段', '第三段'], LIMIT);
+  assert.deepEqual(body, { text: '第一段\n\n第二段\n\n第三段', chars: 13, truncated: false });
+});
+
+record('P8c-e1-oversize-truncates-and-counts', () => {
+  const a = '甲'.repeat(150000);
+  const b = '乙'.repeat(60000);
+  const body = qf.composeSelectionStampText([a, b], LIMIT);
+  // chars = 连接后的总字数（含条目间的空行分隔符）
+  assert.equal(body.chars, a.length + b.length + 2);
+  assert.equal(body.truncated, true);
+  assert.ok(body.text.startsWith(a));
+  assert.ok(body.text.slice(0, LIMIT).endsWith('乙'.repeat(LIMIT - a.length - 2)));
+  assert.ok(body.text.includes('[正文已截断，原文共 210002 字符]'));
+});
+
+record('P8d-e1-empty-and-blank-entries', () => {
+  assert.equal(qf.composeSelectionStampText([], LIMIT), null);
+  assert.equal(qf.composeSelectionStampText(['   ', '\n'], LIMIT), null);
+  const body = qf.composeSelectionStampText(['  ', '有效', ''], LIMIT);
+  assert.deepEqual(body, { text: '有效', chars: 2, truncated: false });
+});
+
+// ==================== P9–P10：过期判定与清单拆分 ====================
+record('P9-expiry-boundary-and-invalid-at', () => {
+  const ttl = 300000;
+  assert.equal(qf.isQuoteExpired(pageSel('x', { at: NOW }), NOW, ttl), false);
+  assert.equal(qf.isQuoteExpired(pageSel('x', { at: NOW - ttl }), NOW, ttl), true); // 刚好 ttl 即过期
+  assert.equal(qf.isQuoteExpired(pageSel('x', { at: NOW - ttl + 1 }), NOW, ttl), false);
+  // at 字段缺失/非法视为过期（不得永生）；注意 helper 解构默认参数会吞 undefined，此处用裸对象
+  assert.equal(qf.isQuoteExpired({ id: 'x', text: 'x', question: '', origin: 'page' }, NOW, ttl), true);
+  assert.equal(qf.isQuoteExpired({ id: 'x', text: 'x', question: '', origin: 'page', at: Number.NaN }, NOW, ttl), true);
+  assert.equal(qf.isQuoteExpired({ id: 'x', text: 'x', question: '', origin: 'page', at: -1 }, NOW, ttl), true);
+  // 非网页选中（回答引用）永不过期，缺 at 无所谓
+  assert.equal(qf.isQuoteExpired(answerQuote('x'), NOW + 86400000, ttl), false);
+});
+
+record('P10-drop-and-split-order', () => {
+  const quotes = [
+    answerQuote('答1', { id: 'a1' }),
+    pageSel('网1', { id: 'p1', at: NOW }),
+    answerQuote('答2', { id: 'a2' }),
+    pageSel('网2', { id: 'p2', at: NOW - 600000 }), // 过期
+  ];
+  const kept = qf.dropExpiredQuotes(quotes, NOW, 300000);
+  assert.deepEqual(kept.map((q) => q.id), ['a1', 'p1', 'a2']);
+  const { answers, pages } = qf.splitQuoteFollowups(kept);
+  assert.deepEqual(answers.map((q) => q.id), ['a1', 'a2']);
+  assert.deepEqual(pages.map((q) => q.id), ['p1']);
+});
+
+// ==================== P11：readQuoteFollowups 新字段 ====================
+record('P11-read-keeps-valid-origin-at', () => {
+  const rows = qf.readQuoteFollowups([
+    { id: 'p1', text: '网页选中', question: '', origin: 'page', at: 123.4 },
+    { id: 'p2', text: 'origin 非法', question: '', origin: 'panel', at: 5 },
+    { id: 'p3', text: 'at 非法', question: '', origin: 'page', at: Number.POSITIVE_INFINITY },
+    { id: 'p4', text: 'at 零', question: '', origin: 'page', at: 0 },
+    { id: 'a1', text: '旧回答条目', question: '旧问题' },
+    { id: 'bad' },
+  ]);
+  assert.deepEqual(rows.find((r) => r.id === 'p1'), { id: 'p1', text: '网页选中', question: '', origin: 'page', at: 123.4 });
+  assert.equal(rows.find((r) => r.id === 'p2').origin, undefined);
+  assert.equal(rows.find((r) => r.id === 'p2').at, 5);
+  assert.equal(rows.find((r) => r.id === 'p3').origin, 'page');
+  assert.equal(rows.find((r) => r.id === 'p3').at, undefined);
+  assert.equal(rows.find((r) => r.id === 'p4').origin, 'page');
+  assert.equal(rows.find((r) => r.id === 'p4').at, undefined);
+  const old = rows.find((r) => r.id === 'a1');
+  assert.deepEqual(old, { id: 'a1', text: '旧回答条目', question: '旧问题' });
+  assert.equal(rows.find((r) => r.id === 'bad'), undefined);
+});
+
+// ==================== P12：网页选中追问汇总 ====================
+record('P12-page-selection-questions', () => {
+  const quotes = [
+    answerQuote('答', { question: '回答引用的问题' }),
+    pageSel('网1', { id: 'p1', question: ' 网页追问一 ' }),
+    pageSel('网2', { id: 'p2', question: '   ' }),
+    pageSel('网3', { id: 'p3' }),
+  ];
+  assert.deepEqual(qf.pageSelectionQuestions(quotes), ['网页追问一']);
+  assert.deepEqual(qf.pageSelectionQuestions(undefined), []);
+});
+
+// ==================== P13–P16：经 chat.ts 真实拼装 ====================
+const mkSession = (messages) => ({ messages });
+
+record('P13-f4-missing-check-covers-page-questions', () => {
+  if (!missingQuoteQuestions) throw new Error('missingQuoteQuestions 导出缺失');
+  const q1 = pageSel('网1', { id: 'p1', question: '网页追问' });
+  const session = mkSession([{ role: 'user', content: '', ts: NOW, quotes: [q1] }]);
+  const hit = [{ role: 'user', content: '【用户在页面选中的文字】\n【选中文字 1】\n网1\n针对该段的问题：网页追问' }];
+  assert.deepEqual(missingQuoteQuestions(session, hit), []);
+  const miss = [{ role: 'user', content: '只带了原文没带追问：网1' }];
+  assert.deepEqual(missingQuoteQuestions(session, miss), ['网页追问']);
+});
+
+record('P14-latest-single-no-question-verbatim-and-no-quote-block', () => {
+  const session = mkSession([
+    { role: 'user', content: '', ts: NOW, stamp: { title: '页面', url: 'https://e.com', text: '金色麦田', mode: 'selection', chars: 4, truncated: false }, quotes: [pageSel('金色麦田')] },
+  ]);
+  const messages = buildLlmMessages(session);
+  const lastUser = messages[messages.length - 1];
+  assert.ok(lastUser.content.includes('【用户在页面选中的文字】\n金色麦田'));
+  assert.ok(!lastUser.content.includes('书童回答选段'));
+});
+
+record('P15-latest-multi-with-questions-keeps-them', () => {
+  const session = mkSession([
+    { role: 'user', content: '', ts: NOW, stamp: { title: '页面', url: 'https://e.com', text: '第一段\n\n第二段', mode: 'selection', chars: 11, truncated: false }, quotes: [pageSel('第一段', { id: 'p1', question: '第一段的问题' }), pageSel('第二段', { id: 'p2', question: '第二段的问题' })] },
+  ]);
+  const messages = buildLlmMessages(session);
+  const lastUser = messages[messages.length - 1];
+  assert.ok(lastUser.content.includes('【选中文字 1】\n第一段\n针对该段的问题：第一段的问题'));
+  assert.ok(lastUser.content.includes('【选中文字 2】\n第二段\n针对该段的问题：第二段的问题'));
+  assert.ok(!lastUser.content.includes('书童回答选段'));
+  // F4 端到端：自检通过（空数组）
+  if (missingQuoteQuestions) assert.deepEqual(missingQuoteQuestions(session, messages), []);
+});
+
+record('P16-history-turn-omits-selection-and-page-questions', () => {
+  const session = mkSession([
+    { role: 'user', content: '', ts: NOW - 1000, stamp: { title: '页面', url: 'https://e.com', text: '历史轮的选中文字', mode: 'selection', chars: 8, truncated: false }, quotes: [answerQuote('历史回答选段', { id: 'a1', question: '历史追问' }), pageSel('历史轮的选中文字', { id: 'p1', question: '历史网页追问' })] },
+    { role: 'assistant', content: '历史回答', ts: NOW - 900 },
+    { role: 'user', content: '新问题', ts: NOW },
+  ]);
+  const messages = buildLlmMessages(session);
+  const firstUser = messages.find((m) => m.role === 'user');
+  assert.ok(firstUser.content.includes('历史回答选段'));
+  assert.ok(firstUser.content.includes('历史追问'));
+  assert.ok(!firstUser.content.includes('用户在页面选中的文字'));
+  assert.ok(!firstUser.content.includes('历史网页追问'));
+  assert.ok(!firstUser.content.includes('历史轮的选中文字'));
+});
+
+const failed = results.filter((r) => !r.pass);
+console.log(`\n=== quote-page-selection-unit: ${results.length - failed.length}/${results.length} passed ===`);
+process.exit(failed.length === 0 ? 0 : 1);

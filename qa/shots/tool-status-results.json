@@ -2,12 +2,12 @@
   {
     "id": "T1-tool-status-visible",
     "pass": true,
-    "detail": "首次可见用时=126ms 快照=[streaming=true tool=正在提取字幕… label=- 占位=正在提取字幕… 正文=7字 输入区=-] 截图后=[streaming=true tool=正在提取字幕… label=- 占位=正在提取字幕… 正文=7字 输入区=-]（label/composer 须为 '-'：头部无状态文字、composer-status 已删）"
+    "detail": "首次可见用时=248ms 快照=[streaming=true tool=正在提取字幕... label=- 占位=- 正文=9字 输入区=-] 截图后=[streaming=true tool=正在提取字幕... label=- 占位=- 正文=9字 输入区=-]（label/composer 须为 '-'：头部无状态文字、composer-status 已删）"
   },
   {
     "id": "T2b-back-to-thinking-before-feedround",
     "pass": true,
-    "detail": "快照=[streaming=true tool=- label=- 占位=思考中… 正文=4字 输入区=-]"
+    "detail": "快照=[streaming=true tool=- label=- 占位=思考中... 正文=6字 输入区=-]"
   },
   {
     "id": "T2-restored-after-tool",
@@ -17,12 +17,12 @@
   {
     "id": "T3-stop-no-residue",
     "pass": true,
-    "detail": "状态可见=116ms/正在提取字幕… 停止后气泡=已消失 停止消息=stopped 第二问采样=22次（流式中） 工具标签出现=0次（须0） 思考中=22次 头部/输入区状态文字=/ final=ok"
+    "detail": "状态可见=122ms/正在提取字幕... 停止后气泡=已消失 停止消息=stopped 第二问采样=20次（流式中） 工具标签出现=0次（须0） 思考中=20次 头部/输入区状态文字=/ final=ok"
   },
   {
     "id": "T3-stop-no-second-request",
     "pass": true,
-    "detail": "停止前请求总数=2 终态总数=4（应为 +2：T3a 首轮 + T3b，旧流无回喂） 停止后新请求=1（应为1：仅第二问） 时间戳=[14:33:35.655]"
+    "detail": "停止前请求总数=2 终态总数=4（应为 +2：T3a 首轮 + T3b，旧流无回喂） 停止后新请求=1（应为1：仅第二问） 时间戳=[02:45:08.679]"
   },
   {
     "id": "T4-terminal-tool-no-residue",
@@ -32,7 +32,7 @@
   {
     "id": "T6-status-row-below-body",
     "pass": true,
-    "detail": "正文+状态行=可见[streaming=true tool=正在提取字幕… label=- 占位=- 正文=27字 输入区=-] 状态行文本=正在提取字幕…（头部/输入区须为'-'） 状态行移除(占位回思考中)=已确认 final=ok 气泡=已消失"
+    "detail": "正文+状态行=可见[streaming=true tool=正在提取字幕... label=- 占位=- 正文=29字 输入区=-] 状态行文本=正在提取字幕...（头部/输入区须为'-'） 状态行移除(占位回思考中)=已确认 final=ok 气泡=已消失"
   },
   {
     "id": "T5-no-legacy-endpoint",
