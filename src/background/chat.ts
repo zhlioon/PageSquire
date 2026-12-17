@@ -1180,6 +1180,12 @@ function formatSearchFullRecord(turn: number, search: SearchTrace, storedOutput?
 
 /** 会话按提问分组：每个 user 消息开启一轮（turn = 组序号，与 read_chat_reference 的 turn 编号一致），
  *  该轮的 assistant 消息附到同组。返回原始条目，供请求历史（含清单预算）与 turn=N 全文读取共用。 */
+/** 历史空轮占位（R4）：旧会话里存过的空用户消息（如旧数据「正文为空、追问条目缺 id/text
+ *  被拼装丢弃」的那一轮）拼装后仍为空时，用这句固定中性占位代替，保证请求里不出现空的
+ *  user 消息。历史轮不拦截——历史脏数据不得把整场对话锁死（「明确而可恢复」）；只有
+ *  最新一轮为空（＝本次拼装丢了内容）才在发送前拦下。导出供白盒逐字断言。 */
+export const EMPTY_TURN_PLACEHOLDER = '（这一轮没有文字内容）';
+
 function conversationEntries(session: ChatStartSession): Array<Array<{ msg: LlmChatMessage; source?: ChatMessage; listTurn: number }>> {
   const latest = latestQuestion(session);
   const rawGroups: Array<Array<{ msg: LlmChatMessage; source?: ChatMessage; listTurn: number }>> = [];
@@ -1194,7 +1200,10 @@ function conversationEntries(session: ChatStartSession): Array<Array<{ msg: LlmC
       const isLatest = message === latest;
       const pageQuestions = isLatest ? '' : formatPageSelectionQuestionBlock(message.quotes);
       const content = [message.content, formatQuoteFollowups(message.quotes), pageQuestions, isLatest ? selection : ''].filter(Boolean).join('\n\n');
-      rawGroups.push([{ msg: { role: 'user', content }, source: message, listTurn: 0 }]);
+      // R4：历史轮拼出来为空（旧数据脏轮）→ 用固定占位补位，不拦截；最新轮保持原样
+      //（为空由发送前自检拦下，那才是「本次拼装丢了内容」）
+      const finalContent = !content.trim() && !isLatest ? EMPTY_TURN_PLACEHOLDER : content;
+      rawGroups.push([{ msg: { role: 'user', content: finalContent }, source: message, listTurn: 0 }]);
     } else if (!message.error && (message.content.trim() || message.search?.sources?.length)) {
       const turn = rawGroups.length || 1;
       const listTurn = message.search ? turn : 0;
@@ -1855,12 +1864,15 @@ export function registerChatPort(): void {
               failRequest('追问没有随请求发出，本次已在发送前拦下（没有发给模型）。请把问题直接输入到下方输入框重新发送；如果再次出现，请保留这场对话并反馈。');
               return;
             }
-            // 空轮不变量（同一类隐患）：任何一轮 user 消息去空白后为空＝拼装丢内容，一律拦下
-            // 不发给模型，报明确错误（历史上「只填网页选中追问」的历史轮曾在 F2+F3 叠加下变空）。
-            // 注：含历史脏数据（极旧的空消息）的会话会在此明确报错而不是把空消息发给模型。
-            const emptyTurns = emptyUserTurnIndexes(messages);
-            if (emptyTurns.length) {
-              failRequest(`消息拼装出现 ${emptyTurns.length} 条空的用户消息，本次已在发送前拦下（没有发给模型）。请保留这场对话并反馈。`);
+            // 空轮自检只针对最新一轮（R4）：历史空轮已由 EMPTY_TURN_PLACEHOLDER 占位补上
+            // （不拦截——历史脏数据不得把整场对话锁死），最新一轮为空＝本次拼装丢了内容，
+            // 仍拦下并报明确错误。emptyUserTurnIndexes 保留为纯函数供白盒钉住全量口径。
+            let lastUserIndex = -1;
+            for (let i = messages.length - 1; i >= 0; i--) {
+              if (messages[i]?.role === 'user') { lastUserIndex = i; break; }
+            }
+            if (lastUserIndex >= 0 && !String(messages[lastUserIndex]?.content ?? '').trim()) {
+              failRequest('最新一轮的用户消息拼装后为空，本次已在发送前拦下（没有发给模型）。请把问题直接输入到下方输入框重新发送；如果再次出现，请保留这场对话并反馈。');
               return;
             }
 
