@@ -1,0 +1,67 @@
+[
+  {
+    "id": "L1-preview-within-info",
+    "pass": false,
+    "detail": "count=12 worstOverrun={\"over\":536.3,\"truncated\":false}"
+  },
+  {
+    "id": "L1b-preview-ellipsis-active",
+    "pass": false,
+    "detail": "truncatedAll=false"
+  },
+  {
+    "id": "L2-history-no-hscroll",
+    "pass": false,
+    "detail": "geom={\"sw\":875,\"cw\":428,\"sl\":0,\"st\":0}"
+  },
+  {
+    "id": "L3-history-wheel-delta-x-stays-0",
+    "pass": false,
+    "detail": "afterWheelX={\"sw\":875,\"cw\":428,\"sl\":240,\"st\":0}"
+  },
+  {
+    "id": "L4-history-vscroll-ok",
+    "pass": true,
+    "detail": "afterWheelY={\"sw\":875,\"cw\":428,\"sl\":240,\"st\":300}"
+  },
+  {
+    "id": "L9-history-wide-tail-buttons-visible",
+    "pass": true,
+    "detail": "first3=[{\"over\":536.3,\"truncated\":false,\"delVisible\":true,\"chevVisible\":true},{\"over\":536.3,\"truncated\":false,\"delVisible\":true,\"chevVisible\":true},{\"over\":536.3,\"truncated\":false,\"delVisible\":true,\"chevVisible\":true}]"
+  },
+  {
+    "id": "L5-sources-no-hscroll",
+    "pass": true,
+    "detail": "geom={\"sw\":428,\"cw\":428,\"sl\":0,\"st\":0}"
+  },
+  {
+    "id": "L8-pagefull-no-hscroll",
+    "pass": true,
+    "detail": "geom={\"sw\":428,\"cw\":428,\"sl\":0,\"st\":0}"
+  },
+  {
+    "id": "L6-subtitle-no-hscroll",
+    "pass": true,
+    "detail": "geom={\"sw\":428,\"cw\":428,\"sl\":0,\"st\":0}"
+  },
+  {
+    "id": "L7-tasks-no-hscroll",
+    "pass": true,
+    "detail": "geom={\"sw\":428,\"cw\":428,\"sl\":0,\"st\":0}"
+  },
+  {
+    "id": "L10-narrow-preview-within",
+    "pass": false,
+    "detail": "worstOverrun={\"over\":536.3,\"truncated\":false}"
+  },
+  {
+    "id": "L10-narrow-no-hscroll",
+    "pass": false,
+    "detail": "geom={\"sw\":875,\"cw\":428,\"sl\":0,\"st\":0}"
+  },
+  {
+    "id": "L10-narrow-tail-buttons-visible",
+    "pass": true,
+    "detail": "first3=[{\"over\":536.3,\"truncated\":false,\"delVisible\":true,\"chevVisible\":true},{\"over\":536.3,\"truncated\":false,\"delVisible\":true,\"chevVisible\":true},{\"over\":536.3,\"truncated\":false,\"delVisible\":true,\"chevVisible\":true}]"
+  }
+]
