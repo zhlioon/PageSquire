@@ -84,12 +84,47 @@ export function dropExpiredQuotes(quotes: readonly QuoteFollowup[], now: number,
   return quotes.filter((quote) => !isQuoteExpired(quote, now, ttlMs));
 }
 
+/** 该网页选中条目是否已过期——按条目加入时记下的绝对到期时刻（expiresAt）。
+ *  有效期在加入时刻一次读定，清单后续变化不重读（测试桥 data-ps-sel-ttl 改动不影响
+ *  已有条目，D2「多条各自计时」可验证）。非网页选中条目永不过期；at 非法/缺失或
+ *  expiresAt 缺失/非法视为已过期（不得永生）。 */
+export function isQuoteExpiredAt(quote: QuoteFollowup, now: number, expiresAt: number | undefined): boolean {
+  if (!isPageSelection(quote)) return false;
+  if (typeof quote.at !== 'number' || !Number.isFinite(quote.at) || quote.at <= 0) return true;
+  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return true;
+  return now >= expiresAt;
+}
+
+/** 过滤出未过期的网页选中条目（每条按各自加入时记下的到期时刻 expiresAtOf）；
+ *  回答引用原样保留，顺序不变。 */
+export function dropExpiredQuotesAt(
+  quotes: readonly QuoteFollowup[],
+  now: number,
+  expiresAtOf: (quote: QuoteFollowup) => number | undefined,
+): QuoteFollowup[] {
+  return quotes.filter((quote) => !isQuoteExpiredAt(quote, now, expiresAtOf(quote)));
+}
+
 /** 汇总网页选中条目的追问（F4/F5 用；去首尾空白后非空才算）。 */
 export function pageSelectionQuestions(quotes: readonly QuoteFollowup[] | undefined): string[] {
   return (quotes ?? [])
     .filter(isPageSelection)
     .map((quote) => quote.question.trim())
     .filter((question) => !!question);
+}
+
+/** 历史轮的「针对选中文字的追问」块（F3 修订）：历史轮不带选中文字原文（现行不变），
+ *  但带上网页选中的追问（有才带）——否则「只填网页选中追问」的历史轮在 F2（回答引用块
+ *  跳过网页选中）叠加下会成为空的用户消息。序号＝该条在本条消息的网页选中条目里的顺序
+ *  （与最新轮选中文字块的【选中文字 n】同号，模型可对应回原文）；只列追问去首尾空白后
+ *  非空的条目；没有网页选中追问时返回 ''（块不出现，历史轮与现在完全一样）。 */
+export function formatPageSelectionQuestionBlock(quotes: readonly QuoteFollowup[] | undefined): string {
+  const numbered = (quotes ?? [])
+    .filter(isPageSelection)
+    .map((quote, index) => ({ n: index + 1, question: quote.question.trim() }))
+    .filter((item) => !!item.question);
+  if (!numbered.length) return '';
+  return `【针对选中文字的追问】\n${numbered.map((item) => `${item.n}. ${item.question}`).join('\n')}`;
 }
 
 /** 给模型的选中文字块（F1）。标题行统一为现行的「【用户在页面选中的文字】」：

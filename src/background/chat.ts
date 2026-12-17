@@ -9,7 +9,7 @@
 import type { BiliStampState, ChatMessage, NoteCardData, PageSourceRecord, SearchSource, SearchTrace, Session, SessionMaterials, Settings } from '../shared/types';
 import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
-import { formatQuoteFollowups, formatSelectionQuoteBlock, pageSelectionQuestions } from '../shared/quote-followups';
+import { formatPageSelectionQuestionBlock, formatQuoteFollowups, formatSelectionQuoteBlock, pageSelectionQuestions } from '../shared/quote-followups';
 import { getSettings, getPageSources, getSessionMaterials, type PageSourceMap } from '../shared/storage';
 import { LONG_TEXT_THRESHOLD, STAMP_TEXT_LIMIT } from '../shared/constants';
 import { buildPageBrief } from '../lib/page-brief';
@@ -1187,11 +1187,13 @@ function conversationEntries(session: ChatStartSession): Array<Array<{ msg: LlmC
     if (message.role === 'user') {
       // F1/F2：选中文字块来自清单条目（quotes 里 origin='page' 的网页选中，原文+追问）；
       // 旧消息（并入引用清单前）没有 origin 条目，回退 stamp.text 维持现行字符串逐字相同。
-      // 非最新一轮不带选中文字（F3，isLatest 判定保持现行）。
+      // F3（修订）：历史轮不带选中文字原文，但带上网页选中的追问（formatPageSelectionQuestionBlock，
+      // 有才带）——否则「只填网页选中追问」的历史轮在 F2 叠加下会成为空的用户消息。
       const selection = message.stamp?.mode === 'selection' && message.stamp.text
         ? formatSelectionQuoteBlock(message.quotes, STAMP_TEXT_LIMIT, message.stamp.text) : '';
       const isLatest = message === latest;
-      const content = [message.content, formatQuoteFollowups(message.quotes), isLatest ? selection : ''].filter(Boolean).join('\n\n');
+      const pageQuestions = isLatest ? '' : formatPageSelectionQuestionBlock(message.quotes);
+      const content = [message.content, formatQuoteFollowups(message.quotes), pageQuestions, isLatest ? selection : ''].filter(Boolean).join('\n\n');
       rawGroups.push([{ msg: { role: 'user', content }, source: message, listTurn: 0 }]);
     } else if (!message.error && (message.content.trim() || message.search?.sources?.length)) {
       const turn = rawGroups.length || 1;
@@ -1455,6 +1457,18 @@ export function missingQuoteQuestions(session: ChatStartSession, messages: LlmCh
   if (!lastUser) return questions; // 请求里没有用户消息：全部追问都算丢失
   const finalUser = lastUser;
   return questions.filter((q) => !String(finalUser.content).includes(q));
+}
+
+/** 空轮不变量自检（纯函数，导出便于白盒钉住）：请求里任何一轮 user 消息去空白后都不得为空。
+ *  空 user 轮＝拼装丢内容的确定性信号（2026-12-08「模型说这条消息是空的」同源隐患：
+ *  历史轮「只填网页选中追问」曾在 F2+F3 叠加下变空）。返回空 user 轮在 messages 里的
+ *  下标列表；空数组 = 通过。发送前主循环与 missingQuoteQuestions 一并拦截。 */
+export function emptyUserTurnIndexes(messages: LlmChatMessage[]): number[] {
+  const out: number[] = [];
+  (messages ?? []).forEach((message, index) => {
+    if (message?.role === 'user' && !String(message.content ?? '').trim()) out.push(index);
+  });
+  return out;
 }
 
 /** 收尾轮指示（仅随收尾请求发送、以 user 角色追加在工具结果之后，不落盘成历史消息；
@@ -1747,17 +1761,22 @@ export function registerChatPort(): void {
                 const patchedMessages = sess.messages.map((m) => {
                   if (m !== target) return m;
                   if (selectionOversized) {
+                    // R2：stamp.text 清空后选中文字块不再出现，网页选中的追问会随 F2 一起丢失——
+                    // 按 F3 修订同样的块带进 content（主输入框有字时也带），保证最终请求里有这条追问
                     return {
                       ...m,
-                      content: [m.content, evidence].filter(Boolean).join('\n\n'),
+                      content: [m.content, formatPageSelectionQuestionBlock(m.quotes), evidence].filter(Boolean).join('\n\n'),
                       stamp: m.stamp ? { ...m.stamp, text: '' } : m.stamp,
                     };
                   }
                   if (quotesOversized) {
+                    // R2：回答引用整块被归并摘要替代（quotesText 含其追问），但网页选中条目不属于
+                    // 本次归并范围——清回答引用、保留网页选中条目（选中文字块仍在，追问随块带出）
+                    const keptPages = (m.quotes ?? []).filter((quote) => quote.origin === 'page');
                     return {
                       ...m,
                       content: [m.content, evidence].filter(Boolean).join('\n\n'),
-                      quotes: undefined,
+                      quotes: keptPages.length ? keptPages : undefined,
                     };
                   }
                   return {
@@ -1834,6 +1853,14 @@ export function registerChatPort(): void {
             const missing = missingQuoteQuestions(effectiveBase, messages);
             if (missing.length) {
               failRequest('追问没有随请求发出，本次已在发送前拦下（没有发给模型）。请把问题直接输入到下方输入框重新发送；如果再次出现，请保留这场对话并反馈。');
+              return;
+            }
+            // 空轮不变量（同一类隐患）：任何一轮 user 消息去空白后为空＝拼装丢内容，一律拦下
+            // 不发给模型，报明确错误（历史上「只填网页选中追问」的历史轮曾在 F2+F3 叠加下变空）。
+            // 注：含历史脏数据（极旧的空消息）的会话会在此明确报错而不是把空消息发给模型。
+            const emptyTurns = emptyUserTurnIndexes(messages);
+            if (emptyTurns.length) {
+              failRequest(`消息拼装出现 ${emptyTurns.length} 条空的用户消息，本次已在发送前拦下（没有发给模型）。请保留这场对话并反馈。`);
               return;
             }
 
