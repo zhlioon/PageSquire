@@ -23,7 +23,8 @@
 //  S11 A5：新建对话、切换会话后网页选中仍在；刷新标签页后消失
 //  S12 版式：清单＋说明行 1280×900 与 480×800 截图
 //  S13 R3：有效期按条目加入时算——桥设短后已有条目不受影响
-//  S14 R4：历史空轮的旧对话照常发出（占位文字、不报错、不拦截）
+//  S14 R4：另种含两种空轮形态（纯空轮／缺 id 追问条目）的旧会话并从历史切换进入，
+//          两条空轮都补占位文字、不报错、不拦截
 // 反向验证（由主控在基线构建执行）：S1/S2/S3/S4/S5/S6/S8/S9/S10/S11 的清单类断言在基线失败。
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot } from './lib.mjs';
 import http from 'node:http';
@@ -321,7 +322,8 @@ try {
   };
 
   /** 发送一问并等落库，返回全部会话里最新的一条用户消息（跨会话按 ts 取；
-   *  S13 在「切回旧会话」后发送，ps.sessions 末位是新空白会话，不能只看末位） */
+   *  S13 在「切回旧会话」后发送、S14 切进非末位的种会话发送——ps.sessions 末位
+   *  都不是发送目标，不能只看末位） */
   const latestUserMsg = () =>
     ctrl.evaluate(async () => {
       const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
@@ -331,7 +333,9 @@ try {
         if (!recS) continue;
         const users = recS.messages.filter((m) => m.role === 'user');
         const last = users[users.length - 1];
-        if (last && (!best || last.ts > best.ts)) best = { content: last.content, stamp: last.stamp, quotes: last.quotes ?? [] };
+        if (last && (!best || last.ts > best.ts)) {
+          best = { content: last.content, stamp: last.stamp, quotes: last.quotes ?? [], ts: last.ts };
+        }
       }
       return best;
     });
@@ -355,7 +359,22 @@ try {
       }
       return false;
     }, 15000);
-    if (!ok) throw new Error(`发送后未找到落库消息: ${question}`);
+    if (!ok) {
+      // 诊断：各会话尾部（最后一条 user 消息）与面板输入框现值
+      const tails = await ctrl.evaluate(async () => {
+        const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
+        const out = [];
+        for (const sid of ids) {
+          const recS = (await chrome.storage.local.get('ps.s.' + sid))['ps.s.' + sid];
+          if (!recS) continue;
+          const users = recS.messages.filter((m) => m.role === 'user');
+          out.push({ sid: sid.slice(0, 16), n: recS.messages.length, last: String(users[users.length - 1]?.content ?? '').slice(0, 24) });
+        }
+        return out;
+      }).catch((e) => 'dump-fail: ' + String(e));
+      const inputNow = await p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="ps-composer"]')?.value ?? null);
+      throw new Error(`发送后未找到落库消息: ${question}；会话尾部=${JSON.stringify(tails)}；输入框现值=${JSON.stringify(inputNow)}`);
+    }
     return msg;
   };
 
@@ -621,24 +640,20 @@ try {
 
   // ==================== S9：落定规则（A2） ====================
   // a) 拖选中途停顿再继续不拆成两条
-  // b) 脚本设选区的偶发说明（firstTry=false 时走重试）：无头环境下程序化 addRange 偶发
-  //    不被 300ms debounce 落定跟踪到。怀疑为测试侧时序组合——S8 结尾焦点回到面板输入框、
-  //    S9a 在宿主页按下又收起面板，此组合下无头渲染对 programmatic 选区的 selectionchange
-  //    偶发节流；按住路径（S9a/S6b/S8）与其它程序化路径均稳定，未证实产品侧漏事件，
-  //    如复现请主控判断。重试只补一次选区、断言语义不变。
+  // b) 脚本设选区 300ms 落定。关键前置：先等面板聚焦落定——openPanel 的 show() 会在 50ms
+  //    后把焦点移进输入框（ps-composer），焦点从网页移入的那一刻 document 选区会被替换成
+  //    输入框自己的（空）选区：脚本设选区若落在这次聚焦之前或之间，网页选区会被聚焦清掉，
+  //    300ms 后落定时取到空、不产生条目（S9b 首次不落定的真实原因，非 selectionchange
+  //    节流）。故先轮询 activeElement 已是 ps-composer（上限 2 秒）再设选区，此后落定一次
+  //    即成，不再重试兜底。
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4, { pause: 700 });
   await openPanel();
   const s9aOk = await waitQuoteCount(1);
-  await p.bringToFront();
-  // 非按住方式（脚本设置选区）：选区停止变化 300ms 后落定。
+  const s9FocusSettled = await waitUntil(composerFocused, 2000);
+  // 非按住方式（脚本设置选区）：选区停止变化 300ms 后落定
   await hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
-  let s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 3000);
-  const s9bFirstTry = s9bOk;
-  if (!s9bOk) {
-    await hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
-    s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 3000);
-  }
-  rec.record('S9-settle-rules', s9aOk && s9bOk, `pauseOne=${s9aOk} scriptSettleTwo=${s9bOk} firstTry=${s9bFirstTry}`);
+  const s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 5000);
+  rec.record('S9-settle-rules', s9aOk && s9FocusSettled && s9bOk, `pauseOne=${s9aOk} focusSettled=${s9FocusSettled} scriptSettleTwo=${s9bOk} firstTry=${s9bOk}`);
 
   // ==================== S10：超长选区（200500 字）→ 截断标注 → truncated ====================
   // 先清掉 S9 的两条
@@ -793,24 +808,96 @@ try {
   );
 
   // ==================== S14：历史空轮的旧对话照常发出（R4） ====================
-  // 往当前活动会话种一条空的用户消息（旧数据形态：正文空、无 quotes/stamp）→ 下一轮提问
-  // 照常发出（不报错、无 err toast）；请求里该历史轮是固定占位「（这一轮没有文字内容）」
-  // 而非空串，且请求里没有空 user 消息。
+  // 另种一个独立的旧会话（含两种空轮形态：纯空轮、追问条目缺 id/text 被拼装丢弃的空轮）
+  // 加入 ps.sessions，从「会话历史」点进去切换——面板从存储加载整个会话（确定性），
+  // 发送走面板内存会话，请求历史里两条空轮都应为固定占位「（这一轮没有文字内容）」，
+  // 不报错、无空 user 消息；缺 id 条目的追问被拼装丢弃、不进请求。
+  // 注意：不种进当前活动会话——面板靠 storage.onChanged → refreshSessions 异步刷新才看
+  // 得到种进去的消息，固定 sleep 等刷新是竞态（机器稍慢必现 placeholder=false）；也不用
+  // 「追问条目连 text 都没有」的形态做界面用例（那种极脏数据会让面板渲染崩溃，既有问题
+  // 与本套件无关，主控已另行记录）。
+  const emptyTurnSid = 'qa-empty-turn';
+  // 种会话之前先等 S13 的回答流收尾：面板的 storage.onChanged 处理在流式期间会跳过
+  // refreshSessions（App.tsx `if (!streamingRef.current) void refreshSessions(false)`），
+  // 流没结束时种进去的会话不会出现在历史列表，且之后不会再有触发刷新的事件。
+  // 等两个条件同时成立：面板不在生成中（无 btn-stop）＋ S13 那一轮的回答已落盘。
+  const s13RoundSettled = await waitUntil(async () => {
+    const streaming = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="btn-stop"]'));
+    if (streaming) return false;
+    return ctrl.evaluate(async () => {
+      const aid = (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'];
+      if (!aid) return false;
+      const recS = (await chrome.storage.local.get('ps.s.' + aid))['ps.s.' + aid];
+      if (!recS) return false;
+      const idx = recS.messages.findIndex((m) => m.role === 'user' && m.content === '部分过期后提问');
+      if (idx < 0) return false;
+      const answer = recS.messages[idx + 1];
+      return !!answer && answer.role === 'assistant' && !!String(answer.content ?? '').trim();
+    });
+  }, 15000);
+  if (!s13RoundSettled) throw new Error('S14 前置未就绪：S13 回答流未在 15 秒内收尾落盘');
   const s14Seeded = await ctrl.evaluate(async () => {
-    const aid = (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'];
-    if (!aid) return false;
-    const recS = (await chrome.storage.local.get('ps.s.' + aid))['ps.s.' + aid];
-    if (!recS) return false;
-    recS.messages.push({ role: 'user', content: '', ts: Date.now() });
-    await chrome.storage.local.set({ ['ps.s.' + aid]: recS });
+    const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
+    if (ids.includes('qa-empty-turn')) return false;
+    const now = Date.now();
+    await chrome.storage.local.set({
+      'ps.sessions': [...ids, 'qa-empty-turn'],
+      'ps.s.qa-empty-turn': {
+        id: 'qa-empty-turn',
+        title: '含空轮的旧会话（S14）',
+        createdAt: now - 86400000,
+        updatedAt: now - 3600000,
+        messages: [
+          { role: 'user', content: '', ts: now - 86400000 },
+          { role: 'assistant', content: '旧回答。', ts: now - 86400000 + 1000 },
+          { role: 'user', content: '', ts: now - 3600000, quotes: [{ text: '旧回答选段', question: '旧的追问' }] },
+          { role: 'assistant', content: '第二个旧回答。', ts: now - 3600000 + 1000 },
+        ],
+      },
+    });
     return true;
   });
-  // 种消息写 ps.s.* → 面板监听到变化走 refreshSessions(false)，等它落定再填输入发送
-  if (s14Seeded) await sleep(1200);
+  // 从会话历史切换进种会话（面板从存储加载整个会话）；开层后等列表出现该会话（storage
+  // 事件驱动的 refreshSessions 异步完成）→ 点击 → 等历史弹层收起且面板标题切到该会话
+  // （切换完成，此后发送走的是含空轮的内存会话）
+  await p.getByTestId('btn-history').click();
+  await p.getByTestId('ps-history-layer').waitFor({ state: 'visible', timeout: 5000 });
+  const s14ListReady = await waitUntil(async () => {
+    return p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-sid="qa-empty-turn"]'));
+  }, 10000);
+  if (!s14ListReady) {
+    const diag = await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      return {
+        items: [...root.querySelectorAll('[data-testid="history-item"]')].map((el) => el.getAttribute('data-sid')),
+      };
+    });
+    throw new Error(`S14 种会话未出现在历史列表（等了 10 秒）：${JSON.stringify(diag)}`);
+  }
+  await p.locator('[data-sid="qa-empty-turn"]').click();
+  await p.getByTestId('ps-history-layer').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
+  const s14Switched = await waitUntil(async () => {
+    const title = await p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="btn-history"] .session-title')?.textContent ?? '');
+    return String(title).includes('含空轮的旧会话');
+  }, 5000);
   const s14Before = bodies.length;
-  const s14Msg = s14Seeded ? await askAndAwait('占位轮之后提问') : null;
-  // askAndAwait 在落库时刻即返回，SW 组装发出的请求此刻可能还在路上——等 mock 收到本次请求
-  const s14ReqArrived = await waitUntil(() => bodies.length > s14Before, 5000);
+  // 切换完成（onSwitch 的 loadDraftForSession 是异步收尾）后发送；不用 askAndAwait——
+  // 手写轮询带时间线，落库时刻一目了然（askAndAwait 15 秒窗曾等不到晚到的落库）
+  let s14Msg = null;
+  const s14Timeline = [];
+  if (s14Seeded && s14Switched) {
+    await p.getByTestId('ps-composer').fill('切进旧会话后提问');
+    await p.getByTestId('btn-send').click();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 25000 && !s14Msg) {
+      await sleep(500);
+      const last = await latestUserMsg();
+      s14Timeline.push(`${Math.round((Date.now() - t0) / 500) * 0.5}s:${last ? String(last.content).slice(0, 10) : 'null'}`);
+      if (last && last.content === '切进旧会话后提问') s14Msg = last;
+    }
+  }
+  // 落库后 SW 组装发出的请求可能还在路上——等 mock 收到本次请求
+  const s14ReqArrived = s14Msg ? await waitUntil(() => bodies.length > s14Before, 5000) : false;
   let s14ErrToast = false;
   {
     const t0 = Date.now();
@@ -822,12 +909,13 @@ try {
   }
   const s14Body = bodies[bodies.length - 1];
   const s14Users = s14ReqArrived ? (s14Body?.messages ?? []).filter((m) => m.role === 'user') : [];
-  const s14Placeholder = s14Users.some((m) => m.content === '（这一轮没有文字内容）');
+  const s14Placeholders = s14Users.filter((m) => m.content === '（这一轮没有文字内容）').length;
   const s14NoEmpty = s14Users.every((m) => String(m.content ?? '').trim().length > 0);
+  const s14DroppedQuestion = s14ReqArrived && !JSON.stringify(s14Body?.messages ?? []).includes('旧的追问');
   rec.record(
     'S14-history-empty-turn-continues',
-    s14Seeded && !!s14Msg && s14ReqArrived && !s14ErrToast && s14Placeholder && s14NoEmpty,
-    `seeded=${s14Seeded} sent=${!!s14Msg} reqArrived=${s14ReqArrived} errToast=${s14ErrToast} placeholder=${s14Placeholder} noEmpty=${s14NoEmpty}`,
+    s14Seeded && s14Switched && !!s14Msg && s14ReqArrived && !s14ErrToast && s14Placeholders === 2 && s14NoEmpty && s14DroppedQuestion,
+    `seeded=${s14Seeded} switched=${s14Switched} sent=${!!s14Msg} reqArrived=${s14ReqArrived} errToast=${s14ErrToast} placeholders=${s14Placeholders} noEmpty=${s14NoEmpty} droppedQuestion=${s14DroppedQuestion} timeline=${s14Timeline.join(',')}`,
   );
 
   await p.close();
