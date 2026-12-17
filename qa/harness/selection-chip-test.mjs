@@ -139,8 +139,14 @@ try {
   };
 
   /** 宿主页真实鼠标拖选：在含 paraText 的文本节点里从 startIdx 起拖选 len 个字符。
-   *  opts.pause：拖到一半停顿 pauseMs 再继续（A2 中途停顿用例）；opts.noUp：不松开（自检用） */
+   *  opts.pause：拖到一半停顿 pauseMs 再继续（A2 中途停顿用例）；opts.noUp：不松开（自检用）。
+   *  两个确定性保障（R5-1，杜绝「按下面板上、松开段落上」拖出一大段后悄悄带病继续）：
+   *  ① 拖选前轮询 document.elementFromPoint(x1, y1) 的最上层元素不在面板内（面板按窄版
+   *     铺在段落上方时等版式回流），上限 3 秒，等不到抛带标签与坐标的诊断错误；
+   *  ② 松开后核对 document.getSelection() 等于预期的那几个字，不等就抛错并打印实际
+   *     选区前 40 字。 */
   const hostDragSelect = async (paraText, startIdx, len, opts = {}) => {
+    const expected = paraText.slice(startIdx, startIdx + len);
     const pts = await p.evaluate(({ paraText, startIdx, len }) => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -162,6 +168,24 @@ try {
       return null;
     }, { paraText, startIdx, len });
     if (!pts) throw new Error(`宿主页未找到可划选文本: ${paraText}`);
+    const pointClear = await waitUntil(async () => {
+      return p.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        if (!el) return false;
+        const host = document.getElementById('__pagesquire_host__');
+        if (!host) return true;
+        if (el === host || host.contains(el)) return false;
+        const root = el.getRootNode();
+        return !(root instanceof ShadowRoot && root.host === host);
+      }, { x: pts.x1, y: pts.y1 });
+    }, 3000);
+    if (!pointClear) {
+      const diag = await p.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return { tag: el?.tagName ?? null, cls: String(el?.className ?? '').slice(0, 60), inPanelShadow: String(el?.getRootNode?.()?.host?.id ?? '') === '__pagesquire_host__' };
+      }, { x: pts.x1, y: pts.y1 });
+      throw new Error(`拖选落点被面板覆盖（elementFromPoint x=${pts.x1} y=${pts.y1}）：${JSON.stringify(diag)}`);
+    }
     await p.bringToFront();
     await p.mouse.move(pts.x1, pts.y1);
     await p.mouse.down();
@@ -172,7 +196,13 @@ try {
     } else {
       await p.mouse.move(pts.x2, pts.y2, { steps: 8 });
     }
-    if (!opts.noUp) await p.mouse.up();
+    if (!opts.noUp) {
+      await p.mouse.up();
+      const picked = await p.evaluate(() => String(document.getSelection()));
+      if (picked.trim() !== expected.trim()) {
+        throw new Error(`拖选落空：预期「${expected}」，实际选区前 40 字「${picked.slice(0, 40)}」`);
+      }
+    }
   };
 
   /** 面板内（Shadow DOM 回答正文）真实鼠标拖选；倒序从最新回答取坐标，先滚到底确保可见 */
@@ -781,6 +811,7 @@ try {
   await shot(p, 'selection-chip-03-narrow-480.png');
   rec.record('S12-layout-narrow', ln.present && ln.insideBox && !ln.overlapsTextarea && ln.noteOk, `layout=${JSON.stringify(ln)}`);
   await p.setViewportSize({ width: 1280, height: 900 });
+  await sleep(500); // 恢复宽版后等版式回流落定（与窄版切换同款；拖选落点另有 R5-1 轮询兜底）
 
   // ==================== S13：有效期按条目加入时算（R3） ====================
   // S12 留下 1 条（金色麦田，默认 5 分钟）→ 再框选一段（紫色葡萄园，默认）→ 桥设短 1.5s →
@@ -817,11 +848,12 @@ try {
   // 「追问条目连 text 都没有」的形态做界面用例（那种极脏数据会让面板渲染崩溃，既有问题
   // 与本套件无关，主控已另行记录）。
   const emptyTurnSid = 'qa-empty-turn';
-  // 种会话之前先等 S13 的回答流收尾：面板的 storage.onChanged 处理在流式期间会跳过
-  // refreshSessions（App.tsx `if (!streamingRef.current) void refreshSessions(false)`），
-  // 流没结束时种进去的会话不会出现在历史列表，且之后不会再有触发刷新的事件。
-  // 等两个条件同时成立：面板不在生成中（无 btn-stop）＋ S13 那一轮的回答已落盘。
-  const s13RoundSettled = await waitUntil(async () => {
+  // 种会话之前先等面板不在生成中＋当前活动会话最近一轮回答已落盘：面板的
+  // storage.onChanged 处理在流式期间会跳过 refreshSessions（App.tsx
+  // `if (!streamingRef.current) void refreshSessions(false)`），流没结束时种进去的
+  // 会话不会出现在历史列表，且之后不会再有触发刷新的事件。条件是通用的（不绑定
+  // S13 是否发送成功——前面某步失败时 S14 仍能独立验证自己要验的东西）。
+  const s14PrevSettled = await waitUntil(async () => {
     const streaming = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="btn-stop"]'));
     if (streaming) return false;
     return ctrl.evaluate(async () => {
@@ -829,13 +861,12 @@ try {
       if (!aid) return false;
       const recS = (await chrome.storage.local.get('ps.s.' + aid))['ps.s.' + aid];
       if (!recS) return false;
-      const idx = recS.messages.findIndex((m) => m.role === 'user' && m.content === '部分过期后提问');
-      if (idx < 0) return false;
-      const answer = recS.messages[idx + 1];
-      return !!answer && answer.role === 'assistant' && !!String(answer.content ?? '').trim();
+      const assistants = recS.messages.filter((m) => m.role === 'assistant');
+      const last = assistants[assistants.length - 1];
+      return !!last && !!String(last.content ?? '').trim();
     });
   }, 15000);
-  if (!s13RoundSettled) throw new Error('S14 前置未就绪：S13 回答流未在 15 秒内收尾落盘');
+  if (!s14PrevSettled) throw new Error('S14 前置未就绪：面板仍在生成中或最近一轮回答 15 秒内未落盘');
   const s14Seeded = await ctrl.evaluate(async () => {
     const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
     if (ids.includes('qa-empty-turn')) return false;
