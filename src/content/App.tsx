@@ -86,7 +86,7 @@ import {
   pageRecordFromStamp,
   suppressSelectionTracking,
 } from './stamp';
-import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups, useQuoteSelection, type QuoteAnchor } from './QuoteFollowups';
+import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups, useQuoteSelection } from './QuoteFollowups';
 import { PageQuoteButton } from './PageQuoteButton';
 import { ChatProgress } from './ChatProgress';
 import { finalActivity } from '../shared/chat-activity';
@@ -488,7 +488,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [quoteEditor, setQuoteEditor] = useState<{ id: string; anchor: QuoteAnchor } | null>(null);
+  const [quoteEditor, setQuoteEditor] = useState<{ id: string; initial?: { caret?: number; select?: { start: number; end: number } } } | null>(null);
   const quoteAction = useQuoteSelection(
     panelRef, visible && layer === null && !askConfirm && !editConfirm && !menuOpen && !modelMenuOpen && !plusOpen && !cmdForm,
   );
@@ -496,17 +496,34 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!visible) setQuoteEditor(null);
   }, [visible]);
 
-  // 展开面板后再读取真实输入框位置。首次渲染收起态时 panelRef 尚未挂载。
+  // 面板展开并确认该条目已在草稿清单后进入编辑态（编辑态渲染在 .composer-box 内，无需定位计算）。
   const [pendingPageQuote, setPendingPageQuote] = useState<string | null>(null);
   useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (!visible || !panel || !pendingPageQuote) return;
+    if (!visible || !pendingPageQuote) return;
+    if (!quoteDrafts.some((quote) => quote.id === pendingPageQuote)) return;
+    setQuoteEditor({ id: pendingPageQuote });
     setPendingPageQuote(null);
-    const bounds = panel.getBoundingClientRect();
-    const composer = panel.querySelector('.composer-box')?.getBoundingClientRect();
-    const top = (composer?.top ?? bounds.bottom - 90) - bounds.top;
-    setQuoteEditor({ id: pendingPageQuote, anchor: { left: 12, top, bottom: bounds.height } });
-  }, [visible, pendingPageQuote]);
+  }, [visible, pendingPageQuote, quoteDrafts]);
+
+  /** 把网页选段加入当前草稿引用清单（同页同文去重）。只改草稿状态：不动界面、不清网页选区、
+   *  不切换层——快捷提问小窗转移与 askFromPage 共用（B 提供给 A/C 的对外函数）。 */
+  function addPageQuote(text: string, sourcePage: { url: string; title: string }): { id: string; existed: boolean } {
+    const prev = quoteDraftRef.current;
+    const existing = prev.find(q => isPageSelection(q) && q.text === text && q.sourcePage?.url === sourcePage.url);
+    if (existing) return { id: existing.id, existed: true };
+    const id = uid('quote_');
+    onComposerInput(inputRefValue.current, [...prev, {
+      id, text, question: '', origin: 'page', at: Date.now(), sourcePage,
+    }]);
+    return { id, existed: false };
+  }
+
+  /** 进入引用编辑态（面板须已展开）；编辑态挂载后聚焦追问输入框并按 initial 恢复光标/选区。 */
+  function openQuoteEdit(id: string, initial?: { caret?: number; select?: { start: number; end: number } }): void {
+    setPlusOpen(false);
+    setCmdForm(false);
+    setQuoteEditor(initial ? { id, initial } : { id });
+  }
 
   function askFromPage(text: string) {
     if (perTabRef.current && pageKey() !== pageKeyRef.current) {
@@ -514,13 +531,7 @@ export function App({ setHostPos, drainPending }: Props) {
       showToast('err', '页面已切换，请重新划选');
       return;
     }
-    const sourcePage = { url: location.href, title: document.title || location.hostname };
-    const prev = quoteDraftRef.current;
-    const existing = prev.find(q => isPageSelection(q) && q.text === text && q.sourcePage?.url === sourcePage.url);
-    const id = existing?.id ?? uid('quote_');
-    if (!existing) onComposerInput(inputRefValue.current, [...prev, {
-      id, text, question: '', origin: 'page', at: Date.now(), sourcePage,
-    }]);
+    const { id } = addPageQuote(text, { url: location.href, title: document.title || location.hostname });
     window.getSelection()?.removeAllRanges();
     setLayer(null);
     setMenuOpen(false);
@@ -1230,11 +1241,12 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   // 内容变化（输入/粘贴/删除/失败回填/发送清空）与弹层开合（＋弹出层/自定义指令表单/引用清单
-  // 改变 extra→上限）立即重测；面板尺寸变化（拖宽/调窗口/浏览器缩放）经 ResizeObserver 重算夹紧
+  // 改变 extra→上限；引用编辑态进入/退出时主输入框卸载/重挂载）立即重测；
+  // 面板尺寸变化（拖宽/调窗口/浏览器缩放）经 ResizeObserver 重算夹紧
   useEffect(() => {
     if (!visible) return;
     syncComposerHeight();
-  }, [visible, input, quoteDrafts, plusOpen, cmdForm]);
+  }, [visible, input, quoteDrafts, plusOpen, cmdForm, quoteEditor]);
 
   useEffect(() => {
     if (!visible) return;
@@ -1350,20 +1362,18 @@ export function App({ setHostPos, drainPending }: Props) {
       ...(selection.sourceMid ? { sourceMid: selection.sourceMid } : {}),
     };
     onComposerInput(inputRefValue.current, [...quoteDraftRef.current, quote]);
-    setQuoteEditor({
-      id: quote.id,
-      anchor: { left: selection.left, top: selection.anchorTop, bottom: selection.anchorBottom },
-    });
+    openQuoteEdit(quote.id);
     quoteAction.clearSelection();
   }
 
-  function editQuoteFollowup(quote: QuoteFollowup, fallbackAnchor: QuoteAnchor): void {
+  /** 清单 ✎ 编辑：保留「把书童回答里的原文滚入视野」（用户编辑时能看到原文），去掉浮层锚点计算。 */
+  function editQuoteFollowup(quote: QuoteFollowup): void {
     const panel = panelRef.current;
     if (!panel) return;
     const sources = panel.querySelectorAll<HTMLElement>('[data-quote-source]');
     const source = quote.sourceMid ? Array.from(sources).find((item) => item.dataset.sourceMid === quote.sourceMid) : undefined;
     if (!source) {
-      setQuoteEditor({ id: quote.id, anchor: fallbackAnchor });
+      openQuoteEdit(quote.id);
       return;
     }
     const messages = scrollRef.current;
@@ -1383,37 +1393,11 @@ export function App({ setHostPos, drainPending }: Props) {
           clearUnreadIfRead();
         });
       }
-      const afterBounds = messages.getBoundingClientRect();
-      const visibleRects = Array.from(range.getClientRects()).filter(
-        (rect) => rect.width && rect.top < afterBounds.bottom && rect.bottom > afterBounds.top,
-      );
-      const firstRect = visibleRects[0] ?? range.getBoundingClientRect();
-      const lastRect = visibleRects[visibleRects.length - 1] ?? firstRect;
-      const panelBounds = panel.getBoundingClientRect();
-      setQuoteEditor({
-        id: quote.id,
-        anchor: {
-          left: firstRect.left - panelBounds.left,
-          top: Math.max(afterBounds.top - panelBounds.top, firstRect.top - panelBounds.top),
-          bottom: Math.min(afterBounds.bottom - panelBounds.top, lastRect.bottom - panelBounds.top),
-        },
-      });
+      openQuoteEdit(quote.id);
       return;
     }
     scrollMessageChildIntoView(source, 'nearest');
-    const panelBounds = panel.getBoundingClientRect();
-    const srcRect = source.getBoundingClientRect();
-    const msgBounds = messages?.getBoundingClientRect();
-    const topEdge = msgBounds ? Math.max(srcRect.top, msgBounds.top) : srcRect.top;
-    const bottomEdge = msgBounds ? Math.min(srcRect.bottom, msgBounds.bottom) : srcRect.bottom;
-    setQuoteEditor({
-      id: quote.id,
-      anchor: {
-        left: srcRect.left - panelBounds.left,
-        top: topEdge - panelBounds.top,
-        bottom: Math.max(topEdge, bottomEdge) - panelBounds.top,
-      },
-    });
+    openQuoteEdit(quote.id);
   }
 
   /** 笔记卡片编辑字段变更：脏状态防抖 200ms 暂存；手动改回原样（dirty=false）立即清理 */
@@ -2949,7 +2933,8 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     if (quoteEditor) {
       setQuoteEditor(null);
-      inputRef.current?.focus({ preventScroll: true });
+      // 编辑态下主输入框尚未重挂载，等渲染后回焦（普通态下 inputRef 已在，立即生效）
+      setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
       return true;
     }
     if (editingNoteKey) {
@@ -3761,6 +3746,9 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // ---- 渲染 ----
 
+  // 引用编辑态目标条目（null = 普通提问态）：.composer-box 内两态互斥渲染
+  const editQuote = quoteEditor ? allComposerQuotes.find((quote) => quote.id === quoteEditor.id) ?? null : null;
+
   return (
     <>
     {pageButton}
@@ -3870,19 +3858,6 @@ export function App({ setHostPos, drainPending }: Props) {
           <Icon name="message" size={15} />
           引用追问
         </button>
-      )}
-
-      {quoteEditor && panelRef.current && allComposerQuotes.find((quote) => quote.id === quoteEditor.id) && (
-        <QuoteEditor
-          quote={allComposerQuotes.find((quote) => quote.id === quoteEditor.id)!}
-          anchor={quoteEditor.anchor}
-          panel={panelRef.current}
-          onQuestion={(question) => {
-            onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === quoteEditor.id ? { ...quote, question } : quote));
-          }}
-          onClose={() => { setQuoteEditor(null); inputRef.current?.focus({ preventScroll: true }); }}
-          onDismiss={() => setQuoteEditor(null)}
-        />
       )}
 
       <div class="workspace">
@@ -4089,6 +4064,24 @@ export function App({ setHostPos, drainPending }: Props) {
               </button>}
           </div>}
           <div class="composer-box">
+            {/* 两态输入区（architecture §4）：引用编辑态只渲染来源行＋摘录＋追问输入框＋「完成」——
+                不渲染主输入框、胶囊行与工具/发送行（任何时刻只有一个可编辑的问题输入框与一个输入容器，
+                确认引用不等于发送）；普通提问态与现状完全一致。 */}
+            {editQuote ? (
+              <QuoteEditor
+                quote={editQuote}
+                initial={quoteEditor?.initial}
+                onQuestion={(question) => {
+                  onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === editQuote.id ? { ...quote, question } : quote));
+                }}
+                onClose={() => {
+                  setQuoteEditor(null);
+                  // 编辑态下主输入框随编辑态卸载而重挂载，等渲染后再回焦（防焦点丢到 body 使 Esc 链断）
+                  setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
+                }}
+                onDismiss={() => setQuoteEditor(null)}
+              />
+            ) : (<>
             <ComposerQuoteFollowups
               key={active?.id ?? BLANK_DRAFT_SESSION_ID}
               quotes={allComposerQuotes}
@@ -4198,6 +4191,7 @@ export function App({ setHostPos, drainPending }: Props) {
                 <Icon name={streaming ? 'stop' : 'up'} size={17} />
               </button>
             </div>
+            </>)}
           </div>
 
           {/* 模型切换菜单（本轮）：向上展开覆盖消息区下沿，样式沿用更多菜单（弹出阴影/紧凑项），

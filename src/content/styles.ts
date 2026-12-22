@@ -650,7 +650,7 @@ const SHELL_CSS = `
   color: var(--ps-text-secondary);
 }
 .quote-row-detail blockquote { max-height: 105px; overflow: auto; overscroll-behavior: contain; }
-.quote-question { margin-top: var(--ps-space-2); resize: vertical; }
+.quote-question { margin-top: var(--ps-space-2); resize: none; }
 .quote-question-summary {
   margin: 0 var(--ps-space-2) var(--ps-space-1);
   overflow: hidden;
@@ -683,7 +683,7 @@ const SHELL_CSS = `
    12px 次要文字角色，不承担主要阅读内容 */
 .quote-popover-note { font-size: var(--ps-font-caption); color: var(--ps-text-secondary); line-height: 1.7; margin: 0 0 8px; }
 .quote-origin-note { font-size: var(--ps-font-caption); color: var(--ps-text-secondary); margin: 0 0 4px; }
-.quote-popover, .quote-editor {
+.quote-popover {
   position: absolute;
   z-index: 7;
   width: min(340px, calc(100% - 16px));
@@ -719,8 +719,25 @@ const SHELL_CSS = `
   color: var(--ps-text-secondary);
 }
 .quote-popover-content p { margin: var(--ps-space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.quote-editor-head { display: flex; align-items: center; justify-content: space-between; }
-.quote-editor .quote-question { width: 100%; margin-top: var(--ps-space-2); }
+/* 引用编辑态（在 .composer-box 内文档流渲染，沿用其边界/圆角/focus-within，自身不加边框与阴影）：
+   来源行与摘录为 12px 次要文字角色；摘录左竖线共用上方 blockquote 规则（约 100px 内部滚动） */
+.quote-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  color: var(--ps-text-primary);
+  font-size: var(--ps-font-caption);
+}
+.quote-editor-head { line-height: 1.7; }
+.quote-editor .quote-origin-note { margin: var(--ps-space-1) 0 0; }
+.quote-editor .quote-question {
+  width: 100%;
+  margin-top: var(--ps-space-2);
+  /* 沿用 .field 观感但不出现第二层边框；高度由组件按内容实测（约 64→120px 后内部滚动） */
+  border: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .quote-editor-actions { display: flex; justify-content: flex-end; margin-top: var(--ps-space-2); }
 .quote-editor-actions .primary { min-height: var(--ps-control-compact); padding: 4px 12px; }
 .composer-actions {

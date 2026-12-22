@@ -9,13 +9,6 @@ const ACTION_WIDTH = 104;
 const ACTION_HEIGHT = 32;
 const EDGE = 8;
 
-/** 相对主面板左上角的锚点区域（用于浮层上下避让定位）。 */
-export interface QuoteAnchor {
-  left: number;
-  top: number;
-  bottom: number;
-}
-
 interface QuoteSelection {
   text: string;
   sourceMid?: string;
@@ -216,14 +209,14 @@ export function useQuoteSelection(panelRef: { current: HTMLDivElement | null }, 
 interface DraftProps {
   quotes: QuoteFollowup[];
   onRemove: (id: string) => void;
-  onEdit: (quote: QuoteFollowup, fallbackAnchor: QuoteAnchor) => void;
+  onEdit: (quote: QuoteFollowup) => void;
 }
 
 /** 引用浮层定位在主面板，避免撑开消息并避免被消息区滚动容器裁剪。 */
 function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
   quotes: QuoteFollowup[];
   onRemove?: (id: string) => void;
-  onEdit?: (quote: QuoteFollowup, fallbackAnchor: QuoteAnchor) => void;
+  onEdit?: (quote: QuoteFollowup) => void;
   sent?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -318,18 +311,10 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
   const firstSnippet = quotes[0]!.text.replace(/\s+/g, ' ').trim();
   // B5：未发送清单里只要有网页选中条目，就在标题行下方显示一行说明（已发送清单不显示）
   const hasPageEntry = quotes.some(isPageSelection);
-  const handleEditClick = (quote: QuoteFollowup, button: HTMLButtonElement) => {
-    if (!onEdit || !panel) return;
-    const bounds = panel.getBoundingClientRect();
-    const rowEl = button.closest('li') ?? trigger.current ?? button;
-    const rect = rowEl.getBoundingClientRect();
-    const fallbackAnchor: QuoteAnchor = {
-      left: rect.left - bounds.left,
-      top: rect.top - bounds.top,
-      bottom: rect.bottom - bounds.top,
-    };
+  const handleEditClick = (quote: QuoteFollowup) => {
+    if (!onEdit) return;
     setOpen(false);
-    onEdit(quote, fallbackAnchor);
+    onEdit(quote);
   };
   const handleRemoveClick = (id: string) => {
     if (!onRemove) return;
@@ -388,7 +373,7 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
                 <blockquote>{quote.text}</blockquote>{quote.question.trim() && <p>{quote.question}</p>}
               </div>
               {onEdit && <button type="button" class="icon-button" data-testid="btn-quote-edit" aria-label={`编辑第 ${index + 1} 处引用的追问`}
-                onClick={(event) => handleEditClick(quote, event.currentTarget)}><Icon name="edit" size={14} /></button>}
+                onClick={() => handleEditClick(quote)}><Icon name="edit" size={14} /></button>}
               {onRemove && <button type="button" class="icon-button" data-testid="btn-quote-remove" aria-label={`移除第 ${index + 1} 处引用`}
                 onClick={() => handleRemoveClick(quote.id)}><Icon name="close" size={14} /></button>}
             </li>)}
@@ -407,49 +392,49 @@ export function SentQuoteFollowups({ quotes }: { quotes?: QuoteFollowup[] }) {
   return <QuotePopover quotes={quotes} sent />;
 }
 
-export function QuoteEditor({ quote, anchor, panel, onQuestion, onClose, onDismiss }: {
-  quote: QuoteFollowup; anchor: QuoteAnchor; panel: HTMLElement;
-  onQuestion: (question: string) => void; onClose: () => void; onDismiss: () => void;
+/** 引用编辑态：渲染在底部 .composer-box 内（文档流，不再有独立浮层）。来源行 + 摘录 + 追问输入框 + 「完成」。
+ *  Enter/「完成」= 确认本条（onClose：App 侧退出编辑并回焦主输入框，不发送）；Shift+Enter 换行；
+ *  Esc 退出（窗口捕获阶段拦截，不冒泡宿主页、不触发停止/收起，保持 closeTopmost 逐层链位置）；
+ *  点击 .composer-box 以外（onDismiss）退出且不强行移动焦点；消息区滚动不再关闭（无锚点可漂移）。 */
+export function QuoteEditor({ quote, initial, onQuestion, onClose, onDismiss }: {
+  quote: QuoteFollowup;
+  initial?: { caret?: number; select?: { start: number; end: number } };
+  onQuestion: (question: string) => void;
+  onClose: () => void;
+  onDismiss: () => void;
 }) {
   const editorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const [adjusted, setAdjusted] = useState({ left: anchor.left, top: anchor.bottom + EDGE });
 
-  useLayoutEffect(() => {
-    const box = editorRef.current?.getBoundingClientRect();
-    if (!box) return;
-    const bounds = panel.getBoundingClientRect();
-    const messagesRect = panel.querySelector('.messages')?.getBoundingClientRect();
-    const maxLeft = Math.max(EDGE, bounds.width - box.width - EDGE);
-    const left = Math.max(EDGE, Math.min(anchor.left, maxLeft));
-    const below = anchor.bottom + EDGE;
-    const above = anchor.top - box.height - EDGE;
-    // 若选段在阅读区内，尽量不压住底部输入区：先按阅读区底边判下方是否够放，不够则向上避让。
-    const preferredBottom = messagesRect && anchor.bottom <= messagesRect.bottom - bounds.top + 2
-      ? messagesRect.bottom - bounds.top
-      : bounds.height;
-    let top: number;
-    if (below + box.height <= preferredBottom - EDGE) {
-      top = below;
-    } else if (above >= EDGE) {
-      top = above;
-    } else if (below + box.height <= bounds.height - EDGE) {
-      top = below;
-    } else {
-      const spaceBelow = bounds.height - EDGE - anchor.bottom;
-      const spaceAbove = anchor.top - EDGE;
-      top = spaceAbove > spaceBelow ? EDGE : Math.max(EDGE, bounds.height - box.height - EDGE);
-    }
-    setAdjusted({ left, top });
-  }, [quote.id, anchor.left, anchor.top, anchor.bottom, panel]);
+  // 追问输入框随内容自动增高到约 120px，之后内部滚动（resize:none，无原生拖拽手柄）
+  const autosize = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = '0px';
+    el.style.height = `${Math.round(Math.min(120, Math.max(64, el.scrollHeight)))}px`;
+  };
 
   useEffect(() => {
-    inputRef.current?.focus({ preventScroll: true });
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const clamp = (value: number) => Math.max(0, Math.min(value, el.value.length));
+    if (initial?.select) {
+      const start = clamp(initial.select.start);
+      const end = clamp(initial.select.end);
+      el.setSelectionRange(Math.min(start, end), Math.max(start, end));
+    } else if (typeof initial?.caret === 'number') {
+      const caret = clamp(initial.caret);
+      el.setSelectionRange(caret, caret);
+    }
+    autosize();
+    // 仅在该条目切换时执行（initial 随挂载传入，不做响应式依赖）
   }, [quote.id]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && event.composedPath().includes(panel)) {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229
+        && editorRef.current && event.composedPath().includes(editorRef.current)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         onClose();
@@ -457,39 +442,42 @@ export function QuoteEditor({ quote, anchor, panel, onQuestion, onClose, onDismi
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [panel, onClose]);
+  }, [onClose]);
 
   useEffect(() => {
-    let armed = false;
-    // 跳过挂载首帧（如点击编辑滚回原文时由程序触发的异步 scroll 事件），仅响应用户后续滚动。
-    const raf = requestAnimationFrame(() => { armed = true; });
     const onPointerDown = (event: PointerEvent) => {
-      if (editorRef.current && !event.composedPath().includes(editorRef.current)) onDismiss();
-    };
-    const onScroll = (event: Event) => {
-      if (armed && event.target instanceof Element && event.target.classList.contains('messages')) onDismiss();
+      // 编辑态归属 .composer-box：路径不含该容器（含编辑态自身）即退出，内容保留、不强行移动焦点
+      const box = editorRef.current?.closest('.composer-box');
+      if (box && !event.composedPath().includes(box)) onDismiss();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
-    panel.addEventListener('scroll', onScroll, true);
-    return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      panel.removeEventListener('scroll', onScroll, true);
-    };
-  }, [panel, onDismiss]);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [onDismiss]);
 
-  return createPortal(<div class="quote-editor" ref={editorRef} data-testid="quote-editor" role="group" aria-label="引用追问"
-    style={{ left: `${adjusted.left}px`, top: `${adjusted.top}px` }}>
-    <div class="quote-editor-head"><span>所选文字</span><button type="button" class="icon-button" aria-label="关闭引用追问" onClick={onClose}><Icon name="close" size={14}/></button></div>
-    <blockquote>{quote.text}</blockquote>
-    <textarea ref={inputRef} class="field quote-question" data-testid="quote-question" aria-label="针对这段的追问" placeholder="针对这段的追问（可选）" title="Enter 保存到输入框 · Shift + Enter 换行" rows={2} value={quote.question} onInput={(event) => onQuestion(event.currentTarget.value)}
-      onKeyDown={(event) => {
-        // 逐条录入、汇总后统一提交：Enter 确认本条（等同「完成」，仅保存回底部输入框）不发送；Shift+Enter 换行；IME 组合态不拦截。
-        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
-          event.preventDefault();
-          onClose();
-        }
-      }} />
-    <div class="quote-editor-actions"><button type="button" class="primary" onClick={onClose}>完成</button></div>
-  </div>, panel);
+  const isPage = isPageSelection(quote);
+  const fromElsewhere = isPage && quote.sourcePage && quote.sourcePage.url !== location.href;
+
+  return (
+    <div class="quote-editor" ref={editorRef} data-testid="quote-editor" role="group" aria-label="引用追问">
+      <div class="quote-editor-head"><span>{isPage
+        ? (fromElsewhere ? `网页选中 · ${quote.sourcePage!.title}` : '网页选中 · 所选文字')
+        : '书童回答 · 所选文字'}</span></div>
+      <blockquote>{quote.text}</blockquote>
+      {isPage && quote.text.length > STAMP_TEXT_LIMIT && (
+        <p class="quote-origin-note" data-testid="quote-page-oversize">超出上限，发送时只带前 {STAMP_TEXT_LIMIT} 字</p>
+      )}
+      <textarea ref={inputRef} class="field quote-question" data-testid="quote-question" aria-label="针对这段的追问"
+        placeholder="针对这段的追问（可选）" title="Enter 保存到输入框 · Shift + Enter 换行" rows={2}
+        value={quote.question}
+        onInput={(event) => { autosize(); onQuestion(event.currentTarget.value); }}
+        onKeyDown={(event) => {
+          // 逐条录入、汇总后统一提交：Enter 确认本条（等同「完成」，仅保存回底部输入框）不发送；Shift+Enter 换行；IME 组合态不拦截。
+          if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+            event.preventDefault();
+            onClose();
+          }
+        }} />
+      <div class="quote-editor-actions"><button type="button" class="primary" data-testid="quote-edit-done" onClick={onClose}>完成</button></div>
+    </div>
+  );
 }
