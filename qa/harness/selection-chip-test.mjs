@@ -714,28 +714,41 @@ try {
     `appeared=${s10Appeared} note=${s10OversizeNote} stamp=${JSON.stringify(s10Msg ? { ...s10Msg.stamp, text: `${s10Msg.stamp.text.length}字` } : null)}`,
   );
 
-  // S11：引用随草稿隔离和恢复。
+  // S11：引用随草稿隔离和恢复。（等待口径：S10 的 20 万字选段落库仍在后台会话锁队列排水时，
+  // 新对话的列表读取会排队——实测 UI 切换可被堵数秒；先等最近一轮回答落盘，再把固定 sleep
+  // 改为轮询并放宽新对话轮询窗。断言口径不变：新对话清空、切回恢复、刷新恢复逐项成立）
+  const s11Settled = await waitUntil(async () => {
+    const streaming = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="btn-stop"]'));
+    if (streaming) return false;
+    return ctrl.evaluate(async () => {
+      const aid = (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'];
+      if (!aid) return false;
+      const recS = (await chrome.storage.local.get('ps.s.' + aid))['ps.s.' + aid];
+      if (!recS) return false;
+      const assistants = recS.messages.filter((m) => m.role === 'assistant');
+      const last = assistants[assistants.length - 1];
+      return !!last && !!String(last.content ?? '').trim();
+    });
+  }, 20000);
+  if (!s11Settled) throw new Error('S11 前置未就绪：最近一轮回答 20 秒内未落盘');
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
   await openPanel();
   const s11Base = await waitQuoteCount(1);
   await p.getByTestId('btn-new-chat').click();
-  await sleep(600);
-  await openPanel();
-  const s11AfterNewChat = await quoteCount();
+  // 新对话清空引用：列表读取可能排队在 20 万字落库之后，放宽到 12 秒（真失败仍会 FAIL）
+  const s11AfterNewChat = (await waitQuoteCount(0, 12000)) ? 0 : await quoteCount();
   // 切回原会话（第一个会话 = 本次发送的会话；history 层按数据渲染，用 data-sid 精确定位）
   const firstSid = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.sessions'))['ps.sessions'][0]);
   await p.getByTestId('btn-history').click();
   await p.getByTestId('ps-history-layer').waitFor({ state: 'visible', timeout: 5000 });
   await p.locator(`[data-sid="${firstSid}"]`).click();
-  await sleep(600);
   await openPanel();
-  const s11AfterSwitch = await quoteCount();
+  const s11AfterSwitch = (await waitQuoteCount(1)) ? 1 : await quoteCount();
   // 刷新后恢复未发送的引用草稿。
   // 刷新后可能直接恢复展开面板（球隐藏），openPanel 两种状态都能进
   await p.reload({ waitUntil: 'load' });
   await openPanel();
-  await sleep(400);
-  const s11AfterReload = await quoteCount();
+  const s11AfterReload = (await waitQuoteCount(1, 6000)) ? 1 : await quoteCount();
   rec.record(
     'S11-follows-draft',
     s11Base && s11AfterNewChat === 0 && s11AfterSwitch === 1 && s11AfterReload === 1,

@@ -11,6 +11,9 @@
 // 0.4.4 修订（15~17）：原位追问浮窗改为「逐条录入、汇总后统一提交」——Enter 确认本条保存到底部输入框（不发送）、
 //       Shift+Enter 换行、IME 组合态（isComposing / keyCode 229）不触发；空内容按 Enter 等同「完成」（引用保留）；
 //       多处逐条录入后在底部汇总一次发送，正文按序包含每处摘录与问题，发送后草稿清空。
+// 0.7 适配（引用编辑器整合）：独立悬浮 QuoteEditor 取消，I3/I5/I14 改为断言编辑态渲染在底部
+//       .composer-box 内（文档流、无第二层边界/阴影、无「条目附近」落点）；自动聚焦/暂存/关闭保留/
+//       收起不残留/回原文滚动/逐条录入与汇总发送断言保留不变。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -417,7 +420,8 @@ try {
     { timeout: 10000 },
   );
 
-  // I03：原文旁追问浮层（顶部选段放下方、底部选段向上避让、直接聚焦、关闭保留、收起面板不残留）
+  // I03：引用编辑态（0.7 起渲染在底部 .composer-box 内，不再有浮层避让）：直接聚焦、
+  // 处于输入容器内、关闭保留、收起面板不残留
   await pageA.evaluate(() => {
     const msgs = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('.messages');
     msgs.scrollTop = 0;
@@ -427,36 +431,24 @@ try {
   await topBtn.click();
   const editor = pageA.getByTestId('quote-editor');
   await editor.waitFor({ state: 'visible' });
-  const topCheck = await pageA.evaluate((needle) => {
+  const topCheck = await pageA.evaluate(() => {
     const r = document.querySelector('#__pagesquire_host__').shadowRoot;
     const panel = r.querySelector('[data-testid=ps-panel]').getBoundingClientRect();
-    const ed = r.querySelector('[data-testid=quote-editor]').getBoundingClientRect();
+    const edEl = r.querySelector('[data-testid=quote-editor]');
+    const ed = edEl.getBoundingClientRect();
     const q = r.querySelector('[data-testid=quote-question]');
-    const src = r.querySelector('[data-quote-source]');
-    const w = document.createTreeWalker(src, NodeFilter.SHOW_TEXT);
-    let selRect = null;
-    for (let n = w.nextNode(); n; n = w.nextNode()) {
-      const idx = (n.textContent ?? '').indexOf(needle);
-      if (idx >= 0) {
-        const range = document.createRange();
-        range.setStart(n, idx);
-        range.setEnd(n, idx + needle.length);
-        selRect = range.getBoundingClientRect();
-        break;
-      }
-    }
     return {
       focused: r.activeElement === q,
       insidePanel: ed.left >= panel.left - 1 && ed.right <= panel.right + 1 && ed.top >= panel.top - 1 && ed.bottom <= panel.bottom + 1,
-      belowSelection: selRect ? ed.top >= selRect.bottom - 2 : false,
+      inComposer: !!edEl.closest('.composer-box'),
     };
-  }, TOP_SNIPPET);
+  });
   await pageA.getByTestId('quote-question').fill('第一段 24 小时能调吗？');
-  // 点浮层外部关闭仍保留已输入内容
-  await pageA.getByTestId('ps-composer').click();
+  // 点编辑态以外（消息区，编辑态下主输入框已不渲染）关闭仍保留已输入内容
+  await pageA.locator('.messages').click({ position: { x: 30, y: 12 } });
   await editor.waitFor({ state: 'hidden' });
 
-  // 滚到底部，划选接近底部的文字，验证向上避让
+  // 滚到底部，划选接近底部的文字：编辑态仍在输入容器内（无浮层避让），主输入框不渲染
   await pageA.evaluate(() => {
     const msgs = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('.messages');
     msgs.scrollTop = msgs.scrollHeight;
@@ -465,38 +457,24 @@ try {
   const botBtn = await selectTextInSource(pageA, BOT_SNIPPET);
   await botBtn.click();
   await editor.waitFor({ state: 'visible' });
-  const botCheck = await pageA.evaluate((needle) => {
+  const botCheck = await pageA.evaluate(() => {
     const r = document.querySelector('#__pagesquire_host__').shadowRoot;
-    const panel = r.querySelector('[data-testid=ps-panel]').getBoundingClientRect();
-    const ed = r.querySelector('[data-testid=quote-editor]').getBoundingClientRect();
-    const src = r.querySelector('[data-quote-source]');
-    const w = document.createTreeWalker(src, NodeFilter.SHOW_TEXT);
-    let selRect = null;
-    for (let n = w.nextNode(); n; n = w.nextNode()) {
-      const idx = (n.textContent ?? '').indexOf(needle);
-      if (idx >= 0) {
-        const range = document.createRange();
-        range.setStart(n, idx);
-        range.setEnd(n, idx + needle.length);
-        selRect = range.getBoundingClientRect();
-        break;
-      }
-    }
+    const edEl = r.querySelector('[data-testid=quote-editor]');
     return {
-      insidePanel: ed.left >= panel.left - 1 && ed.right <= panel.right + 1 && ed.top >= panel.top - 1 && ed.bottom <= panel.bottom + 1,
-      aboveSelection: selRect ? ed.bottom <= selRect.top + 2 : false,
+      composerHidden: !r.querySelector('[data-testid=ps-composer]'),
+      inComposer: !!edEl.closest('.composer-box'),
     };
-  }, BOT_SNIPPET);
+  });
   await pageA.getByTestId('quote-question').fill('底部审计摘要存多久？');
-  // 打开编辑浮层时收起面板再展开，验证编辑浮层不残留但内容仍在
+  // 打开编辑态时收起面板再展开，验证编辑态不残留但内容仍在
   await pageA.getByTestId('btn-collapse').click();
   await pageA.getByTestId('ps-ball').waitFor({ state: 'visible' });
   await pageA.getByTestId('ps-ball').click();
   await pageA.getByTestId('ps-panel').waitFor({ state: 'visible' });
   const editorResidual = await editor.count();
   rec.record(
-    'I03-quote-editor-top-and-bottom-avoidance',
-    topCheck.focused && topCheck.insidePanel && topCheck.belowSelection && botCheck.insidePanel && botCheck.aboveSelection && editorResidual === 0,
+    'I03-quote-editor-inflow-composer-focus',
+    topCheck.focused && topCheck.insidePanel && topCheck.inComposer && botCheck.inComposer && botCheck.composerHidden && editorResidual === 0,
     `top=${JSON.stringify(topCheck)} bot=${JSON.stringify(botCheck)} residual=${editorResidual}`,
   );
 
@@ -555,7 +533,8 @@ try {
   await editor.getByRole('button', { name: '完成' }).click();
   await editor.waitFor({ state: 'hidden' });
 
-  // 注入一条旧引用（无 sourceMid）并刷新页面加载草稿，验证在条目附近编辑
+  // 注入一条旧引用（无 sourceMid）并刷新页面加载草稿，验证无来源定位的旧引用也能进入编辑态
+  // （0.7 起编辑态渲染在 .composer-box 内，不再有「条目附近」的浮层落点）
   await sleep(300);
   await ctrl.evaluate(async () => {
     const all = await chrome.storage.local.get(null);
@@ -570,26 +549,25 @@ try {
   await summary.waitFor({ state: 'visible' });
   await summary.hover();
   await popover.waitFor({ state: 'visible' });
-  const legacyRowRect = await popover.getByTestId('composer-quote-row').nth(2).boundingBox();
   await popover.getByRole('button', { name: '编辑第 3 处引用的追问' }).click();
   await editor.waitFor({ state: 'visible' });
-  const legacyEdRect = await editor.boundingBox();
-  const panelRect = await pageA.getByTestId('ps-panel').boundingBox();
-  const legacyNearRow =
-    legacyRowRect &&
-    legacyEdRect &&
-    panelRect &&
-    legacyEdRect.x >= panelRect.x - 1 &&
-    legacyEdRect.x + legacyEdRect.width <= panelRect.x + panelRect.width + 1 &&
-    legacyEdRect.y >= panelRect.y - 1 &&
-    legacyEdRect.y + legacyEdRect.height <= panelRect.y + panelRect.height + 1 &&
-    Math.abs(legacyEdRect.y + legacyEdRect.height - legacyRowRect.y) < 260;
+  const legacyCheck = await pageA.evaluate(() => {
+    const r = document.querySelector('#__pagesquire_host__').shadowRoot;
+    const panel = r.querySelector('[data-testid=ps-panel]').getBoundingClientRect();
+    const edEl = r.querySelector('[data-testid=quote-editor]');
+    const ed = edEl.getBoundingClientRect();
+    return {
+      inComposer: !!edEl.closest('.composer-box'),
+      insidePanel: ed.x >= panel.x - 1 && ed.x + ed.width <= panel.x + panel.width + 1
+        && ed.y >= panel.y - 1 && ed.y + ed.height <= panel.y + panel.height + 1,
+    };
+  });
   await editor.getByRole('button', { name: '完成' }).click();
   await editor.waitFor({ state: 'hidden' });
   rec.record(
     'I05-quote-edit-origin-and-legacy-fallback',
-    editStillOpen && !!legacyNearRow,
-    `editStillOpen=${editStillOpen} legacyRowY=${Math.round(legacyRowRect?.y ?? -1)} legacyEdY=${Math.round(legacyEdRect?.y ?? -1)}`,
+    editStillOpen && legacyCheck.inComposer && legacyCheck.insidePanel,
+    `editStillOpen=${editStillOpen} legacy=${JSON.stringify(legacyCheck)}`,
   );
 
   // I06：超长引用内部滚动 + 删除一条不丢焦点 + 删空最后一条回输入框（先移除旧引用，保留前两条给 I07）
@@ -822,33 +800,39 @@ try {
     await sleep(120);
   };
 
-  // I14：浮窗与白色主面板分层——强边界 + 轻分区底 + 弹出阴影；内输入框纯白（共享 .field 规格）；摘录左竖线
+  // I14：引用编辑态在底部输入容器内（0.7 起不再有独立浮窗分层）——自身无边界/阴影（沿用
+  // .composer-box 的边界与圆角，不出现第二层）；内输入框沿用 .field 规格但无第二层边框、
+  // resize:none；摘录左竖线
   await scrollToTop();
   await (await selectTextInSource(pageA, TOP_SNIPPET)).click();
   await editor.waitFor({ state: 'visible' });
-  const edStyle = await styleInShadow(pageA, '.quote-editor', ['borderTopWidth', 'borderTopColor', 'backgroundColor', 'boxShadow']);
-  const qStyle = await styleInShadow(pageA, '.quote-editor .quote-question', ['backgroundColor', 'borderTopColor', 'paddingTop', 'paddingLeft', 'borderRadius', 'fontSize']);
+  const edStyle = await styleInShadow(pageA, '.quote-editor', ['position', 'borderTopWidth', 'boxShadow', 'borderTopLeftRadius']);
+  const qStyle = await styleInShadow(pageA, '.quote-editor .quote-question', ['resize', 'borderTopWidth', 'paddingTop', 'paddingLeft', 'borderRadius', 'fontSize']);
   const bqStyle = await styleInShadow(pageA, '.quote-editor blockquote', ['borderLeftWidth', 'borderLeftColor']);
-  const panelBg = await styleInShadow(pageA, '[data-testid=ps-panel]', ['backgroundColor']);
+  const boxStyle = await styleInShadow(pageA, '.composer-box', ['borderTopWidth', 'borderTopColor', 'borderTopLeftRadius']);
+  const inComposer = await pageA.evaluate(() => {
+    const r = document.querySelector('#__pagesquire_host__').shadowRoot;
+    return !!r.querySelector('[data-testid=quote-editor]')?.closest('.composer-box');
+  });
   rec.record(
     'I14-quote-editor-visual-layers',
     !!edStyle &&
       !!qStyle &&
       !!bqStyle &&
-      edStyle.borderTopWidth === '1px' &&
-      edStyle.borderTopColor === 'rgb(196, 191, 180)' && // --ps-border-strong
-      edStyle.backgroundColor === 'rgb(248, 247, 245)' && // --ps-surface-inset
-      (edStyle.boxShadow ?? '').includes('rgba(48, 36, 26, 0.125)') && // --ps-shadow-pop 第一层
-      edStyle.backgroundColor !== panelBg?.backgroundColor && // 与主面板底色可区分
-      qStyle.backgroundColor === 'rgb(255, 255, 255)' && // 输入框纯白
-      qStyle.borderTopColor === 'rgb(221, 213, 203)' && // --ps-border-warm（共享 .field 暖边界）
+      edStyle.position === 'static' && // 文档流（无绝对定位浮层）
+      edStyle.borderTopWidth === '0px' && // 无第二层边界（边界由 .composer-box 提供）
+      (edStyle.boxShadow ?? '') === 'none' && // 无第二层阴影
+      inComposer &&
+      boxStyle.borderTopWidth === '1px' && // 输入容器自带边界（编辑态沿用）
+      qStyle.resize === 'none' && // 无原生拖拽手柄
+      qStyle.borderTopWidth === '0px' && // 输入框无第二层边框（.field 观感去边界）
       qStyle.paddingTop === '10px' &&
       qStyle.paddingLeft === '11px' &&
       qStyle.borderRadius === '8px' &&
       qStyle.fontSize === '13px' &&
       bqStyle.borderLeftWidth === '2px' &&
       bqStyle.borderLeftColor === 'rgb(221, 213, 203)',
-    `editor=${JSON.stringify(edStyle)} input=${JSON.stringify(qStyle)} quote=${JSON.stringify(bqStyle)} panelBg=${panelBg?.backgroundColor}`,
+    `editor=${JSON.stringify(edStyle)} box=${JSON.stringify(boxStyle)} input=${JSON.stringify(qStyle)} quote=${JSON.stringify(bqStyle)} inComposer=${inComposer}`,
   );
 
   // I15：逐条录入——Shift+Enter 换行不保存、IME 组合态（isComposing / keyCode 229）Enter 不触发、Enter 确认本条：

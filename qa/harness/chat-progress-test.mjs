@@ -48,13 +48,15 @@ try {
   let p = await ctx.newPage();
   p.setDefaultTimeout(12000);
   const narrow = [320, 360, 390];
-  const checkFit = async (width, ids) => {
+  // 引用编辑态整合进 .composer-box 后，编辑态不再渲染主输入框与发送按钮（0.7 任务书 B）：
+  // edit=true 时只量 ps-panel 与指定 testid（编辑态容器/追问输入框），不量 ps-composer/btn-send。
+  const checkFit = async (width, ids, edit = false) => {
     await p.setViewportSize({ width, height: 800 });
     const panel = p.getByTestId('ps-panel');
     await panel.waitFor();
     await p.waitForFunction(width => document.getElementById('__pagesquire_host__')?.shadowRoot
       .querySelector('.panel')?.getBoundingClientRect().width === width - 16, width);
-    for (const id of ['ps-panel','ps-composer','btn-send',...ids]) {
+    for (const id of edit ? ['ps-panel', ...ids] : ['ps-panel','ps-composer','btn-send',...ids]) {
       const item = p.getByTestId(id);
       await item.waitFor();
       const info = await item.evaluate(el => {
@@ -86,7 +88,7 @@ try {
     const info = await button.boundingBox();
     assert.ok(info.x >= 0 && info.x + info.width <= width && info.width <= 24);
     await button.click();
-    await checkFit(width, ['model-help','quote-editor','quote-question']);
+    await checkFit(width, ['model-help','quote-editor','quote-question'], true);
     await p.getByTestId('quote-question').fill('A 页专属追问');
     await p.getByTestId('quote-question').press('Enter');
     await p.getByTestId('btn-collapse').click();
