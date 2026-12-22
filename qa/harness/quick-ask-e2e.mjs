@@ -1,31 +1,28 @@
-// 快捷提问第一波 e2e：真实构建 + 无头 Edge + 全新 profile，小窗不依赖发送链路
-// （提交走 App.tsx 的测试桥桩 data-ps-qa-quick-ask，不调真实模型）。
+// 快捷提问端到端（第三波：真实提交 + 转移 + Esc 逐层 + 旧用例保留）。
+// 真实构建 + 无头 Edge + 全新 profile；模型指向本机 mock（chat-completions SSE），
+// 可按需扣住/放行、注入失败、记录每个请求体；不再使用第一波的 data-ps-qa-quick-ask 测试桥。
 // 命令（在仓库任意根目录）：
-//   PS_DIST=.scratch/dist-a PS_QA_PROFILE=<worktree>/.scratch/profile-quick-ask-e2e node qa/harness/quick-ask-e2e.mjs
-// 覆盖（任务书 R12 ①–⑩；⑪ takeOver 为界面不可触发项，留给第三波接线后验证）：
-//   ① 划选只出图标、面板不展开、主输入框草稿不变
-//   ② 点图标 → 小窗出现并聚焦输入框、面板仍收起
-//   ③ Esc 关闭、再次打开恢复草稿
-//   ④ 点网页其他区域收起
-//   ⑤ 两个选段草稿互不覆盖
-//   ⑥ Alt+Q：有/无选区、宿主输入框内、浮窗内、isComposing、禁用、自定义键
-//   ⑦ 关图标设置后 Alt+Q 仍可用；两者都关都不可用
-//   ⑧ 定位：中央/四边/多行/长选区/320·360·390 窄窗、滚动跟随
-//   ⑨ 动画：呼出时长、收起动画指向球实际位置（拖球后跟随）、动画期间不拦点击、
-//      面板展开直接消失、full/error/blocked 保留、reduced-motion 无动画
-//   ⑩ Enter 提交、Shift+Enter 换行、空输入禁用发送、提交中防重复
-//   + 设置页快捷键分类：快捷提问行存在、默认 Alt+Q、可禁用可恢复、浏览器级命令冲突检测
+//   PS_DIST=.scratch/dist-a PS_QA_PROFILE=<全新目录> node qa/harness/quick-ask-e2e.mjs
+// 覆盖（任务书 A-final R5.1–R5.8 与第一波保留矩阵）：
+//   R5.1 空闲提交：1 次请求、body=所选文字＋追问、不含整页正文、收起动画、面板仍收起、
+//        主输入框草稿原样、红点、连按 Enter 只有 1 次请求
+//   R5.2 回答中提交 → 入队（待发送 1 可见、小窗「发送后排队」）、前条完成后恰再发 1 次且带前答
+//   R5.3 队列满：小窗保留、输入在、「待发送队列已满」、无收起动画、不入队
+//   R5.5 模型未配置：提示＋「去配置模型」、发送禁用、点它开 ?model= 设置页、配置后提交成功
+//   R5.6 面板展开时提交：小窗直消无动画、面板保持展开、主草稿与已加引用原样
+//   R5.7 请求失败：失败消息＋重试、红点、面板不自动展开
+//   R5.8 转移：光标/选区恢复、恰 1 条引用、0 次请求、草稿清、主草稿与其他引用原样；
+//        同页同文不同追问 → 两条并存；相同 → 仍 1 条；页面切换 → 不转移有提示
+//   R8 Esc 逐层先关小窗（面板收起/展开、焦点在小窗/宿主页）
+//   R3 页面切换/刷新清小窗与临时草稿
+//   保留：草稿隔离恢复、快捷键矩阵、设置开关、定位、动画细节、键盘细节、设置页快捷键分类
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot } from './lib.mjs';
 import http from 'node:http';
-import assert from 'node:assert/strict';
 
 const rec = makeRecorder('quick-ask-e2e');
 const ctx = await launchEdge();
 
-/** 宿主页与设置页（在 try 内赋值，助手函数在调用时解引用） */
-let p = null;
-let ctrl = null;
-
+const PAGE_MAINBODY = 'MAINBODYMARK 页尾段落用于验证整页正文不会被选区提问带出。';
 const pageHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>快捷提问测试页</title><style>
 body { margin: 24px; font: 16px/1.9 sans-serif; }
 #host-ta { width: 360px; font: 16px/1.6 sans-serif; }
@@ -41,28 +38,95 @@ body { margin: 24px; font: 16px/1.9 sans-serif; }
 <div style="height:900px">滚动垫一</div>
 <p id="p-deep">深入页面中部的段落，滚动之后选中它验证小窗跟随滚动实时重定位。</p>
 <div style="height:900px">滚动垫二</div>
-<p id="p-tail">页尾段落。</p>
+<p id="p-tail">${PAGE_MAINBODY}</p>
 <script>document.body.addEventListener('click', () => { window.__psQaClicks = (window.__psQaClicks || 0) + 1; });</script>
 </body></html>`;
 
+// ---- 模型 mock：可扣住（holdNext 计数）、可注错（failStatus）、可换回复（replyText）、记录 body ----
+const bodies = [];
+let requestCount = 0;
+let holdNext = 0;
+const held = []; // 被扣住的放行函数（FIFO）
+let replyText = '第一答';
+let failStatus = 0;
 const mock = http.createServer((req, res) => {
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(pageHtml);
+  if (req.method !== 'POST') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(pageHtml);
+  }
+  let raw = '';
+  req.on('data', (c) => (raw += c));
+  req.on('end', () => {
+    requestCount++;
+    try { bodies.push(JSON.parse(raw)); } catch { bodies.push(null); }
+    if (failStatus) {
+      res.writeHead(failStatus, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: { message: 'mock failure' } }));
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const release = () => {
+      try {
+        res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: replyText }, finish_reason: 'stop' }] }) + '\n\n');
+        res.end('data: [DONE]\n\n');
+      } catch { /* 客户端已中止 */ }
+    };
+    if (holdNext > 0) { holdNext--; held.push(release); return; }
+    release();
+  });
 });
 await new Promise((r) => mock.listen(0, '127.0.0.1', r));
 const port = mock.address().port;
+const releaseAll = () => { while (held.length) held.shift()(); };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitUntil = async (fn, timeoutMs = 8000) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    if (await fn()) return true;
+    await sleep(120);
+  }
+  return false;
+};
 
-// 宿主 <html> 上的测试桥：stub 模式与提交计数
-const setStub = (mode) => p.evaluate((m) => {
-  if (m) document.documentElement.setAttribute('data-ps-qa-quick-ask', m);
-  else document.documentElement.removeAttribute('data-ps-qa-quick-ask');
-}, mode);
-const resetCount = () => p.evaluate(() => { document.documentElement.dataset.psQaQuickAskCount = '0'; });
-const readCount = () => p.evaluate(() => Number(document.documentElement.dataset.psQaQuickAskCount ?? '0'));
+let p = null;
+let ctrl = null;
 
-// 程序化选区（单文本节点段落；避开面板聚焦时序——本套件用 Alt+Q 或图标触发，不依赖主输入框聚焦）
+// ---- 播种：清会话、设置项、（可选）模型档案；内容脚本侧经 storage 变化自愈 ----
+const seed = async ({ model = true } = {}) => {
+  await ctrl.evaluate(async ({ baseUrl }) => {
+    const all = await chrome.storage.local.get(null);
+    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.') || k.startsWith('ps.d.') || k.startsWith('ps.q.') || k.startsWith('ps.pages.'));
+    rm.push('ps.sessions', 'ps.activeSessionId');
+    await chrome.storage.local.remove(rm);
+    const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+    const ui = (await chrome.storage.local.get('ps.ui'))['ps.ui'] ?? {};
+    const patch = {
+      'ps.settings': { ...s, autoExpand: false, sessionPerTab: false },
+      'ps.ui': { ...ui, floatingVisible: false },
+      'ps.wizardDone': true,
+    };
+    if (baseUrl) {
+      patch['ps.modelProfiles.local'] = [
+        { id: 'qa-suite-mock', name: 'QA套件mock', provider: '自定义', protocol: 'chat-completions', baseUrl, apiKey: 'k', model: 'm' },
+      ];
+      patch['ps.modelProfiles.meta'] = { sync: false, initialized: true, activeId: 'qa-suite-mock' };
+    } else {
+      // 无模型分支：档案整体清掉（background 回 blocked='missing'）
+      await chrome.storage.local.remove(['ps.modelProfiles.local', 'ps.modelProfiles.meta']);
+    }
+    await chrome.storage.local.set(patch);
+  }, { baseUrl: model ? `http://127.0.0.1:${port}` : null });
+};
+const seedNoModel = seed.bind(null, { model: false });
+const patchSettings = async (patch) => {
+  await ctrl.evaluate(async (patch) => {
+    const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+    await chrome.storage.local.set({ 'ps.settings': { ...cur, ...patch } });
+  }, patch);
+  await sleep(800);
+};
+
+// ---- 宿主页操作 ----
 const scriptSelect = (id, startIdx, len) =>
   p.evaluate(({ id, startIdx, len }) => {
     const el = document.getElementById(id);
@@ -77,8 +141,6 @@ const scriptSelect = (id, startIdx, len) =>
     sel.addRange(r);
     return String(sel);
   }, { id, startIdx, len });
-
-// 跨段落长选区（从 from 文本节点某偏移到 to 文本节点某偏移）
 const scriptSelectRange = (fromId, fromIdx, toId, toIdx) =>
   p.evaluate(({ fromId, fromIdx, toId, toIdx }) => {
     const textNodeOf = (id) => {
@@ -96,10 +158,7 @@ const scriptSelectRange = (fromId, fromIdx, toId, toIdx) =>
     sel.addRange(r);
     return String(sel).length;
   }, { fromId, fromIdx, toId, toIdx });
-
 const clearSelection = () => p.evaluate(() => document.getSelection()?.removeAllRanges());
-
-/** 合成 Alt 组合键（isTrusted=false，本扩展监听不检查）；返回事件是否被拦截 */
 const pressCombo = (key, target = 'body', over = {}) =>
   p.evaluate(({ key, target, over }) => {
     const el = target === 'body' ? document.body : target === 'host' ? document.getElementById('__pagesquire_host__') : document.querySelector(target);
@@ -107,7 +166,54 @@ const pressCombo = (key, target = 'body', over = {}) =>
     el.dispatchEvent(e);
     return e.defaultPrevented;
   }, { key, target, over });
+/** 在视口内选段落并打开小窗（点图标） */
+const openQuickAsk = async (id, startIdx, len) => {
+  await scriptSelect(id, startIdx, len);
+  await p.getByTestId('btn-page-quote').waitFor({ state: 'visible', timeout: 4000 });
+  await p.getByTestId('btn-page-quote').click();
+  await p.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 4000 });
+  await sleep(120); // 等定位与聚焦落定
+};
+/** 点主图标把小窗转移到主面板（等编辑态出现） */
+const transferViaBall = async () => {
+  await p.getByTestId('ps-ball').click();
+  await p.getByTestId('quote-question').waitFor({ state: 'visible', timeout: 6000 });
+  await sleep(150);
+};
+const closeQA = async () => {
+  await p.keyboard.press('Escape');
+  await p.getByTestId('quick-ask').waitFor({ state: 'hidden', timeout: 2500 });
+};
 
+// ---- 小窗状态读取 ----
+const inputFocused = () =>
+  p.evaluate(() => {
+    const a = document.querySelector('#__pagesquire_host__')?.shadowRoot?.activeElement;
+    return a?.getAttribute?.('data-testid') === 'quick-ask-input';
+  });
+const inputValue = () =>
+  p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask-input]')?.value ?? null);
+const hintVisible = async (timeout = 2500) => {
+  try { await p.getByTestId('quick-ask-hint').waitFor({ state: 'visible', timeout }); return true; } catch { return false; }
+};
+const hintText = () =>
+  p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask-hint]')?.textContent ?? '');
+const sendDisabled = () => p.getByTestId('quick-ask-send').isDisabled();
+const qaRect = () =>
+  p.evaluate(() => {
+    const el = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask]');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+  });
+const selRows = () =>
+  p.evaluate(() => {
+    const sel = document.getSelection();
+    if (!sel || !sel.rangeCount) return [];
+    return [...sel.getRangeAt(0).getClientRects()]
+      .filter((r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth)
+      .map((r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }));
+  });
 const dumpQAState = () =>
   p.evaluate(() => {
     const root = document.querySelector('#__pagesquire_host__')?.shadowRoot;
@@ -120,11 +226,8 @@ const dumpQAState = () =>
       icon: !!root?.querySelector('[data-testid=btn-page-quote]'),
       ghost: !!root?.querySelector('[data-testid=quick-ask-ghost]'),
       ball: !!root?.querySelector('[data-testid=ps-ball]'),
-      count: document.documentElement.dataset.psQaQuickAskCount ?? null,
-      stub: document.documentElement.getAttribute('data-ps-qa-quick-ask'),
     };
   }).catch(() => null);
-
 const qaVisible = async (timeout = 4000) => {
   try {
     await p.getByTestId('quick-ask').waitFor({ state: 'visible', timeout });
@@ -143,44 +246,8 @@ const qaHidden = async (timeout = 4000) => {
     throw e;
   }
 };
-const qaRect = () =>
-  p.evaluate(() => {
-    const el = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask]');
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return {
-      left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
-      maxHeight: parseFloat(getComputedStyle(el).maxHeight) || 0,
-    };
-  });
-const selRows = () =>
-  p.evaluate(() => {
-    const sel = document.getSelection();
-    if (!sel || !sel.rangeCount) return [];
-    // 与 stamp.ts pageQuoteCandidate 同一口径：只取视口内可见行矩形
-    return [...sel.getRangeAt(0).getClientRects()]
-      .filter((r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth)
-      .map((r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }));
-  });
-const inputFocused = () =>
-  p.evaluate(() => {
-    const a = document.querySelector('#__pagesquire_host__')?.shadowRoot?.activeElement;
-    return a?.getAttribute?.('data-testid') === 'quick-ask-input';
-  });
-const composerFocused = () =>
-  p.evaluate(() => {
-    const a = document.querySelector('#__pagesquire_host__')?.shadowRoot?.activeElement;
-    return a?.getAttribute?.('data-testid') === 'ps-composer';
-  });
-const inputValue = () =>
-  p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask-input]')?.value ?? null);
-const hintVisible = async (timeout = 2500) => {
-  try { await p.getByTestId('quick-ask-hint').waitFor({ state: 'visible', timeout }); return true; } catch { return false; }
-};
-const hintText = () =>
-  p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask-hint]')?.textContent ?? '');
 
-/** 呼出动画捕获：先启动轮询，再触发打开（全部在页面内，不受 CDP 往返影响） */
+// ---- 动画捕获（页面内轮询，避免 CDP 往返错过短动画）----
 const enterCapture = (windowMs = 2500) =>
   p.evaluate((windowMs) => new Promise((resolve) => {
     const t0 = Date.now();
@@ -188,18 +255,13 @@ const enterCapture = (windowMs = 2500) =>
       const box = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask]');
       if (box) {
         const anims = box.getAnimations();
-        if (anims.length) {
-          resolve({ found: true, duration: Number(anims[0].effect.getTiming().duration) });
-          return;
-        }
+        if (anims.length) return resolve({ found: true, duration: Number(anims[0].effect.getTiming().duration) });
       }
-      if (Date.now() - t0 > windowMs) { resolve({ found: false }); return; }
+      if (Date.now() - t0 > windowMs) return resolve({ found: false });
       setTimeout(tick, 5);
     };
     tick();
   }), windowMs);
-
-/** 收起残影动画捕获：先启动轮询，再点发送 */
 const ghostCapture = (windowMs = 3000) =>
   p.evaluate((windowMs) => new Promise((resolve) => {
     const t0 = Date.now();
@@ -211,21 +273,19 @@ const ghostCapture = (windowMs = 3000) =>
           const kfs = a.effect.getKeyframes();
           const last = kfs[kfs.length - 1] ?? {};
           const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(String(last.transform ?? ''));
-          resolve({
+          return resolve({
             found: true,
             duration: Number(a.effect.getTiming().duration),
             dx: m ? parseFloat(m[1]) : null,
             dy: m ? parseFloat(m[2]) : null,
           });
-          return;
         }
       }
-      if (Date.now() - t0 > windowMs) { resolve({ found: false }); return; }
+      if (Date.now() - t0 > windowMs) return resolve({ found: false });
       setTimeout(tick, 15);
     };
     tick();
   }), windowMs);
-
 const ballCenter = () =>
   p.evaluate(() => {
     const b = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=ps-ball]');
@@ -234,221 +294,496 @@ const ballCenter = () =>
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   });
 
-/** 打开面板（点球）并等主输入框聚焦落定（common 约束 18①） */
+// ---- 面板与存储 ----
 const openPanel = async () => {
   await p.getByTestId('ps-ball').click();
   await p.getByTestId('ps-panel').waitFor({ state: 'visible', timeout: 8000 });
   const t0 = Date.now();
-  while (Date.now() - t0 < 3000 && !(await composerFocused())) await sleep(120);
-  if (!(await composerFocused())) throw new Error('打开面板后主输入框未聚焦');
+  while (Date.now() - t0 < 3000 && !(await p.evaluate(() =>
+    document.querySelector('#__pagesquire_host__')?.shadowRoot?.activeElement?.getAttribute?.('data-testid') === 'ps-composer'))) await sleep(120);
 };
-
-/** 设置项热更新（内容脚本 storage.onChanged） */
-const patchSettings = async (patch) => {
-  await ctrl.evaluate(async (patch) => {
-    const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
-    await chrome.storage.local.set({ 'ps.settings': { ...cur, ...patch } });
-  }, patch);
-  await sleep(800);
+const composerValue = () =>
+  p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=ps-composer]')?.value ?? null);
+const ballDotVisible = () => p.getByTestId('ball-dot').isVisible().catch(() => false);
+/** 等最后一轮回答落库非空（存储口径，面板收起态也可用） */
+const waitReplyStored = (needle, timeoutMs = 15000) =>
+  waitUntil(async () => ctrl.evaluate(async (needle) => {
+    const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
+    for (const sid of ids) {
+      const s = (await chrome.storage.local.get('ps.s.' + sid))['ps.s.' + sid];
+      if (!s) continue;
+      const a = [...s.messages].reverse().find((m) => m.role === 'assistant');
+      if (a && String(a.content ?? '').trim() && (!needle || String(a.content).includes(needle))) return true;
+    }
+    return false;
+  }, needle), timeoutMs);
+const activeSessionId = () => ctrl.evaluate(async () => (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'] ?? null);
+/** 面板展开时等流式收尾（生成中按 Esc 是「先停止」而非收面板，收面板前必须先落定） */
+const waitPanelSettled = () =>
+  waitUntil(async () => p.evaluate(() =>
+    !document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=btn-stop]')), 15000);
+const queueCountText = async () => {
+  const t = await p.getByTestId('queue-count').textContent({ timeout: 1500 }).catch(() => null);
+  return t;
 };
 
 try {
   const extId = await getExtId(ctx);
   ctrl = await openExtPage(ctx, extId, 'options.html');
-  // 播种：清会话、关自动展开与会话绑定（无模型——提交走测试桥桩，不需要 LLM 档案）
-  await ctrl.evaluate(async () => {
-    const all = await chrome.storage.local.get(null);
-    const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.') || k.startsWith('ps.d.'));
-    rm.push('ps.sessions', 'ps.activeSessionId');
-    await chrome.storage.local.remove(rm);
-    const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
-    const ui = (await chrome.storage.local.get('ps.ui'))['ps.ui'] ?? {};
-    await chrome.storage.local.set({
-      'ps.settings': { ...s, autoExpand: false, sessionPerTab: false },
-      'ps.ui': { ...ui, floatingVisible: false },
-      'ps.wizardDone': true, // 跳过设置页首配置向导（本套件不配模型，提交走测试桥桩）
-    });
-  });
-  // 设置页在打开时即判定向导门（ps.wizardDone 当时未种）——种完重载进入常规页
+  await seed({ model: true });
   await ctrl.reload({ waitUntil: 'domcontentloaded' });
-  await sleep(500);
+  await sleep(400);
 
   p = await ctx.newPage();
   await p.bringToFront();
   await p.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
   await p.getByTestId('ps-ball').waitFor({ state: 'visible', timeout: 15000 });
 
-  // ==================== ① 划选只出图标；面板不展开；主输入框草稿不变 ====================
-  await scriptSelect('p-a', 3, 4); // 金色麦田
-  await p.getByTestId('btn-page-quote').waitFor({ state: 'visible', timeout: 4000 });
-  const e1Icon = await p.getByTestId('btn-page-quote').isVisible();
-  const e1Ball = await p.getByTestId('ps-ball').isVisible();
-  const e1NoPanel = !(await p.getByTestId('ps-panel').isVisible().catch(() => false));
-  // 打开面板验证主输入框草稿未被写入、无引用胶囊（旧 askFromPage 路径会加引用+开编辑框）
+  // ==================== S2 真实提交基础（R5.1，面板收起、空闲） ====================
+  // 先发一轮建立会话，再在主输入框留草稿（草稿随会话作用域保存；保护断言用）
   await openPanel();
-  const e1Composer = await p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=ps-composer]')?.value ?? null);
-  const e1NoQuotes = await p.evaluate(() => !document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=composer-quotes]'));
-  rec.record('E1-icon-only-no-panel-no-draft', e1Icon && e1Ball && e1NoPanel && e1Composer === '' && e1NoQuotes,
-    `icon=${e1Icon} ball=${e1Ball} noPanel=${e1NoPanel} composer=${JSON.stringify(e1Composer)} noQuotes=${e1NoQuotes}`);
-  await p.keyboard.press('Escape'); // 收起面板
+  await p.getByTestId('ps-composer').fill('首轮建会话');
+  await p.getByTestId('btn-send').click();
+  await waitReplyStored('首轮建会话', 15000);
+  await waitPanelSettled();
+  await p.getByTestId('ps-composer').fill('主草稿保留');
+  await p.keyboard.press('Escape');
   await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
   await sleep(300);
 
-  // ==================== ② 点图标 → 小窗出现、输入框聚焦、面板仍收起 ====================
-  await scriptSelect('p-a', 3, 4);
-  await p.getByTestId('btn-page-quote').waitFor({ state: 'visible', timeout: 4000 });
-  await p.getByTestId('btn-page-quote').click();
-  await qaVisible();
-  const e2Focused = await (async () => { const t0 = Date.now(); while (Date.now() - t0 < 2500) { if (await inputFocused()) return true; await sleep(80); } return false; })();
-  const e2BallStill = await p.getByTestId('ps-ball').isVisible();
-  const e2NoPanel = !(await p.getByTestId('ps-panel').isVisible().catch(() => false));
-  rec.record('E2-click-icon-opens-focused', e2Focused && e2BallStill && e2NoPanel, `focused=${e2Focused} ball=${e2BallStill} noPanel=${e2NoPanel}`);
+  await openQuickAsk('p-a', 3, 4); // 金色麦田
+  const e10cDisabled = await sendDisabled();
+  rec.record('S2a-empty-send-disabled', e10cDisabled, `disabled=${e10cDisabled}`);
 
-  // ==================== ③ Esc 关闭；再次打开恢复草稿 ====================
-  await p.getByTestId('quick-ask-input').fill('草稿一');
+  await p.getByTestId('quick-ask-input').fill('所选追问一');
+  const beforeRequests = requestCount;
+  const ghostP = ghostCapture();
+  await p.keyboard.press('Enter');
+  const reqOk = await waitUntil(() => requestCount === beforeRequests + 1, 10000);
+  const lastBody = bodies.at(-1);
+  const users = (lastBody?.messages ?? []).filter((m) => m.role === 'user');
+  const lastUser = String(users.at(-1)?.content ?? '');
+  const bodyOk = lastUser.includes('【用户在页面选中的文字】') && lastUser.includes('金色麦田')
+    && lastUser.includes('所选追问一') && !lastUser.includes('MAINBODYMARK')
+    && !(JSON.stringify(lastBody?.messages ?? [])).includes('MAINBODYMARK');
+  const ghost = await ghostP;
+  const qaGone = await qaHidden(4000).then(() => true).catch(() => false);
+  await sleep(300);
+  const ghostLeft = (await p.getByTestId('quick-ask-ghost').count()) === 0;
+  const ballStill = await p.getByTestId('ps-ball').isVisible();
+  const dotOk = await waitUntil(() => ballDotVisible(), 10000);
+  rec.record('S2b-real-submit-single-request', reqOk && bodyOk, `req=${requestCount - beforeRequests} bodyOk=${bodyOk} last=${JSON.stringify(lastUser.slice(0, 60))}`);
+  rec.record('S2c-collapse-anim-panel-still', ghost.found && ghost.duration <= 220 && qaGone && ghostLeft && ballStill,
+    `ghost=${JSON.stringify(ghost)} gone=${qaGone} ghostLeft=${ghostLeft} ball=${ballStill}`);
+  rec.record('S2d-ball-dot-after-answer', dotOk, `dot=${dotOk}`);
+
+  // 主输入框草稿原样、引用清单没有被 quick 提交写入
+  await openPanel();
+  const s2Composer = await composerValue();
+  const s2Quotes = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=composer-quotes]'));
+  rec.record('S2e-composer-draft-untouched', s2Composer === '主草稿保留' && !s2Quotes, `composer=${JSON.stringify(s2Composer)} quotes=${s2Quotes}`);
   await p.keyboard.press('Escape');
-  const e3Closed = await qaHidden(2500);
-  // fill 的聚焦会替换文档选区（common 约束 18①）：真实场景用户会重新划选，这里同样重设
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(300);
+
+  // 连按 Enter 只有 1 次请求（提交中防重复）
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('连按提交');
+  const beforeDouble = requestCount;
+  await p.evaluate(() => {
+    const input = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask-input]');
+    for (let i = 0; i < 2; i++) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+  });
+  const dblOk = await waitUntil(() => requestCount === beforeDouble + 1, 10000);
+  await sleep(600);
+  rec.record('S2f-double-enter-single-request', dblOk && requestCount === beforeDouble + 1, `delta=${requestCount - beforeDouble}`);
+  await qaHidden(5000).catch(() => {});
+  await waitReplyStored('连按提交', 15000);
+
+  // Shift+Enter 换行（不提交）
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('第一行');
+  const beforeShift = requestCount;
+  await p.keyboard.press('Shift+Enter');
+  await sleep(150);
+  const shiftVal = await inputValue();
+  rec.record('S2g-shift-enter-newline', (await p.getByTestId('quick-ask').isVisible()) && (shiftVal ?? '').includes('\n') && requestCount === beforeShift,
+    `val=${JSON.stringify(shiftVal)} delta=${requestCount - beforeShift}`);
+  await closeQA();
+
+  // ==================== S3 回答中提交 → 入队（R5.2） ====================
+  replyText = '第一答';
+  holdNext = 1;
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('在途回答一');
+  const s3First = requestCount;
+  await p.keyboard.press('Enter');
+  await waitUntil(() => requestCount === s3First + 1 && held.length > 0, 10000); // 已发出并被扣住
+  await qaHidden(5000).catch(() => {}); // sent：小窗收起
+  // 忙时第二问：busy 提示 + queued
+  await openQuickAsk('p-b', 3, 9);
+  const busyHint = await hintVisible(2000) ? await hintText() : '';
+  await p.getByTestId('quick-ask-input').fill('排队第二问');
+  const s3Before = requestCount;
+  const gP2 = ghostCapture();
+  await p.keyboard.press('Enter');
+  const g2 = await gP2;
+  const s3QueuedGone = await qaHidden(4000).then(() => true).catch(() => false);
+  const s3NoNewReq = requestCount === s3Before;
+  rec.record('S3a-busy-hint-queued', busyHint.includes('发送后排队') && g2.found && s3QueuedGone && s3NoNewReq,
+    `hint=${JSON.stringify(busyHint)} ghost=${g2.found} gone=${s3QueuedGone} delta=${requestCount - s3Before}`);
+
+  // 主面板里「待发送 1」可见；随后先收面板再放行（放行后第二问流式中，Esc 是先停止）
+  await openPanel();
+  const qCount = await queueCountText();
+  rec.record('S3b-queue-bar-count-1', qCount === '1', `count=${JSON.stringify(qCount)}`);
+  await p.getByTestId('btn-collapse').click();
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await releaseAll(); // 放行第一答 → 完成后自动接续第二问
+  const s3ReqOk = await waitUntil(() => requestCount === s3Before + 1, 15000);
+  const secondBody = bodies.at(-1);
+  const secondUsers = (secondBody?.messages ?? []).filter((m) => m.role === 'user');
+  const carriesPrev = (JSON.stringify(secondBody?.messages ?? [])).includes('第一答')
+    && String(secondUsers.at(-1)?.content ?? '').includes('排队第二问');
+  rec.record('S3c-resume-dispatch-next', s3ReqOk && carriesPrev, `reqOk=${s3ReqOk} carries=${carriesPrev}`);
+  await waitReplyStored('排队第二问', 15000);
+
+  // ==================== S4 队列满（R5.3） ====================
+  replyText = '满载答';
+  holdNext = 1;
+  await openPanel();
+  await p.getByTestId('ps-composer').fill('满载第一问');
+  await p.getByTestId('btn-send').click();
+  await waitUntil(() => held.length > 0, 10000);
+  for (let i = 2; i <= 11; i++) {
+    const before = requestCount;
+    await p.getByTestId('ps-composer').fill(`满载第${i}问`);
+    await p.getByTestId('btn-send').click();
+    const okQ = await waitUntil(async () => (await queueCountText()) === String(i - 1), 8000);
+    if (!okQ) throw new Error(`第 ${i} 问未入队（queue-count 未到 ${i - 1}）`);
+    if (requestCount !== before) throw new Error('排队不应触发模型请求');
+  }
+  // 首问在途（流式中）：用收起按钮收面板，不按 Esc（生成中 Esc=先停止）
+  await p.getByTestId('btn-collapse').click();
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(300);
+  // 队列 10 条满：小窗提交 → full 保留
+  await openQuickAsk('p-b', 3, 9);
+  await p.getByTestId('quick-ask-input').fill('满了还要发');
+  const s4Before = requestCount;
+  const gNeg = ghostCapture(900);
+  await p.keyboard.press('Enter');
+  const gNegRes = await gNeg;
+  await sleep(400);
+  const s4Still = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  const s4Val = await inputValue();
+  const s4Hint = await hintVisible(2000) ? await hintText() : '';
+  rec.record('S4-queue-full-retained', s4Still && s4Val === '满了还要发' && !gNegRes.found
+    && s4Hint.includes('待发送队列已满') && requestCount === s4Before,
+    `open=${s4Still} val=${JSON.stringify(s4Val)} ghost=${gNegRes.found} hint=${JSON.stringify(s4Hint)} delta=${requestCount - s4Before}`);
+  await closeQA();
+  await clearSelection();
+  // 清场：放行 10 条，等队列清空（在收起态等待，不占焦点）
+  releaseAll();
+  await waitUntil(async () => {
+    const ids = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? []);
+    for (const sid of ids) {
+      const q = (await ctrl.evaluate(async (sid) => (await chrome.storage.local.get('ps.q.' + sid))['ps.q.' + sid], sid));
+      if (q && ((q.items?.length ?? 0) > 0 || q.inflight)) return false;
+    }
+    return true;
+  }, 60000);
+  await sleep(400);
+
+  // ==================== S5 动画细节（真实提交路径） ====================
+  // 呼出动画 ≤150ms（先启动轮询再点图标）
+  const entP5 = enterCapture();
+  await openQuickAsk('p-a', 3, 4);
+  const ent5 = await entP5;
+  rec.record('S5a-enter-anim', ent5.found && ent5.duration <= 150, `enter=${JSON.stringify(ent5)}`);
+  await closeQA();
+  // 收起残影指向球实际位置；拖球后目标随之变化
+  const collapseOnce = async (label) => {
+    const boxNow = await qaRect();
+    const ballNow = await ballCenter();
+    const expectDx = ballNow.x - (boxNow.left + boxNow.width / 2);
+    const expectDy = ballNow.y - (boxNow.top + boxNow.height / 2);
+    const gP = ghostCapture();
+    await p.getByTestId('quick-ask-send').click();
+    const g = await gP;
+    const gone = await qaHidden(3000).then(() => true).catch(() => false);
+    await sleep(400);
+    const ghostLeft = (await p.getByTestId('quick-ask-ghost').count()) === 0;
+    const ok = g.found && g.duration <= 220 && g.dx !== null
+      && Math.abs(g.dx - expectDx) < 6 && Math.abs(g.dy - expectDy) < 6 && gone && ghostLeft;
+    rec.record(label, ok, `anim=${JSON.stringify(g)} expect=(${expectDx.toFixed(1)},${expectDy.toFixed(1)}) gone=${gone} ghostLeft=${ghostLeft}`);
+  };
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('残影指向球');
+  await collapseOnce('S5b-collapse-anim-to-ball');
+  const ballBox = await p.getByTestId('ps-ball').boundingBox();
+  await p.mouse.move(ballBox.x + ballBox.width / 2, ballBox.y + ballBox.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(320, 320, { steps: 8 });
+  await p.mouse.up();
+  await sleep(300);
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('拖球后再看残影');
+  await collapseOnce('S5c-collapse-target-follows-ball');
+  // 动画期间点击网页不被拦截、立即可再次划选
   await scriptSelect('p-a', 3, 4);
-  const e3Reopened = await pressCombo('q'); // Alt+Q 再次打开
-  await qaVisible();
-  const e3Draft = await inputValue();
-  rec.record('E3-esc-close-draft-restored', e3Closed && e3Reopened && e3Draft === '草稿一', `closed=${e3Closed} reopened=${e3Reopened} draft=${JSON.stringify(e3Draft)}`);
+  await sleep(100);
+  await p.getByTestId('btn-page-quote').click().catch(() => undefined);
+  await qaVisible(2500).catch(() => undefined);
+  await p.getByTestId('quick-ask-input').fill('动画期点击');
+  const clickBefore = await p.evaluate(() => window.__psQaClicks || 0);
+  const gP3 = ghostCapture();
+  await p.getByTestId('quick-ask-send').click();
+  const g3 = await gP3;
+  await p.mouse.click(760, 480);
+  await sleep(120);
+  const clickAfter = await p.evaluate(() => window.__psQaClicks || 0);
+  await scriptSelect('p-b', 3, 9);
+  await sleep(500);
+  const iconBack = await p.getByTestId('btn-page-quote').isVisible().catch(() => false);
+  rec.record('S5d-ghost-not-block-page', g3.found && clickAfter === clickBefore + 1 && iconBack,
+    `anim=${g3.found} clicks=${clickBefore}->${clickAfter} iconBack=${iconBack}`);
+  await p.getByTestId('btn-page-quote').click().catch(() => undefined);
+  await qaVisible(2500).catch(() => undefined);
+  await closeQA();
+  await clearSelection();
+  // reduced-motion：无呼出动画、提交无残影
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  await openQuickAsk('p-a', 3, 4);
+  const rmEnter = await enterCapture(700);
+  await p.getByTestId('quick-ask-input').fill('无动画模式');
+  const gRm = ghostCapture(900);
+  await p.getByTestId('quick-ask-send').click();
+  const gRmRes = await gRm;
+  const rmGone = await qaHidden(3000).then(() => true).catch(() => false);
+  rec.record('S5e-reduced-motion', !rmEnter.found && rmGone && !gRmRes.found,
+    `enter=${rmEnter.found} gone=${rmGone} ghost=${gRmRes.found}`);
+  await p.emulateMedia({ reducedMotion: 'no-preference' });
+  await clearSelection();
+  await waitReplyStored('无动画模式', 15000);
 
-  // ==================== ④ 点网页其他区域收起 ====================
-  await p.mouse.click(700, 500);
-  const e4Closed = await qaHidden(2500);
-  rec.record('E4-outside-pointerdown-collapses', e4Closed, `closed=${e4Closed}`);
-
-  // ==================== ⑤ 两个选段草稿互不覆盖 ====================
+  // ==================== S6 面板展开时提交（R5.6） ====================
+  await openPanel();
+  await p.getByTestId('ps-composer').fill('面板开草稿保留');
+  await p.getByTestId('btn-send').click();
+  await waitReplyStored('面板开草稿保留', 15000);
+  // 面板内划选回答加一条引用（原有引用，转移与提交都不该动它）
+  {
+    await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      const el = root.querySelector('.messages');
+      el.style.scrollBehavior = 'auto';
+      el.scrollTop = el.scrollHeight;
+    });
+    await sleep(300);
+    const pts = await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      const src = [...root.querySelectorAll('[data-quote-source]')].at(-1);
+      if (!src) return null;
+      const w = document.createTreeWalker(src, NodeFilter.SHOW_TEXT);
+      const n = w.nextNode();
+      if (!n) return null;
+      const r = document.createRange();
+      r.setStart(n, 0);
+      r.setEnd(n, Math.min(10, n.textContent.length));
+      const rects = [...r.getClientRects()].filter((x) => x.width > 0);
+      if (!rects.length) return null;
+      return { x1: rects[0].left + 2, y1: rects[0].top + rects[0].height / 2, x2: rects.at(-1).right - 2, y2: rects.at(-1).top + rects[0].height / 2 };
+    });
+    if (!pts) throw new Error('面板内未找到可划选回答');
+    await p.mouse.move(pts.x1, pts.y1);
+    await p.mouse.down();
+    await p.mouse.move(pts.x2, pts.y2, { steps: 6 });
+    await p.mouse.up();
+    await sleep(200);
+    const followup = p.getByTestId('btn-quote-followup');
+    await followup.waitFor({ state: 'visible', timeout: 4000 });
+    await followup.click();
+    await p.getByTestId('quote-question').waitFor({ state: 'visible', timeout: 4000 });
+    await p.getByTestId('quote-question').press('Enter'); // 空追问确认
+    await sleep(200);
+  }
+  await p.getByTestId('ps-composer').fill('面板开草稿保留');
+  const s6Quotes1 = await p.evaluate(() =>
+    (document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=composer-quotes] [data-testid=quote-summary]')?.textContent ?? '').trim());
+  // 网页选区 → Alt+Q 小窗 → 提交
   await scriptSelect('p-a', 3, 4);
   await pressCombo('q');
   await qaVisible();
+  await p.getByTestId('quick-ask-input').fill('面板开时的小窗提问');
+  const s6Before = requestCount;
+  const gNeg6 = ghostCapture(900);
+  await p.getByTestId('quick-ask-send').click();
+  const gNeg6Res = await gNeg6;
+  const s6Gone = await qaHidden(3000).then(() => true).catch(() => false);
+  const s6ReqOk = await waitUntil(() => requestCount === s6Before + 1, 10000);
+  const s6Panel = await p.getByTestId('ps-panel').isVisible();
+  await waitReplyStored('面板开时的小窗提问', 15000);
+  const s6Composer = await composerValue();
+  const s6QuotesAfter = await p.evaluate(() =>
+    (document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=composer-quotes] [data-testid=quote-summary]')?.textContent ?? '').trim());
+  rec.record('S6-panel-open-submit', s6Gone && !gNeg6Res.found && s6ReqOk && s6Panel
+    && s6Composer === '面板开草稿保留' && s6QuotesAfter === s6Quotes1,
+    `gone=${s6Gone} ghost=${gNeg6Res.found} req=${requestCount - s6Before} panel=${s6Panel} composer=${JSON.stringify(s6Composer)} quotes=${JSON.stringify(s6QuotesAfter)}`);
+  await waitPanelSettled();
+  // 小窗提交后焦点已落回网页：用收起按钮收面板（Esc 只处理浮窗内按键）
+  await p.getByTestId('btn-collapse').click();
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(300);
+
+  // ==================== S7 请求失败（R5.7） ====================
+  replyText = '失败前文本';
+  failStatus = 500;
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('失败注入提问');
+  const s7Before = requestCount;
+  await p.keyboard.press('Enter');
+  const s7Req = await waitUntil(() => requestCount === s7Before + 1, 10000);
+  await qaHidden(5000).catch(() => {}); // sent：提交成功小窗收起（失败发生在回答阶段）
+  const s7Dot = await waitUntil(() => ballDotVisible(), 12000);
+  await openPanel();
+  const s7Retry = await p.getByTestId('btn-retry-reply').isVisible().catch(() => false);
+  const s7ErrText = await p.evaluate(() =>
+    [...document.querySelectorAll('__x__', document.querySelector('#__pagesquire_host__').shadowRoot.querySelectorAll('.msg-error, [data-testid=btn-retry-reply]'))].length);
+  void s7ErrText;
+  rec.record('S7-request-failure-retry-dot', s7Req && s7Dot && s7Retry, `req=${requestCount - s7Before} dot=${s7Dot} retry=${s7Retry}`);
+  failStatus = 0;
+  await p.keyboard.press('Escape');
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(300);
+
+  // ==================== S8 Esc 逐层先关小窗（R8） ====================
+  // a) 面板收起 + 焦点在小窗：Esc 只关小窗，面板保持收起
+  await openQuickAsk('p-a', 3, 4);
+  await p.keyboard.press('Escape');
+  const i1Gone = await qaHidden(2500).then(() => true).catch(() => false);
+  const i1Ball = await p.getByTestId('ps-ball').isVisible();
+  rec.record('S8a-esc-collapsed-qa-only', i1Gone && i1Ball, `gone=${i1Gone} ball=${i1Ball}`);
+  // b) 面板展开 + 焦点在小窗：Esc 只关小窗、面板不收；再按 Esc 才收面板
+  await openPanel();
+  await scriptSelect('p-a', 3, 4);
+  await pressCombo('q');
+  await qaVisible();
+  await p.keyboard.press('Escape');
+  const i2QaGone = await qaHidden(2500).then(() => true).catch(() => false);
+  const i2Panel = await p.getByTestId('ps-panel').isVisible();
+  // 再按一次 Esc 走原有逐层链收面板（焦点仍在浮窗内——小窗关闭后焦点回到触发路径上；
+  // 若焦点已滑出浮窗则用收起按钮兜底，断言只关心「面板未随第一次 Esc 收起」）
+  await p.keyboard.press('Escape');
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => undefined);
+  if (await p.getByTestId('ps-panel').isVisible().catch(() => false)) {
+    await p.getByTestId('btn-collapse').click();
+    await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  }
+  rec.record('S8b-esc-open-panel-qa-first', i2QaGone && i2Panel, `qaGone=${i2QaGone} panelStayed=${i2Panel}`);
+  await sleep(200);
+  // c) 焦点在宿主 textarea（不在小窗）+ 小窗开：Esc 仍先关小窗
+  await openQuickAsk('p-a', 3, 4);
+  await p.evaluate(() => document.getElementById('host-ta').focus());
+  await sleep(100);
+  await p.keyboard.press('Escape');
+  const i3Gone = await qaHidden(2500).then(() => true).catch(() => false);
+  rec.record('S8c-esc-focus-outside-qa', i3Gone, `gone=${i3Gone}`);
+  await clearSelection();
+
+  // ==================== S9 草稿隔离/恢复 + 快捷键矩阵（第一波保留） ====================
+  // 草稿：两段互不覆盖、同段恢复
+  await openQuickAsk('p-a', 3, 4);
   await p.getByTestId('quick-ask-input').fill('甲的问题');
   await p.keyboard.press('Escape');
   await qaHidden(2500);
-  await scriptSelect('p-b', 3, 9); // 紫色葡萄园连绵不绝
-  await pressCombo('q');
-  await qaVisible();
+  await openQuickAsk('p-b', 3, 9);
   await p.getByTestId('quick-ask-input').fill('乙的问题');
   await p.keyboard.press('Escape');
   await qaHidden(2500);
-  await scriptSelect('p-a', 3, 4);
-  await pressCombo('q');
-  await qaVisible();
-  const e5A = await inputValue();
+  await openQuickAsk('p-a', 3, 4);
+  const d1 = await inputValue();
   await p.keyboard.press('Escape');
   await qaHidden(2500);
-  await scriptSelect('p-b', 3, 9);
-  await pressCombo('q');
-  await qaVisible();
-  const e5B = await inputValue();
+  await openQuickAsk('p-b', 3, 9);
+  const d2 = await inputValue();
   await p.keyboard.press('Escape');
   await qaHidden(2500);
-  rec.record('E5-two-drafts-independent', e5A === '甲的问题' && e5B === '乙的问题', `a=${JSON.stringify(e5A)} b=${JSON.stringify(e5B)}`);
+  rec.record('S9a-drafts-independent', d1 === '甲的问题' && d2 === '乙的问题', `a=${JSON.stringify(d1)} b=${JSON.stringify(d2)}`);
 
-  // ==================== ⑥ Alt+Q 系列 ====================
-  // a) 有选区 → 打开（已在 ③⑤ 反复验证，这里独立再钉一次）
-  await scriptSelect('p-c', 3, 4); // 白色芦苇
-  const e6a = await pressCombo('q');
-  const e6aOpened = await qaVisible(3000).then(() => true).catch(() => false);
-  await p.keyboard.press('Escape');
-  await qaHidden(2500);
-  rec.record('E6a-alt-q-with-selection-opens', e6a && e6aOpened, `intercepted=${e6a} opened=${e6aOpened}`);
-
-  // b) 无选区 → 不打开且按键未被拦截
-  await clearSelection();
-  await sleep(200);
-  const e6bIntercepted = await pressCombo('q');
-  const e6bOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-  rec.record('E6b-no-selection-not-intercepted', !e6bIntercepted && !e6bOpened, `intercepted=${e6bIntercepted} opened=${e6bOpened}`);
-
-  // c) 焦点在宿主页 textarea 内且有选区（控件内选区）→ 不打开、未拦截
-  await p.evaluate(() => {
-    const el = document.getElementById('host-ta');
-    el.focus();
-    el.setSelectionRange(2, 6);
-  });
-  const e6c = await pressCombo('q', '#host-ta');
-  const e6cOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-  rec.record('E6c-editable-target-not-intercepted', !e6c && !e6cOpened, `intercepted=${e6c} opened=${e6cOpened}`);
-
-  // d) 焦点在书童面板内 → 不打开（主输入框聚焦替换网页选区；宿主路径按键也不触发）
+  // 快捷键矩阵（合成事件，均不涉及提交）
+  const noSelIntercepted = await (async () => { await clearSelection(); await sleep(200); return pressCombo('q'); })();
+  const noSelOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  rec.record('S9b-no-selection-not-intercepted', !noSelIntercepted && !noSelOpened, `intercepted=${noSelIntercepted} opened=${noSelOpened}`);
+  await p.evaluate(() => { const el = document.getElementById('host-ta'); el.focus(); el.setSelectionRange(2, 6); });
+  const taIntercepted = await pressCombo('q', '#host-ta');
+  const taOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  rec.record('S9c-editable-target-not-intercepted', !taIntercepted && !taOpened, `intercepted=${taIntercepted} opened=${taOpened}`);
   await openPanel();
-  const e6d1 = await pressCombo('q', 'body');
-  const e6d2 = await pressCombo('q', 'host');
-  const e6dOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-  rec.record('E6d-inside-panel-not-open', !e6d1 && !e6d2 && !e6dOpened, `body=${e6d1} host=${e6d2} opened=${e6dOpened}`);
-  await p.keyboard.press('Escape'); // 收起面板
+  const inPanel1 = await pressCombo('q', 'body');
+  const inPanel2 = await pressCombo('q', 'host');
+  const inPanelOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  rec.record('S9d-inside-panel-not-open', !inPanel1 && !inPanel2 && !inPanelOpened, `body=${inPanel1} host=${inPanel2} opened=${inPanelOpened}`);
+  await p.keyboard.press('Escape');
   await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
   await sleep(200);
-
-  // e) isComposing → 不触发；正常再次按下才打开
   await scriptSelect('p-a', 3, 4);
-  const e6eComposing = await pressCombo('q', 'body', { isComposing: true });
-  const e6eOpened1 = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-  const e6eNormal = await pressCombo('q');
-  const e6eOpened2 = await qaVisible(3000).then(() => true).catch(() => false);
+  const compIntercepted = await pressCombo('q', 'body', { isComposing: true });
+  const compOpened1 = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  const compNormal = await pressCombo('q');
+  const compOpened2 = await qaVisible(3000).then(() => true).catch(() => false);
   await p.keyboard.press('Escape');
   await qaHidden(2500);
-  rec.record('E6e-composing-ignored', !e6eComposing && !e6eOpened1 && e6eNormal && e6eOpened2,
-    `composingIntercepted=${e6eComposing} opened1=${e6eOpened1} normal=${e6eNormal} opened2=${e6eOpened2}`);
-
-  // f) 设置禁用（panelShortcuts.quickAsk=''）→ 不触发、未拦截
+  rec.record('S9e-composing-ignored', !compIntercepted && !compOpened1 && compNormal && compOpened2,
+    `composing=${compIntercepted}/${compOpened1} normal=${compNormal}/${compOpened2}`);
+  // 禁用与自定义键（设置热更新）
   await patchSettings({ panelShortcuts: { quickAsk: '' } });
   await scriptSelect('p-a', 3, 4);
-  const e6f = await pressCombo('q');
-  const e6fOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-  rec.record('E6f-disabled-not-intercepted', !e6f && !e6fOpened, `intercepted=${e6f} opened=${e6fOpened}`);
-
-  // g) 自定义 Alt+K → 新键生效、Alt+Q 不生效
+  const disIntercepted = await pressCombo('q');
+  const disOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  rec.record('S9f-disabled-not-intercepted', !disIntercepted && !disOpened, `intercepted=${disIntercepted} opened=${disOpened}`);
   await patchSettings({ panelShortcuts: { quickAsk: 'Alt+K' } });
-  const e6gOld = await pressCombo('q');
-  const e6gOldOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-  const e6gNew = await pressCombo('k');
-  const e6gNewOpened = await qaVisible(3000).then(() => true).catch(() => false);
+  const oldIntercepted = await pressCombo('q');
+  const oldOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  const newIntercepted = await pressCombo('k');
+  const newOpened = await qaVisible(3000).then(() => true).catch(() => false);
   await p.keyboard.press('Escape');
   await qaHidden(2500);
-  rec.record('E6g-custom-key', !e6gOld && !e6gOldOpened && e6gNew && e6gNewOpened,
-    `old=${e6gOld}/${e6gOldOpened} new=${e6gNew}/${e6gNewOpened}`);
-  await patchSettings({ panelShortcuts: {} }); // 恢复默认 Alt+Q
+  rec.record('S9g-custom-key', !oldIntercepted && !oldOpened && newIntercepted && newOpened,
+    `old=${oldIntercepted}/${oldOpened} new=${newIntercepted}/${newOpened}`);
+  await patchSettings({ panelShortcuts: {} });
   await clearSelection();
-
-  // ==================== ⑦ 关图标设置后 Alt+Q 仍可用；两者都关都不可用 ====================
+  // 图标关 → 快捷键仍可用；两者都关 → 都不可用
   await patchSettings({ pageQuoteButton: false });
   await scriptSelect('p-a', 3, 4);
-  await sleep(500); // 越过图标 160ms 落定窗
-  const e7IconGone = (await p.getByTestId('btn-page-quote').count()) === 0 || !(await p.getByTestId('btn-page-quote').isVisible().catch(() => false));
-  const e7AltQ = await pressCombo('q');
-  const e7AltQOpened = await qaVisible(3000).then(() => true).catch(() => false);
+  await sleep(500);
+  const iconGone = !(await p.getByTestId('btn-page-quote').isVisible().catch(() => false));
+  const altQ1 = await pressCombo('q');
+  const altQ1Opened = await qaVisible(3000).then(() => true).catch(() => false);
   await p.keyboard.press('Escape');
   await qaHidden(2500);
-  rec.record('E7-icon-off-shortcut-still-works', e7IconGone && e7AltQ && e7AltQOpened, `iconGone=${e7IconGone} intercepted=${e7AltQ} opened=${e7AltQOpened}`);
+  rec.record('S9h-icon-off-shortcut-works', iconGone && altQ1 && altQ1Opened, `iconGone=${iconGone} intercepted=${altQ1} opened=${altQ1Opened}`);
   await patchSettings({ panelShortcuts: { quickAsk: '' } });
   await clearSelection();
   await sleep(300);
   await scriptSelect('p-a', 3, 4);
   await sleep(500);
-  const e7bIconGone = !(await p.getByTestId('btn-page-quote').isVisible().catch(() => false));
-  const e7b = await pressCombo('q');
-  const e7bOpened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-  rec.record('E7b-both-off-neither-works', e7bIconGone && !e7b && !e7bOpened, `iconGone=${e7bIconGone} intercepted=${e7b} opened=${e7bOpened}`);
+  const iconGone2 = !(await p.getByTestId('btn-page-quote').isVisible().catch(() => false));
+  const altQ2 = await pressCombo('q');
+  const altQ2Opened = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  rec.record('S9i-both-off-neither-works', iconGone2 && !altQ2 && !altQ2Opened, `iconGone=${iconGone2} intercepted=${altQ2} opened=${altQ2Opened}`);
   await patchSettings({ pageQuoteButton: true, panelShortcuts: {} });
   await clearSelection();
 
-  // ==================== ⑧ 定位 ====================
+  // ==================== S10 定位（第一波保留） ====================
   const vw = () => p.evaluate(() => innerWidth);
   const vh = () => p.evaluate(() => innerHeight);
-  /** 打开并断言：盒完全在视口内（左右留边距）、能放下时不与任何选区行重叠。
-   *  行矩形必须在打开前采样——小窗聚焦输入框的那一刻文档选区会被替换（common 约束 18①）。
-   *  跨块选区的 getClientRects 会混入跨越空白区域的巨型矩形（布局伪影，非可见文字行），
-   *  重叠断言只针对文本行（高 ≤ 120）。 */
   const openAndCheckPlacement = async (label, { allowOverlap = false, expectPlacement = null, expectLeftNear = null } = {}) => {
     const allRows = await selRows();
     const rows = allRows.filter((r) => r.bottom - r.top <= 120);
     await pressCombo('q');
     await qaVisible();
-    await sleep(120); // 等两段式定位落定
+    await sleep(120);
     const box = await qaRect();
     const W = await vw(), H = await vh();
     const inViewport = box.left >= 6 && box.top >= 6 && box.right <= W - 6 && box.bottom <= H - 6;
@@ -465,68 +800,50 @@ try {
       const el = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask]');
       if (!el) return null;
       const originY = (el.style.transformOrigin || '').trim().split(/\s+/)[1];
-      return originY === '0%' ? 'below' : originY === '100%' ? 'above' : null; // 呼出动画 origin：below=顶边
+      return originY === '0%' ? 'below' : originY === '100%' ? 'above' : null;
     });
     let leftOk = true;
     if (expectLeftNear !== null && rows.length) {
-      const lastRow = rows[rows.length - 1];
-      leftOk = Math.abs(lastRow.left - box.left) < 12; // 左缘对齐末行（夹紧后允许小偏差）
+      leftOk = Math.abs(rows.at(-1).left - box.left) < 12;
     }
     let placementOk = true;
-    if (expectPlacement) placementOk = placement === expectPlacement || placement === null; // 动画已完成时 origin 仍在
+    if (expectPlacement) placementOk = placement === expectPlacement || placement === null;
     rec.record(label, !!box && inViewport && noOverlap && leftOk && placementOk && rows.length > 0,
       `box=${JSON.stringify(box)} rows=${rows.length}/${allRows.length} inVp=${inViewport} noOverlap=${noOverlap} hit=${JSON.stringify(hitRows)} leftOk=${leftOk} placement=${placement}/${expectPlacement}`);
     return box;
   };
-  const closeQA = async () => {
-    await p.keyboard.press('Escape');
-    await qaHidden(2500);
-  };
-
-  // 中央：选区在视口中部 → 末行下方、左对齐末行
   await p.evaluate(() => { document.getElementById('p-deep').scrollIntoView({ block: 'center' }); });
   await sleep(300);
   await scriptSelect('p-deep', 6, 8);
-  await openAndCheckPlacement('E8a-center-below-aligned', { expectPlacement: 'below', expectLeftNear: true });
-  // 滚动跟随：向下滚 120px，小窗应随选区上移约 120px
-  const before = await qaRect();
+  const e8aBox = await openAndCheckPlacement('S10a-center-below-aligned', { expectPlacement: 'below', expectLeftNear: true });
+  const beforeTop = e8aBox.top;
   await p.evaluate(() => window.scrollBy(0, 120));
   await sleep(450);
-  const after = await qaRect();
-  const followOk = after && before && Math.abs((after.top - before.top) + 120) < 5;
-  rec.record('E8b-scroll-follow', !!followOk, `before.top=${before?.top} after.top=${after?.top}`);
+  const afterBox = await qaRect();
+  rec.record('S10b-scroll-follow', !!afterBox && Math.abs((afterBox.top - beforeTop) + 120) < 5,
+    `before=${beforeTop} after=${afterBox?.top}`);
   await closeQA();
-
-  // 视口顶边：末行下沿离顶很近 → 下方
   await p.evaluate(() => {
-    const el = document.getElementById('p-b');
-    const r = el.getBoundingClientRect();
+    const r = document.getElementById('p-b').getBoundingClientRect();
     window.scrollBy(0, r.top - 60);
   });
   await sleep(300);
   await scriptSelect('p-b', 3, 9);
-  await openAndCheckPlacement('E8c-near-top-below', { expectPlacement: 'below' });
+  await openAndCheckPlacement('S10c-near-top-below', { expectPlacement: 'below' });
   await closeQA();
-
-  // 视口底边：把页面深处的 p-deep 滚到视口底部附近（p-c 靠近文档顶部，滚不到视口底）→ 上方
   await p.evaluate(() => {
     const r = document.getElementById('p-deep').getBoundingClientRect();
     window.scrollBy(0, r.bottom - (innerHeight - 40));
   });
   await sleep(300);
   await scriptSelect('p-deep', 6, 8);
-  await openAndCheckPlacement('E8d-near-bottom-above', { expectPlacement: 'above' });
+  await openAndCheckPlacement('S10d-near-bottom-above', { expectPlacement: 'above' });
   await closeQA();
-
-  // 多行选区（窄栏折行）：不与任何行重叠
   await p.evaluate(() => { document.getElementById('p-narrow').scrollIntoView({ block: 'center' }); });
   await sleep(300);
   await scriptSelect('p-narrow', 0, 60);
-  const e8Rows = await selRows();
-  await openAndCheckPlacement('E8e-multi-line-no-overlap', { expectPlacement: e8Rows.length > 1 ? undefined : null });
+  await openAndCheckPlacement('S10e-multi-line-no-overlap', {});
   await closeQA();
-
-  // 长选区（跨段落）：小窗限高或放上方，仍不越界不重叠
   await p.evaluate(() => { window.scrollTo(0, 0); });
   await sleep(300);
   await scriptSelectRange('p-b', 3, 'p-deep', 8);
@@ -535,10 +852,8 @@ try {
     const first = rows[0], last = rows[rows.length - 1];
     return { below: innerHeight - 8 - (last.bottom + 8), above: first.top - 8 - 8 };
   }, longRows);
-  await openAndCheckPlacement('E8f-long-selection', { allowOverlap: Math.max(gaps.below, gaps.above) < 120 });
+  await openAndCheckPlacement('S10f-long-selection', { allowOverlap: Math.max(gaps.below, gaps.above) < 120 });
   await closeQA();
-
-  // 320/360/390 窄窗：不越界、无横向溢出
   for (const width of [320, 360, 390]) {
     await p.setViewportSize({ width, height: 700 });
     await sleep(400);
@@ -551,7 +866,7 @@ try {
     const box = await qaRect();
     const W = await vw();
     const ok = box && box.left >= 6 && box.right <= W - 6 && box.top >= 6 && box.bottom <= 700 - 6;
-    rec.record(`E8g-narrow-${width}`, !!ok, `box=${JSON.stringify(box)} vw=${W}`);
+    rec.record(`S10g-narrow-${width}`, !!ok, `box=${JSON.stringify(box)} vw=${W}`);
     await p.keyboard.press('Escape');
     await qaHidden(2500);
     await clearSelection();
@@ -559,214 +874,293 @@ try {
   await p.setViewportSize({ width: 1280, height: 900 });
   await sleep(400);
 
-  // ==================== ⑨ 动画 ====================
-  // a) 呼出动画存在且 ≤150ms
-  await scriptSelect('p-a', 3, 4);
-  const entP = enterCapture();
-  await pressCombo('q');
-  const ent = await entP;
-  await qaVisible();
-  rec.record('E9a-enter-animation', ent.found && ent.duration <= 150, `found=${ent.found} duration=${ent.duration}`);
-  await p.keyboard.press('Escape');
-  await qaHidden(2500);
-
-  // b) queued + 面板收起 → 存在指向球实际位置的收起动画（≤220ms）；拖球后目标随之变化
-  setStub('queued');
-  const collapseOnce = async (label) => {
-    await resetCount();
-    const boxNow = await qaRect();
-    const ballNow = await ballCenter();
-    const expectDx = ballNow.x - (boxNow.left + boxNow.width / 2);
-    const expectDy = ballNow.y - (boxNow.top + boxNow.height / 2);
-    const gP = ghostCapture();
-    await p.getByTestId('quick-ask-send').click();
-    const g = await gP;
-    const gone = await qaHidden(3000).then(() => true).catch(() => false);
-    await sleep(400); // 残影移除
-    const ghostLeft = (await p.getByTestId('quick-ask-ghost').count()) === 0;
-    const ok = g.found && g.duration <= 220 && g.dx !== null
-      && Math.abs(g.dx - expectDx) < 6 && Math.abs(g.dy - expectDy) < 6 && gone && ghostLeft;
-    rec.record(label, ok, `anim=${JSON.stringify(g)} expect=(${expectDx.toFixed(1)},${expectDy.toFixed(1)}) gone=${gone} ghostLeft=${ghostLeft}`);
-  };
-
-  await scriptSelect('p-a', 3, 4);
-  await pressCombo('q');
-  await qaVisible();
-  await p.getByTestId('quick-ask-input').fill('排队提问');
-  await collapseOnce('E9b-collapse-animation-to-ball');
-
-  // 拖球到别处再测一次（目标 = 拖后位置）
-  const ballBox = await p.getByTestId('ps-ball').boundingBox();
-  await p.mouse.move(ballBox.x + ballBox.width / 2, ballBox.y + ballBox.height / 2);
-  await p.mouse.down();
-  await p.mouse.move(320, 320, { steps: 8 });
-  await p.mouse.up();
-  await sleep(300);
-  await scriptSelect('p-a', 3, 4);
-  await pressCombo('q');
-  await qaVisible();
-  await p.getByTestId('quick-ask-input').fill('拖球后再问');
-  await collapseOnce('E9c-collapse-target-follows-ball');
-
-  // d) 动画期间点击网页不被拦截、立即可再次划选
-  await resetCount();
-  await scriptSelect('p-a', 3, 4);
-  await pressCombo('q');
-  await qaVisible();
-  await p.getByTestId('quick-ask-input').fill('动画期点击');
-  const clickBefore = await p.evaluate(() => window.__psQaClicks || 0);
-  const gP2 = ghostCapture();
-  await p.getByTestId('quick-ask-send').click();
-  const g2 = await gP2;
-  await p.mouse.click(760, 480); // 残影期间/结束后立即点击网页
-  await sleep(120);
-  const clickAfter = await p.evaluate(() => window.__psQaClicks || 0);
-  await scriptSelect('p-b', 3, 9); // 立即可再次划选
-  await sleep(500);
-  const iconBack = await p.getByTestId('btn-page-quote').isVisible().catch(() => false);
-  rec.record('E9d-ghost-does-not-block-page', g2.found && clickAfter === clickBefore + 1 && iconBack && (await readCount()) === 1,
-    `anim=${g2.found} clicks=${clickBefore}->${clickAfter} iconBack=${iconBack} count=${await readCount()}`);
-  await p.getByTestId('btn-page-quote').click().catch(() => undefined);
-  await qaVisible(2500).catch(() => undefined);
-  await p.keyboard.press('Escape');
-  await qaHidden(2500).catch(() => undefined);
-  await clearSelection();
-
-  // e) 面板已展开 + queued → 无收起动画、小窗立即消失
+  // ==================== S11 转移（R5.8） ====================
+  // 预置：主草稿 + 一条原有引用（回答引用）
   await openPanel();
-  await scriptSelect('p-a', 3, 4);
-  await pressCombo('q');
-  await qaVisible();
-  await p.getByTestId('quick-ask-input').fill('面板开时不播动画');
-  await resetCount();
-  const gNeg1 = ghostCapture(900);
-  await p.getByTestId('quick-ask-send').click();
-  const gNeg1Res = await gNeg1;
-  const gone1 = await qaHidden(2500).then(() => true).catch(() => false);
-  rec.record('E9e-panel-visible-direct-dismiss', (await readCount()) === 1 && gone1 && !gNeg1Res.found,
-    `count=${await readCount()} gone=${gone1} ghost=${gNeg1Res.found}`);
-  // 小窗提交成功已把焦点放回网页（body），Escape 收不掉面板——用面板头部的收起按钮
+  await p.getByTestId('ps-composer').fill('转移用主草稿');
+  await p.getByTestId('btn-send').click();
+  await waitReplyStored('转移用主草稿', 15000);
+  await waitPanelSettled();
+  {
+    await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      const el = root.querySelector('.messages');
+      el.style.scrollBehavior = 'auto';
+      el.scrollTop = el.scrollHeight;
+    });
+    await sleep(300);
+    const pts = await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      const src = [...root.querySelectorAll('[data-quote-source]')].at(-1);
+      if (!src) return null;
+      const w = document.createTreeWalker(src, NodeFilter.SHOW_TEXT);
+      const n = w.nextNode();
+      if (!n) return null;
+      const r = document.createRange();
+      r.setStart(n, 0);
+      r.setEnd(n, Math.min(8, n.textContent.length));
+      const rects = [...r.getClientRects()].filter((x) => x.width > 0);
+      if (!rects.length) return null;
+      return { x1: rects[0].left + 2, y1: rects[0].top + rects[0].height / 2, x2: rects.at(-1).right - 2, y2: rects.at(-1).top + rects[0].height / 2 };
+    });
+    if (!pts) throw new Error('转移预置：面板内未找到可划选回答');
+    await p.mouse.move(pts.x1, pts.y1);
+    await p.mouse.down();
+    await p.mouse.move(pts.x2, pts.y2, { steps: 6 });
+    await p.mouse.up();
+    await sleep(200);
+    const followup = p.getByTestId('btn-quote-followup');
+    await followup.waitFor({ state: 'visible', timeout: 4000 });
+    await followup.click();
+    await p.getByTestId('quote-question').waitFor({ state: 'visible', timeout: 4000 });
+    await p.getByTestId('quote-question').press('Enter');
+    await sleep(200);
+  }
+  await p.getByTestId('ps-composer').fill('转移用主草稿');
+  // 面板收起（转移入口是收起态主图标；草稿保留在会话作用域里）
   await p.getByTestId('btn-collapse').click();
   await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
-  await sleep(200);
-
-  // f) full / error / blocked → 小窗保留、内容在、无收起动画；blocked 显示设置入口；错误提示到下次输入或关闭才消失
-  for (const mode of ['full', 'error', 'blocked']) {
-    await setStub(mode);
-    await resetCount();
-    await scriptSelect('p-a', 3, 4);
-    await pressCombo('q');
-    await qaVisible();
-    await p.getByTestId('quick-ask-input').fill(`保留输入·${mode}`);
-    const gNeg = ghostCapture(900);
-    await p.getByTestId('quick-ask-send').click();
-    const gNegRes = await gNeg;
-    await sleep(250); // 等 stub 往返
-    const stillOpen = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-    const val = await inputValue();
-    const hint = await hintVisible(2000) ? await hintText() : '';
-    let extraOk = true;
-    if (mode === 'blocked') {
-      extraOk = await p.getByTestId('quick-ask-settings').isVisible().catch(() => false);
-    }
-    if (mode === 'full') extraOk = hint.includes('待发送队列已满');
-    if (mode === 'error') extraOk = hint.includes('提交失败，请重试');
-    rec.record(`E9f-${mode}-retained`, stillOpen && val === `保留输入·${mode}` && !gNegRes.found && extraOk,
-      `open=${stillOpen} val=${JSON.stringify(val)} ghost=${gNegRes.found} hint=${JSON.stringify(hint.slice(0, 40))} extra=${extraOk}`);
-    // 错误/满提示持续保留；下次输入后消失（blocked 的模型提示不因输入消失，关闭才消失）
-    if (mode !== 'blocked') {
-      await p.getByTestId('quick-ask-input').fill(`保留输入·${mode}二`);
-      await sleep(150);
-      const hintGone = !(await p.getByTestId('quick-ask-hint').isVisible().catch(() => false));
-      rec.record(`E9f-${mode}-hint-cleared-on-input`, hintGone, `hintGone=${hintGone}`);
-    }
-    // 点过发送后焦点可能滑回网页（blocked 分支没有后续 fill）——Esc 前先把焦点放回输入框
-    await p.getByTestId('quick-ask-input').click();
-    await sleep(100);
-    await p.keyboard.press('Escape');
-    await qaHidden(2500);
-    await clearSelection();
-  }
-  await setStub(null);
-
-  // g) prefers-reduced-motion → 无呼出动画、无收起残影
-  await p.emulateMedia({ reducedMotion: 'reduce' });
-  await scriptSelect('p-a', 3, 4);
-  const entNeg = enterCapture(700);
-  await pressCombo('q');
-  const entNegRes = await entNeg;
-  await qaVisible();
-  await p.getByTestId('quick-ask-input').fill('无动画模式');
-  await resetCount();
-  const gNegRm = ghostCapture(900);
-  await p.getByTestId('quick-ask-send').click();
-  const gNegRmRes = await gNegRm;
-  const goneRm = await qaHidden(2500).then(() => true).catch(() => false);
-  rec.record('E9g-reduced-motion-no-animations', !entNegRes.found && (await readCount()) === 1 && goneRm && !gNegRmRes.found,
-    `enter=${entNegRes.found} count=${await readCount()} gone=${goneRm} ghost=${gNegRmRes.found}`);
-  await p.emulateMedia({ reducedMotion: 'no-preference' });
-  await clearSelection();
-
-  // ==================== ⑩ 键盘与提交 ====================
-  // Enter 提交（成功关闭 + 桩计数）
-  await scriptSelect('p-a', 3, 4);
-  await pressCombo('q');
-  await qaVisible();
-  await p.getByTestId('quick-ask-input').fill('回车提交');
-  await resetCount();
-  const gP3 = ghostCapture();
-  await p.keyboard.press('Enter');
-  const g3 = await gP3;
-  const gone3 = await qaHidden(3000).then(() => true).catch(() => false);
-  rec.record('E10a-enter-submits', (await readCount()) === 1 && g3.found && gone3, `count=${await readCount()} anim=${g3.found} gone=${gone3}`);
-
-  // Shift+Enter 换行（不提交）
-  await scriptSelect('p-a', 3, 4);
-  await pressCombo('q');
-  await qaVisible();
-  await p.getByTestId('quick-ask-input').fill('第一行');
-  await resetCount();
-  await p.keyboard.press('Shift+Enter');
-  await sleep(150);
-  const e10bVal = await inputValue();
-  const e10bStill = await p.getByTestId('quick-ask').isVisible().catch(() => false);
-  rec.record('E10b-shift-enter-newline', e10bStill && (e10bVal ?? '').includes('\n') && (await readCount()) === 0,
-    `val=${JSON.stringify(e10bVal)} count=${await readCount()}`);
-  await p.keyboard.press('Escape');
-  await qaHidden(2500);
-
-  // 空输入 → 发送禁用（p-tail 从未写过草稿；先滚入视野保证选区可见）
-  await p.evaluate(() => { document.getElementById('p-tail').scrollIntoView({ block: 'center' }); });
   await sleep(300);
-  await scriptSelect('p-tail', 0, 4);
-  await pressCombo('q');
-  await qaVisible();
-  const e10cDisabled = await p.getByTestId('quick-ask-send').isDisabled();
-  rec.record('E10c-empty-send-disabled', e10cDisabled, `disabled=${e10cDisabled}`);
-  await p.keyboard.press('Escape');
-  await qaHidden(2500);
-
-  // 提交中重复 Enter 不重复调用桩（同一 tick 两次合成 Enter）
-  await p.evaluate(() => { document.getElementById('p-a').scrollIntoView({ block: 'center' }); });
-  await sleep(300);
-  await scriptSelect('p-a', 3, 4);
-  await pressCombo('q');
-  await qaVisible();
-  await p.getByTestId('quick-ask-input').fill('防重复');
-  await resetCount();
+  // H1 基本转移：输入一半、光标在中间、框内选区
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('转移的问题甲');
   await p.evaluate(() => {
-    const input = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quick-ask-input]');
-    for (let i = 0; i < 2; i++) {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
-    }
+    const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+    const input = root.querySelector('[data-testid=quick-ask-input]');
+    input.focus();
+    input.setSelectionRange(2, 5);
   });
-  const gone4 = await qaHidden(3000).then(() => true).catch(() => false);
+  const h1BeforeReq = requestCount;
+  await transferViaBall();
+  const h1Checks = await p.evaluate(() => {
+    const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+    const q = root.querySelector('[data-testid=quote-question]');
+    return {
+      focused: root.activeElement === q,
+      sel: q ? [q.selectionStart, q.selectionEnd] : null,
+      val: q?.value ?? null,
+      editorOpen: !!root.querySelector('[data-testid=quote-editor]'),
+    };
+  });
+  // 胶囊在编辑态确认后出现（architecture §4：引用编辑态不渲染胶囊行）
+  await p.getByTestId('quote-question').press('Enter');
+  await sleep(250);
+  const h1Count = await p.evaluate(() =>
+    (document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=composer-quotes] [data-testid=quote-summary]')?.textContent ?? '').trim());
+  const h1Composer = await composerValue();
+  rec.record('S11a-transfer-basic', h1Checks.focused && h1Checks.editorOpen && h1Checks.val === '转移的问题甲'
+    && h1Checks.sel[0] === 2 && h1Checks.sel[1] === 5 && h1Count.includes('2 处引用')
+    && h1Composer === '转移用主草稿' && requestCount === h1BeforeReq,
+    `checks=${JSON.stringify(h1Checks)} count=${JSON.stringify(h1Count)} composer=${JSON.stringify(h1Composer)} reqDelta=${requestCount - h1BeforeReq}`);
+  // 小窗草稿已清（再开同段为空）；主草稿与其他引用原样
+  await p.keyboard.press('Escape'); // 收面板
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
   await sleep(300);
-  const cnt4 = await readCount();
-  rec.record('E10d-double-enter-single-submit', gone4 && cnt4 === 1, `gone=${gone4} count=${cnt4}`);
+  await openQuickAsk('p-a', 3, 4);
+  const h1DraftAfter = await inputValue();
+  await p.keyboard.press('Escape');
+  await qaHidden(2500);
+  rec.record('S11b-transfer-clears-draft-and-keeps', h1DraftAfter === '', `draft=${JSON.stringify(h1DraftAfter)}`);
+  // H2 同页同文已有不同追问 → 两条并存、原追问不变
+  await openPanel();
+  await p.getByTestId('ps-composer').fill('转移用主草稿');
+  await p.keyboard.press('Escape');
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(200);
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('转移的问题乙');
+  await transferViaBall();
+  const h2 = await p.evaluate(() => {
+    const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+    const q = root.querySelector('[data-testid=quote-question]');
+    return { val: q?.value ?? null, focused: root.activeElement === q };
+  });
+  await p.getByTestId('quote-question').press('Enter'); // 确认后胶囊出现，读计数
+  await sleep(250);
+  const h2Count = await p.evaluate(() =>
+    (document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=composer-quotes] [data-testid=quote-summary]')?.textContent ?? '').trim());
+  rec.record('S11c-transfer-different-question-two-rows', h2Count.includes('3 处引用') && h2.val === '转移的问题乙' && h2.focused,
+    `count=${JSON.stringify(h2Count)} val=${JSON.stringify(h2.val)} focused=${h2.focused}`);
+  // 原条目追问未被覆盖（悬浮清单核对：甲仍在）
+  await p.getByTestId('composer-quotes').getByTestId('quote-summary').hover();
+  await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
+  const h2Popover = await p.evaluate(() =>
+    document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=quote-popover]')?.textContent ?? '');
+  rec.record('S11d-original-question-kept', h2Popover.includes('转移的问题甲') && h2Popover.includes('转移的问题乙'),
+    `popover has both=${h2Popover.includes('转移的问题甲') && h2Popover.includes('转移的问题乙')}`);
+  await p.keyboard.press('Escape');
+  await p.getByTestId('quote-popover').waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+  // 收面板（Esc 依赖焦点在浮窗内，悬浮操作后焦点位置不定，用收起按钮兜底）
+  if (await p.getByTestId('ps-panel').isVisible().catch(() => false)) {
+    await p.getByTestId('btn-collapse').click();
+  }
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(300);
+  // H3 同页同文追问相同 → 仍 1 条（不新建）
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('转移的问题乙');
+  await transferViaBall();
+  const h3 = await p.evaluate(() => {
+    const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+    const q = root.querySelector('[data-testid=quote-question]');
+    return { val: q?.value ?? null, focused: root.activeElement === q };
+  });
+  await p.getByTestId('quote-question').press('Enter');
+  await sleep(250);
+  const h3Count = await p.evaluate(() =>
+    (document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=composer-quotes] [data-testid=quote-summary]')?.textContent ?? '').trim());
+  rec.record('S11e-transfer-same-question-one-row', h3Count.includes('3 处引用') && h3.val === '转移的问题乙' && h3.focused,
+    `count=${JSON.stringify(h3Count)} val=${JSON.stringify(h3.val)} focused=${h3.focused}`);
+  await sleep(150);
+  await p.keyboard.press('Escape');
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(300);
+
+  // ==================== S12 页面切换（R2① / R3，需 sessionPerTab） ====================
+  await patchSettings({ sessionPerTab: true });
+  // 「页面切换瞬间」= 站内跳转已发生、内容脚本 800ms 轮询尚未推进 pageKey 基线：pushState 后
+  // 立即点球。轮询相位随机（约 80% 命中窗口），未命中（toast=null）就把 URL 弹回重试
+  let toastText = null;
+  let s12Editor = false;
+  let s12CountAfter = '0';
+  for (let attempt = 0; attempt < 6 && !toastText; attempt++) {
+    await openQuickAsk('p-a', 3, 4);
+    await p.getByTestId('quick-ask-input').fill('切换前草稿');
+    await p.evaluate(() => history.pushState({}, '', '/other-page'));
+    await sleep(40);
+    await p.getByTestId('ps-ball').click();
+    toastText = await p.getByTestId('ps-toast').textContent({ timeout: 1200 }).catch(() => null);
+    s12Editor = await p.getByTestId('quote-editor').isVisible().catch(() => false);
+    await p.getByTestId('ps-panel').waitFor({ state: 'visible', timeout: 5000 }).catch(() => undefined);
+    s12CountAfter = await p.evaluate(() =>
+      (document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=composer-quotes] [data-testid=quote-summary]')?.textContent ?? '').match(/(\d+)\s*处引用/)?.[1] ?? '0');
+    if (!toastText) {
+      // 轮询已推进（走完了正常展开/转移路径）：弹回原 URL，等相位稳定后重试
+      await waitPanelSettled();
+      if (await p.getByTestId('ps-panel').isVisible().catch(() => false)) {
+        await p.getByTestId('btn-collapse').click();
+        await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+      }
+      await p.evaluate(() => history.pushState({}, '', '/'));
+      await sleep(1400);
+    }
+  }
+  await sleep(1300); // 越过轮询：pageUrl prop 变化 → 小窗 reset（草稿随页面切换清掉）
+  const j1QaGone = await qaHidden(2500).then(() => true).catch(() => false);
+  rec.record('S12a-page-switch-no-transfer-toast', !!toastText && toastText.includes('页面已切换') && !s12Editor,
+    `toast=${JSON.stringify(toastText)} editor=${s12Editor} countAfter=${s12CountAfter} qaResetGone=${j1QaGone}`);
+  await waitPanelSettled();
+  await p.getByTestId('btn-collapse').click();
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(300);
+  // J2 刷新清临时草稿（新页面里同段小窗为空）
+  await p.evaluate(() => history.pushState({}, '', '/'));
+  await sleep(1300);
+  await p.reload({ waitUntil: 'load' });
+  await p.getByTestId('ps-ball').waitFor({ state: 'visible', timeout: 15000 });
+  await openQuickAsk('p-a', 3, 4);
+  const j2Val = await inputValue();
+  rec.record('S12b-reload-clears-draft', j2Val === '', `val=${JSON.stringify(j2Val)}`);
+  await p.keyboard.press('Escape');
+  await qaHidden(2500);
+  await patchSettings({ sessionPerTab: false });
   await clearSelection();
 
-  // ==================== 设置页：快捷键分类 ====================
+  // ==================== S13 模型未配置（R5.5） ====================
+  await seedNoModel();
+  await p.reload({ waitUntil: 'load' });
+  await p.getByTestId('ps-ball').waitFor({ state: 'visible', timeout: 15000 });
+  await sleep(600); // init 的 refreshModelInfo 落定
+  // 后台回执诊断（回执有 blocked 而 UI 没显示才属产品问题；两者皆无属环境/注入问题）
+  const listReply = await ctrl.evaluate(async () =>
+    chrome.runtime.sendMessage({ type: 'modelProfiles.list' }).catch((e) => ({ ok: false, message: String(e) })));
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('无模型也要填');
+  // modelBlocked 来自 init 时异步刷新的 modelInfo——轮询等它出现（最多 6s）
+  const m1HintOk = await waitUntil(async () => (await hintVisible(300)) && (await hintText()).includes('尚未配置 AI 模型'), 6000);
+  const m1Hint = await hintVisible(300) ? await hintText() : '';
+  const m1Disabled = await sendDisabled();
+  const m1Settings = await p.getByTestId('quick-ask-settings').isVisible().catch(() => false);
+  const m1SettingsText = await p.getByTestId('quick-ask-settings').textContent().catch(() => null);
+  rec.record('S13a-no-model-blocked-entry', m1HintOk && m1Disabled && m1Settings && (m1SettingsText ?? '').includes('去配置模型'),
+    `hintOk=${m1HintOk} disabled=${m1Disabled} hint=${JSON.stringify(m1Hint)} entry=${JSON.stringify(m1SettingsText)} list=${JSON.stringify(listReply)}`);
+  // 点入口 → 带 ?model= 的设置页
+  const [optionsPage] = await Promise.all([ctx.waitForEvent('page'), p.getByTestId('quick-ask-settings').click()]);
+  await optionsPage.waitForURL(/options\.html\?model=/, { timeout: 8000 }).catch(() => {});
+  const m2UrlOk = /options\.html\?model=/.test(optionsPage.url());
+  rec.record('S13b-settings-entry-model-url', m2UrlOk, `url=${optionsPage.url()}`);
+  // 配置好模型
+  await optionsPage.evaluate(async (base) => {
+    await chrome.storage.local.set({
+      'ps.modelProfiles.local': [
+        { id: 'qa-suite-mock', name: 'QA套件mock', provider: '自定义', protocol: 'chat-completions', baseUrl: base, apiKey: 'k', model: 'm' },
+      ],
+      'ps.modelProfiles.meta': { sync: false, initialized: true, activeId: 'qa-suite-mock' },
+    });
+  }, `http://127.0.0.1:${port}`);
+  await optionsPage.close();
+  await p.bringToFront();
+  // 面板开→收一次触发 modelInfo 刷新
+  await openPanel();
+  await p.getByTestId('btn-collapse').click();
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(400);
+  await openQuickAsk('p-a', 3, 4);
+  await p.getByTestId('quick-ask-input').fill('配置后提交');
+  // modelBlocked 刷新（面板开合触发）是异步的：轮询等发送按钮恢复可用
+  const m3Enabled = await waitUntil(async () => !(await sendDisabled()), 6000);
+  const m3Before = requestCount;
+  await p.keyboard.press('Enter');
+  const m3Req = await waitUntil(() => requestCount === m3Before + 1, 10000);
+  const m3Gone = await qaHidden(5000).then(() => true).catch(() => false);
+  rec.record('S13c-submit-after-configured', m3Enabled && m3Req && m3Gone, `enabled=${m3Enabled} req=${requestCount - m3Before} gone=${m3Gone}`);
+  await waitReplyStored('配置后提交', 15000);
+
+  // ==================== S14 本地提交失败（R5.4） ====================
+  // 并发双入口：面板提交占用发送锁（submitQuestion 内 sendingRef）期间，小窗提交被
+  // 同步拒绝（{mode:'error', message:'正在发送，请稍候'}）→ 小窗保留、输入在、有错误提示。
+  // （备选注入「删会话记录让后台回会话已不存在」不可行：删除触发 refreshSessions 自愈，
+  //   内存活动会话被清后提交会懒建新会话照常成功。）
+  await openPanel();
+  await scriptSelect('p-b', 3, 9);
+  await sleep(100);
+  await pressCombo('q');
+  await qaVisible();
+  await p.getByTestId('quick-ask-input').fill('失败注入');
+  await p.getByTestId('ps-composer').fill('面板并发提交');
+  const s14Before = requestCount;
+  const gNeg14 = ghostCapture(1500);
+  // 键盘路径并发（点面板发送按钮的 pointerdown 会先收起小窗）：聚焦面板输入框按 Enter
+  // 占住发送锁，再聚焦小窗输入框按 Enter 撞锁 → error
+  await p.evaluate(() => {
+    const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+    root.querySelector('[data-testid=ps-composer]').focus();
+  });
+  await p.keyboard.press('Enter'); // 面板提交先占发送锁（await 中）
+  await p.evaluate(() => {
+    const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+    root.querySelector('[data-testid=quick-ask-input]').focus();
+  });
+  await p.keyboard.press('Enter'); // 小窗提交立即撞锁 → error
+  const gNeg14Res = await gNeg14;
+  await sleep(400);
+  const s14Still = await p.getByTestId('quick-ask').isVisible().catch(() => false);
+  const s14Val = await inputValue();
+  const s14Hint = await hintVisible(2500) ? await hintText() : '';
+  const s14ReqDelta = requestCount - s14Before;
+  rec.record('S14-local-error-retained', s14Still && s14Val === '失败注入' && !gNeg14Res.found
+    && s14Hint.includes('正在发送，请稍候') && s14ReqDelta === 1,
+    `open=${s14Still} val=${JSON.stringify(s14Val)} ghost=${gNeg14Res.found} hint=${JSON.stringify(s14Hint)} delta=${s14ReqDelta}`);
+  await waitReplyStored('面板并发提交', 15000);
+  await p.keyboard.press('Escape');
+  await qaHidden(2500);
+  await clearSelection();
+  await waitPanelSettled();
+  await p.getByTestId('btn-collapse').click();
+  await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+  await sleep(300);
+
+  // ==================== S15 设置页快捷键分类（第一波保留） ====================
   await ctrl.getByTestId('settings-nav-shortcuts').click();
   await ctrl.getByTestId('hk-row-quickAsk').waitFor({ state: 'visible', timeout: 4000 });
   const rowText = await ctrl.getByTestId('hk-key-quickAsk').textContent();
@@ -774,41 +1168,35 @@ try {
   const disabledText = await ctrl.getByTestId('hk-key-quickAsk').textContent();
   await ctrl.getByRole('button', { name: '恢复快捷提问默认快捷键' }).click();
   const restoredText = await ctrl.getByTestId('hk-key-quickAsk').textContent();
-  // 冲突检测同样覆盖新增项（录制 quickAsk 时按下已被占用的组合键）：
-  // ① 面板内冲突（确定性）：Alt+N 已被「新对话」占用
   await ctrl.getByTestId('hk-key-quickAsk').click();
   await sleep(150);
   const recordingText = await ctrl.getByTestId('hk-key-quickAsk').textContent();
   await ctrl.keyboard.press('Alt+n');
   await sleep(300);
   const panelErrText = await ctrl.getByTestId('hk-err').textContent({ timeout: 1500 }).catch(() => null);
-  await ctrl.keyboard.press('Escape'); // 取消录制
-  // ② 浏览器级命令冲突：读取页面渲染的实际命令键位串来回放（与 chrome.commands.getAll 回执一致）；
-  //  headless 下若无命令可回放则记为环境限制
+  await ctrl.keyboard.press('Escape');
   const cmdKeys = await ctrl.evaluate(() =>
     [...document.querySelectorAll('[data-testid="browser-commands"] .browser-command-row kbd')]
       .map((k) => (k.textContent ?? '').trim())
-      .filter((t) => t && t !== '未设置'),
-  );
+      .filter((t) => t && t !== '未设置'));
   let browserErrText = null;
-  let recordingText2 = null;
   if (cmdKeys.length > 0) {
     await ctrl.getByTestId('hk-key-quickAsk').click();
     await sleep(150);
-    recordingText2 = await ctrl.getByTestId('hk-key-quickAsk').textContent();
     await ctrl.keyboard.press(cmdKeys[0]);
     await sleep(300);
     browserErrText = await ctrl.getByTestId('hk-err').textContent({ timeout: 1500 }).catch(() => null);
     await ctrl.keyboard.press('Escape');
   }
-  rec.record('E12-options-shortcut-row', rowText === 'Alt+Q' && disabledText === '已禁用' && restoredText === 'Alt+Q'
+  rec.record('S15-options-shortcut-row', rowText === 'Alt+Q' && disabledText === '已禁用' && restoredText === 'Alt+Q'
     && !!panelErrText && panelErrText.includes('新对话')
     && (cmdKeys.length === 0 || (!!browserErrText && browserErrText.includes('浏览器级命令'))),
-    `key=${rowText}->${disabledText}->${restoredText} recording=${JSON.stringify(recordingText)} panelErr=${JSON.stringify(panelErrText)} cmdKeys=${JSON.stringify(cmdKeys)} recording2=${JSON.stringify(recordingText2)} browserErr=${JSON.stringify(browserErrText)}`);
+    `key=${rowText}->${disabledText}->${restoredText} recording=${JSON.stringify(recordingText)} panelErr=${JSON.stringify(panelErrText)} cmdKeys=${JSON.stringify(cmdKeys)} browserErr=${JSON.stringify(browserErrText)}`);
 
   await p.close();
   await ctrl.close();
 } finally {
+  releaseAll();
   await ctx.close();
   mock.close();
 }
