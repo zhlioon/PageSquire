@@ -640,6 +640,15 @@ try {
     undefined,
     { timeout: 10000 },
   );
+  // 收尾落库与气泡渲染异步完成：轮询等最后一条问题气泡渲染出本次内容（断言口径不变）
+  await pageA.waitForFunction(
+    (expected) => {
+      const el = [...document.querySelector('#__pagesquire_host__')?.shadowRoot?.querySelectorAll('.question-wrap .question .question-body') ?? []].at(-1);
+      return el && el.textContent.trim() === expected;
+    },
+    '仅逐段单问：两次重试间隔多久？',
+    { timeout: 10000 },
+  );
   const singleQuoteBody = (await pageA.locator('.question-wrap .question .question-body').last().textContent())?.trim();
 
   // 再测 2 条逐段问题 + 长摘录滚动
@@ -676,6 +685,14 @@ try {
   await pageA.waitForFunction(
     () => !document.querySelector('#__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid=stream-answer]'),
     undefined,
+    { timeout: 10000 },
+  );
+  await pageA.waitForFunction(
+    (expected) => {
+      const el = [...document.querySelector('#__pagesquire_host__')?.shadowRoot?.querySelectorAll('.question-wrap .question .question-body') ?? []].at(-1);
+      return el && el.textContent.trim() === expected;
+    },
+    '1. 逐段问A\n2. 逐段问B',
     { timeout: 10000 },
   );
   const multiQuoteBody = (await pageA.locator('.question-wrap .question .question-body').last().textContent())?.trim();
