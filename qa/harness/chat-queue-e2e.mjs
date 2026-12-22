@@ -473,6 +473,54 @@ try {
     assert.equal(after.dot, false, '展开读到底后红点清除');
   });
 
+  // ==================== 矮视口溢出（预审 #2）：360×480 + 队列展开 + 长输入 ====================
+  await item('item-36-short-viewport-no-overflow', async () => {
+    await newChat();
+    await page.setViewportSize({ width: 360, height: 480 });
+    await page.waitForTimeout(400);
+    const holdIdx = mock.count() + 1;
+    mock.hold(holdIdx);
+    await sendViaComposer(page, '窄A');
+    await waitForRequests(mock, holdIdx);
+    await sendViaComposer(page, '窄B');
+    await sendViaComposer(page, '窄C');
+    await waitUntil(async () => (await qItems()).length === 2, 6000);
+    await page.getByTestId('queue-toggle').click(); // 展开列表
+    await page.getByTestId('ps-composer').fill('很长的多行输入'.repeat(30));
+    await page.waitForTimeout(400); // 等高度自适应与版式落定
+    const m = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const panel = root?.querySelector('.panel');
+      const wrap = root?.querySelector('.composer-wrap');
+      const workspace = root?.querySelector('.workspace');
+      const list = root?.querySelector('[data-testid="queue-list"]');
+      const pr = panel?.getBoundingClientRect();
+      const wr = wrap?.getBoundingClientRect();
+      return {
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        panelRight: pr?.right ?? 0,
+        panelWidth: pr?.width ?? 0,
+        wrapRight: wr?.right ?? 0,
+        wrapScrollW: wrap?.scrollWidth ?? 0,
+        wrapClientW: wrap?.clientWidth ?? 0,
+        listScrollH: list?.scrollHeight ?? 0,
+        listClientH: list?.clientHeight ?? 0,
+        workspaceH: workspace?.clientHeight ?? 0,
+        hostScrollW: document.documentElement.scrollWidth,
+      };
+    });
+    assert.ok(m.panelRight <= m.vw + 1, `面板不出视口（right=${m.panelRight}, vw=${m.vw}）`);
+    assert.ok(m.wrapRight <= m.panelRight + 1, `输入区不超出面板`);
+    assert.ok(m.wrapScrollW <= m.wrapClientW + 1, `输入区无横向溢出（${m.wrapScrollW}<=${m.wrapClientW}）`);
+    if (m.listClientH > 0) assert.ok(m.listScrollH <= 160 + 4, '列表 160px 上限内滚');
+    assert.ok(m.workspaceH >= 120, `消息区仍有空间（workspace=${m.workspaceH}px）`);
+    assert.ok(m.hostScrollW <= m.vw + 1, '宿主页无横向滚动');
+    await page.setViewportSize({ width: 520, height: 780 });
+    mock.release(holdIdx);
+    await waitQueueEmpty(30000);
+  });
+
   console.log('\n模型请求总数: ' + mock.count());
 } catch (e) {
   console.log('套件异常中止: ' + String(e?.stack ?? e).slice(0, 500));
