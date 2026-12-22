@@ -367,7 +367,8 @@ try {
       sel.removeAllRanges();
       sel.addRange(range);
     });
-    await sleep(300);
+    await pageA.getByTestId('btn-page-quote').click();
+    await pageA.getByTestId('quote-question').press('Enter');
     if (!LIVE) await askAndDigest(pageA, '针对选区提问 MRKC5SEL', 'MRKC5SEL');
     else { await ask(pageA, '针对选区提问 MRKC5SEL'); await waitAnswer(pageA, 120000); }
     const st = await readAll();
@@ -429,10 +430,7 @@ try {
 
   // ============ OPT-C8 固定页不被挤出（自包含：reload 获得无选区快照的干净 content script） ============
   if (RUN('C8')) {
-    // 已知行为（预演发现，记录为差异）：stamp.ts 的选区跟踪 lastSelection 无过期机制——
-    // 页面一旦发生过非平凡选区（如 C5），刷新前所有后续提问的邮戳都以该选区为准
-    // （effectiveSelection 不检查 at 时效；removeAllRanges 无效）。为使 C8 判定不受 C5 选区污染，
-    // 先 reload pageA：content script 重载 → lastSelection 清空 → C8BASE 拿到 page mode 全文邮戳。
+    // C5 已发送的选段不会进入后续提问；刷新后仍应取整页正文。
     await pageA.reload();
     await pageA.waitForLoadState('domcontentloaded');
     if (!LIVE) await askAndDigest(pageA, '甲页基线问题 MRKC8BASE', 'MRKC8BASE');

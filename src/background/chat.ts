@@ -6,6 +6,7 @@
 // 工具、不启用联网搜索，仅本次追加收尾指示让模型直接作答；收尾轮响应带凭空工具调用一律
 // 不执行（否则会无限循环烧请求），有文字按文字收尾、零文字回落回执；收尾失败回落为回执即
 // 最终回复。DeepSeek 路由下达上限保持基线行为（回执即回复），不进收尾轮。
+import { createActivityLog, finalActivity, type ToolResult } from '../shared/chat-activity';
 import type { BiliStampState, ChatMessage, NoteCardData, PageSourceRecord, SearchSource, SearchTrace, Session, SessionMaterials, Settings } from '../shared/types';
 import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
@@ -38,6 +39,7 @@ import {
   subtitleRange,
 } from '../lib/chat-long-read';
 import { llmOrigin } from '../lib/origin';
+import { needsModelSettings } from '../shared/model-recovery';
 import { runDanmakuFullRead, runCommentsFullRead } from '../lib/chat-feedback-full';
 import { collectSources, normalizeSourceUrl } from '../lib/context';
 import { replaceMessageByMid, setSessionSubtitle, setSessionVideoFeedback, withSessionLock, renameSession, getSession, findDefaultNoteCard, patchPageSourceRecord } from '../lib/sessions';
@@ -70,6 +72,8 @@ export type ChatStartSession = Pick<Session, 'messages' | 'pinnedSources'> & Ses
 
 /** chat.start 载荷里的页面上下文：content 发送时从当前页状态取，供 SW 侧执行工具 */
 export interface ChatPageCtx {
+  /** 从其他网页重试时，仅允许读取原始会话资料。 */
+  skipLivePage?: boolean;
   isBili: boolean;
   /** page = 分 P 号（parseBiliUrl 已解析 ?p= 参数；缺省按 1 处理，E1） */
   bili?: { bvid?: string; aid?: number; epId?: number; seasonId?: number; page?: number };
@@ -241,6 +245,8 @@ const SEARCH_ROUTE_TOOL: LlmToolDef = {
  *  页面重看（refresh_page）成功 → 同样 continue:true，快照不改会话记录——重扫结果以
  *  role:'tool' 回执经 toolExchange 回喂模型（不落入会话，单轮有效）。 */
 interface ToolOutcome {
+  /** 成功分支提供面向用户的简短结果。失败不回显原始回执。 */
+  activityResult?: ToolResult;
   receipt: string;
   continue?: boolean;
   session?: ChatStartSession;
@@ -612,9 +618,9 @@ async function executeChatTool(
             ctx.fitsResult,
             ctx.signal,
           );
-          return { receipt, continue: true, session: updated };
+          return { activityResult: { detail: `本次匹配 ${snapshot.records.length} 条`, partial: !snapshot.complete }, receipt, continue: true, session: updated };
         }
-        return { receipt: presentSourceResult(label, coverage, result), continue: true, session: updated };
+        return { activityResult: { detail: `本次匹配 ${snapshot.records.length} 条`, partial: !snapshot.complete }, receipt: presentSourceResult(label, coverage, result), continue: true, session: updated };
       });
     } catch (error) {
       ctx.signal?.throwIfAborted();
@@ -634,7 +640,7 @@ async function executeChatTool(
     const title = page > 1 ? `${baseTitle} P${page}` : baseTitle;
     try {
       await enqueueTask({ ...pc.bili, page, title, pageUrl: pc.url, sessionId: ctx.sessionId });
-      return { receipt: `已开始转写《${title}》，期间可以继续做其他事，完成后会在这里提醒` };
+      return { activityResult: { detail: '已启动转写任务' }, receipt: `已开始转写《${title}》，期间可以继续做其他事，完成后会在这里提醒` };
     } catch (e) {
       return { receipt: `转写任务未能开始：${e instanceof Error ? e.message : String(e)}` };
     }
@@ -726,7 +732,7 @@ async function executeChatTool(
       tags: resolvedTags,
       status: 'draft',
     };
-    return { receipt: '', noteDraft };
+    return { activityResult: { detail: '已生成笔记卡片' }, receipt: '', noteDraft };
   }
   if (name === 'save_note') {
     if (!ctx.sessionId) return { receipt: '存入失败：缺少会话定位' };
@@ -761,6 +767,7 @@ async function executeChatTool(
     try {
       const { notePath, stalePreserved } = await saveNoteCard(ctx.sessionId, pickedMid);
       return {
+        activityResult: { detail: stalePreserved ? '已存入旧版，保留最新编辑' : '已存入 Obsidian' },
         receipt: stalePreserved
           ? `旧版已存入 Obsidian：${notePath}；卡片已保留最新编辑，可再次存入新版`
           : `已存入 Obsidian：${notePath}`,
@@ -841,9 +848,9 @@ async function executeChatTool(
       ctx.fitsResult(`${label}\n${warning}\n${cursor ?? ''}\n${text}` + '范围和游标'.repeat(32)));
     if (scope === 'full' && !cursor && from === undefined && to === undefined && !keyword && (result.nextCursor || result.reason)) {
       const receipt = await analyzeLongSubtitle(ctx.settings, stored, current?.content ?? '总结全片', ctx.fitsResult, ctx.signal, warning);
-      return { receipt, continue: true, session: updated };
+      return { activityResult: { detail: warning ? '已使用缓存字幕' : `字幕共 ${stored.lines} 条`, partial: !!warning || stored.truncated }, receipt, continue: true, session: updated };
     }
-    return { receipt: presentSourceResult(label, warning, result), continue: true, session: updated };
+    return { activityResult: { detail: warning ? '已使用缓存字幕' : `字幕共 ${stored.lines} 条`, partial: !!warning || stored.truncated }, receipt: presentSourceResult(label, warning, result), continue: true, session: updated };
   }
   if (name === 'read_chat_reference') {
     const { source, turn, offset, keyword, cursor, scope, chapter } = parsedToolArgs(ctx.toolArgs);
@@ -868,7 +875,7 @@ async function executeChatTool(
         const records = searchMsgs
           .map((m) => formatSearchFullRecord(turn, m!.search!, outputs?.[m!.mid ?? '']));
         const full = records.length ? `${text}\n\n${records.join('\n\n')}` : text;
-        return { receipt: fitReferenceText(`第 ${turn} 轮问答`, full, start, fits), continue: true };
+        return { activityResult: { detail: `第 ${turn} 轮问答` }, receipt: fitReferenceText(`第 ${turn} 轮问答`, full, start, fits), continue: true };
       }
     } else if (typeof source === 'number' && Number.isSafeInteger(source) && source > 0) {
       const page = pageReferences(session, ctx.pageStore)[source - 1];
@@ -895,7 +902,7 @@ async function executeChatTool(
           const tagged = { ...result, text: `[第 ${chap} 章｜${outline[chap - 1]!.title.slice(0, 40)}] ${result.text}` };
           let receipt = presentSourceResult(label, `第 ${chap}/${outline.length} 章。`, tagged);
           if (result.nextCursor) receipt += '续读请带相同的 chapter 参数。';
-          return { receipt, continue: true };
+          return { activityResult: { detail: `第 ${chap} 章` }, receipt, continue: true };
         }
         const result = readArticleSource(
           page.text,
@@ -913,9 +920,9 @@ async function executeChatTool(
             ctx.signal,
             { sourceKey: `page:${source}:${page.key}`, partialSource: page.truncated },
           );
-          return { receipt, continue: true };
+          return { activityResult: { detail: '已分析页面正文' }, receipt, continue: true };
         }
-        return { receipt: presentSourceResult(label, '', result), continue: true };
+        return { activityResult: { detail: '已查阅页面记录' }, receipt: presentSourceResult(label, '', result), continue: true };
       }
     }
     return { receipt: '找不到该资料，请核对目录中的编号。', continue: true };
@@ -936,6 +943,7 @@ async function executeChatTool(
       (text) => ctx.fitsResult(`${label}\n${text}` + '范围和游标'.repeat(25)),
     );
     return {
+      activityResult: { detail: `已提取 ${r.text.length} 字`, partial: !!r.truncated },
       receipt: presentSourceResult(label, `已重新扫描页面（共 ${r.text.length} 字）。`, result),
       continue: true,
     };
@@ -967,6 +975,7 @@ async function executeChatTool(
       });
       const label = `【页面查询结果｜播放列表】（刚从页面获取，共 ${items.length} 条）`;
       return {
+        activityResult: { detail: `播放列表共 ${items.length} 条` },
         receipt: fitReferenceText(label, lines.join('\n'), 0, ctx.fitsResult),
         continue: true,
       };
@@ -981,6 +990,7 @@ async function executeChatTool(
     ].filter(([, v]) => !!v);
     const block = `【页面查询结果｜互动数据】（刚从页面获取）\n${parts.map(([k, v]) => `${k}：${v}`).join('｜')}`;
     return {
+      activityResult: { detail: '已获取视频互动数据' },
       receipt: ctx.fitsResult(block) ? block : '已获取当前视频互动数据，但本次剩余预算不足以展示。',
       continue: true,
     };
@@ -1533,7 +1543,7 @@ export function registerChatPort(): void {
         pageCtx?: ChatPageCtx;
       };
       // Phase2 refresh_page：发起对话的标签页 id（port.sender.tab），重抓快照的路由目标
-      const senderTabId = port.sender?.tab?.id;
+      const senderTabId = pageCtx?.skipLivePage ? undefined : port.sender?.tab?.id;
 
       // 本轮流的水位：页面在世→转发由页面落盘；断开后→SW 按 sid/mid 回写
       const sid = sessionId && mid ? sessionId : null;
@@ -1583,6 +1593,12 @@ export function registerChatPort(): void {
       // 失败/空返重试后仍空/预算放不下）时的兜底回执——回落为「回执即最终回复」，绝不
       // 让用户拿不到数据，也不向用户报错。DeepSeek 路由不进收尾轮（保持基线行为）。
       let closing: { receipt: string } | null = null;
+      let requestProfile: string | undefined;
+      let writeStarted = false;
+      const errorRecovery = (text: string) => ({
+        ...(needsModelSettings(text) ? { modelIssue: { profileId: requestProfile } } : {}),
+        ...(writeStarted ? { checkTaskBeforeRetry: true } : {}),
+      });
 
       abort?.abort(); // 同端口重复 start：先中止旧流
       const gen = ++generation;
@@ -1595,9 +1611,12 @@ export function registerChatPort(): void {
           port.postMessage(m);
         } catch { /* 接收端已断开 */ }
       };
+      const activity = createActivityLog((index, step) => {
+        if (!detached) send({ type: 'chat.activity', index, step });
+      });
       const persist = (aiMsg: Omit<ChatMessage, 'role'> & { role: 'assistant' }) => {
         if (!sid || !streamMid) return;
-        void replaceMessageByMid(sid, streamMid, aiMsg).catch(() => undefined);
+        void replaceMessageByMid(sid, streamMid, { ...aiMsg, ...finalActivity(activity.steps) }).catch(() => undefined);
       };
       /** 工具路径收尾：回执或笔记卡片即最终回复（页面在世→经端口 done；断开→SW 回写会话记录）。
        *  卡片轮的 text 为同轮模型文字（与文字路径收尾同口径）；无 noteDraft 时该参数不生效。 */
@@ -1627,7 +1646,7 @@ export function registerChatPort(): void {
 
       (async () => {
         try {
-          const settings = await getSettings();
+          const settings = await getSettings(id => { requestProfile = id; });
           await ensureLlmPermission(settings.llmBaseUrl);
           const budget = resolveChatBudget(settings);
           // R2：整页正文在页面记录里（ps.pages.<sessionId>），chat.start 时装载一次，
@@ -1655,9 +1674,9 @@ export function registerChatPort(): void {
             await saveSearchOutput();
             const wire = wireSearch();
             if (detached) {
-              persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: errMsg, ...(wire ? { search: wire } : {}) });
+              persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: errMsg, ...errorRecovery(errMsg), ...(wire ? { search: wire } : {}) });
             } else {
-              send({ type: 'error', message: errMsg, ...(wire ? { search: wire } : {}) });
+              send({ type: 'error', message: errMsg, ...errorRecovery(errMsg), ...(wire ? { search: wire } : {}) });
             }
           };
           // E5 agent loop：每轮 buildLlmMessages(effectiveBase, { tail, fits }) 重建上下文，
@@ -1909,6 +1928,7 @@ export function registerChatPort(): void {
                 onToolCalls: (calls) => {
                   toolCalls = calls;
                 },
+                onProgress: activity.response(),
                 onSearchStatus: (stage, state) => { if (!detached) send({type:'search.status',stage,state}); },
                 onSearchMeta: (next) => { search = mergeSearch(next); if (!detached) send({type:'search.meta',search: wireSearch()}); },
                 onSearchUnavailable: () => { searchUnavailable = true; },
@@ -2001,9 +2021,9 @@ export function registerChatPort(): void {
                   // 额度数字取本次实际生效的输出上限（服务端 400 指名上限被拒降档后为降档值），元信息缺失时兜底预算值
                   const errMsg = emptyReplyError(outcome.meta.finishReason, emptyRetried, outcome.meta.outputCap ?? budget.outputTokens);
                   if (detached) {
-                    persist({ role: 'assistant', content: '', ts: Date.now(), mid: streamMid ?? undefined, error: errMsg });
+                    persist({ role: 'assistant', content: '', ts: Date.now(), mid: streamMid ?? undefined, error: errMsg, ...errorRecovery(errMsg) });
                   } else {
-                    send({ type: 'error', message: errMsg });
+                    send({ type: 'error', message: errMsg, ...errorRecovery(errMsg) });
                   }
                   return;
                 }
@@ -2048,7 +2068,9 @@ export function registerChatPort(): void {
                 // 不递增代际，检查恒过——续答照常执行与回喂，不受影响
                 if (gen !== generation) return;
                 // 工具执行期间让浮窗显示对应动作（提取字幕等可能耗时数秒），与 search.status 同口径：页面已断开则不发
+                if (c.function.name === 'convert_video_to_note' || c.function.name === 'save_note') writeStarted = true;
                 if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'running' });
+                const finishActivity = activity.tool(c.function.name, parsedToolArgs(c.function.arguments).kind);
                 const fitsResult = (candidateText: string): boolean => {
                   const candidateReceipts = calls.map((_, idx) =>
                     idx < outcomes.length ? outcomes[idx]!.receipt : idx === callIdx ? candidateText : '',
@@ -2076,6 +2098,7 @@ export function registerChatPort(): void {
                     }),
                   );
                 } finally {
+                  finishActivity(outcomes[callIdx]?.activityResult);
                   if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'done' });
                 }
               }
@@ -2142,9 +2165,9 @@ export function registerChatPort(): void {
           await saveSearchOutput();
           const wire = wireSearch();
           if (detached) {
-            persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: message, ...(wire ? {search: wire} : {}) });
+            persist({ role: 'assistant', content: acc, ts: Date.now(), mid: streamMid ?? undefined, error: message, ...errorRecovery(message), ...(wire ? {search: wire} : {}) });
           } else {
-            send({ type: 'error', message, ...(wire ? {search: wire} : {}) });
+            send({ type: 'error', message, ...errorRecovery(message), ...(wire ? {search: wire} : {}) });
           }
         }
       })();

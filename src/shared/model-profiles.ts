@@ -73,7 +73,9 @@ export async function getModelProfiles(): Promise<{ profiles: ModelProfile[]; sy
     await putMeta({ ...m, activeId, autoSelectSynced: false });
     return { profiles, sync: m.sync, activeId, pendingConsent: m.pendingConsent };
   }
-  return { profiles, sync: m.sync, activeId: m.activeId, pendingConsent: m.pendingConsent };
+  // 配置可经同步删除，使用中编号却只保存在本机。失效时不可默选其他服务。
+  const activeId = profiles.some(p => p.id === m.activeId) ? m.activeId : undefined;
+  return { profiles, sync: m.sync, activeId, pendingConsent: m.pendingConsent };
 }
 
 /** 首次打开设置时迁移旧配置；先持久化档案，再标记完成，失败时保留旧设置。 */
@@ -139,12 +141,23 @@ export async function saveModelProfile(profile: ModelProfile, original?: ModelPr
   else await chrome.storage.local.set({ [LOCAL_PROFILES]: [...current.profiles.filter(p => p.id !== profile.id), profile] });
 }
 
-export async function deleteModelProfile(id: string): Promise<void> {
+export async function deleteModelProfile(id: string, replacementId?: string): Promise<void> {
   const current = await getModelProfiles();
-  if (current.sync) await chrome.storage.sync.remove(PREFIX + id);
-  else await chrome.storage.local.set({ [LOCAL_PROFILES]: current.profiles.filter(p => p.id !== id) });
+  const remaining = current.profiles.filter(p => p.id !== id);
   const m = await meta();
-  if (m.activeId === id) await putMeta({ ...m, activeId: undefined, autoSelectSynced: false });
+  const isActive = m.activeId === id;
+  if (remaining.length === current.profiles.length ||
+      (isActive && (remaining.length || replacementId) && !remaining.some(p => p.id === replacementId)) ||
+      (!isActive && replacementId)) {
+    throw new Error('使用中的配置或列表已变化，请重新确认。');
+  }
+  const nextMeta = { ...m, activeId: replacementId, autoSelectSynced: false };
+  if (current.sync) {
+    await chrome.storage.sync.remove(PREFIX + id);
+    if (isActive) await putMeta(nextMeta);
+  } else {
+    await chrome.storage.local.set({ [LOCAL_PROFILES]: remaining, ...(isActive ? { [LOCAL_META]: nextMeta } : {}) });
+  }
 }
 
 /** 「恢复上一版」功能已移除（需求 5）：清除其遗留的备份键。

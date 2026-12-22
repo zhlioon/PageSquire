@@ -11,8 +11,7 @@
 //     P6 F1 无网页选中条目 → 回退 fallbackText（旧消息）；无回退 → 空串
 //     P7 F2 formatQuoteFollowups 只排回答引用（跳过网页选中；全是网页选中 → 空串）
 //     P8 E1 composeSelectionStampText：空行连接／截断／字数；空白条目跳过；空清单 → null
-//     P9 过期判定 isQuoteExpired（边界值、非网页选中永不过期、at 非法视为过期）
-//     P10 dropExpiredQuotes + splitQuoteFollowups（分组与顺序）
+//     P9–P10 保存后重新读取网页来源、混合清单顺序
 //     P11 readQuoteFollowups 保留合法 origin/at、丢弃非法值、旧条目不受影响
 //     P12 pageSelectionQuestions 汇总网页选中追问（回答引用不计、去首尾空白）
 //   经 chat.ts 真实拼装：
@@ -169,32 +168,27 @@ record('P8d-e1-empty-and-blank-entries', () => {
   assert.deepEqual(body, { text: '有效', chars: 2, truncated: false });
 });
 
-// ==================== P9–P10：过期判定与清单拆分 ====================
-record('P9-expiry-boundary-and-invalid-at', () => {
-  const ttl = 300000;
-  assert.equal(qf.isQuoteExpired(pageSel('x', { at: NOW }), NOW, ttl), false);
-  assert.equal(qf.isQuoteExpired(pageSel('x', { at: NOW - ttl }), NOW, ttl), true); // 刚好 ttl 即过期
-  assert.equal(qf.isQuoteExpired(pageSel('x', { at: NOW - ttl + 1 }), NOW, ttl), false);
-  // at 字段缺失/非法视为过期（不得永生）；注意 helper 解构默认参数会吞 undefined，此处用裸对象
-  assert.equal(qf.isQuoteExpired({ id: 'x', text: 'x', question: '', origin: 'page' }, NOW, ttl), true);
-  assert.equal(qf.isQuoteExpired({ id: 'x', text: 'x', question: '', origin: 'page', at: Number.NaN }, NOW, ttl), true);
-  assert.equal(qf.isQuoteExpired({ id: 'x', text: 'x', question: '', origin: 'page', at: -1 }, NOW, ttl), true);
-  // 非网页选中（回答引用）永不过期，缺 at 无所谓
-  assert.equal(qf.isQuoteExpired(answerQuote('x'), NOW + 86400000, ttl), false);
+record('P9-selection-source-roundtrip', () => {
+  const sourcePage = { title: '原页面', url: 'https://example.com/old' };
+  const quote = { ...pageSel('选段'), sourcePage };
+  const restored = qf.readQuoteFollowups([quote]);
+  assert.deepEqual(restored[0].sourcePage, sourcePage);
+  assert.deepEqual(qf.quoteSelectionBody(restored, LIMIT), {text: '选段', sourcePage, chars:2, truncated:false});
+  assert.equal(qf.quoteSelectionBody([answerQuote('答')], LIMIT), null);
 });
 
-record('P10-drop-and-split-order', () => {
+record('P10-keeps-all-in-order', () => {
   const quotes = [
     answerQuote('答1', { id: 'a1' }),
     pageSel('网1', { id: 'p1', at: NOW }),
     answerQuote('答2', { id: 'a2' }),
-    pageSel('网2', { id: 'p2', at: NOW - 600000 }), // 过期
+    pageSel('网2', { id: 'p2', at: NOW - 600000 }),
   ];
-  const kept = qf.dropExpiredQuotes(quotes, NOW, 300000);
-  assert.deepEqual(kept.map((q) => q.id), ['a1', 'p1', 'a2']);
+  const kept = qf.readQuoteFollowups(quotes);
+  assert.deepEqual(kept.map((q) => q.id), ['a1', 'p1', 'a2', 'p2']);
   const { answers, pages } = qf.splitQuoteFollowups(kept);
   assert.deepEqual(answers.map((q) => q.id), ['a1', 'a2']);
-  assert.deepEqual(pages.map((q) => q.id), ['p1']);
+  assert.deepEqual(pages.map((q) => q.id), ['p1', 'p2']);
 });
 
 // ==================== P11：readQuoteFollowups 新字段 ====================
@@ -349,7 +343,7 @@ record('P21-history-empty-turn-gets-placeholder', () => {
 
 record('P19-multi-turn-invariant-no-empty-user-turn', () => {
   // 探针场景：网页选两条、给第二条写追问、主输入框留空发送一轮 → 再发一轮
-  // （发送后网页选中条目留在清单继续生效，第二轮发送仍是 selection 邮戳、quotes 保存全部条目）
+  // 第二轮再次主动引用相同两段，验证历史追问与新选段均完整。
   const pageEntries = [pageSel('第一段', { id: 'p1' }), pageSel('第二段', { id: 'p2', question: '第二段的追问' })];
   const selStamp = { title: '页面', url: 'https://e.com', text: '第一段\n\n第二段', mode: 'selection', chars: 11, truncated: false };
   const session = mkSession([
@@ -373,22 +367,17 @@ record('P19-multi-turn-invariant-no-empty-user-turn', () => {
   assert.ok(lastUser.content.includes('第二段再展开讲讲'));
 });
 
-record('P20-per-entry-expiry-by-expires-at', () => {
-  // R3：每条按加入时记下的绝对到期时刻判定，清单后续变化不重读有效期
-  const q1 = pageSel('网1', { id: 'p1', at: 1000 });
-  const q2 = pageSel('网2', { id: 'p2', at: 2000 });
-  const q3 = pageSel('网3', { id: 'p3', at: 3000 });
-  const expiresOf = (id, at) => (id === 'p1' ? at + 500 : id === 'p2' ? at + 5000 : undefined);
-  const now = 1600;
-  assert.equal(qf.isQuoteExpiredAt(q1, now, expiresOf('p1', 1000)), true); // 到期时刻 1500 < now
-  assert.equal(qf.isQuoteExpiredAt(q2, now, expiresOf('p2', 2000)), false); // 到期 7000 > now
-  assert.equal(qf.isQuoteExpiredAt(q3, now, expiresOf('p3', 3000)), true); // 到期时刻缺失 → 不得永生
-  assert.equal(qf.isQuoteExpiredAt(answerQuote('答'), now, undefined), false); // 回答引用永不过期
-  const kept = qf.dropExpiredQuotesAt([answerQuote('答', { id: 'a1' }), q1, q2, q3], now, (q) => expiresOf(q.id, q.at));
-  assert.deepEqual(kept.map((q) => q.id), ['a1', 'p2']);
-  // 边界：恰好等于到期时刻即过期
-  assert.equal(qf.isQuoteExpiredAt(pageSel('x', { id: 'x', at: 1000 }), 1500, 1500), true);
-  assert.equal(qf.isQuoteExpiredAt(pageSel('x', { id: 'x', at: 1000 }), 1499, 1500), false);
+record('P20-mixed-sources', () => {
+  const pages = ['甲', '乙'].map((title, id) => ({
+    ...pageSel(title, { id: String(id) }), sourcePage: { title, url: 'https://example.com/' + id },
+  }));
+  const body = qf.quoteSelectionBody(pages, LIMIT);
+  assert.equal(body.sourcePage.title, '跨页选段');
+  const block = qf.formatSelectionQuoteBlock(pages, LIMIT);
+  for (const {sourcePage: {title,url}} of pages) {
+    assert.ok(body.text.includes(title + ' ' + url));
+    assert.ok(block.includes(title + ' ' + url));
+  }
 });
 
 const failed = results.filter((r) => !r.pass);

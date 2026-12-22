@@ -1,3 +1,4 @@
+import type { ToolResult } from '../shared/chat-activity';
 import { resolveChatBudget } from './chat-budget';
 import { readBiliFeedbackFull } from './bili-feedback-full';
 import { readCommentsFull } from './bili-comments-full';
@@ -38,7 +39,12 @@ export interface FullFeedbackReadDeps {
   includeStyle?: boolean;
 }
 
+function feedbackActivity(snapshot: VideoFeedbackSnapshot, count: number): ToolResult {
+  return { detail: `本批新增 ${count} 条`, partial: !eligibleForPlainFullText(true, snapshot) || snapshot.guest };
+}
+
 export interface FullFeedbackReadResult {
+  activityResult?: ToolResult;
   receipt: string;
   continue: true;
   session?: ChatStartSession;
@@ -387,7 +393,7 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
         deps.fitsResult(`${label}\n${coverage}\n${snapshot.key}\n${text}` + '范围和游标'.repeat(25)));
       if (!result.nextCursor && !result.reason) {
         if (!savedOnce) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
-        return { receipt: presentSourceResult(label, coverage, result), continue: true, session: savedOnce };
+        return { activityResult: feedbackActivity(snapshot, addedRecords.length), receipt: presentSourceResult(label, coverage, result), continue: true, session: savedOnce };
       }
       plainNote = PLAIN_TEXT_NOTE;
     }
@@ -436,10 +442,10 @@ export async function runDanmakuFullRead(deps: FullFeedbackReadDeps): Promise<Fu
         if (!deps.fitsResult(candidate)) break;
         parts = [...parts, note];
       }
-      return { receipt: [...parts, hint].join('\n\n'), continue: true, session: updated };
+      return { activityResult: feedbackActivity(snapshot, addedRecords.length), receipt: [...parts, hint].join('\n\n'), continue: true, session: updated };
     }
     const evidence = await finalEvidence(deps, snapshot, state, budget, fits, plainNote);
-    return { receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
+    return { activityResult: feedbackActivity(snapshot, addedRecords.length), receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
   });
 }
 
@@ -747,7 +753,7 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
           session = (await setSessionVideoFeedback(deps.sessionId, snapshot)) ?? savedOnce;
           if (!session) return { receipt: '读取已结束，但对话已被删除', continue: true as const };
         }
-        return { receipt: presentSourceResult(label, coverage, result), continue: true, session };
+        return { activityResult: feedbackActivity(snapshot, addedRecords.length), receipt: presentSourceResult(label, coverage, result), continue: true, session };
       }
       plainNote = PLAIN_TEXT_NOTE;
     }
@@ -792,9 +798,9 @@ export async function runCommentsFullRead(deps: FullFeedbackReadDeps): Promise<F
         if (!deps.fitsResult(candidate)) break;
         parts = [...parts, note];
       }
-      return { receipt: [...parts, hint].join('\n\n'), continue: true, session: updated };
+      return { activityResult: feedbackActivity(snapshot, addedRecords.length), receipt: [...parts, hint].join('\n\n'), continue: true, session: updated };
     }
     const evidence = await commentFinalEvidence(deps, snapshot, state, question, budget, fits, login, plainNote);
-    return { receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
+    return { activityResult: feedbackActivity(snapshot, addedRecords.length), receipt: autoResumed ? `${AUTO_RESUME_NOTICE}\n\n${evidence}` : evidence, continue: true, session: updated };
   });
 }

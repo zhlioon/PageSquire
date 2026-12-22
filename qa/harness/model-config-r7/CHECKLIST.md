@@ -92,10 +92,9 @@
 - 判定：activeTestid / 层可见性 / `readModelState` 落盘核对 / bodyText 计数 / 卡片序列。
 
 ### B5 使用中配置删除后的使用状态
-- 前置：1280×900；local 5 份 activeIdx=0（R6配置01 使用中）。
-- 步骤：点 R6配置01「删除」→ 点弹层「删除」。
-- 预期：删除完成（4 份）；使用状态清空（`meta.activeId` 为空）且页面无「使用中」徽标；出现重新选择提示（含「请在卡片上选择其他配置」或同级语义）。
-- 判定：`readModelState`（meta.activeId falsy + profiles 4 份）；`[data-testid="profile-active"]` 数量为 0；modelNotice（`p[role="status"]`）文本命中提示语义。
+- 1280×900，本机保存 5 份配置，正在使用 R7配置01。
+- 点击 R7配置01「删除」，核对弹层默认选择 R7配置02，改选 R7配置03 后确认删除。
+- `readModelState` 应返回 4 份配置，`meta.activeId` 指向 R7配置03，页面显示一个「使用中」徽标，并说明已切换到 R7配置03。
 
 ### B6 dirty 时删除链路：两层叠放可用
 - 前置：1280×900；local 5 份 activeIdx=0；原生 setter 注入名称+URL 制造未保存修改（不滚动不聚焦，r6 同款）。

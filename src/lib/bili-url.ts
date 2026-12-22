@@ -9,6 +9,13 @@ const BILI_PATH_RE =
   /^\/(?:video\/(?:BV[0-9A-Za-z]+|av\d+|\d+)|bangumi\/play\/(?:ep|ss)\d+|festival\/[a-zA-Z0-9_-]+|list\/[a-zA-Z0-9_-]+|medialist\/play\/[a-zA-Z0-9_-]+)/i;
 const BV_RE = /^BV[0-9A-Za-z]+$/;
 
+/** 仅普通视频支持弹幕和评论，忽略与视频无关的时间锚点、分享等参数。 */
+export function videoPreloadKey(url: string): string | null {
+  const ref = parseBiliUrl(url);
+  if (!ref || (!ref.bvid && !ref.aid) || !Number.isSafeInteger(ref.page) || ref.page < 1) return null;
+  return (ref.bvid || 'av' + ref.aid) + ':' + ref.page;
+}
+
 /** 是否为可转笔记的 B 站观看页（路径形态匹配，或查询串带合法 bvid 的播放场景） */
 export function isBiliWatchUrl(url: string): boolean {
   if (!BILI_HOST_RE.test(url)) return false;

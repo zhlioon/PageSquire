@@ -312,6 +312,41 @@ const SHELL_CSS = `
 .answer-content th { background: var(--ps-surface-inset); font-weight: 600; }
 
 /* 失败回复：就地错误说明（视觉错误气泡，A3 化） */
+.model-help-actions, .model-help {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ps-space-2);
+}
+.model-help {
+  color: var(--ps-text-secondary);
+  font-size: var(--ps-font-label);
+  padding-bottom: var(--ps-space-2);
+}
+.model-help-actions .text-button, .model-help .text-button { min-height: var(--ps-control-compact); }
+.chat-progress {
+  font-size: var(--ps-font-label);
+  color: var(--ps-text-secondary);
+  margin-bottom: var(--ps-space-2);
+  overflow-wrap: anywhere;
+}
+.chat-progress summary { cursor: pointer; padding-block: var(--ps-space-1); }
+.chat-progress summary:hover { color: var(--ps-text-primary); }
+.chat-progress summary:focus-visible { outline: 2px solid var(--ps-focus-ring); outline-offset: 2px; }
+.chat-progress ol {
+  margin: var(--ps-space-1) 0 var(--ps-space-3);
+  padding: 0 0 0 var(--ps-space-3);
+  border-left: 2px solid var(--ps-border-default);
+  list-style: none;
+}
+.chat-progress li + li { margin-top: var(--ps-space-2); }
+.progress-head { display: flex; gap: var(--ps-space-2); align-items: baseline; }
+.progress-head > :first-child { color: var(--ps-text-primary); }
+.progress-head > :last-child { font-size: var(--ps-font-caption); }
+.progress-head .failed { color: var(--ps-status-error-text); }
+.progress-head .partial, .progress-head .interrupted { color: var(--ps-status-warning-text); }
+.progress-detail { white-space: pre-wrap; }
+
 .answer-error {
   font-size: var(--ps-font-label);
   line-height: 1.7;
@@ -525,6 +560,22 @@ const SHELL_CSS = `
   background: transparent;
 }
 .composer-box > textarea::placeholder { color: var(--ps-text-secondary); }
+
+.page-quote-button {
+  position: fixed;
+  z-index: 100;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--ps-radius-control);
+  color: var(--ps-action-primary);
+  background: var(--ps-surface-raised);
+  box-shadow: var(--ps-shadow-pop);
+  user-select: none;
+}
+.page-quote-button svg { width: 15px; height: 15px; }
+.page-quote-button:hover { background: var(--ps-action-soft); }
 
 .quote-selection-action {
   position: absolute;
@@ -1244,6 +1295,12 @@ const SHELL_CSS = `
   .breathing, .stream-cursor::after { animation: none; }
   .stream-status-dots span { animation: none; opacity: 1; }
   .note-card { transition: none; }
+}
+
+@media (max-width: 376px) {
+  .resize-handle { display: none; }
+  .composer-actions { gap: var(--ps-space-1); }
+  .source-trigger { gap: var(--ps-space-1); padding-inline: 2px; }
 }
 
 /* 窄面板自适应（V12 量级） */

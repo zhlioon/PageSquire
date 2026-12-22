@@ -63,6 +63,11 @@ export const PANEL_MIN_W = 360;
 /** 面板默认宽度（A3：--ps-panel-width 430px） */
 export const PANEL_DEFAULT_W = 430;
 
+/** 360 仅限制用户拖拽偏好。视口更窄时仍保留两侧留白，偏好值不变。 */
+export function panelDisplayWidth(preferred: number, viewport: number): number {
+  return clamp(preferred, PANEL_MIN_W, Math.max(1, viewport - 16));
+}
+
 /** 纯图标入口尺寸（与 styles.ts .launcher 的 --ps-control-default 一致） */
 export const LAUNCHER_W = 36;
 export const LAUNCHER_H = 36;
@@ -249,9 +254,7 @@ export function hostPosFromMirror(): Pos {
   const fallback = defaultBallPos();
   if (!m) return fallback;
   if (m.v === 1) {
-    const w = m.w
-      ? clamp(m.w, PANEL_MIN_W, Math.max(PANEL_MIN_W, window.innerWidth - 16))
-      : PANEL_DEFAULT_W;
+    const w = panelDisplayWidth(m.w ?? PANEL_DEFAULT_W, window.innerWidth);
     if (m.panel) return clampPanelPos(m.panel, w);
     return anchorForPanel(ballPosFromMirror(m) ?? fallback, w);
   }

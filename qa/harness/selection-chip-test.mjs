@@ -1,31 +1,5 @@
-// 「网页框选文字并入引用清单」验证（取代旧「已框选 N 字」提示的套件；文件名保留）：
-// 网页框选与回答引用走同一个「N 处引用」胶囊与悬浮清单：每条可见原文、可写追问、可逐条
-// 移除；发送仍只带选中文字、不带整页内容；保留「落定后 5 分钟自动移除」（D1）与
-// data-ps-sel-ttl 测试桥。旧提示（selection-chip）已删除。
-// 用例（对应任务书 3.3 A–F）：
-//  S1 A1/B1/B2/E1/F1/F2：拖选「金色麦田」→ 清单 1 条（网页选中标注＋说明行＋原文完整可见）→
-//     发送 → stamp 逐字段=现行（mode=selection/text/chars=4/truncated=false）＋落库 quotes 带
-//     origin='page' 条目 → 模型请求最后一条 user content 含【用户在页面选中的文字】\n金色麦田、
-//     无「书童回答选段」标题
-//  S2 A4：连续框选两段 → 清单 2 条（序号 1/2，均为网页选中）
-//  S3 B3/E3/F4：第二条写追问（✎ → 输入 → Enter 保存、焦点回输入框）→ 主输入框为空可发送 →
-//     请求含【选中文字 2】＋针对该段的问题；落库 quotes 第二条带追问
-//  S4 A4/E4：回答引用与网页选中同列（回答引用在前）→ 发送后回答引用清掉、网页选中仍在 →
-//     落库 quotes 三条齐全 → 续问仍带选中文字块（历史轮不带，F3）
-//  S5 B4/D4：移除一条 → 发送只带剩余一条；再移除全部 → 胶囊消失、焦点回输入框 → 发送 'page'
-//  S6 D1/D3：data-ps-sel-ttl 设短 → 条目到期自动消失 → 发送 'page'；编辑小窗开着时条目
-//     过期 → 小窗随之关闭
-//  S7 C1/C2：面板内划选（回答正文／输入框／复制兜底）不进清单
-//  S8 C4：宿主页 <textarea> 里划选照常进清单
-//  S9 A2 落定规则：拖选中途停顿再继续不拆成两条；程序化选区（非按住）停止变化后落定
-//  S10 B6/E1：超长选区（200500 字）→ 条目带「超出上限」标注 → 发送 truncated=true、
-//      text=前 200000、chars=200500
-//  S11 A5：新建对话、切换会话后网页选中仍在；刷新标签页后消失
-//  S12 版式：清单＋说明行 1280×900 与 480×800 截图
-//  S13 R3：有效期按条目加入时算——桥设短后已有条目不受影响
-//  S14 R4：另种含两种空轮形态（纯空轮／缺 id 追问条目）的旧会话并从历史切换进入，
-//          两条空轮都补占位文字、不报错、不拦截
-// 反向验证（由主控在基线构建执行）：S1/S2/S3/S4/S5/S6/S8/S9/S10/S11 的清单类断言在基线失败。
+// 0.6.0 网页选段需主动点击 LOGO 才进入草稿，和回答引用一样随本次提问发送。
+// 使用独立 PS_QA_PROFILE 与 loopback 模型，覆盖真实划选、编辑、多段、历史轮、焦点、窄窗和开关。
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot } from './lib.mjs';
 import http from 'node:http';
 
@@ -138,6 +112,19 @@ try {
     }
   };
 
+  const clickPageQuote = async () => {
+    const logo = p.getByTestId('btn-page-quote');
+    await logo.waitFor({ state: 'visible', timeout: 5000 });
+    const size = await logo.boundingBox();
+    if (!size || size.width > 24 || size.height > 24) throw Error('网页追问按钮超出紧凑尺寸');
+    await logo.click();
+    const editor = p.getByTestId('quote-question');
+    await editor.waitFor({ state: 'visible', timeout: 5000 });
+    if (!await waitUntil(() => editor.evaluate(el => el.matches(':focus')), 2500)) throw Error('追问输入未聚焦');
+    await editor.press('Enter');
+    await p.getByTestId('quote-editor').waitFor({ state: 'hidden', timeout: 2500 });
+  };
+
   /** 宿主页真实鼠标拖选：在含 paraText 的文本节点里从 startIdx 起拖选 len 个字符。
    *  opts.pause：拖到一半停顿 pauseMs 再继续（A2 中途停顿用例）；opts.noUp：不松开（自检用）。
    *  两个确定性保障（R5-1，杜绝「按下面板上、松开段落上」拖出一大段后悄悄带病继续）：
@@ -202,6 +189,7 @@ try {
       if (picked.trim() !== expected.trim()) {
         throw new Error(`拖选落空：预期「${expected}」，实际选区前 40 字「${picked.slice(0, 40)}」`);
       }
+      if (!opts.noAsk) await clickPageQuote();
     }
   };
 
@@ -449,6 +437,7 @@ try {
   );
 
   // ==================== S2：连续框选两段 → 清单 2 条 ====================
+  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
   await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9); // 拖选「紫色葡萄园连绵不绝」
   await openPanel();
   const s2Ok = await waitQuoteCount(2);
@@ -487,12 +476,15 @@ try {
     `focus=${s3Focus} enabled=${s3SendEnabled} sent=${s3Sent} quotes=${JSON.stringify(s3Msg?.quotes)} req=${JSON.stringify(s3ReqContent).slice(0, 160)}`,
   );
 
-  // ==================== S4：回答引用与网页选中同列 → 发送后回答引用清掉、网页选中仍在 ====================
+  // S4：组合回答引用与网页选段，发送时一起消费
   const s4Answer = await waitAnswer('专门用来在书童面板内部划选验证');
   await panelDragSelect(PANEL_NEEDLE);
   const quoteBtn = p.getByTestId('btn-quote-followup');
   await quoteBtn.waitFor({ state: 'visible', timeout: 5000 });
   await quoteBtn.click();
+  await p.getByTestId('quote-question').press('Enter');
+  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
+  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
   const s4CountOk = await waitQuoteCount(3);
   const s4Rows = s4CountOk ? await openPopoverAndRead() : [];
   const s4OrderOk = s4Rows.length === 3 && !s4Rows[0].page && s4Rows[1].page && s4Rows[2].page; // 回答引用在前（A4）
@@ -509,16 +501,13 @@ try {
     }
     return false;
   }, 15000);
-  // 发送后回答引用清掉、网页选中保留（E4）：清草稿发生在 assistant 占位落库之后，
-  // 轮询等清单收敛到 2（避免在落库满足的瞬间读到清空前的 3）
-  const s4AfterSettled = await waitUntil(async () => (await quoteCount()) === 2, 3000);
-  const s4AfterCount = s4AfterSettled ? 2 : await quoteCount();
+  const s4AfterCount = await waitQuoteCount(0) ? 0 : await quoteCount();
   await openPanel();
   const s4ReqOk = await waitUntil(() => bodies.length > s4Before, 5000);
   const s4ReqContent = lastRequestUserContent() ?? '';
   rec.record(
-    'S4-mixed-list-and-post-send-retention',
-    s4OrderOk && s4Sent && s4AfterCount === 2 && !!s4Msg
+    'S4-mixed-list-and-post-send-consumption',
+    s4OrderOk && s4Sent && s4AfterCount === 0 && !!s4Msg
       && s4Msg.quotes.length === 3 && typeof s4Msg.quotes[0].sourceMid === 'string' && !s4Msg.quotes[0].origin
       && s4Msg.quotes.filter((q) => q.origin === 'page').length === 2
       && s4ReqContent.includes('【用户在页面选中的文字】') && s4ReqContent.includes('回答选段'),
@@ -544,6 +533,8 @@ try {
   }
 
   // ==================== S5：移除一条 → 只带剩余；移除全部 → 胶囊消失、发送 'page' ====================
+  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
+  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
   await openPanel();
   await quoteSummary().hover();
   await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
@@ -551,6 +542,7 @@ try {
   const s5MidCount = await waitQuoteCount(1);
   await closePopover();
   const s5MsgA = await askAndAwait('移除后提问');
+  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
   await quoteSummary().waitFor({ state: 'visible', timeout: 5000 });
   await quoteSummary().hover();
   await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
@@ -566,39 +558,25 @@ try {
     `mid=${s5MidCount} gone=${s5Gone} focus=${s5Focus} stampA=${JSON.stringify(s5MsgA?.stamp)} stampB=${JSON.stringify(s5MsgB?.stamp)}`,
   );
 
-  // ==================== S6：很短的 TTL → 到期自动消失 → 发送 'page'；编辑窗随之关闭 ====================
-  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '1200'));
-  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
+  // S6：普通划选不展开、不写入；关闭开关应即时撤下按钮，恢复后继续生效。
+  await hostDragSelect('这里的金色麦田随风起伏', 3, 4, { noAsk: true });
+  await p.getByTestId('btn-page-quote').waitFor({ state: 'visible', timeout: 5000 });
+  const intact = await p.evaluate(() => String(getSelection()) === '金色麦田');
+  const collapsed = await p.getByTestId('ps-ball').isVisible();
+  const setButton = enabled => ctrl.evaluate(async value => {
+    const saved = await chrome.storage.local.get('ps.settings');
+    await chrome.storage.local.set({ 'ps.settings': { ...saved['ps.settings'], pageQuoteButton: value } });
+  }, enabled);
+  await setButton(false);
+  await p.getByTestId('btn-page-quote').waitFor({ state: 'hidden', timeout: 4000 });
+  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9, { noAsk: true });
+  await sleep(400);
+  const hidden = !await p.getByTestId('btn-page-quote').isVisible();
   await openPanel();
-  const s6Appeared = await waitQuoteCount(1);
-  const s6Gone = s6Appeared ? await waitUntil(async () => (await quoteCount()) === 0, 4000) : false;
-  const s6Msg = s6Gone ? await askAndAwait('过期后提问') : null;
-  rec.record(
-    'S6-ttl-expiry-clears-and-page-mode',
-    s6Appeared && s6Gone && !!s6Msg?.stamp && s6Msg.stamp.mode === 'page',
-    `appeared=${s6Appeared} gone=${s6Gone} stamp=${JSON.stringify(s6Msg?.stamp)}`,
-  );
-
-  // D3：编辑小窗开着时该条过期 → 小窗随之关闭。TTL 给 8 秒：拖选→打开清单→点 ✎ 的
-  // 累计耗时在慢环境下可能逼近 5 秒，窗口太短会让条目在点击瞬间过期（按钮 detach）。
-  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '8000'));
-  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
-  await openPanel();
-  const s6bAppeared = await waitQuoteCount(1);
-  let s6bClosed = false;
-  if (s6bAppeared) {
-    await quoteSummary().hover();
-    await p.getByTestId('btn-quote-edit').first().click();
-    await p.getByTestId('quote-editor').waitFor({ state: 'visible', timeout: 4000 });
-    await p.keyboard.type('占位');
-    s6bClosed = await waitUntil(async () => {
-      const root = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="quote-editor"]'));
-      const count = await quoteCount();
-      return !root && count === 0;
-    }, 13000);
-  }
-  await p.evaluate(() => document.documentElement.removeAttribute('data-ps-sel-ttl'));
-  rec.record('S6b-editor-closes-on-expiry', s6bAppeared && s6bClosed, `appeared=${s6bAppeared} closed=${s6bClosed}`);
+  const s6Msg = await askAndAwait('仅划选，不引用');
+  rec.record('S6-opt-in-only', intact && collapsed && hidden && !s6Msg.quotes.length && s6Msg.stamp.mode === 'page',
+    JSON.stringify({ intact, collapsed, hidden, mode: s6Msg.stamp.mode }));
+  await setButton(true);
 
   // ==================== S7：面板内划选（回答正文／输入框／复制兜底）不进清单 ====================
   // 清单此刻为空；面板内划选后仍为空 → 发送 'page'（C5：不得误删已有网页选中由 S4 覆盖）
@@ -653,6 +631,7 @@ try {
 
   // ==================== S8：宿主页 <textarea> 里划选照常进清单（C4） ====================
   await hostFieldSelect('host-ta', 2, 6);
+  await clickPageQuote();
   await openPanel();
   const s8Appeared = await waitQuoteCount(1);
   const s8Rows = s8Appeared ? await openPopoverAndRead() : [];
@@ -670,18 +649,19 @@ try {
 
   // ==================== S9：落定规则（A2） ====================
   // a) 拖选中途停顿再继续不拆成两条
-  // b) 脚本设选区 300ms 落定。关键前置：先等面板聚焦落定——openPanel 的 show() 会在 50ms
+  // b) 脚本设选区 160ms 落定。关键前置：先等面板聚焦落定——openPanel 的 show() 会在 50ms
   //    后把焦点移进输入框（ps-composer），焦点从网页移入的那一刻 document 选区会被替换成
   //    输入框自己的（空）选区：脚本设选区若落在这次聚焦之前或之间，网页选区会被聚焦清掉，
-  //    300ms 后落定时取到空、不产生条目（S9b 首次不落定的真实原因，非 selectionchange
+  //    160ms 后落定时取到空、不产生条目（S9b 首次不落定的真实原因，非 selectionchange
   //    节流）。故先轮询 activeElement 已是 ps-composer（上限 2 秒）再设选区，此后落定一次
   //    即成，不再重试兜底。
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4, { pause: 700 });
   await openPanel();
   const s9aOk = await waitQuoteCount(1);
   const s9FocusSettled = await waitUntil(composerFocused, 2000);
-  // 非按住方式（脚本设置选区）：选区停止变化 300ms 后落定
+  // 非按住方式（脚本设置选区）：选区停止变化 160ms 后出现按钮
   await hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
+  await clickPageQuote();
   const s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 5000);
   rec.record('S9-settle-rules', s9aOk && s9FocusSettled && s9bOk, `pauseOne=${s9aOk} focusSettled=${s9FocusSettled} scriptSettleTwo=${s9bOk} firstTry=${s9bOk}`);
 
@@ -705,6 +685,7 @@ try {
     sel.removeAllRanges();
     sel.addRange(r);
   }, 200500);
+  await clickPageQuote();
   await openPanel();
   const s10Appeared = await waitQuoteCount(1);
   // B6 标注在悬浮清单行内：悬停打开清单后读取
@@ -733,16 +714,7 @@ try {
     `appeared=${s10Appeared} note=${s10OversizeNote} stamp=${JSON.stringify(s10Msg ? { ...s10Msg.stamp, text: `${s10Msg.stamp.text.length}字` } : null)}`,
   );
 
-  // ==================== S11：新建对话与切换会话后仍在；刷新后消失（A5） ====================
-  // 先清掉 S10 遗留的超长条目，让计数从 0 开始
-  await quoteSummary().hover();
-  await p.getByTestId('quote-popover').waitFor({ state: 'visible', timeout: 4000 });
-  while ((await p.getByTestId('btn-quote-remove').count()) > 0) {
-    await p.getByTestId('btn-quote-remove').first().click();
-    await sleep(150);
-  }
-  await closePopover();
-  await waitUntil(async () => (await quoteCount()) === 0, 3000);
+  // S11：引用随草稿隔离和恢复。
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
   await openPanel();
   const s11Base = await waitQuoteCount(1);
@@ -758,15 +730,15 @@ try {
   await sleep(600);
   await openPanel();
   const s11AfterSwitch = await quoteCount();
-  // 刷新标签页：清单消失（内容脚本内存）。浮窗展开状态按标签页记忆（DESIGN 7.1），
+  // 刷新后恢复未发送的引用草稿。
   // 刷新后可能直接恢复展开面板（球隐藏），openPanel 两种状态都能进
   await p.reload({ waitUntil: 'load' });
   await openPanel();
   await sleep(400);
   const s11AfterReload = await quoteCount();
   rec.record(
-    'S11-survives-chat-switch-dies-on-reload',
-    s11Base && s11AfterNewChat === 1 && s11AfterSwitch === 1 && s11AfterReload === 0,
+    'S11-follows-draft',
+    s11Base && s11AfterNewChat === 0 && s11AfterSwitch === 1 && s11AfterReload === 1,
     `base=${s11Base} newChat=${s11AfterNewChat} switch=${s11AfterSwitch} reload=${s11AfterReload}`,
   );
 
@@ -813,30 +785,18 @@ try {
   await p.setViewportSize({ width: 1280, height: 900 });
   await sleep(500); // 恢复宽版后等版式回流落定（与窄版切换同款；拖选落点另有 R5-1 轮询兜底）
 
-  // ==================== S13：有效期按条目加入时算（R3） ====================
-  // S12 留下 1 条（金色麦田，默认 5 分钟）→ 再框选一段（紫色葡萄园，默认）→ 桥设短 1.5s →
-  // 框选第三段（白色芦苇，加入时读短桥）→ 第三条到期消失、前两条按各自到期时刻不受影响；
-  // 桥恢复后发送仍按前两条的选中文字（D2「多条各自计时」在测试里可验证）。
+  // S13：重复点击不添加副本，未确认的第三段不混入本轮已有引用。
   await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
+  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
+  const two = await waitQuoteCount(2);
+  await hostDragSelect('湖畔的白色芦苇轻轻摇曳', 3, 4, { noAsk: true });
+  await p.getByTestId('btn-page-quote').waitFor({ state: 'visible' });
+  await p.keyboard.press('Escape');
+  await p.getByTestId('btn-page-quote').waitFor({ state: 'hidden' });
   await openPanel();
-  const s13Two = await waitQuoteCount(2);
-  await p.evaluate(() => document.documentElement.setAttribute('data-ps-sel-ttl', '1500'));
-  await hostDragSelect('湖畔的白色芦苇轻轻摇曳', 3, 4); // 拖选「白色芦苇」
-  await openPanel();
-  const s13Three = await waitQuoteCount(3);
-  const s13AfterTtl = await waitUntil(async () => (await quoteCount()) === 2, 5000);
-  await p.evaluate(() => document.documentElement.removeAttribute('data-ps-sel-ttl'));
-  // 前两条仍是金色麦田＋紫色葡萄园（原文未过期、未被桥改动清掉）
-  const s13Rows = await openPopoverAndRead();
-  const s13Kept = s13Rows.length === 2 && s13Rows[0].text === '金色麦田' && s13Rows[1].text === '紫色葡萄园连绵不绝';
-  await closePopover();
-  const s13Msg = s13Kept ? await askAndAwait('部分过期后提问') : null;
-  const s13StampOk = !!s13Msg && s13Msg.stamp.mode === 'selection' && s13Msg.stamp.text === '金色麦田\n\n紫色葡萄园连绵不绝' && s13Msg.stamp.chars === 15;
-  rec.record(
-    'S13-per-entry-expiry',
-    s13Two && s13Three && s13AfterTtl && s13Kept && s13StampOk,
-    `two=${s13Two} three=${s13Three} backToTwo=${s13AfterTtl} kept=${JSON.stringify(s13Rows)} stamp=${JSON.stringify(s13Msg ? { mode: s13Msg.stamp.mode, text: s13Msg.stamp.text, chars: s13Msg.stamp.chars } : null)}`,
-  );
+  const s13Msg = await askAndAwait('忽略第三段');
+  rec.record('S13-confirmed-only', two && s13Msg.stamp.mode === 'selection' && s13Msg.stamp.text === '金色麦田\n\n紫色葡萄园连绵不绝'
+    && s13Msg.quotes.length === 2, JSON.stringify(s13Msg.stamp));
 
   // ==================== S14：历史空轮的旧对话照常发出（R4） ====================
   // 另种一个独立的旧会话（含两种空轮形态：纯空轮、追问条目缺 id/text 被拼装丢弃的空轮）

@@ -17,6 +17,8 @@ export function readQuoteFollowups(value: unknown): QuoteFollowup[] {
       question: typeof quote.question === 'string' ? quote.question : '',
       ...(typeof quote.sourceMid === 'string' ? { sourceMid: quote.sourceMid } : {}),
       ...origin,
+      ...(quote.origin === 'page' && typeof quote.sourcePage?.url === 'string' && typeof quote.sourcePage.title === 'string'
+        ? { sourcePage: { url: quote.sourcePage.url, title: quote.sourcePage.title } } : {}),
       ...at,
     }];
   });
@@ -44,13 +46,6 @@ export function isPageSelection(quote: QuoteFollowup): boolean {
   return quote.origin === 'page';
 }
 
-/** 该网页选中条目是否已过期（落定起超过 ttlMs）。非网页选中条目永不过期；
- *  at 非法/缺失视为已过期（不得永生）。 */
-export function isQuoteExpired(quote: QuoteFollowup, now: number, ttlMs: number): boolean {
-  if (!isPageSelection(quote)) return false;
-  if (typeof quote.at !== 'number' || !Number.isFinite(quote.at) || quote.at <= 0) return true;
-  return now - quote.at >= ttlMs;
-}
 
 /** 把清单拆成回答引用与网页选中（回答引用在前、网页选中在后，各组内保持加入先后）。 */
 export function splitQuoteFollowups(quotes: readonly QuoteFollowup[]): {
@@ -68,6 +63,7 @@ export function splitQuoteFollowups(quotes: readonly QuoteFollowup[]): {
  *  chars = 连接后的总字数（截断前）；truncated = 是否被截断。
  *  全部为空文本 → null（清单里没有可携带的选中文字，走整页）。 */
 export interface SelectionStampBody {
+  sourcePage?: QuoteFollowup['sourcePage'];
   text: string;
   chars: number;
   truncated: boolean;
@@ -79,30 +75,19 @@ export function composeSelectionStampText(texts: readonly string[], limit: numbe
   return { text: clampText(joined, limit), chars: joined.length, truncated: joined.length > limit };
 }
 
-/** 过滤出未过期的网页选中条目（回答引用原样保留，顺序不变）。 */
-export function dropExpiredQuotes(quotes: readonly QuoteFollowup[], now: number, ttlMs: number): QuoteFollowup[] {
-  return quotes.filter((quote) => !isQuoteExpired(quote, now, ttlMs));
+/** 草稿恢复后仍然沿用引用时的页面信息。多来源需逐条标注，不能归为当前网页。 */
+export function quoteSelectionBody(quotes: QuoteFollowup[], limit: number): SelectionStampBody | null {
+  const pages = quotes.filter(isPageSelection);
+  const source = pages[0]?.sourcePage;
+  const mixed = pages.some(q => q.sourcePage?.url !== source?.url);
+  const body = composeSelectionStampText(pages.map(q => selectionText(q, mixed)), limit);
+  if (body && source) body.sourcePage = mixed ? { title: '跨页选段', url: source.url } : source;
+  return body;
 }
 
-/** 该网页选中条目是否已过期——按条目加入时记下的绝对到期时刻（expiresAt）。
- *  有效期在加入时刻一次读定，清单后续变化不重读（测试桥 data-ps-sel-ttl 改动不影响
- *  已有条目，D2「多条各自计时」可验证）。非网页选中条目永不过期；at 非法/缺失或
- *  expiresAt 缺失/非法视为已过期（不得永生）。 */
-export function isQuoteExpiredAt(quote: QuoteFollowup, now: number, expiresAt: number | undefined): boolean {
-  if (!isPageSelection(quote)) return false;
-  if (typeof quote.at !== 'number' || !Number.isFinite(quote.at) || quote.at <= 0) return true;
-  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return true;
-  return now >= expiresAt;
-}
-
-/** 过滤出未过期的网页选中条目（每条按各自加入时记下的到期时刻 expiresAtOf）；
- *  回答引用原样保留，顺序不变。 */
-export function dropExpiredQuotesAt(
-  quotes: readonly QuoteFollowup[],
-  now: number,
-  expiresAtOf: (quote: QuoteFollowup) => number | undefined,
-): QuoteFollowup[] {
-  return quotes.filter((quote) => !isQuoteExpiredAt(quote, now, expiresAtOf(quote)));
+function selectionText(quote: QuoteFollowup, mixed: boolean): string {
+  const source = quote.sourcePage;
+  return mixed && source ? '来源：' + source.title + ' ' + source.url + '\n' + quote.text : quote.text;
 }
 
 /** 汇总网页选中条目的追问（F4/F5 用；去首尾空白后非空才算）。 */
@@ -142,6 +127,7 @@ export function formatSelectionQuoteBlock(
   if (pages.length === 0) return fallbackText.trim() ? `【用户在页面选中的文字】\n${fallbackText}` : '';
   const single = pages.length === 1 && !pages[0]!.question.trim();
   if (single) return `【用户在页面选中的文字】\n${clampText(pages[0]!.text, limit)}`;
+  const mixed = pages.some(q => q.sourcePage?.url !== pages[0]?.sourcePage?.url);
   const parts: string[] = [];
   let used = 0;
   let truncated = false;
@@ -152,7 +138,7 @@ export function formatSelectionQuoteBlock(
       truncated = true;
       break;
     }
-    let body = quote.text;
+    let body = selectionText(quote, mixed);
     if (body.length > remain) {
       body = body.slice(0, remain);
       truncated = true;

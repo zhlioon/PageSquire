@@ -66,30 +66,31 @@ import {
   deleteSession,
   setSourcePinned,
   editUserMessageAndRegenerate,
+  retryFailedReply,
 } from '../lib/sessions';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
 import {
-  composeSelectionStampText,
-  dropExpiredQuotesAt,
+  quoteSelectionBody,
   formatQuoteQuestionBody,
   hasQuoteQuestion,
   isPageSelection,
 } from '../shared/quote-followups';
-import type { SelectionStampBody } from '../shared/quote-followups';
 import { normalizeNoteTags } from '../shared/note-tags';
+import { trackVideoPreload } from './video-preload';
+import { videoPreloadKey } from '../lib/bili-url';
 import {
   captureStamp,
-  clearLiveSelection,
-  initSelectionTracker,
   inspectPlaylist,
   inspectVideoStats,
   pageRecordFromStamp,
-  selectionTtlMs,
-  subscribeSelectionSettled,
   suppressSelectionTracking,
 } from './stamp';
 import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups, useQuoteSelection, type QuoteAnchor } from './QuoteFollowups';
+import { PageQuoteButton } from './PageQuoteButton';
+import { ChatProgress } from './ChatProgress';
+import { finalActivity } from '../shared/chat-activity';
+import type { ChatActivity } from '../shared/types';
 import { renderMarkdown } from '../lib/md';
 import { appendSearchSources, safeSearchSources } from '../shared/search-format';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
@@ -112,6 +113,7 @@ import {
   migrateMirrorSid,
   initialPanelVisible,
   PANEL_MIN_W,
+  panelDisplayWidth,
   PANEL_DEFAULT_W,
   type Pos,
   type BallAnchor,
@@ -196,6 +198,19 @@ interface PanelModelEntry {
   model: string;
 }
 
+interface PanelModelInfo {
+  profiles: PanelModelEntry[];
+  activeId?: string;
+  legacyModel?: string;
+  blocked?: 'missing' | 'choose' | 'invalid' | 'permission';
+}
+const modelHints = {
+  missing: '尚未配置 AI 模型，配置后即可提问。',
+  choose: '请重新选择要使用的模型。',
+  invalid: '当前模型配置不完整，请检查设置。',
+  permission: '尚未授权访问当前模型服务，请前往设置授权。',
+};
+
 interface Props {
   setHostPos: (x: number, y: number) => void;
   drainPending: () => Array<
@@ -229,6 +244,8 @@ export function App({ setHostPos, drainPending }: Props) {
    *  上一会话的字幕/快照显示出来（串会话）；装载与存储事件监听见下方两个 effect。 */
   const [materials, setMaterials] = useState<{ sid: string; data: SessionMaterials }>({ sid: '', data: {} });
   const [streamText, setStreamText] = useState('');
+  const [streamActivity, setStreamActivity] = useState<ChatActivity[]>([]);
+  const activityRef = useRef<ChatActivity[]>([]);
   const [searchStage, setSearchStage] = useState<'search' | 'read' | null>(null);
   /** 正在执行的工具状态文案（tool.status 端口消息驱动；null = 无工具在执行） */
   const [toolStatus, setToolStatus] = useState<string | null>(null);
@@ -236,8 +253,10 @@ export function App({ setHostPos, drainPending }: Props) {
   const inputRefValue = useRef(input);
   const [quoteDrafts, setQuoteDrafts] = useState<QuoteFollowup[]>([]);
   const quoteDraftRef = useRef(quoteDrafts);
-  /** 按会话草稿作用域键：已有会话用 s.id，空白新鲜态用 BLANK_DRAFT_SESSION_ID */
-  const draftSidOf = (s: Session | null | undefined): string => s?.id ?? BLANK_DRAFT_SESSION_ID;
+  /** 有会话按会话隔离。首次发送之前，按页模式在扩展存储中使用单独的页面草稿。
+   *  URL 仅用于 chrome.storage.local 的草稿键，引用及追问不放入网页 sessionStorage。 */
+  const draftSidOf = (s: Session | null | undefined): string => s?.id ?? (perTabRef.current
+    ? BLANK_DRAFT_SESSION_ID + ':' + pageKeyRef.current : BLANK_DRAFT_SESSION_ID);
   const activeDraftSidRef = useRef<string>(BLANK_DRAFT_SESSION_ID);
   const composerDraftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 对话框主动编辑序号（防止异步 getSessionDraft 返回时覆盖用户刚打的字） */
@@ -246,17 +265,12 @@ export function App({ setHostPos, drainPending }: Props) {
   const draftLoadSeqRef = useRef(0);
   /** 最近一次已触发草稿加载的会话作用域键（null = 尚未完成首次加载） */
   const lastLoadedDraftSidRef = useRef<string | null>(null);
+  const legacyDraftRef = useRef<string | null>(null);
   const [customs, setCustoms] = useState<QuickCommand[]>([]);
   const [cmdForm, setCmdForm] = useState(false);
   const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
-  // 网页选中条目（A5）：内容脚本内存、按标签页保存，不写会话草稿——切换会话/新建对话后
-  // 仍在，刷新或关闭标签页后消失。回答引用（quoteDrafts）仍随会话草稿保存（现行）。
-  const [pageSelections, setPageSelections] = useState<QuoteFollowup[]>([]);
-  const pageSelectionsRef = useRef(pageSelections);
-  pageSelectionsRef.current = pageSelections;
-  /** 输入区「N 处引用」清单（A4）：回答引用在前、网页选中在后，各组内按加入先后；
-   *  N = 总数（现行）。胶囊、悬浮清单、发送条件都按本清单。 */
-  const allComposerQuotes: QuoteFollowup[] = [...quoteDrafts, ...pageSelections];
+  const [pageQuoteEnabled, setPageQuoteEnabled] = useState(false);
+  const allComposerQuotes = quoteDrafts;
   /** A3 layer：顶栏标题→history；source-trigger/引用管理→sources；字幕→transcript；
    *  页面全文→pagefull；更多菜单→tasks；任务卡→note。null=主对话 */
   const [layer, setLayer] = useState<LayerName | null>(null);
@@ -277,7 +291,9 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 输入区模型切换入口（本轮）：当前使用配置 + 全部配置列表。同步存储区已设
    *  TRUSTED_CONTEXTS，内容脚本读不到——数据经 background 消息（modelProfiles.*）获取，
    *  回执脱敏（只含 id/name/provider/model，无密钥）。null = 尚未取得（按钮显示占位） */
-  const [modelInfo, setModelInfo] = useState<{ profiles: PanelModelEntry[]; activeId?: string } | null>(null);
+  const [modelInfo, setModelInfo] = useState<PanelModelInfo | null>(null);
+  const modelRequest = useRef(0);
+  const recoveryRef = useRef<Pick<ChatMessage, 'modelIssue' | 'checkTaskBeforeRetry'>>({});
   /** 模型切换菜单（向上展开，样式沿用更多菜单的键盘与焦点模式） */
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -349,7 +365,7 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 有效宽度 = clamp(偏好宽度, PANEL_MIN_W, 视口-16)（B）：渲染与布局计算一律用它，不改写 panelW。
    *  与球位收拢同原则：记忆真源（偏好宽度/锚点）不动，只纠正显示，不给存储留下漂移值。
    *  初帧即生效（无记忆宽度默认 430，390px 视口显示 374，验收 D4 不再溢出） */
-  const effW = Math.max(PANEL_MIN_W, Math.min(panelW, viewportW - 16));
+  const effW = panelDisplayWidth(panelW, viewportW);
   const effWRef = useRef(effW);
   effWRef.current = effW;
   /** 面板位置（U5：拖拽顶栏后记忆，收起重开回到此处；null = 从未拖过，按球锚点展开） */
@@ -480,41 +496,39 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!visible) setQuoteEditor(null);
   }, [visible]);
 
-  // 网页选中 → 引用清单（A1–A3、D1–D3）：选区落定即加入（内容脚本内存），同段未过期不重复；
-  // 每条自落定起按各自有效期到点自动移除（多条各自计时），该条的追问编辑小窗开着时随之关闭。
-  // 有效期在加入时刻一次读定记入 pageSelectionExpiresRef（id → 绝对到期时刻）：清单后续变化
-  // 不重读（测试桥 data-ps-sel-ttl 改动只影响新加入的条目，已有条目按自己的到期时刻照常）。
-  const pageSelectionExpiresRef = useRef<Map<string, number>>(new Map());
-  useEffect(() => {
-    const unsubscribe = subscribeSelectionSettled((text) => {
-      const now = Date.now();
-      const ttl = selectionTtlMs();
-      setPageSelections((prev) => {
-        // A3：同一段文字已在清单里（未过期）时不重复添加；被移除或过期后再次划选会重新加入
-        if (dropExpiredQuotesAt(prev, now, (q) => pageSelectionExpiresRef.current.get(q.id)).some((q) => q.text === text)) return prev;
-        const id = uid('quote_');
-        pageSelectionExpiresRef.current.set(id, now + ttl);
-        return [...prev, { id, text, question: '', origin: 'page', at: now }];
-      });
-    });
-    return unsubscribe;
-  }, []);
+  // 展开面板后再读取真实输入框位置。首次渲染收起态时 panelRef 尚未挂载。
+  const [pendingPageQuote, setPendingPageQuote] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!visible || !panel || !pendingPageQuote) return;
+    setPendingPageQuote(null);
+    const bounds = panel.getBoundingClientRect();
+    const composer = panel.querySelector('.composer-box')?.getBoundingClientRect();
+    const top = (composer?.top ?? bounds.bottom - 90) - bounds.top;
+    setQuoteEditor({ id: pendingPageQuote, anchor: { left: 12, top, bottom: bounds.height } });
+  }, [visible, pendingPageQuote]);
 
-  // 每条网页选中条目各自的过期定时器：按加入时记下的到期时刻安排（清单变化时重排也读到
-  // 同一时刻，不会因桥改动而提前过期）；到点移除并按需关闭编辑小窗（D3）。
-  useEffect(() => {
-    const timers = pageSelections.map((entry) => {
-      const expiresAt = pageSelectionExpiresRef.current.get(entry.id);
-      // 到期时刻缺失（不应发生）：视为已过期，下一拍移除
-      const delay = typeof expiresAt === 'number' ? Math.max(0, expiresAt - Date.now()) + 15 : 0;
-      return setTimeout(() => {
-        pageSelectionExpiresRef.current.delete(entry.id);
-        setPageSelections((prev) => prev.filter((q) => q.id !== entry.id));
-        setQuoteEditor((prev) => (prev?.id === entry.id ? null : prev));
-      }, delay);
-    });
-    return () => timers.forEach((t) => clearTimeout(t));
-  }, [pageSelections]);
+  function askFromPage(text: string) {
+    if (perTabRef.current && pageKey() !== pageKeyRef.current) {
+      show(false);
+      showToast('err', '页面已切换，请重新划选');
+      return;
+    }
+    const sourcePage = { url: location.href, title: document.title || location.hostname };
+    const prev = quoteDraftRef.current;
+    const existing = prev.find(q => isPageSelection(q) && q.text === text && q.sourcePage?.url === sourcePage.url);
+    const id = existing?.id ?? uid('quote_');
+    if (!existing) onComposerInput(inputRefValue.current, [...prev, {
+      id, text, question: '', origin: 'page', at: Date.now(), sourcePage,
+    }]);
+    window.getSelection()?.removeAllRanges();
+    setLayer(null);
+    setMenuOpen(false);
+    setModelMenuOpen(false);
+    setPlusOpen(false);
+    if (!visible) show(false);
+    setPendingPageQuote(id);
+  }
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const workspaceOf = () => panelRef.current?.querySelector<HTMLElement>('.workspace') ?? null;
   const activeRef = useRef<Session | null>(null);
@@ -524,6 +538,15 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 面板可见性实时镜像（finishAssistant 收尾与已读判定时读取，避免异步闭包滞后一帧） */
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const preloadKey = videoPreloadKey(pageUrl);
+  const preloadTick = useRef<() => void>();
+  useEffect(() => {
+    if (!preloadKey) return;
+    const tracker = trackVideoPreload(preloadKey, visibleRef);
+    preloadTick.current = tracker.panelOpened;
+    return () => { preloadTick.current = undefined; tracker.dispose(); };
+  }, [preloadKey]);
+  useEffect(() => { if (visible) preloadTick.current?.(); }, [visible]);
   /** 最近一次因页面/窗口失焦触发的收起时刻（避免点击工具栏图标时先 blur 收起再被 action.onClicked 反手重开） */
   const lastBlurCollapseAtRef = useRef(0);
   /** 页面卸载/刷新保护：F5 或导航刷新时会依次派发 beforeunload/pagehide/visibilitychange(hidden)，
@@ -559,7 +582,6 @@ export function App({ setHostPos, drainPending }: Props) {
     // 旧格式迁移（会话绑定由"整个标签页一个 sid"改为"按页面 URL 映射"）：同步跑在任何按页面解析
     // 会话之前（含下方 storage 监听的注册），老用户升级后当前页面照旧续原会话
     migrateMirrorSid();
-    initSelectionTracker(); // C4：跟踪页面非平凡选区（点击输入框后原选区会丢失）
     (async () => {
       // 挂载初始化整体 try/finally：任何一步存储异常（getSettings/getUiState reject 等）都在
       // finally 置锚点就绪（无锚点则默认位）——首帧隐藏的兜底必须稳，绝不允许球因存储故障永不出现
@@ -567,6 +589,7 @@ export function App({ setHostPos, drainPending }: Props) {
         void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
         const settings = await getLocalUiSettings();
         setShortcuts(resolvePanelShortcuts(settings.panelShortcuts));
+        setPageQuoteEnabled(settings.pageQuoteButton !== false);
         // perTab 须在 refreshSessions 前就位（ref 直写绕过 setState 异步，挂载解析即按正确模式走）
         perTabRef.current = settings.sessionPerTab;
         setPerTab(settings.sessionPerTab);
@@ -708,7 +731,7 @@ export function App({ setHostPos, drainPending }: Props) {
       // 偏好宽度）；面板位置按新有效宽度重新夹紧。与球位同原则：只纠正显示，不落盘——
       // panelW 偏好、ps.ui.panelWidth、镜像 w 都不被窄窗口的夹紧值污染
       if (window.innerWidth !== viewportWRef.current) setViewportW(window.innerWidth);
-      const w = Math.max(PANEL_MIN_W, Math.min(panelWRef.current, window.innerWidth - 16));
+      const w = panelDisplayWidth(panelWRef.current, window.innerWidth);
       if (panelPosRef.current) {
         const p = clampPanelPos(panelPosRef.current, w);
         if (p.x !== panelPosRef.current.x || p.y !== panelPosRef.current.y) {
@@ -734,6 +757,7 @@ export function App({ setHostPos, drainPending }: Props) {
    *  拖拽起点用当前显示宽度（effW）而非偏好宽度：窄视口收拢后从实际宽度起算，
    *  无死区；拖拽结果按用户显式选择落盘（即使等于原偏好） */
   function onResizePointerDown(e: preact.JSX.TargetedEvent<HTMLElement, PointerEvent>) {
+    if (window.innerWidth - 16 <= PANEL_MIN_W) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const el = e.currentTarget;
     const startX = e.clientX;
@@ -834,6 +858,7 @@ export function App({ setHostPos, drainPending }: Props) {
         getLocalUiSettings()
           .then((s) => {
             setShortcuts(resolvePanelShortcuts(s.panelShortcuts));
+            setPageQuoteEnabled(s.pageQuoteButton !== false);
             perTabRef.current = s.sessionPerTab;
             setPerTab(s.sessionPerTab);
           })
@@ -889,15 +914,16 @@ export function App({ setHostPos, drainPending }: Props) {
       }
       if (m?.type === 'ui.collapse') collapsePanelRef.current(true);
       if (m?.type === 'ui.show') show();
+      if (m?.type === 'ui.modelProfilesChanged' && visibleRef.current) void refreshModelInfo();
       if (m?.type === 'ui.newChat') void onSummonNewChat();
       if (m?.type === 'task.locate' || m?.type === 'ui.openReview') void locateTaskCard(m.taskId);
       if (m?.type === 'page.recapture') {
         // refresh_page：现场重抓当前页快照（captureStamp 同步执行、自带 STAMP_TEXT_LIMIT
-        // 截断；清单里有未过期的网页选中时按选中文字走，与发送同一规则）；提取失败
+        // 截断；主动重读页面时不获取输入框内尚未发送的引用）；提取失败
         // （mode failed/空正文）→ ok:false。return true 走异步 sendResponse
         setTimeout(() => {
           try {
-            const st = captureStamp(activeSelectionBody());
+            const st = captureStamp();
             sendResponse(st.mode === 'failed' || !st.text ? { ok: false } : { ok: true, ...st });
           } catch {
             sendResponse({ ok: false });
@@ -1028,7 +1054,7 @@ export function App({ setHostPos, drainPending }: Props) {
       // 未钉底：不拉动；但增量可能使内容变得可滚 → 刷新回底钮可见性
       syncPinnedState();
     }
-  }, [active?.messages.length, streamText, tasks, streaming]);
+  }, [active?.messages.length, streamText, streamActivity, tasks, streaming]);
 
   // U5b：阅读位置恢复——面板展开（收起重开 / 刷新后加载完会话）时回到上次读到的地方；
   // 无记录但有历史消息 → 默认定位到底部（最新回复）。须在 H1 跟随 effect 之后声明，
@@ -1208,7 +1234,7 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => {
     if (!visible) return;
     syncComposerHeight();
-  }, [visible, input, quoteDrafts, pageSelections, plusOpen, cmdForm]);
+  }, [visible, input, quoteDrafts, plusOpen, cmdForm]);
 
   useEffect(() => {
     if (!visible) return;
@@ -1459,12 +1485,22 @@ export function App({ setHostPos, drainPending }: Props) {
 
     const touchedComposerSeq = composerTouchedSeqRef.current;
     const touchedNoteSeq = noteEditTouchedSeqRef.current;
-    const saved = await getSessionDraft(targetSid);
+    let saved = await getSessionDraft(targetSid);
+    let inherited = false;
+    // 兼容升级前的空白草稿。旧版只保存主输入文字和回答引用，没有网页引用。
+    if (!targetSession && !saved && targetSid !== BLANK_DRAFT_SESSION_ID) {
+      const legacy = await getSessionDraft(BLANK_DRAFT_SESSION_ID);
+      if (legacy && !legacy.quotes?.some(isPageSelection)) {
+        saved = legacy;
+        inherited = true;
+      }
+    }
 
     if (seq !== draftLoadSeqRef.current) return { restoredNoteEdit: false };
     if (draftSidOf(activeRef.current) !== targetSid) return { restoredNoteEdit: false };
 
     if (composerTouchedSeqRef.current === touchedComposerSeq) {
+      legacyDraftRef.current = inherited ? targetSid : null;
       applyComposerDraft(saved?.composer ?? '', saved?.quotes ?? []);
     }
 
@@ -1943,42 +1979,35 @@ export function App({ setHostPos, drainPending }: Props) {
     portRef.current = null;
   }
 
-  /** 发送/快照共用的选中文字（E1/E6）：清单里未过期的网页选中条目（每条按各自加入时
-   *  记下的到期时刻过滤，见 pageSelectionExpiresRef）按加入先后空行连接、
-   *  超 STAMP_TEXT_LIMIT 截断（见 composeSelectionStampText）；没有可携带的选中文字返回
-   *  null（按整页走，E2）。 */
-  function activeSelectionBody(): SelectionStampBody | null {
-    return composeSelectionStampText(
-      dropExpiredQuotesAt(pageSelectionsRef.current, Date.now(), (q) => pageSelectionExpiresRef.current.get(q.id)).map((q) => q.text),
-      STAMP_TEXT_LIMIT,
-    );
-  }
 
-  async function ensureSession(selection?: SelectionStampBody | null): Promise<Session> {
+  async function ensureSession(stamp: PageStamp): Promise<Session> {
     if (activeRef.current) return activeRef.current;
-    const s = await createSession(captureStamp(selection));
+    const key = pageKey();
+    const s = await createSession(stamp);
     // 钉住规则：懒建首建即绑定本页面（perTab 关时照写，作"本页上次会话"记录，无害）
-    bindSidToPage(pageKey(), s.id);
+    bindSidToPage(key, s.id);
     return s;
   }
 
   async function send(text: string, fromComposer = false) {
     const q = text.trim();
-    // 携带的条目（E4）：回答引用（快捷指令发送不消费、不携带，现行）＋网页选中（主输入框
-    // 与快捷指令发送都携带）；显示顺序回答引用在前、网页选中在后（A4）
-    const draftQuotes = fromComposer ? quoteDraftRef.current : [];
-    const pageSels = dropExpiredQuotesAt(pageSelectionsRef.current, Date.now(), (q) => pageSelectionExpiresRef.current.get(q.id));
-    const quotes = [...draftQuotes, ...pageSels];
+    // 网页与回答引用均只随主动发送的草稿交付，快捷指令不消费草稿。
+    const quotes = fromComposer ? quoteDraftRef.current : [];
     if ((!q && !hasQuoteQuestion(quotes)) || streaming || sendingRef.current) return;
+    if (perTabRef.current && pageKey() !== pageKeyRef.current) {
+      showToast('err', '页面正在切换，请稍后再发送');
+      return;
+    }
     sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
     const fromDraftSid = activeDraftSidRef.current;
     const draftVersion = composerTouchedSeqRef.current;
     const clearDraft = fromComposer || !quoteDraftRef.current.length;
     try {
+      if (!await modelReady()) return;
       const wasBlank = activeRef.current == null;
-      const selBody = activeSelectionBody();
-      const session = await ensureSession(selBody);
+      const selBody = quoteSelectionBody(quotes, STAMP_TEXT_LIMIT);
       const stamp = captureStamp(selBody);
+      const session = await ensureSession(stamp);
       // R2：整页提问的正文搬入页面记录（ps.pages.<sessionId>，同文本复用旧记录），
       // 消息上的 stamp.text 置空、chars/truncated 保留；框选/失败邮戳照旧随消息走
       const record = pageRecordFromStamp(stamp);
@@ -2029,7 +2058,11 @@ export function App({ setHostPos, drainPending }: Props) {
           cancelComposerDraftTimer();
           activeDraftSidRef.current = session.id;
           lastLoadedDraftSidRef.current = session.id;
-          void setComposerDraft(BLANK_DRAFT_SESSION_ID, '', []);
+          if (legacyDraftRef.current === fromDraftSid) {
+            legacyDraftRef.current = null;
+            void setComposerDraft(BLANK_DRAFT_SESSION_ID, '', []);
+          }
+          void setComposerDraft(fromDraftSid, '', []);
           void setComposerDraft(session.id, inputRefValue.current, quoteDraftRef.current);
         }
       }
@@ -2041,11 +2074,34 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  /** 发起流式（send 与 原位编辑重生成共用）：占位已在会话记录里，接端口、订阅回调、发 chat.start */
-  async function beginStream(sessionId: string, updated: Session, mid: string) {
+  async function retryReply(failed: ChatMessage) {
+    const s = activeRef.current;
+    if (!s || !failed.mid || streaming || sendingRef.current || editingMsg) return;
+    sendingRef.current = true;
+    try {
+      if (!await modelReady()) return;
+      const result = await retryFailedReply(s.id, failed.mid);
+      if (!result) {
+        showToast('err', '会话已变化，请检查最新消息。');
+        await refreshSessions(false);
+        return;
+      }
+      await beginStream(s.id, result.session, result.mid, result.session.messages.at(-2)?.stamp);
+    } catch (error) {
+      showToast('err', error instanceof Error ? error.message : '重试失败，请稍后再试。');
+    } finally {
+      sendingRef.current = false;
+    }
+  }
+
+  /** 使用原始页面定位重试，防止切换页面后串用当前视频。 */
+  async function beginStream(sessionId: string, updated: Session, mid: string, retryStamp?: PageStamp) {
+    recoveryRef.current = {};
     setActive({ ...updated });
     pendingMidRef.current = mid;
     finishedRef.current = false;
+    activityRef.current = [];
+    setStreamActivity([]);
     accRef.current = '';
     searchRef.current = undefined;
     setSearchStage(null);
@@ -2069,7 +2125,24 @@ export function App({ setHostPos, drainPending }: Props) {
     portRef.current = port;
     let acc = '';
     port.onMessage.addListener((m: { type: string; text?: string; full?: string; note?: NoteCardData; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated' | 'interrupted'; incompleteDetail?: string; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; name?: string; search?: SearchTrace }) => {
+      if (pendingMidRef.current !== mid || portRef.current !== port || finishedRef.current) return;
+      if (m.type === 'chat.activity') {
+        const { index, step } = m as typeof m & { index: number; step: ChatActivity };
+        const next = activityRef.current.slice();
+        next[index] = step;
+        activityRef.current = next;
+        setStreamActivity(next);
+        return;
+      }
       if (m.search) searchRef.current = m.search;
+      if (m.type === 'tool.status' && (m.name === 'save_note' || m.name === 'convert_video_to_note')) {
+        recoveryRef.current.checkTaskBeforeRetry = true;
+      }
+      if (m.type === 'error') {
+        const issue = m as Pick<ChatMessage, 'modelIssue' | 'checkTaskBeforeRetry'>;
+        if (issue.modelIssue) recoveryRef.current.modelIssue = issue.modelIssue;
+        if (issue.checkTaskBeforeRetry) recoveryRef.current.checkTaskBeforeRetry = true;
+      }
       if (m.type === 'delta' && m.text) {
         acc += m.text;
         accRef.current = acc;
@@ -2098,14 +2171,15 @@ export function App({ setHostPos, drainPending }: Props) {
       }
     });
     port.onDisconnect.addListener(() => {
-      if (!finishedRef.current) {
+      if (pendingMidRef.current === mid && !finishedRef.current) {
         finishAssistant(mid, sessionId, acc, '连接已断开（service worker 重启或扩展更新）');
       }
     });
     // 发起：把含本轮用户消息的会话发给 SW（C1：pinnedSources 参与引用集计算；C5：字幕源始终进入；
     // sessionId+mid 供 SW 在页面关闭后续跑落盘——方案C 关页续答）；
     // pageCtx 为模型通道工具的执行依据（当前页是否 B 站视频页、标题、地址、分 P 号）
-    const ref = parseBiliUrl(pageUrlRef.current);
+    const sourceUrl = retryStamp?.url || pageUrlRef.current;
+    const ref = parseBiliUrl(sourceUrl);
     // E1：分 P 号（?p= 参数，parseBiliUrl 已解析）随 bili 定位带给 SW，转笔记/引入字幕按分 P 命中 cid
     const bili = ref
       ? { bvid: ref.bvid, aid: ref.aid, epId: ref.epId, seasonId: ref.seasonId, page: ref.page }
@@ -2121,14 +2195,15 @@ export function App({ setHostPos, drainPending }: Props) {
         sessionId,
         mid,
         pageCtx: {
-          isBili: isBiliWatchUrl(pageUrlRef.current) && !!ref,
+          isBili: isBiliWatchUrl(sourceUrl) && !!ref,
           ...(bili ? { bili } : {}),
-          title: ref ? biliPageTitle() || document.title : document.title,
-          url: location.href,
+          title: retryStamp?.title || (ref ? biliPageTitle() || document.title : document.title),
+          url: retryStamp?.url || location.href,
+          skipLivePage: !!retryStamp && location.href !== retryStamp.url,
         },
       });
     } catch {
-      await finishAssistant(mid, sessionId, '', '连接已断开，请编辑问题后重试');
+      await finishAssistant(mid, sessionId, '', '连接已断开，请重试。');
     }
   }
 
@@ -2170,9 +2245,10 @@ export function App({ setHostPos, drainPending }: Props) {
       ts: Date.now(),
       mid,
       ...(note ? { note } : {}),
-      ...(error ? { error } : {}),
+      ...(error ? { error, ...recoveryRef.current } : {}),
       ...(!error && incomplete ? { incomplete } : {}),
       ...(!error && incompleteDetail ? { incompleteDetail } : {}),
+      ...finalActivity(activityRef.current),
       ...(searchRef.current ? { search: searchRef.current } : {}),
     };
     const updated = await replaceMessageByMid(sessionId, mid, aiMsg).catch(() => null);
@@ -2235,7 +2311,6 @@ export function App({ setHostPos, drainPending }: Props) {
     const ui = await getUiState().catch(() => null);
     if (after.length === 0 || ui?.editNoConfirm) {
       const d = draft;
-      setEditingMsg(null);
       await doEditRegenerate(index, d);
       return;
     }
@@ -2246,7 +2321,6 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!editConfirm) return;
     const { index, draft, noRemind } = editConfirm;
     setEditConfirm(null);
-    setEditingMsg(null);
     if (noRemind) void setUiState({ editNoConfirm: true }); // 记住"不再提醒"
     void doEditRegenerate(index, draft);
   }
@@ -2256,12 +2330,14 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!s || streaming || sendingRef.current) return; // 流式中编辑入口已禁，双保险
     sendingRef.current = true;
     try {
+      if (!await modelReady()) return;
       const r = await editUserMessageAndRegenerate(s.id, index, draft);
       if (!r) {
         showToast('err', '编辑失败：会话已变化，请重试');
         await refreshSessions(false);
         return;
       }
+      setEditingMsg(null);
       await beginStream(s.id, r.session, r.mid);
     } finally {
       sendingRef.current = false;
@@ -2304,7 +2380,7 @@ export function App({ setHostPos, drainPending }: Props) {
     setCmdForm(false);
     setMenuOpen(false);
     setLayer(null);
-    const s = await createSession(captureStamp(activeSelectionBody()));
+    const s = await createSession(captureStamp());
     await refreshSessions(false);
     activeRef.current = s;
     setActive(s);
@@ -2360,7 +2436,7 @@ export function App({ setHostPos, drainPending }: Props) {
    *  - 停流必须等：finishAssistant 末尾 setActive(旧会话)，不等它落地就切，旧会话会被设回当前
    *   （onSwitch 用的 settlePendingStream 发后不管，这里不能用）；
    *  - 列表先取：取列表与收尾同帧提交，不出现"旧会话收尾帧 → 新会话"的中间帧。
-   *  目标会话与当前相同（同一会话绑在多个页面上，或两边都是空白）不算切换：不停止生成、不清卡片，
+   *  目标会话与当前相同（同一会话绑在多个页面上）不算切换：不停止生成、不清卡片，
    *  只推进基线。提交前复核，任一不成立即本轮作废、不推进 pageKeyRef，下个 tick 重试：
    *  - 发送在途（send 的建会话／落盘 await 中，尚未进入流式）：此刻切走，随后 beginStream 的
    *    setActive 会把旧会话设回当前；
@@ -2378,8 +2454,8 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     const bound = sidForPage(readUiMirror(), newKey);
     const target = bound ? list.find((s) => s.id === bound) ?? null : null;
-    if ((target?.id ?? null) === (activeRef.current?.id ?? null)) {
-      if (bound && !target) bindSidToPage(newKey, undefined); // 指向已删会话的失效绑定 → 清掉
+    // 两页均无会话时，仍需切换未发送的草稿，避免 SPA 换页把旧选段带到新页。
+    if (target && target.id === activeRef.current?.id) {
       pageKeyRef.current = newKey;
       return;
     }
@@ -2565,11 +2641,25 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   // ---- 输入区模型切换入口（本轮）----
-  /** 经 background 取配置列表（脱敏回执）；SW 未就绪/异常时静默保留旧值（按钮仍可重试） */
-  function refreshModelInfo(): void {
-    void chrome.runtime.sendMessage({ type: 'modelProfiles.list' }).then((r) => {
-      if (r?.ok) setModelInfo({ profiles: r.profiles ?? [], activeId: r.activeId });
-    }).catch(() => undefined);
+  function openModelSettings(profileId?: string) {
+    void chrome.runtime.sendMessage({type: 'open.modelSettings', profileId}).catch(() => showToast('err', '打开设置失败，请刷新后重试。'));
+  }
+
+  async function refreshModelInfo(): Promise<PanelModelInfo | null> {
+    const request = ++modelRequest.current;
+    try {
+      const info = await chrome.runtime.sendMessage({ type: 'modelProfiles.list' });
+      if (!info?.ok) return null;
+      if (request === modelRequest.current) setModelInfo(info);
+      return info;
+    } catch { return null; }
+  }
+
+  async function modelReady() {
+    const info = await refreshModelInfo();
+    if (!info) showToast('err', '无法读取模型配置，请刷新页面后重试。');
+    else if (info.blocked) showToast('err', modelHints[info.blocked]);
+    return !!info && !info.blocked;
   }
 
   /** 切换当前使用配置：background 写 activeId 并把 ps.settings 对齐到该配置。
@@ -2585,7 +2675,7 @@ export function App({ setHostPos, drainPending }: Props) {
         return;
       }
       // 用回执即时更新按钮文字（不等下一次刷新）
-      setModelInfo((m) => (m ? { ...m, activeId: p.id } : m));
+      await refreshModelInfo();
       setModelMenuOpen(false);
       modelBtnRef.current?.focus();
       showToast('ok', `已切换到「${p.name}」`);
@@ -3014,7 +3104,7 @@ export function App({ setHostPos, drainPending }: Props) {
       const items = Array.from(
         panelRef.current?.querySelectorAll<HTMLElement>('[role=menuitemradio]') ?? [],
       );
-      const i = items.indexOf(document.activeElement as HTMLElement);
+      const i = items.findIndex(item => item.matches(':focus'));
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -3065,7 +3155,20 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // 面板展开时刷新模型入口数据（设置页的修改/切换/同步可能发生在浮窗收起期间）
   useEffect(() => {
-    if (visible) refreshModelInfo();
+    if (!visible) return;
+    const reload = () => { if (!document.hidden) void refreshModelInfo(); };
+    reload();
+    window.addEventListener('focus', reload);
+    document.addEventListener('visibilitychange', reload);
+    const onProfilesChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area === 'local' && Object.keys(changes).some(key => key.startsWith('ps.modelProfile'))) void refreshModelInfo();
+    };
+    chrome.storage.onChanged.addListener(onProfilesChanged);
+    return () => {
+      window.removeEventListener('focus', reload);
+      document.removeEventListener('visibilitychange', reload);
+      chrome.storage.onChanged.removeListener(onProfilesChanged);
+    };
   }, [visible]);
   useEffect(() => {
     if (layer) layerRef.current?.focus({ preventScroll: true });
@@ -3174,9 +3277,12 @@ export function App({ setHostPos, drainPending }: Props) {
     return null;
   }
 
+  const pageButton = sessionsReady && pageQuoteEnabled && !askConfirm && !editConfirm && !cmdForm
+    ? <PageQuoteButton key={pageUrl} onAsk={askFromPage} /> : null;
   if (!visible) {
     return (
       <>
+        {pageButton}
         <button
           class={`launcher${ballActive ? ' is-generating' : ''}`}
           ref={launcherRef}
@@ -3258,6 +3364,7 @@ export function App({ setHostPos, drainPending }: Props) {
         <span class="answer-dot" />
         <span>书童</span>
       </div>
+      <ChatProgress steps={streamActivity} live />
       {/* 正文四态：①无正文无状态=占位「思考中…」②无正文有状态=占位「{状态}…」③有正文有状态=正文下方
           追加状态行（状态结束随 stream.reset/tool.status done 移除）④有正文无状态=只有正文。
           有状态行时不再挂打字光标（.stream-cursor 的伪元素会落到状态行下方，且此时并未在出字） */}
@@ -3441,6 +3548,7 @@ export function App({ setHostPos, drainPending }: Props) {
             <span class="answer-dot" />
             <span>书童</span>
           </div>
+          <ChatProgress key={m.mid} steps={m.activity} />
           {hasText && (
             <>
               <div class="answer-content note-card-text" data-testid="note-card-text" data-quote-source="" data-source-mid={m.mid} dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
@@ -3494,6 +3602,7 @@ export function App({ setHostPos, drainPending }: Props) {
           <span class="answer-dot" />
           <span>书童</span>
         </div>
+        <ChatProgress key={m.mid} steps={m.activity} />
         {m.content ? (
           <div
             class="answer-content"
@@ -3505,7 +3614,23 @@ export function App({ setHostPos, drainPending }: Props) {
             <span style="color:var(--ps-text-secondary)">（未生成内容）</span>
           </div>
         ) : null}
-        {m.error && <div class="answer-error" data-testid="answer-error">{m.error}</div>}
+        {m.error && <div class="answer-error" data-testid="answer-error">
+          {m.error}
+          <div class="model-help-actions">
+            {m.checkTaskBeforeRetry ? <span>操作可能已执行，请先核对笔记或后台任务。</span>
+              : m.mid && active?.messages[i - 1]?.role === 'user' && !m.archived &&
+                (i === active.messages.length - 1 ?
+                  <button class="text-button" data-testid="btn-retry-reply" disabled={streaming || !!editingMsg || !!modelInfo?.blocked}
+                    onClick={() => void retryReply(m)}>重试</button>
+                  : <button class="text-button" disabled={streaming || !!editingMsg}
+                      onClick={() => {
+                        setEditingMsg({index: i - 1, draft: active.messages[i - 1].content});
+                        requestAnimationFrame(() => panelRef.current?.querySelector<HTMLTextAreaElement>(`#message-edit-${i - 1}`)?.focus());
+                      }}>编辑原问题</button>)}
+            {m.modelIssue && <button class="text-button" data-testid="btn-error-model-settings"
+              onClick={() => openModelSettings(m.modelIssue?.profileId)}>去设置</button>}
+          </div>
+        </div>}
         {renderReplySources(m, cite)}
         {m.incomplete && !m.error && (
           <div class={`incomplete-badge ${m.incomplete}`} data-testid={`badge-incomplete-${m.incomplete}`}>
@@ -3637,6 +3762,8 @@ export function App({ setHostPos, drainPending }: Props) {
   // ---- 渲染 ----
 
   return (
+    <>
+    {pageButton}
     <div
       class="panel"
       ref={panelRef}
@@ -3751,13 +3878,7 @@ export function App({ setHostPos, drainPending }: Props) {
           anchor={quoteEditor.anchor}
           panel={panelRef.current}
           onQuestion={(question) => {
-            const target = allComposerQuotes.find((q) => q.id === quoteEditor.id);
-            if (target && isPageSelection(target)) {
-              // 网页选中条目的追问：条目在内容脚本内存里（不写会话草稿），就地更新
-              setPageSelections((prev) => prev.map((q) => (q.id === quoteEditor.id ? { ...q, question } : q)));
-            } else {
-              onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === quoteEditor.id ? { ...quote, question } : quote));
-            }
+            onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === quoteEditor.id ? { ...quote, question } : quote));
           }}
           onClose={() => { setQuoteEditor(null); inputRef.current?.focus({ preventScroll: true }); }}
           onDismiss={() => setQuoteEditor(null)}
@@ -3959,21 +4080,20 @@ export function App({ setHostPos, drainPending }: Props) {
               </div>
             </div>
           )}
+          {modelInfo?.blocked && <div class="model-help" role="status" data-testid="model-help">
+            <span>{modelHints[modelInfo.blocked]}</span>
+            {modelInfo.blocked === 'choose' ?
+              <button class="text-button" onClick={() => modelBtnRef.current?.click()}>选择模型 →</button>
+              : <button class="text-button" onClick={() => openModelSettings(modelInfo.activeId)}>
+                {modelInfo.blocked === 'missing' ? '去配置模型 →' : '去设置 →'}
+              </button>}
+          </div>}
           <div class="composer-box">
             <ComposerQuoteFollowups
               key={active?.id ?? BLANK_DRAFT_SESSION_ID}
               quotes={allComposerQuotes}
               onRemove={(id) => {
-                const removed = allComposerQuotes.find((quote) => quote.id === id);
-                if (removed && isPageSelection(removed)) {
-                  // B4：网页选中条目移除时同时清掉网页上当前的选区高亮（现行「取消」的做法），
-                  // 避免一松开鼠标又被加回来；条目在内存清单里就地移除（连同其到期时刻）
-                  clearLiveSelection();
-                  pageSelectionExpiresRef.current.delete(id);
-                  setPageSelections((prev) => prev.filter((quote) => quote.id !== id));
-                } else {
-                  onComposerInput(inputRefValue.current, quoteDraftRef.current.filter((quote) => quote.id !== id));
-                }
+                onComposerInput(inputRefValue.current, quoteDraftRef.current.filter((quote) => quote.id !== id));
                 if (quoteEditor?.id === id) setQuoteEditor(null);
                 // B4：移除最后一条后胶囊消失、焦点回主输入框（现行）
                 if (allComposerQuotes.length === 1) inputRef.current?.focus({ preventScroll: true });
@@ -4036,7 +4156,7 @@ export function App({ setHostPos, drainPending }: Props) {
                   activeModelEntry
                     ? `当前模型：${activeModelEntry.model}（配置「${activeModelEntry.name}」），点击切换`
                     : modelInfo
-                      ? '未配置模型，点击打开设置'
+                      ? modelInfo.profiles.length ? '选择模型' : '点击打开模型设置'
                       : '正在读取模型配置'
                 }
                 aria-haspopup="menu"
@@ -4046,13 +4166,13 @@ export function App({ setHostPos, drainPending }: Props) {
                   activeModelEntry
                     ? `${activeModelEntry.name} · ${activeModelEntry.provider} · ${activeModelEntry.model}`
                     : modelInfo
-                      ? '未配置模型：点击打开设置页「AI 模型」分类'
+                      ? modelInfo.profiles.length ? '选择模型' : '点击打开设置页「AI 模型」分类'
                       : '正在读取模型配置…'
                 }
                 style={{ maxWidth: '46%', minWidth: 0, flex: 'none', marginRight: '2px' }}
                 onClick={() => {
                   if (modelInfo && modelInfo.profiles.length === 0) {
-                    openSettings(); // 无配置：引导打开设置页（默认落在 AI 模型分类）
+                    openModelSettings();
                     return;
                   }
                   refreshModelInfo(); // 打开前取最新列表（设置页可能刚改过）
@@ -4063,7 +4183,8 @@ export function App({ setHostPos, drainPending }: Props) {
                 {/* 需求裁决：主文本显示模型名（用户据此知道当前用的什么模型；配置名相同的
                     区分在菜单里完成）。配置名/厂家完整信息保留在 title；旧数据模型名为空
                     时回退显示配置名 */}
-                <span>{activeModelEntry ? (activeModelEntry.model || activeModelEntry.name) : modelInfo ? '未配置模型' : '当前模型…'}</span>
+                <span>{activeModelEntry ? (activeModelEntry.model || activeModelEntry.name) :
+                  modelInfo ? modelInfo.legacyModel || (modelInfo.profiles.length ? '选择模型' : '未配置模型') : '当前模型…'}</span>
                 <Icon name="down" size={10} />
               </button>
               <button
@@ -4071,7 +4192,7 @@ export function App({ setHostPos, drainPending }: Props) {
                 data-testid={streaming ? 'btn-stop' : 'btn-send'}
                 aria-label={streaming ? '停止生成' : '发送问题'}
                 title={streaming ? '停止生成（保留已生成部分）' : '发送问题'}
-                disabled={!streaming && !input.trim() && !hasQuoteQuestion(allComposerQuotes)}
+                disabled={!streaming && (!!modelInfo?.blocked || (!input.trim() && !hasQuoteQuestion(allComposerQuotes)))}
                 onClick={() => (streaming ? onStopStreaming() : void send(input, true))}
               >
                 <Icon name={streaming ? 'stop' : 'up'} size={17} />
@@ -4686,6 +4807,7 @@ export function App({ setHostPos, drainPending }: Props) {
         </div>
       )}
     </div>
+    </>
   );
 }
 

@@ -26,17 +26,24 @@ export function beginBiliFeedbackRead(): void {
   lastNavFailure = null;
 }
 
+// 弹幕与评论并行预加载或提问时，共享正在进行的签名信息请求。
+let navInFlight: ReturnType<typeof requestNav> | undefined;
+function fetchNav() {
+  return navInFlight ??= requestNav().finally(() => { navInFlight = undefined; });
+}
+
 /** 请求一次 nav 接口：刷新签名密钥缓存并返回本次登录态（未知时为 null）。
  *  登录态仅在已登录时随密钥缓存（未登录不缓存，调用方每次读取重新确认，登录后即可发现）。 */
-async function fetchNav(): Promise<{ key: string; login: boolean | null }> {
+async function requestNav(): Promise<{ key: string; login: boolean | null; account?: number }> {
   if (lastNavFailure && Date.now() - lastNavFailure.at < NAV_FAILURE_REUSE_MS) throw lastNavFailure.error;
   try {
     const r = await fetch('https://api.bilibili.com/x/web-interface/nav', {
       credentials: 'include',
+      signal: AbortSignal.timeout(10_000),
     });
     const j = (await r.json()) as {
       code: number;
-      data?: { isLogin?: unknown; wbi_img?: { img_url?: string; sub_url?: string } };
+      data?: { isLogin?: unknown; mid?: number; wbi_img?: { img_url?: string; sub_url?: string } };
     };
     const img = (j.data?.wbi_img?.img_url ?? '').split('/').pop()?.split('.')[0] ?? '';
     const sub = (j.data?.wbi_img?.sub_url ?? '').split('/').pop()?.split('.')[0] ?? '';
@@ -46,7 +53,7 @@ async function fetchNav(): Promise<{ key: string; login: boolean | null }> {
     const login = j.data?.isLogin === true ? true : j.data?.isLogin === false ? false : null;
     cached = { key, at: Date.now(), ...(login === true ? { login: true } : {}) };
     lastNavFailure = null;
-    return { key, login };
+    return { key, login, account: j.data?.mid };
   } catch (error) {
     lastNavFailure = { at: Date.now(), error };
     throw error;
@@ -80,6 +87,20 @@ export async function ensureBiliLoginState(): Promise<boolean | null> {
     return (await fetchNav()).login;
   } catch {
     return null;
+  }
+}
+
+/** 缓存命中前重新确认当前账号，不能沿用签名密钥的 30 分钟登录态，
+ *  否则登录/退出后会把另一种可读范围的缓存误报为「已读全」。 */
+export async function commentAccess(useCache: boolean): Promise<{ login: boolean | null; scope?: string }> {
+  if (!useCache) return { login: await ensureBiliLoginState() };
+  try {
+    const { login, account } = await fetchNav();
+    if (login === false) return { login, scope: 'guest' };
+    if (login && account && Number.isSafeInteger(account)) return { login, scope: 'member-' + account };
+    return { login };
+  } catch {
+    return { login: null };
   }
 }
 

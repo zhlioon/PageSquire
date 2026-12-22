@@ -245,7 +245,8 @@ try {
       }
     }
   });
-  await sleep(400);
+  await page.getByTestId('btn-page-quote').click();
+  await page.getByTestId('quote-question').press('Enter');
   const prev4 = await latestAssistant();
   await ask('针对选区提问 MRKSEL');
   await waitReply(prev4);

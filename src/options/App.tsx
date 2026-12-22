@@ -264,7 +264,8 @@ function DataScope() {
     <div class="data-scope" data-testid="data-scope">
       <b>数据发送范围</b>
       <ul>
-        <li>网页问答：把当前页面的<b>标题、URL、正文摘录</b>（或你选中的文本）与<b>本会话对话历史</b>发送给你配置的 LLM 服务生成回答；</li>
+        <li>网页问答会将当前页面的<b>标题、URL、正文摘录</b>或你主动加入的引用与<b>本会话对话历史</b>发送给你配置的 LLM 服务。</li>
+        <li>在前台 B 站普通视频页展开面板或累计播放满 60 秒，书童会自动向 B 站预加载弹幕和评论，临时缓存在本机。预加载不调用模型，提问时按需发送相关原文或摘要给模型。</li>
         <li>B 站转笔记：把<b>视频标题与字幕全文</b>发送给 LLM 服务整理为笔记卡片；</li>
         <li>API Key 用于向配置的模型服务鉴权；启用模型配置同步时由浏览器提供同步服务；</li>
         <li>笔记写入仅经本机 127.0.0.1 的 Obsidian Local REST API，不经外网。</li>
@@ -354,6 +355,10 @@ export function App() {
   const [syncPendingConsent, setSyncPendingConsent] = useState(false);
   const [modelNotice, setModelNotice] = useState('');
   const [deletingProfileId, setDeletingProfileId] = useState('');
+  const [replacementId, setReplacementId] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [modelLink, setModelLink] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState('');
   const [verify, setVerify] = useState<VerifyState>({});
   const [wizardStep, setWizardStep] = useState(0); // 0=常规页 1/2/3=向导步骤
@@ -449,7 +454,9 @@ export function App() {
       }
       setVerify(await getVerifyState());
       // 恢复到草稿记录的步骤（无草稿或异常值回第①步；第②③步通过时各留一条步骤记录）
-      if (enteringWizard) setWizardStep(wizardStepFromDraft(draft));
+      const target = new URLSearchParams(location.search).get('model');
+      if (enteringWizard) setWizardStep(target === null ? wizardStepFromDraft(draft) : 1);
+      setModelLink(target);
     })();
   }, []);
 
@@ -479,6 +486,21 @@ export function App() {
   // 向导态（步骤①②）草稿已自动暂存，关闭页面不存在「未保存」丢失风险：dirty 恒 false，
   // 不触发 beforeunload 警示（本轮）；常规页（wizardStep=0）的脏判定语义不变
   const dirty = wizardStep === 0 && !!s && (JSON.stringify(s) !== snapshot || (profileId !== '' && profileName !== (profileOriginal?.name ?? '')) || syncModels !== storedSyncModels || syncPendingConsent);
+  useEffect(() => {
+    if (modelLink === null || !s) return;
+    setModelLink(null);
+    const target = profiles.find(p => p.id === modelLink);
+    if (wizardStep) {
+      // 向导保留已填写的字段；修复已启用模型时可进入常规编辑页，避免重复创建配置。
+      if (target && !s.llmApiKey && !s.llmBaseUrl && !s.llmModel) {
+        setWizardStep(0);
+        editProfile(target);
+      } else setTimeout(() => focusModelForm('preset'), 0);
+    } else if (target && !dirty) editProfile(target);
+    else if (dirty) setModelNotice('已保留尚未保存的修改。请先完成当前编辑，再选择要修改的模型。');
+    else if (modelLink) setModelNotice('该模型配置已删除，请选择其他配置或添加新配置。');
+    else setTimeout(() => focusModelForm('preset'), 0);
+  }, [modelLink, s]);
   /** 显式编辑（本轮）：表单处于「新建且未填任何 AI 字段」状态。
    *  用于：空表单点测试的守卫、保存时保留 ps.settings 既有 AI 字段（空表单语义是
    *  “未在编辑 AI 配置”，不是“清除 AI 配置”）、验证 chip 的空态展示 */
@@ -491,14 +513,14 @@ export function App() {
       // 新建/编辑态）；当前使用配置被其他设备删除时就地提示
       void getModelProfiles().then(state => {
         setProfiles(state.profiles); setActiveProfileId(state.activeId);
-        if (!state.activeId && state.profiles.length > 0) {
+        if (activeProfileId && !state.activeId && state.profiles.length > 0) {
           setModelNotice('当前使用的模型配置已从其他设备删除，请在卡片上重新选择。');
         }
       }).catch(() => undefined);
     };
     chrome.storage.onChanged.addListener(listener);
     return () => chrome.storage.onChanged.removeListener(listener);
-  }, []);
+  }, [activeProfileId]);
 
   // F3：未保存时关闭页面前警示
   useEffect(() => {
@@ -738,15 +760,25 @@ export function App() {
   }
 
   async function removeProfile(p: ModelProfile) {
-    const currentActiveBeforeDelete = activeProfileId;
+    if (deleteBusy) return;
+    const replacement = activeProfileId === p.id ? profiles.find(item => item.id === replacementId) : undefined;
+    setDeleteBusy(true);
+    setDeleteError('');
     try {
-      await deleteModelProfile(p.id);
-      // 显式编辑（本轮）：删除不再改写表单；使用状态由 refreshProfiles 刷新
-      // （删掉的是使用中配置时 deleteModelProfile 清 activeId，getSettings 派生为未配置态）
+      if (replacement) {
+        const origin = llmOrigin(replacement.baseUrl);
+        if (!origin || (origin !== 'http://127.0.0.1' &&
+            !await chrome.permissions.contains({ origins: [origin + '/*'] }) &&
+            !await chrome.permissions.request({ origins: [origin + '/*'] }))) {
+          throw new Error('无法访问替代模型，请授权或选择其他配置。');
+        }
+      }
+      await deleteModelProfile(p.id, replacement?.id);
       await refreshProfiles();
-      setModelNotice(p.id === currentActiveBeforeDelete ? '配置已删除，请在卡片上选择其他配置。' : '配置已删除');
+      setModelNotice(replacement ? `配置已删除，已切换到「${replacement.name}」。` : '配置已删除');
       setDeletingProfileId('');
-    } catch (e) { setModelNotice(`删除失败：${e instanceof Error ? e.message : String(e)}`); }
+    } catch (e) { setDeleteError(`删除失败：${e instanceof Error ? e.message : String(e)}`); }
+    finally { setDeleteBusy(false); }
   }
 
   function changeModelSync(enabled: boolean) { setSyncModels(enabled); }
@@ -1367,6 +1399,7 @@ export function App() {
   const shownProfiles = showAllProfiles || profiles.length <= 3 ? profiles : collapsedShown;
   // r7：删除确认弹层的目标配置（列表刷新后 id 失效时为 undefined，弹层不渲染）
   const deletingProfile = profiles.find((p) => p.id === deletingProfileId);
+  const alternatives = deletingProfile && deletingProfileId === activeProfileId ? profiles.filter(p => p.id !== deletingProfileId) : [];
   const badgeStyle = {
     background: 'var(--ps-status-success-surface)',
     color: 'var(--ps-status-success-strong)',
@@ -1591,7 +1624,11 @@ export function App() {
                         {cardAction('编辑', 'profile-edit', () => withDirtyGuard(() => editProfile(p), `编辑「${p.name}」`))}
                         {/* r7：删除确认移入确认弹层（DESIGN.md 第 6 节）——卡片内只留「删除」入口，
                             确认交互在弹层完成（inline 确认组在 390 窄窗会把卡片挤坏，见 6.1） */}
-                        {cardAction('删除', 'profile-delete', () => setDeletingProfileId(p.id))}
+                        {cardAction('删除', 'profile-delete', () => {
+                          setDeleteError('');
+                          setReplacementId(profiles.find(item => item.id !== p.id)?.id ?? '');
+                          setDeletingProfileId(p.id);
+                        })}
                       </div>
                     </div>
                     {/* 本轮：卡片测试结果就地显示（文字为主颜色为辅；保存/修改后清除旧结果） */}
@@ -1722,6 +1759,14 @@ export function App() {
                 onChange={(v) => patchField('sessionPerTab', v)}
               />
               <ToggleRow
+                id="setting-pageQuoteButton"
+                label="网页划选追问"
+                desc="选中网页文字时显示书童图标，点击后加入引用并编辑追问。"
+                testid="page-quote-button"
+                checked={s.pageQuoteButton !== false}
+                onChange={(v) => patchField('pageQuoteButton', v)}
+              />
+              <ToggleRow
                 id="setting-autoExpand"
                 label="切换页面后自动展开"
                 desc="默认关闭。关闭时由你主动唤出，减少对浏览的打扰。"
@@ -1790,23 +1835,33 @@ export function App() {
           class="confirm-overlay fixed"
           data-testid="delete-confirm"
           onKeyDown={(e) => {
-            if (e.key === 'Escape') setDeletingProfileId('');
+            if (e.key === 'Escape' && !deleteBusy) setDeletingProfileId('');
           }}
         >
           <div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="delete-confirm-title">
             <h2 id="delete-confirm-title">删除这份模型配置？</h2>
             <p data-testid="delete-confirm-desc">
               将删除「{deletingProfile.name}」（{deletingProfile.model || '未填模型名'}）。{syncModels ? '删除会同步到其他设备。' : '仅删除本机配置。'}
-              {activeProfileId === deletingProfile.id ? '该配置正在使用，删除后需要重新选择。' : ''}
+              {activeProfileId === deletingProfile.id && (alternatives.length ? '该配置正在使用，删除后将切换到下方选定的模型。' : '删除后需要配置模型才能继续提问。')}
             </p>
+            {alternatives.length > 0 && (
+              <label class="form-label">删除后使用
+                <select class="field" data-testid="profile-replacement" value={replacementId}
+                  onChange={e => setReplacementId(e.currentTarget.value)} disabled={deleteBusy}>
+                  {alternatives.map(p => <option key={p.id} value={p.id}>{p.name} · {p.model}</option>)}
+                </select>
+              </label>
+            )}
+            {deleteError && <p role="alert" style={{color:'var(--ps-status-error-text)'}}>{deleteError}</p>}
             <div>
-              <button class="secondary" autoFocus data-testid="profile-delete-cancel" onClick={() => setDeletingProfileId('')}>
+              <button class="secondary" autoFocus disabled={deleteBusy} data-testid="profile-delete-cancel" onClick={() => setDeletingProfileId('')}>
                 取消
               </button>
               <button
                 type="button"
                 class="btn-danger"
                 data-testid="profile-delete-confirm"
+                disabled={deleteBusy || (alternatives.length > 0 && !alternatives.some(p => p.id === replacementId))}
                 onClick={() => withDirtyGuard(() => void removeProfile(deletingProfile), `删除「${deletingProfile.name}」（${deletingProfile.model || '未填模型名'}）`)}
               >
                 删除

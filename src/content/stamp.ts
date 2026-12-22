@@ -5,7 +5,7 @@
 // B 站观看页正文取焦点视频内容（标题/UP/简介），播放清单不进正文（见 biliFocusBodyText）。
 import { Readability } from '@mozilla/readability';
 import type { BiliStampState, PageSourceRecord, PageStamp, PageStampStructure } from '../shared/types';
-import { STAMP_TEXT_LIMIT, SELECTION_TTL_MS } from '../shared/constants';
+import { STAMP_TEXT_LIMIT } from '../shared/constants';
 import { clampText } from '../shared/util';
 import type { SelectionStampBody } from '../shared/quote-followups';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
@@ -90,123 +90,50 @@ function isPanelSelection(sel: Selection | null): boolean {
   return nodeUnderRoot(range.startContainer, root) && nodeUnderRoot(range.endContainer, root);
 }
 
-// ===== 网页选区「落定」跟踪（A1/A2）=====
-// stamp.ts 不再保存「最近一次选区」：只判定选区何时落定并通知 App，由 App 把落定的
-// 选中文字加入「引用」清单（内容脚本内存，按标签页保存，含 TTL）。captureStamp 改为
-// 由调用方显式传入选中文字（没有 = 整页），所有读选中文字的地方口径一致地走清单。
-
-type SelectionSettledListener = (text: string) => void;
-
-const settledListeners = new Set<SelectionSettledListener>();
-/** 按住拖选进行中（pointerdown → pointerup）：期间 selectionchange 不落定，松开时一次落定 */
-let pointerHeld = false;
-/** 非按住方式（键盘 Shift+方向键、网页脚本设置选区）：选区停止变化 300ms 后落定 */
-const SETTLE_DEBOUNCE_MS = 300;
-let settleTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** 当前的网页选区文字：面板内划选（C1）、复制兜底的临时选区（C2）不算；
- *  去首尾空白后为空的选区不算（C3），其余任意长度都算（C4 宿主页输入框划选维持现状）。
- *  注意不得按 isCollapsed/rangeCount 提前排除：宿主页 textarea/input 内的划选不进
- *  document 选区模型（Selection 对象是折叠的），但 String(sel) 仍返回控件内选区文字
- *  （Chrome 兼容行为，现行框选依赖它）；点击清空选区时 String(sel) 为空串，由 C3 兜住。 */
-function pageSelectionText(): string | null {
+/** 只在需要显示按钮时读取位置。禁止把面板自身、密码及复制兜底的选区当成网页选段。 */
+export function pageQuoteCandidate() {
+  if (Date.now() < suppressTrackUntil) return null;
   const sel = window.getSelection();
-  if (!sel) return null;
-  if (isPanelSelection(sel) || insideCopyHelper(sel.anchorNode) || insideCopyHelper(sel.focusNode)) return null;
+  if (!sel || isPanelSelection(sel) || insideCopyHelper(sel.anchorNode) || insideCopyHelper(sel.focusNode)) return null;
+  const field = document.activeElement;
+  const inField = field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement;
+  if (inField && (field.type === 'password' || insideCopyHelper(field))) return null;
   const text = String(sel).trim();
-  return text || null;
-}
-
-/** 以此刻的网页选区落定一次：清掉挂起的 debounce，通知全部订阅者（空选区不通知）。 */
-function settleCurrentSelection(): void {
-  if (settleTimer) {
-    clearTimeout(settleTimer);
-    settleTimer = null;
+  if (!text) return null;
+  // 文本框内部选区没有 Range，用控件边界避让。普通选区沿首尾可见行定位。
+  const rects = inField ? [field.getBoundingClientRect()] : sel.rangeCount ? [...sel.getRangeAt(0).getClientRects()] : [];
+  const rows = rects.filter(r => r.width && r.height && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth);
+  if (!rows.length) return null;
+  const size = 24, gap = 8;
+  const hostRect = document.getElementById(HOST_ID)?.getBoundingClientRect();
+  const overlaps = (x: number, y: number, r: DOMRect) =>
+    x < r.right && x + size > r.left && y < r.bottom && y + size > r.top;
+  // 段落内优先利用行尾和段落空隙，避免把入口放到紧接选区的下一个字上。
+  // 超长正文不再额外枚举整段字形，仅使用已取得的选区矩形。
+  const context = sel.focusNode?.parentElement;
+  let nearby: DOMRect[] = [];
+  if (!inField && context && (context.textContent?.length ?? 0) < 8000) {
+    const range = document.createRange();
+    range.selectNodeContents(context);
+    nearby = [...range.getClientRects()];
   }
-  if (Date.now() < suppressTrackUntil) return; // 复制兜底等书童自身动作的屏蔽窗
-  const text = pageSelectionText();
-  if (!text) return;
-  for (const l of settledListeners) l(text);
-}
-
-/** 非按住方式：选区停止变化 300ms 后落定（每次 selectionchange 重置计时）。 */
-function scheduleSettle(): void {
-  if (settleTimer) clearTimeout(settleTimer);
-  settleTimer = setTimeout(() => {
-    settleTimer = null;
-    settleCurrentSelection();
-  }, SETTLE_DEBOUNCE_MS);
-}
-
-function onPointerDown(e: PointerEvent): void {
-  if (e.button !== 0) return; // 只认主键/触摸/笔的按下
-  if (settleTimer) {
-    clearTimeout(settleTimer);
-    settleTimer = null;
+  let fallback: { text: string; x: number; y: number; url: string } | null = null;
+  for (const edge of [rows[rows.length - 1]!, rows[0]!]) {
+    const right = Math.min(innerWidth - size - gap, Math.max(gap, edge.right - size));
+    const left = Math.max(gap, edge.left);
+    for (const [x,y] of [
+      [right, edge.top - gap - size], [right, edge.bottom + gap],
+      [left, edge.top - gap - size], [left, edge.bottom + gap],
+      [edge.right + gap, edge.top], [edge.left - gap - size, edge.top],
+    ] as const) {
+      if (x < 2 || x + size > innerWidth - 2 || y < 2 || y + size > innerHeight - 2) continue;
+      if (rows.some(row => overlaps(x, y, row)) || (hostRect && overlaps(x, y, hostRect))) continue;
+      const candidate = { text, x, y, url: location.href };
+      if (nearby.every(row => !overlaps(x, y, row))) return candidate;
+      fallback ??= candidate;
+    }
   }
-  pointerHeld = true;
-  // A2 稳健性：按住状态丢失（鼠标在浏览器窗口外松开等）在下一次按下时复位，并按当时的
-  // 网页选区落定一次——已进清单的同段文字由 App 去重，不会重复添加
-  settleCurrentSelection();
-}
-
-function onPointerUp(): void {
-  if (!pointerHeld) return;
-  pointerHeld = false;
-  settleCurrentSelection(); // 拖选松开的那一刻以当时选区落定（A1）
-}
-
-function onPointerCancel(): void {
-  if (!pointerHeld) return;
-  pointerHeld = false;
-  scheduleSettle(); // 拖选被系统打断（触摸滚动等）：复位后按 debounce 落定当时选区
-}
-
-function onWindowBlur(): void {
-  if (!pointerHeld) return;
-  pointerHeld = false;
-  settleCurrentSelection(); // A2 稳健性：窗口失焦复位按住状态并落定一次
-}
-
-/** 订阅「网页选区落定」：落定＝按住划选松开的那一刻（非按住方式为选区停止变化 300ms 后）。
- *  按住拖选过程中不通知（中途停顿再继续也不拆成两条）；面板内划选、复制兜底的临时选区、
- *  空选区不落定。返回退订函数。 */
-export function subscribeSelectionSettled(cb: SelectionSettledListener): () => void {
-  settledListeners.add(cb);
-  return () => {
-    settledListeners.delete(cb);
-  };
-}
-
-/** 清掉网页当前的选区高亮（B4：移除网页选中条目时调用，避免一松开鼠标又被加回来）。 */
-export function clearLiveSelection(): void {
-  try {
-    window.getSelection()?.removeAllRanges();
-  } catch { /* ignore */ }
-}
-
-/** 当前生效的选区 TTL：默认 SELECTION_TTL_MS；可被 documentElement 的 data-ps-sel-ttl
- *  属性覆盖（毫秒）——content script 在 isolated world，测试无法注入 JS 变量，
- *  DOM 属性是两个 world 共享的桥梁，仅供自动化注入时间控制。 */
-export function selectionTtlMs(): number {
-  const raw = document.documentElement.getAttribute('data-ps-sel-ttl');
-  if (raw === null) return SELECTION_TTL_MS; // 注意 Number(null)===0，必须先判空
-  const v = Number(raw);
-  return Number.isFinite(v) && v >= 0 ? v : SELECTION_TTL_MS;
-}
-
-/** 初始化选区跟踪（落定判定）：selectionchange 驱动非按住方式的 debounce 落定；
- *  pointerdown/up/cancel 与窗口失焦驱动按住拖选的松开落定与状态复位。 */
-export function initSelectionTracker(): void {
-  document.addEventListener('selectionchange', () => {
-    if (Date.now() < suppressTrackUntil) return; // 复制兜底等书童自身动作的屏蔽窗
-    if (pointerHeld) return; // 按住拖选进行中不落定（A2：松开时一次落定）
-    scheduleSettle();
-  });
-  document.addEventListener('pointerdown', onPointerDown, true);
-  document.addEventListener('pointerup', onPointerUp, true);
-  document.addEventListener('pointercancel', onPointerCancel, true);
-  window.addEventListener('blur', onWindowBlur);
+  return fallback;
 }
 
 /** B 站观看页的焦点视频正文：标题 + UP 主名 + 完整简介。
@@ -391,13 +318,13 @@ export function captureStamp(selection?: SelectionStampBody | null): PageStamp {
   // 单条无追问时 selection 与现行逐字段一致（composeSelectionStampText 的截断口径同 clampText）。
   if (selection && selection.text.trim()) {
     return {
-      title,
-      url,
+      title: selection.sourcePage?.title ?? title,
+      url: selection.sourcePage?.url ?? url,
       text: selection.text,
       mode: 'selection',
       chars: selection.chars,
       truncated: selection.truncated,
-      ...(biliState ? { biliState } : {}),
+      ...(biliState && (!selection.sourcePage || selection.sourcePage.url === url) ? { biliState } : {}),
     };
   }
 

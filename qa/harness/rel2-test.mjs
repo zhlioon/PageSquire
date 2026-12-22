@@ -439,7 +439,8 @@ try {
     sel.removeAllRanges();
     sel.addRange(range);
   });
-  await sleep(300);
+  await page.getByTestId('btn-page-quote').click();
+  await page.getByTestId('quote-question').press('Enter');
   const selOk = await askAndDigest(page, '针对选区提问 MRKSEL', 'MRKSEL');
   const st3 = await readAll();
   const s3 = sessionsIn(st3)[0];
@@ -457,9 +458,7 @@ try {
   );
   await L.shot(page, 'rel2-03-selection.png');
 
-  // ============ 用例 3b：选区快照 TTL 过期 → 回落整页正文（mode='page'） ============
-  // TTL 经 documentElement 的 data-ps-sel-ttl 属性注入为 1ms（content script 在 isolated
-  // world，JS 变量不可达；DOM 属性两 world 共享）——不真等 5 分钟。
+  // ============ 用例 3b：未点击追问的普通选区 → 整页正文（mode='page'） ============
   await closeSourcesDrawer(page); // 用例 3 打开的引用面板覆盖整个面板，先关再操作
   await page.evaluate(() => {
     const p = document.querySelectorAll('article p')[2]; // 任选一段非平凡文本
@@ -468,18 +467,16 @@ try {
     const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
-    document.documentElement.setAttribute('data-ps-sel-ttl', '1');
   });
-  await sleep(80); // 快照已过 TTL
-  const selTtlReply = await askAndDigest(page, '过期选区后提问 MRKSELEX', 'MRKSELEX');
+  await page.getByTestId('btn-page-quote').waitFor();
+  const selTtlReply = await askAndDigest(page, '未引用选区后提问 MRKSELEX', 'MRKSELEX');
   const st3b = await readAll();
   const s3b = sessionsIn(st3b)[0];
   const ttlMsg = s3b
     ? [...s3b.messages].reverse().find((m) => m.role === 'user' && /MRKSELEX/.test(m.content ?? ''))
     : null;
-  await page.evaluate(() => document.documentElement.removeAttribute('data-ps-sel-ttl'));
   rec.record(
-    'selection-ttl-falls-back-to-page',
+    'selection-not-confirmed-uses-page',
     !!selTtlReply && !!ttlMsg && ttlMsg.stamp?.mode === 'page' && (ttlMsg.stamp?.chars ?? 0) > 300,
     JSON.stringify({
       mode: ttlMsg?.stamp?.mode,

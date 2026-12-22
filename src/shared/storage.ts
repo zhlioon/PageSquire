@@ -103,17 +103,23 @@ export async function clearWizardDraft(): Promise<void> {
   await chrome.storage.local.remove(KEYS.wizardDraft);
 }
 
-export async function getSettings(): Promise<Settings> {
+export async function getSettings(onProfile?: (id: string) => void): Promise<Settings> {
   const v = (await chrome.storage.local.get(KEYS.settings))[KEYS.settings] as
     | Partial<Settings>
     | undefined;
   const settings = { ...DEFAULT_SETTINGS, ...(v ?? {}) };
   const profile = await getActiveModelProfile().catch(() => undefined);
-  if (profile) return settingsFromProfile(settings, profile);
+  if (profile) {
+    onProfile?.(profile.id);
+    return settingsFromProfile(settings, profile);
+  }
   if (await hasInitializedModelProfiles()) return { ...settings, llmApiKey: '', llmLimits: undefined };
   if (!settings.llmApiKey) {
     const synced = await getModelProfiles().catch(() => undefined);
-    if (synced?.sync && synced.profiles.length) return settingsFromProfile(settings, synced.profiles[0]);
+    if (synced?.sync && synced.profiles.length) {
+      onProfile?.(synced.profiles[0].id);
+      return settingsFromProfile(settings, synced.profiles[0]);
+    }
   }
   return settings;
 }

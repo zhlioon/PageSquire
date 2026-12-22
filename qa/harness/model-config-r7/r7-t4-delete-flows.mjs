@@ -1,5 +1,5 @@
 // R7 套件 t4：B5 使用中删除后的使用状态 + B6 dirty 时删除链路两层叠放（CHECKLIST：B 组）
-// B5：删使用中配置 → 落盘减少 + meta.activeId 清空 + 无「使用中」徽标 + 重新选择提示。
+// B5：删使用中配置 → 选择替代配置 + 确认后落盘并启用。
 // B6：表单有未保存修改时 → 删除弹层确认 → 「丢弃未保存的修改」确认层出现 → 确认后删除落盘（两层叠放可用）。
 import * as T from './lib-r7.mjs';
 
@@ -22,8 +22,10 @@ try {
     rec.record('B5a 删除弹层出现（删使用中 R7配置01）',
       !!layerInfo && layerInfo.text.includes('R7配置01'),
       `标题=${JSON.stringify(layerInfo?.title ?? '')} 全文=${JSON.stringify((layerInfo?.text ?? '').slice(0, 90))}`);
-    rec.record('B5b 弹层说明含「重新选择」提示', /重新选择/.test(layerInfo?.text ?? ''),
+    const replacement = page.getByTestId('profile-replacement');
+    rec.record('B5b 弹层说明切换并默认选中第二个模型', /将切换到/.test(layerInfo?.text ?? '') && await replacement.inputValue() === 'r7-p02',
       `全文=${JSON.stringify((layerInfo?.text ?? '').slice(0, 100))}`);
+    await replacement.selectOption('r7-p03');
 
     const { del } = await T.deleteLayerButtons(page);
     await del.dispatchEvent('click');
@@ -31,20 +33,20 @@ try {
 
     const st = await T.readModelState(page);
     const deleted = st.profiles.length === 4 && !st.profiles.some((p) => p.id === 'r7-p01');
-    const activeCleared = !st.meta.activeId;
+    const switched = st.meta.activeId === 'r7-p03';
     const badges = await T.cards(page).locator('[data-testid="profile-active"]').count();
     const notice = await T.modelNoticeText(page);
-    const noticeOk = /选择其他配置|重新选择/.test(notice);
+    const noticeOk = /已切换到.*R7配置03/.test(notice);
     rec.record(
-      `B5c 删除落盘+使用状态清空（档案=${st.profiles.length} 无01=${deleted} activeId=${JSON.stringify(st.meta.activeId)} 徽标=${badges} 提示=${JSON.stringify(notice.slice(0, 50))}）`,
-      deleted && activeCleared && badges === 0 && noticeOk,
-      !noticeOk ? '提示未命中「选择其他配置/重新选择」语义' : '',
+      `B5c 删除落盘并切换到第三个模型（档案=${st.profiles.length} 无01=${deleted} activeId=${JSON.stringify(st.meta.activeId)} 徽标=${badges} 提示=${JSON.stringify(notice.slice(0, 50))}）`,
+      deleted && switched && badges === 1 && noticeOk,
+      !noticeOk ? '未明确说明切换的目标模型' : '',
     );
     await T.shot(page, 't4-b5-after-delete-active.png');
   } catch (e) {
     rec.record('B5a 删除弹层出现（删使用中 R7配置01）', false, String(e).slice(0, 220));
-    rec.record('B5b 弹层说明含「重新选择」提示', false, String(e).slice(0, 220));
-    rec.record('B5c 删除落盘+使用状态清空', false, String(e).slice(0, 220));
+    rec.record('B5b 弹层说明切换并默认选中第二个模型', false, String(e).slice(0, 220));
+    rec.record('B5c 删除落盘并切换到第三个模型', false, String(e).slice(0, 220));
   }
 } catch (e) {
   rec.record('T4 实例1(B5)整体前置', false, String(e).slice(0, 220));

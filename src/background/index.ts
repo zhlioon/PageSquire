@@ -16,6 +16,8 @@ import {
 import { withSessionLock } from '../lib/sessions';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { registerChatPort } from './chat';
+import { registerPreloadLifecycle, startVideoPreload } from './video-preload';
+import { feedbackCache } from '../lib/feedback-cache';
 import {
   composeNote,
   enqueueTask,
@@ -46,11 +48,13 @@ import {
   pruneExpiredSessions,
   renameSession,
   replaceMessageByMid,
+  retryFailedReply,
   setSessionSubtitle,
   setSourcePinned,
   updateNoteCard,
 } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
+import { llmOrigin } from '../lib/origin';
 import { withKeepalive } from '../lib/keepalive';
 import {
   cleanupLegacyProfileBackups,
@@ -67,6 +71,7 @@ import { RUNNING_STAGES, isTaskUnseen } from '../content/task-reminder';
 import { cleanBiliTitle, sanitizeFileName, localDateTime, normalizeDir } from '../shared/util';
 
 setPipelineOwner('sw');
+registerPreloadLifecycle();
 
 chrome.runtime.onInstalled.addListener(() => {
   void bootstrap();
@@ -97,6 +102,7 @@ void recoverStaleTasks()
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'ps-cleanup') void cleanupSessions().catch(() => undefined);
   if (alarm.name === 'ps-selfheal') {
+    void feedbackCache(''); // 同步清理超过短期有效期的预加载缓存
     void recoverStaleTasks()
       .then(() => kickPipeline()) // loop 退出时会重臂 waiting-rest 轮询器
       .catch(() => undefined);
@@ -440,6 +446,16 @@ async function refreshBadge(): Promise<void> {
   await chrome.action.setBadgeBackgroundColor({ color });
 }
 
+// sync 仅可信上下文可读。远端变更时只向可见标签页通知失效，浮窗自行读取脱敏列表。
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'sync' || !Object.keys(changes).some(key => key.startsWith('ps.modelProfile.'))) return;
+  void chrome.tabs.query({ active: true }).then(tabs => {
+    for (const tab of tabs) if (tab.id != null) {
+      void chrome.tabs.sendMessage(tab.id, { type: 'ui.modelProfilesChanged' }).catch(() => undefined);
+    }
+  }).catch(() => undefined);
+});
+
 onStorageChanged((key) => {
   // 任务索引（入队/删除）或任意任务记录键（状态推进，R5 记录级写）都刷新角标并续跑管线；
   // 已看表变化（ackDone 批量落盘 / 面板读到卡片逐张落盘）→ 「!」/「✓」看过即消（D6）
@@ -462,6 +478,10 @@ function toPublicProfile(p: ModelProfile): { id: string; name: string; provider:
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     switch (msg?.type) {
+      case 'feedback.preload': {
+        sendResponse({ ok: await startVideoPreload(_sender, msg.key, msg.position) });
+        return;
+      }
       case 'sw.wake': {
         sendResponse({ ok: true });
         return;
@@ -553,6 +573,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               result = await setSessionSubtitle(sessionId, source);
               break;
             }
+            case 'retryFailedReply': {
+              const { sessionId, failedMid } = msg as { sessionId: string; failedMid: string };
+              result = await retryFailedReply(sessionId, failedMid);
+              break;
+            }
             case 'editUserMessageAndRegenerate': {
               const { sessionId, index, newText } = msg as {
                 sessionId: string;
@@ -615,6 +640,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse(await summonFloating(target, 'ui.show'));
         return;
       }
+      case 'open.modelSettings': {
+        // 新标签页定位模型，已有设置页（可能有未保存内容）保持原样。
+        const { profileId } = msg as { profileId?: string };
+        const url = new URL(chrome.runtime.getURL('options.html'));
+        url.searchParams.set('model', profileId ?? '');
+        await chrome.tabs.create({ url: url.href });
+        sendResponse({ ok: true });
+        return;
+      }
       case 'open.options': {
         await chrome.runtime.openOptionsPage().catch(() => undefined);
         sendResponse({ ok: true });
@@ -642,7 +676,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // 浮窗模型切换入口：全部配置（脱敏）+ 当前使用 id
         try {
           const state = await getModelProfiles();
-          sendResponse({ ok: true, profiles: state.profiles.map(toPublicProfile), activeId: state.activeId });
+          let activeId = state.activeId;
+          const active = state.profiles.find(p => p.id === activeId);
+          // 迁移前旧配置仍然可用；仅回传可用性和显示名。
+          const legacy = active ? undefined : await getSettings(id => { activeId = id; });
+          const key = active?.apiKey ?? legacy?.llmApiKey;
+          const model = active?.model ?? legacy?.llmModel;
+          const origin = llmOrigin(active?.baseUrl ?? legacy?.llmBaseUrl ?? '');
+          const blocked = !key?.trim() && !activeId ? (state.profiles.length ? 'choose' : 'missing')
+            : !key?.trim() || !model?.trim() || !origin ? 'invalid'
+            : origin !== 'http://127.0.0.1' && !await chrome.permissions.contains({ origins: [origin + '/*'] }) ? 'permission'
+            : undefined;
+          sendResponse({ ok: true, profiles: state.profiles.map(toPublicProfile), activeId, blocked,
+            legacyModel: !activeId && key?.trim() ? model : undefined });
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
         }

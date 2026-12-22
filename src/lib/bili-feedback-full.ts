@@ -1,12 +1,12 @@
 import {
-  SEGMENT_SECONDS, fetchBytes, parseResponse, repeatedTexts, resolveVideo, signedUrl, snapshotBase,
+  SEGMENT_SECONDS, danmakuSegment, repeatedTexts, resolveVideo, snapshotBase,
   type FetchBudget, type VideoIdentity,
 } from './bili-feedback';
 import { beginBiliFeedbackRead, ensureWbiKey } from './wbi';
 import {
   capRetainedRecords, resolveFullReadTimings, runFullUnits, type FullReadTimings, type FullUnitBatch,
 } from './feedback-full-read';
-import { decodeDanmaku } from './bili-feedback-proto';
+import { withCacheTiming } from './feedback-cache';
 import { timeLabel, type FeedbackFullProgress, type VideoFeedbackRecord, type VideoFeedbackRequest, type VideoFeedbackSnapshot } from '../shared/video-feedback';
 
 // 弹幕读全读取层：kind=danmaku 且 request.full=true 时按顺序读全当前分P的全部 6 分钟分段。
@@ -236,11 +236,7 @@ async function readDanmakuFull(request: VideoFeedbackRequest, video: VideoIdenti
   let timedOut = false;
 
   const fetchUnit = async (unit: number): Promise<void> => {
-    const url = await signedUrl('/x/v2/dm/wbi/web/seg.so', { type: 1, oid: video.cid, pid: video.aid, segment_index: unit }, budget);
-    const bytes = await fetchBytes(url, budget);
-    // JSON 错误包（含限流码）在此抛出；protobuf 弹幕包直接解码。
-    if (bytes[0] === 123 || bytes[0] === 60) parseResponse(bytes);
-    for (const record of decodeDanmaku(bytes)) {
+    for (const record of await danmakuSegment(video, unit, budget)) {
       if (seenIds.has(record.id)) continue;
       seenIds.add(record.id);
       records.set(record.id, record);
@@ -305,7 +301,7 @@ export async function readBiliFeedbackFull(request: VideoFeedbackRequest, previo
     // 前置条件：任何分段请求之前先取得签名密钥；取不到让本次调用整体失败，
     // 不记录任何分段失败、不推进断点（签名失败不该被当成「分段本身有问题」）。
     await ensureWbiKey();
-    return await readDanmakuFull(request, video, previous, budget, resolveFullReadTimings(options?.timings));
+    return await readDanmakuFull(request, video, previous, budget, withCacheTiming(budget, resolveFullReadTimings(options?.timings)));
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);

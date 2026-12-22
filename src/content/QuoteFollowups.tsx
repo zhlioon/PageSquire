@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import type { QuoteFollowup } from '../shared/types';
 import { isPageSelection } from '../shared/quote-followups';
-import { SELECTION_TTL_MS, STAMP_TEXT_LIMIT } from '../shared/constants';
+import { STAMP_TEXT_LIMIT } from '../shared/constants';
 import { Icon } from '../shared/ui/Icon';
 
 const ACTION_WIDTH = 104;
@@ -372,14 +372,16 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
           <div class="quote-popover-label">{sent ? '引用内容' : `本次将携带 ${quotes.length} 处引用`}</div>
           {!sent && hasPageEntry && (
             <p class="quote-popover-note" data-testid="quote-page-note">
-              网页选中的文字发送时只带该文字、不带整页内容；选中 {Math.round(SELECTION_TTL_MS / 60000)} 分钟后自动移除。
+              本次提问只带所选文字，不带整页正文。发送后清空引用。
             </p>
           )}
           <ol class="quote-popover-list">
             {quotes.map((quote, index) => <li key={quote.id} data-testid="composer-quote-row">
               <span class="quote-number">{index + 1}</span>
               <div class="quote-popover-content">
-                {isPageSelection(quote) && <p class="quote-origin-note" data-testid="quote-origin-page">网页选中</p>}
+                {isPageSelection(quote) && <p class="quote-origin-note" data-testid="quote-origin-page">
+                  网页选中{quote.sourcePage && quote.sourcePage.url !== location.href ? ' · ' + quote.sourcePage.title : ''}
+                </p>}
                 {isPageSelection(quote) && quote.text.length > STAMP_TEXT_LIMIT && (
                   <p class="quote-origin-note" data-testid="quote-page-oversize">超出上限，发送时只带前 {STAMP_TEXT_LIMIT} 字</p>
                 )}

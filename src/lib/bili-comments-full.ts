@@ -1,14 +1,15 @@
 import {
   MAX_SEEN_COMMENTS, attachRelations, commentRecord,
-  freshLane, jsonGet, messageOf, refillLane, repeatedTexts, resolveVideo, snapshotBase,
-  type ApiComment, type FetchBudget, type VideoIdentity,
+  freshLane, commentThreadPage, messageOf, refillLane, repeatedTexts, resolveVideo, snapshotBase,
+  type FetchBudget, type VideoIdentity,
 } from './bili-feedback';
 import {
   capRetainedRecords, isNetworkUnreachableError, isRateLimitedError, resolveFullReadTimings,
   runFullUnits, UnitBudgetPausedError, type FullReadTimings, type FullUnitBatch, type UnitRequestSpend,
 } from './feedback-full-read';
 import { applyBatch, FULL_RETENTION_LIMITS } from './bili-feedback-full';
-import { beginBiliFeedbackRead, ensureBiliLoginState, ensureWbiKey } from './wbi';
+import { withCacheTiming } from './feedback-cache';
+import { beginBiliFeedbackRead, commentAccess, ensureWbiKey } from './wbi';
 import { GUEST_COMMENTS_FACT } from '../shared/video-feedback';
 import type {
   FeedbackFullProgress, VideoFeedbackRecord, VideoFeedbackRequest, VideoFeedbackSnapshot,
@@ -419,8 +420,8 @@ async function readCommentsFullBatch(request: VideoFeedbackRequest, video: Video
       }
       firstPage = false;
       const url = `${REPLY_API}?type=1&oid=${video.aid}&root=${encodeURIComponent(rootId)}&pn=${page}&ps=${THREAD_PAGE_SIZE}`;
-      const data = await jsonGet<{ replies?: ApiComment[]; page?: { count?: number } }>(url, budget);
-      const rows = data.replies ?? [];
+      const data = await commentThreadPage(url, budget);
+      const rows = data.replies;
       for (const row of rows) {
         const record = commentRecord(row);
         if (!record || records.has(record.id) || readIds.has(record.id)) continue;
@@ -505,13 +506,13 @@ export async function readCommentsFull(request: VideoFeedbackRequest, previous: 
   try {
     const budget: FetchBudget = { signal: controller.signal, requests: 0 };
     const video = await resolveVideo(request, budget);
-    // 登录态在发出任何主评论/楼中楼请求之前确认（未登录提示用）：已登录时与签名密钥共用同一次
-    // nav 响应、零额外请求；取不到按「未知」处理（null），不影响读取、只是不加未登录提示。
-    const login = await ensureBiliLoginState();
+    // 预加载数据只在当前登录身份一致时复用。无法确认身份就走实时请求。
+    const { login, scope } = await commentAccess(!!budget.cache);
+    budget.commentScope = scope;
     // 前置条件：主评论与楼中楼请求之前先取得签名密钥；取不到让本次调用整体失败，
     // 不记录任何单元失败、不推进断点（签名失败不该被当成「单元本身有问题」）。
     await ensureWbiKey();
-    return await readCommentsFullBatch(request, video, previous, budget, resolveFullReadTimings(options?.timings), login);
+    return await readCommentsFullBatch(request, video, previous, budget, withCacheTiming(budget, resolveFullReadTimings(options?.timings)), login);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);

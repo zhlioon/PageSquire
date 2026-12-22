@@ -238,6 +238,29 @@ export async function replaceMessageByMid(
   });
 }
 
+/** 锁内重新核对失败消息仍在末尾。与编辑重生成不同，不碰问题、引用、草稿和已有资料。 */
+export async function retryFailedReply(sessionId: string, failedMid: string): Promise<{ session: Session; mid: string } | null> {
+  if (shouldProxySessionWrite()) return proxySessionOp('retryFailedReply', { sessionId, failedMid });
+  return withSessionLock(sessionId, async () => {
+    const s = await getSessionRecord(sessionId);
+    if (!s || !failedMid || s.messages.at(-2)?.role !== 'user') return null;
+    const failed = s.messages.at(-1);
+    if (!failed?.error || failed.role !== 'assistant' || failed.mid !== failedMid ||
+        failed.note || failed.archived || failed.checkTaskBeforeRetry) return null;
+    const mid = uid('m_');
+    const session: Session = { ...s, messages: s.messages.slice(0, -1), updatedAt: Date.now() };
+    session.messages.push({ role: 'assistant', content: '', mid, ts: Date.now() });
+    const write = await sessionRecordWrite(session);
+    if (failed.search) {
+      const outputs = await getSearchOutputs(sessionId);
+      delete outputs[failedMid];
+      write[searchTraceKey(sessionId)] = outputs;
+    }
+    await chrome.storage.local.set(write);
+    return { session, mid };
+  });
+}
+
 export async function deleteSession(id: string): Promise<void> {
   if (shouldProxySessionWrite()) {
     await proxySessionOp<void>('deleteSession', { id });

@@ -36,6 +36,8 @@ export interface Settings {
   sessionRetentionDays: number;
   /** 浮窗自动展开（切页后自动重新呼出） */
   autoExpand: boolean;
+  /** 网页划选后显示追问按钮（默认开启）。 */
+  pageQuoteButton?: boolean;
   /** 会话按页面绑定（设置项名沿用 sessionPerTab 以兼容旧存储）——开=每个页面独立会话：换页面
    *  （含站内跳转）开新会话、同一页面刷新续原会话、返回看过的页面恢复该页会话；关=全局共享当前会话 */
   sessionPerTab: boolean;
@@ -188,13 +190,22 @@ export interface QuoteFollowup {
   text: string;
   question: string;
   sourceMid?: string;
-  /** 网页选中条目（内容脚本按标签页保存）；缺省 = 书童回答引用（随会话草稿） */
+  /** 缺省为书童回答引用。两种引用均随会话草稿保存。 */
   origin?: 'page';
-  /** 网页选中条目的落定时刻（毫秒）；有效期自此刻起算 */
+  sourcePage?: { url: string; title: string };
+  /** 主动加入引用的时刻（毫秒）。 */
   at?: number;
 }
 
+export interface ChatActivity {
+  label: string;
+  detail?: string;
+  state: 'running' | 'done' | 'failed' | 'interrupted' | 'partial';
+}
+
 export interface ChatMessage {
+  /** 供用户回看，独立于正文，不参与后续提示词。 */
+  activity?: ChatActivity[];
   role: 'user' | 'assistant';
   content: string;
   ts: number;
@@ -206,6 +217,10 @@ export interface ChatMessage {
   quotes?: QuoteFollowup[];
   /** 该轮助手回复失败时的错误信息 */
   error?: string;
+  /** 仅在模型配置相关失败时保留原请求的配置编号，不记录服务地址和密钥。 */
+  modelIssue?: { profileId?: string };
+  /** 写入或转写工具已开始，断连时禁止盲重放。 */
+  checkTaskBeforeRetry?: boolean;
   /** 回复不完整标志：stopped=用户主动停止（保留已生成部分）；truncated=模型输出被 max_tokens 截断；
    *  interrupted=服务端流式异常结束（sensitive/network_error 等，原始取值见 incompleteDetail，保留已生成部分） */
   incomplete?: 'stopped' | 'truncated' | 'interrupted';

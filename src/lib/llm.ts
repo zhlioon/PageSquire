@@ -87,6 +87,8 @@ export function classifyFinishReason(raw: unknown): { finishReason: StreamDoneMe
 }
 
 export interface StreamHandlers {
+  /** Responses 的公开思考摘要及联网搜索，不包含推理原文、签名或加密数据。 */
+  onProgress?: (outputIndex: number, step: import('../shared/types').ChatActivity) => void;
   onDelta: (text: string) => void;
   /** 完整完成或输出截断（meta.finishReason 区分），或无 finish_reason 的自然结束 */
   onDone: (full: string, meta: StreamDoneMeta) => void;
@@ -333,6 +335,30 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
   const reasoning = new Map<number, Record<string, unknown>>();
   const responseItems = new Map<number, Record<string, unknown>>();
   const activeSearchItems = new Map<number, 'search' | 'read'>();
+  const summaries = new Map<number, string>();
+  const summaryLimit = 4096;
+  function progressItem(index: number, item: any, running = false) {
+    if (!handlers.onProgress || !Number.isInteger(index)) return;
+    if (item?.type === 'reasoning') {
+      // 只接收协议明确标出的可展示摘要，忽略 content / encrypted_content。
+      const parts = Array.isArray(item.summary) ? item.summary : [];
+      const summary = parts.filter((p: any) => p?.type === 'summary_text' && typeof p.text === 'string')
+        .map((p: any) => p.text).join('\n').trim() || summaries.get(index);
+      if (summary) handlers.onProgress(index, {
+        label: '思考摘要', state: running ? 'running' : item.status === 'incomplete' ? 'partial' : 'done',
+        detail: summary.length > summaryLimit ? summary.slice(0, summaryLimit) + '…（摘要截断）' : summary,
+      });
+      if (!running) summaries.delete(index);
+    } else if (item?.type === 'web_search_call') {
+      const read = item.action?.type === 'open_page' || item.action?.type === 'find_in_page';
+      const query = item.action?.query;
+      handlers.onProgress(index, {
+        label: read ? '读取网页' : '联网搜索',
+        state: running ? 'running' : item.status === 'failed' ? 'failed' : item.status === 'completed' ? 'done' : 'partial',
+        ...(!read && typeof query === 'string' ? { detail: query.length > 160 ? query.slice(0, 160) + '…' : query } : {}),
+      });
+    }
+  }
   const trace: SearchTrace = { provider, model: settings.llmModel, sources: [], citations: [], output: [], searched: false };
   let sawSearch = false;
   const snapshot = (): SearchTrace => {
@@ -399,7 +425,20 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
         if (outTokens !== undefined) usage = { ...usage, outputTokens: outTokens };
       }
     } else {
+      if (handlers.onProgress && v.type === 'response.reasoning_summary_text.delta' && typeof v.delta === 'string' && Number.isInteger(v.output_index)) {
+        const old = summaries.get(v.output_index) ?? '';
+        if (old.length <= summaryLimit) {
+          const next = (old + v.delta).slice(0, summaryLimit + 1);
+          summaries.set(v.output_index, next);
+          if (!old || (next.length >> 5) !== (old.length >> 5)) progressItem(v.output_index, { type: 'reasoning' }, true);
+        }
+      }
+      if (handlers.onProgress && v.type === 'response.reasoning_summary_text.done' && typeof v.text === 'string' && Number.isInteger(v.output_index)) {
+        if (!summaries.has(v.output_index)) summaries.set(v.output_index, v.text.slice(0, summaryLimit + 1));
+        progressItem(v.output_index, { type: 'reasoning' }, true);
+      }
       if (v.type === 'response.output_item.added' && v.item?.type === 'web_search_call') {
+        progressItem(v.output_index, v.item, true);
         sawSearch = true;
         const stage = v.item.action?.type === 'open_page' || v.item.action?.type === 'find_in_page' ? 'read' : 'search';
         if (typeof v.output_index === 'number') activeSearchItems.set(v.output_index, stage);
@@ -408,6 +447,7 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
       if (v.type === 'response.output_item.done' && v.item && typeof v.output_index === 'number') {
         responseItems.set(v.output_index, v.item);
         inspectItem(v.item);
+        progressItem(v.output_index, v.item);
         if (v.item.type === 'web_search_call') {
           const stage = activeSearchItems.get(v.output_index) ?? (v.item.action?.type === 'open_page' || v.item.action?.type === 'find_in_page' ? 'read' : 'search');
           activeSearchItems.delete(v.output_index);
@@ -436,6 +476,7 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
         v.response.output.forEach((item: any, index: number) => {
           responseItems.set(index,item);
           inspectItem(item);
+          progressItem(index, item);
           if (item.type === 'function_call') calls.set(index, { id:item.call_id, function:{name:item.name ?? '',arguments:item.arguments ?? ''} });
           if (item.type === 'reasoning') reasoning.set(index,item);
         });
@@ -457,6 +498,8 @@ async function streamOtherProtocol(settings: Settings, messages: LlmChatMessage[
     if (buffer.trim()) processEvent(buffer);
     if (streamError) throw new Error(streamError);
     if (!terminal) throw new Error('模型响应流提前结束，未收到完成事件');
+    // 部分兼容端点仅发送摘要增量和终态事件，没有 output_item.done。
+    for (const index of summaries.keys()) progressItem(index, { type: 'reasoning', status: finishReason === 'length' ? 'incomplete' : 'completed' });
     const toolCalls = [...calls.entries()].sort((a,b) => a[0]-b[0]).map(([,v]) => ({ ...v, function: { ...v.function, arguments: v.function.arguments || '{}' } }));
     if (protocol === 'messages' && toolCalls.length && thinking.size) toolCalls[0].anthropicThinking = [...thinking.entries()].sort((a,b)=>a[0]-b[0]).map(([,v])=>v);
     if (protocol === 'responses' && toolCalls.length && reasoning.size) toolCalls[0].responsesReasoning = [...reasoning.entries()].sort((a,b)=>a[0]-b[0]).map(([,v])=>v);

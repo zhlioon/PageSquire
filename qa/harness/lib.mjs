@@ -9,7 +9,7 @@ export const ROOT = path.resolve(import.meta.dirname, '..', '..');
 export const DIST = path.join(ROOT, process.env.PS_DIST ?? 'dist-migration');
 // PS_QA_PROFILE 可覆盖（共享 profile 会被残留 Edge 进程锁死导致挂起；迁移验收用独立 profile）
 export const PROFILE = process.env.PS_QA_PROFILE || path.join(ROOT, 'qa', 'tmp', 'edge-profile');
-export const SHOTS = path.join(ROOT, 'qa', 'shots');
+export const SHOTS = process.env.PS_QA_SHOTS || path.join(ROOT, 'qa', 'shots');
 
 // ===== 测试库化改造（2026-10-03，本轮五项优化）=====
 // VAULT 默认指向 .scratch/ 专用测试库（vault-psqa，独立 Obsidian 实例 + REST 27224），

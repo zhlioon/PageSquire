@@ -80,7 +80,11 @@ try {
   const origSettings = await ctrl.evaluate(async () => (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {});
   await ctrl.evaluate(async (cfg) => {
     const cur = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
-    await chrome.storage.local.set({ 'ps.settings': { ...cur, ...cfg }, 'ps.ui': { floatingVisible: false } });
+    await chrome.storage.local.set({
+      'ps.settings': { ...cur, ...cfg }, 'ps.ui': { floatingVisible: false },
+      'ps.modelProfiles.local': [{id:'mock',name:'本机',provider:'本机',model:cfg.llmModel,protocol:'chat-completions',apiKey:cfg.llmApiKey,baseUrl:cfg.llmBaseUrl}],
+      'ps.modelProfiles.meta': {sync:false,initialized:true,activeId:'mock'},
+    });
   }, { llmBaseUrl: `http://127.0.0.1:${llmPort}/v1`, llmApiKey: 'mock-key', llmModel: 'mock-model' });
   await L.clearSessionStorage(ctrl);
 
@@ -99,11 +103,11 @@ try {
     await p.bringToFront();
     await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
     await sleep(1200);
-    if (prepare) await prepare(p);
     await p.getByTestId('ps-ball').click({ timeout: 8000 }).catch(() => {});
     await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
     await p.getByTestId('btn-new-chat').click();
     await sleep(600);
+    if (prepare) await prepare(p);
     await p.locator('[data-testid=ps-composer]').fill(question);
     await p.getByTestId('btn-send').click();
     // 等该问题的 user 消息（带 stamp）落库
@@ -145,7 +149,8 @@ try {
         sel.removeAllRanges();
         sel.addRange(range);
       });
-      await sleep(300);
+      await p.getByTestId('btn-page-quote').click();
+      await p.getByTestId('quote-question').press('Enter');
     })) ?? { stamp: null };
     const ok = !!st.stamp && st.stamp.mode === 'selection' && (st.stamp?.text ?? '').includes('BODYSEG-PLAIN');
     rec.record('R2-selection-first-unchanged', ok, `mode=${st.stamp?.mode} hasSel=${(st.stamp?.text ?? '').includes('BODYSEG-PLAIN')}`);
