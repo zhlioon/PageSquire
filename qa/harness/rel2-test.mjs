@@ -431,7 +431,7 @@ try {
   await page.goto('http://127.0.0.1:8787/a.html');
   await page.waitForLoadState('domcontentloaded');
   await showFloating(page);
-  await page.evaluate(() => {
+  const selectQbitParagraph = () => page.evaluate(() => {
     const p = document.querySelectorAll('article p')[1]; // 含 QBIT-777 的段落
     const range = document.createRange();
     range.selectNodeContents(p);
@@ -439,7 +439,21 @@ try {
     sel.removeAllRanges();
     sel.addRange(range);
   });
+  await selectQbitParagraph();
+  // 0.7：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
+  //（收起按「点外部」关小窗、草稿保留），重设同一选区让划选图标重现后再走转移
   await page.getByTestId('btn-page-quote').click();
+  await page.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
+  if (await page.getByTestId('ps-panel').isVisible().catch(() => false)) {
+    await page.getByTestId('btn-collapse').click();
+    await page.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+    await sleep(300);
+    await selectQbitParagraph();
+    await page.getByTestId('btn-page-quote').click();
+    await page.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
+  }
+  await page.getByTestId('ps-ball').click();
+  await page.getByTestId('quote-question').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('quote-question').press('Enter');
   const selOk = await askAndDigest(page, '针对选区提问 MRKSEL', 'MRKSEL');
   const st3 = await readAll();
