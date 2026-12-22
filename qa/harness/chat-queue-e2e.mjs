@@ -128,27 +128,35 @@ try {
 
   // ==================== 条目 7：排队项内容冻结 ====================
   await item('item-07-queued-content-frozen', async () => {
-    await page.getByTestId('ps-composer').fill('后来的草稿');
-    await page.evaluate(() => {
-      const p = document.querySelector('article p');
-      p.textContent = '污染后的正文';
-    });
-    mock.release(2);
-    await waitForRequests(mock, 3);
-    await waitQueueEmpty();
-    const req3 = mock.requests[2];
-    assert.ok(req3, '第三问已被自动接续发出');
-    assert.ok(!req3.body.includes('后来的草稿'), '请求不含提交后改动的输入框草稿');
-    assert.ok(!req3.body.includes('污染后的正文'), '请求不含提交后改动的网页正文');
-    assert.ok(req3.body.includes('队列e2e正文标记'), '请求使用提交时冻结的页面正文');
-    assert.ok(req3.body.includes('回答2'), '第二个请求的 body 里含第一个回答的文字（条目 6）');
-    const st = await activeState();
-    const q3 = st.s.messages.find((m) => m.content === '第三问-Enter');
-    assert.ok(q3, '第三问已落盘');
-    assert.ok(JSON.stringify(st.s.messages).includes('回答3'), '第三问的回答已落盘');
-    assert.ok(!JSON.stringify(st.s.messages).includes('后来的草稿'), '草稿未混入会话');
-    assert.equal(await page.getByTestId('queue-bar').count(), 0, '队列清空后条完全消失（条目 30）');
-    await page.getByTestId('ps-composer').fill('');
+    try {
+      await page.getByTestId('ps-composer').fill('后来的草稿');
+      await page.evaluate(() => {
+        const p = document.querySelector('article p');
+        p.textContent = '污染后的正文';
+      });
+      mock.release(2);
+      await waitForRequests(mock, 3);
+      await waitQueueEmpty();
+      const req3 = mock.requests[2];
+      assert.ok(req3, '第三问已被自动接续发出');
+      assert.ok(!req3.body.includes('后来的草稿'), '请求不含提交后改动的输入框草稿');
+      assert.ok(!req3.body.includes('污染后的正文'), '请求不含提交后改动的网页正文');
+      assert.ok(req3.body.includes('队列e2e正文标记'), '请求使用提交时冻结的页面正文');
+      assert.ok(req3.body.includes('回答2'), '第二个请求的 body 里含第一个回答的文字（条目 6）');
+      const st = await activeState();
+      const q3 = st.s.messages.find((m) => m.content === '第三问-Enter');
+      assert.ok(q3, '第三问已落盘');
+      assert.ok(JSON.stringify(st.s.messages).includes('回答3'), '第三问的回答已落盘');
+      assert.ok(!JSON.stringify(st.s.messages).includes('后来的草稿'), '草稿未混入会话');
+      assert.equal(await page.getByTestId('queue-bar').count(), 0, '队列清空后条完全消失（条目 30）');
+      await page.getByTestId('ps-composer').fill('');
+    } finally {
+      // 恢复页面文本：本用例的污染若残留，会让后续用例（item-08 等）的整页快照断言失效
+      await page.evaluate(() => {
+        const ps = document.querySelectorAll('article p');
+        if (ps[0]) ps[0].textContent = '队列e2e正文标记';
+      });
+    }
   });
 
   // ==================== 第 8 项：小窗与主面板混合提交（第三波补） ====================
@@ -203,16 +211,88 @@ try {
     assert.ok(bodies[1].includes('补充段落文本') && bodies[1].includes('混B追问'), 'B 携带所选文字与追问');
     assert.ok(!bodies[1].includes('队列e2e正文标记'), 'B 不带整页正文');
     assert.ok(bodies[2].includes('混C'), 'C 最后执行');
-    // 注意：此处断言当前失败——B（选段条目）接续后，C（整页条目）的请求丢失页面正文
-    //（user 内容仅 '混C'、整条 body 无正文标记）。疑似 pumpQueue→beginStream 接续时
-    // selection 条目之后的 pageCtx 缺失，属第二波边界，见交付报告（断言保留作证据）。
+    // C（整页条目）接续后请求携带它自己提交时冻结的页面正文：整页条目的页面记录在提交时
+    // 已写入 ps.pages（同文本复用），请求组装按最新整页问题的键取自己的记录（此前该断言
+    // 一度失败，根因是 item-07 的页面污染残留未恢复，见 report-c-fix-item08.md）。
     assert.ok(bodies[2].includes('队列e2e正文标记'), 'C 最后执行且带整页正文');
     const st = await activeState();
     const quickMsg = st.s.messages.find((m) => m.source !== undefined || (m.quotes ?? []).some((q) => q.question === '混B追问'));
     assert.ok(quickMsg, '小窗消息已落盘');
   });
 
-  // ==================== 条目 3/4/5：连发 A/B/C 依次到达、处理中恒为 1 ====================
+  // ==================== 条目 7 强断言：整页条目带「自己提交那一刻」的页面 ====================
+  await item('item-08b-page-frozen-at-submit', async () => {
+    await newChat();
+    const holdIdx = mock.count() + 1;
+    mock.hold(holdIdx);
+    await sendViaComposer(page, '冻结A'); // 整页在途：快照为提交当时的页面
+    await waitForRequests(mock, holdIdx);
+    // A 在途期间改页面第一段，再提交整页条目 C 入队
+    await page.evaluate(() => {
+      const ps = document.querySelectorAll('article p');
+      if (ps[0]) ps[0].textContent = '第二次提交时的正文';
+    });
+    await sendViaComposer(page, '冻结C');
+    await waitUntil(async () => (await qItems()).length === 1, 6000);
+    mock.release(holdIdx);
+    await waitForRequests(mock, holdIdx + 1);
+    await waitQueueEmpty(30000);
+    const bodies = mock.requests.slice(holdIdx - 1).map((r) => r.body);
+    assert.ok(bodies[0].includes('冻结A') && bodies[0].includes('队列e2e正文标记'), 'A 的请求带提交时的原始页面');
+    assert.ok(!bodies[0].includes('第二次提交时的正文'), 'A 的请求不带 A 在途期间的页面改动');
+    assert.ok(bodies[1].includes('冻结C') && bodies[1].includes('第二次提交时的正文'), 'C 的请求带 C 提交时的页面');
+    assert.ok(!bodies[1].includes('队列e2e正文标记'), 'C 的请求不带 A 时刻的旧页面');
+    // 恢复页面文本
+    await page.evaluate(() => {
+      const ps = document.querySelectorAll('article p');
+      if (ps[0]) ps[0].textContent = '队列e2e正文标记';
+    });
+  });
+
+  // ==================== 反向顺序：选段在途 → 整页入队 ====================
+  await item('item-08c-selection-inflight-then-page', async () => {
+    await newChat();
+    const holdIdx = mock.count() + 1;
+    mock.hold(holdIdx);
+    // 选段提交（小窗）：立即发送并在途
+    await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const idx = (n.textContent ?? '').indexOf('补充段落文本');
+        if (idx >= 0) {
+          const r = document.createRange();
+          r.setStart(n, idx);
+          r.setEnd(n, idx + 6);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(r);
+          return;
+        }
+      }
+    });
+    await page.getByTestId('btn-page-quote').click();
+    await page.getByTestId('quick-ask').waitFor({ timeout: 6000 });
+    await page.getByTestId('quick-ask-input').fill('反向选段追问');
+    await page.getByTestId('quick-ask-input').press('Enter');
+    await page.getByTestId('quick-ask').waitFor({ state: 'hidden', timeout: 6000 });
+    await waitForRequests(mock, holdIdx);
+    // 整页条目入队（选段在途 → busy）
+    await page.getByTestId('ps-composer').fill('反向整页');
+    await page.getByTestId('btn-send').click();
+    await waitUntil(async () => (await qItems()).length === 1, 6000);
+    mock.release(holdIdx);
+    await waitForRequests(mock, holdIdx + 1);
+    await waitQueueEmpty(30000);
+    const bodies = mock.requests.slice(holdIdx - 1).map((r) => r.body);
+    assert.ok(bodies[0].includes('补充段落文本') && bodies[0].includes('反向选段追问'), '选段条目带所选文字与追问');
+    assert.ok(!bodies[0].includes('队列e2e正文标记'), '选段条目不带整页正文');
+    assert.ok(bodies[1].includes('反向整页') && bodies[1].includes('队列e2e正文标记'), '整页条目接续后带页面正文');
+    // F3（修订）既有设计：选段轮变为历史后，请求带网页选中的追问、不带选中文字原文块——
+    // 整页条目不串用选段条目的「选中文字块」（追问按 F3 有意保留）
+    assert.ok(bodies[1].includes('【针对选中文字的追问】') && bodies[1].includes('反向选段追问'), '历史轮按 F3 带网页选中追问');
+    assert.ok(!bodies[1].includes('【用户在页面选中的文字】'), '整页条目不带选段条目的选中文字原文块');
+  });
+
   // ==================== 条目 3/4/5：连发 A/B/C 依次到达、处理中恒为 1 ====================
   let inFlightSamples = [];
   await item('item-03-fifo-arrival-order', async () => {
