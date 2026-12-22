@@ -589,26 +589,27 @@ export function App({ setHostPos, drainPending }: Props) {
     setPlusOpen(false);
     setCmdForm(false);
     // ④ 确定承载条目（保护规则，§3.5；同文字条目可能有多条——先找「追问相同」的）：
-    //    b) 已有同页同文条目的追问与 t.question trim 后完全相同 → 不改，直接进该条目编辑态；
-    //    a) 否则：新加入的条目（addPageQuote 同页同文去重），或已有条目追问为空 → 写入 t.question；
-    //    c) 否则：已有条目全部有不同非空追问 → 不覆盖，另建一条同文字、同来源的引用承载（并存）。
+    //    b) 已有同页同文条目的追问与 t.question trim 后完全相同（含双方皆空）→ 不改，直接进该条目；
+    //    d) t.question 为空（纯引用转移）→ 不改任何已有追问，直接进首条编辑态；
+    //    a) 否则：新加入的条目（addPageQuote 同页同文去重），或首条追问为空 → 把 t.question 写入首条；
+    //    c) 否则：首条已有不同非空追问 → 不覆盖，另建一条同文字、同来源的引用承载（并存）。
     const { id } = addPageQuote(t.text, t.sourcePage);
     let carrierId = id;
     const sameText = quoteDraftRef.current.filter((q) => q.origin === 'page'
       && q.text === t.text && q.sourcePage?.url === t.sourcePage.url);
+    const first = sameText[0]!;
     const sameQ = sameText.find((q) => q.question.trim() === t.question.trim());
     if (sameQ) {
       carrierId = sameQ.id;
+    } else if (!t.question.trim()) {
+      carrierId = first.id;
+    } else if (!first.question.trim()) {
+      onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === first.id ? { ...quote, question: t.question } : quote));
     } else {
-      const first = sameText[0];
-      if (!first || !first.question.trim()) {
-        onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === carrierId ? { ...quote, question: t.question } : quote));
-      } else {
-        carrierId = uid('quote_');
-        onComposerInput(inputRefValue.current, [...quoteDraftRef.current, {
-          id: carrierId, text: t.text, question: t.question, origin: 'page', at: Date.now(), sourcePage: t.sourcePage,
-        }]);
-      }
+      carrierId = uid('quote_');
+      onComposerInput(inputRefValue.current, [...quoteDraftRef.current, {
+        id: carrierId, text: t.text, question: t.question, origin: 'page', at: Date.now(), sourcePage: t.sourcePage,
+      }]);
     }
     // ⑤ 进入该条目的编辑态并恢复光标/选区（面板刚由收起变展开时经 pendingPageQuote
     //    等 .composer-box 渲染出来，与第二波 askFromPage 同机制）

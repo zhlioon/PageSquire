@@ -245,13 +245,17 @@ try {
       return null;
     }, needle);
 
-  /** 网页选区落定后点划选图标进入编辑态（点球路径仍走 askFromPage → addPageQuote/openQuoteEdit） */
+  /** 网页选区落定后点划选图标：0.7 起先开快捷提问小窗，点主图标转移进引用编辑态
+   *  （本套件所有调用点都在 collapsePanel() 之后，转移入口的收起态主图标可用）。
+   *  「编辑态聚焦」断言保留。 */
   const clickPageQuote = async () => {
     const logo = p.getByTestId('btn-page-quote');
     await logo.waitFor({ state: 'visible', timeout: 5000 });
     const size = await logo.boundingBox();
     if (!size || size.width > 24 || size.height > 24) throw Error('网页追问按钮超出紧凑尺寸');
     await logo.click();
+    await p.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
+    await p.getByTestId('ps-ball').click();
     await waitForEdit();
   };
 
