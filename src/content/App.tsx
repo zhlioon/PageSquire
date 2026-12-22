@@ -70,7 +70,7 @@ import {
 // import 锚点独立于既有块（多人同文件改动约定）
 import { readQueueState, type QueueOpResult } from '../lib/chat-queue';
 import { queueKey, sessionKey, QUEUE_MAX_ITEMS } from '../shared/constants';
-import type { PageSourceRecord, QueuePauseReason, QueueState } from '../shared/types';
+import type { PageSourceRecord, QueueItem, QueuePauseReason, QueueState } from '../shared/types';
 import { QueueBar } from './QueueBar';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
@@ -623,6 +623,8 @@ export function App({ setHostPos, drainPending }: Props) {
   const pumpingRef = useRef(false);
   /** 队列接续防抖定时器（触发时机③：队列键/会话记录键的 storage 变化驱动） */
   const pumpDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** page 比对的接续窗口定时器（多标签同会话：页面不符的标签页给匹配页一个接手机会） */
+  const pageGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 队列连续执行中（R6 悬浮球呼吸不闪断）：成功收尾且有后续项时在 setStreaming(false)
    *  之前同步置位，dispatch 接续完成（started→流已起）或确认无法接续时复位 */
   const [queueBusy, setQueueBusy] = useState(false);
@@ -639,6 +641,9 @@ export function App({ setHostPos, drainPending }: Props) {
   const retryTurnRef = useRef(false);
   /** 被重试的失败消息是否带 modelIssue（R4：重试成功同时 resumeReason('model')） */
   const retryHadModelIssueRef = useRef(false);
+  /** 本轮 beginStream 对应的队列条目（busy 拒绝时原样带回给 queue.op requeue，
+   *  引擎按其 pageKey/record 退回，不用邮戳反推页面键） */
+  const dispatchItemRef = useRef<{ sessionId: string; mid: string; item: QueueItem } | null>(null);
   /** 已流式输出的累计文本（停止/切换会话时保留部分内容用） */
   const accRef = useRef('');
   /** 仅供本轮收尾：停止或断线时仍保留已收到的来源。 */
@@ -1741,16 +1746,21 @@ export function App({ setHostPos, drainPending }: Props) {
   }, [sessionsReady, active?.id]);
 
   // R4：启动后第一次拿到活动会话（sessionsReady 后）时，其队列非空（有待发送项或 inflight）
-  // → pause('refresh')：刷新/整页导航后不自动接续，由用户手动「继续」。每个文档生命周期只做一次
+  // → pause('refresh')：刷新/整页导航后不自动接续，由用户手动「继续」。每个文档生命周期只做
+  // 一次——一次性标记在首次运行即消耗：本页首个会话若由自身发送创建（挂载时 active 为空的
+  // 新标签页），其队列是启动之后才产生的，不该被误登记 refresh（否则刚入队的新消息会被挡住）
   useEffect(() => {
     if (!sessionsReady || refreshPausedRef.current) return;
-    const sid = active?.id;
-    if (!sid) return; // 空白新鲜态：等真正拿到会话的那一次再判
     refreshPausedRef.current = true;
+    const sid = active?.id;
+    if (!sid) return;
     void (async () => {
       try {
         const q = await readQueueOf(sid);
-        if (q.items.length > 0 || q.inflight) {
+        // 只看有待发送项：inflight 可能属于另一标签页仍在生成的活请求（多标签同会话，
+        // 条目 35）——那不是启动遗留物，误登记 refresh 会把新入队的消息挡住。inflight
+        // 的恢复由 dispatch 的续启核对与手动「继续」覆盖（含 SW 重启后的死 inflight）
+        if (q.items.length > 0) {
           await chrome.runtime.sendMessage({ type: 'queue.op', op: 'pause', sessionId: sid, reason: 'refresh' }).catch(() => undefined);
           await refreshQueueState(sid);
         }
@@ -2192,7 +2202,7 @@ export function App({ setHostPos, drainPending }: Props) {
    *  dispatch 结果未明（无响应/失败）→ pause('uncertain')。manual=true 跳过网页比对（用户显式继续）。
    *  判定一律读存储最新状态（不依赖 React 渲染时序——手动「继续」与自动接续是否成立
    *  不该随渲染节拍漂移）；finishAssistantNow 置 queueBusy 的那次判断保持同步（G2）。 */
-  async function pumpQueue({ manual = false }: { manual?: boolean } = {}): Promise<void> {
+  async function pumpQueue({ manual = false, pageRecheck = false }: { manual?: boolean; pageRecheck?: boolean } = {}): Promise<void> {
     if (pumpingRef.current) return; // 单飞：后到的直接返回（在途那次负责复位 queueBusy）
     // 流式/发送/收尾在途时直接返回且不复位 queueBusy——可能正有 beginStream 在起，
     // 此刻复位会让悬浮球呼吸闪断（R6）；之后的存储事件仍会再次触发接续
@@ -2227,10 +2237,20 @@ export function App({ setHostPos, drainPending }: Props) {
         modelChecked = true;
       }
       // 自动触发前比对网页：当前网页 ≠ 首项提交时的网页 → pause('page')，不分发
-      //（页面快照已冻结，beginStream 经 retryStamp 走 skipLivePage，不会串用当前网页）
+      //（页面快照已冻结，beginStream 经 retryStamp 走 skipLivePage，不会串用当前网页）。
+      // 多标签同会话（perTab 关）时，页面不符的标签页先给一个短接续窗口：持有匹配网页的
+      // 其他标签页可能 正在接续——窗口过后队列仍未被接走才登记暂停（单文档换页场景照常登记）
       if (!manual && state.items.length > 0 && pageKey() !== state.items[0]?.pageKey) {
-        await pauseQueue('page');
-        setQueueBusy(false);
+        if (!pageRecheck) {
+          if (pageGraceRef.current) clearTimeout(pageGraceRef.current);
+          pageGraceRef.current = setTimeout(() => {
+            pageGraceRef.current = null;
+            void pumpQueue({ pageRecheck: true });
+          }, 400);
+        } else {
+          await pauseQueue('page');
+          setQueueBusy(false);
+        }
         return;
       }
       if (!modelChecked) {
@@ -2268,6 +2288,7 @@ export function App({ setHostPos, drainPending }: Props) {
           return { ...prev, [record.key]: record };
         });
       }
+      dispatchItemRef.current = { sessionId: sid, mid: result.mid, item: result.item };
       await beginStream(sid, result.session, result.mid, result.item.msg.stamp);
       // streaming 已被 beginStream 同步置 true：同一拍卸下「队列接续中」标志（R6 不闪断）
       setQueueBusy(false);
@@ -2312,11 +2333,11 @@ export function App({ setHostPos, drainPending }: Props) {
       return { mode: 'error', message: '页面正在切换，请稍后再发送' };
     }
     // 模型不可用：给引导（.model-help 照常显示），不清输入。提示取本次刷新的回执
-    //（modelInfo 闭包值可能滞后一帧），主路径与 pumpQueue 的 model 暂停共用判定口径
+    //（modelInfo 闭包值可能滞后一帧）。toast 仅 panel 路径——quick 的小窗自己显示提示
     const info = await refreshModelInfo();
     if (!info || info.blocked) {
       const hint = info?.blocked ? modelHints[info.blocked] : '无法读取模型配置，请刷新页面后重试。';
-      showToast('err', hint);
+      if (input.source === 'panel') showToast('err', hint);
       return { mode: 'blocked', hint };
     }
     // panel 路径「等落盘后再清草稿」的既有语义：序号与作用域键在此刻捕获
@@ -2348,19 +2369,22 @@ export function App({ setHostPos, drainPending }: Props) {
         ...(quotes.length ? { quotes: quotes.map((quote) => ({ ...quote, question: quote.question.trim() })) } : {}),
       };
       // 后台仲裁（会话锁内）：忙 → 入队（上限 QUEUE_MAX_ITEMS，超出 full 不写入）；
-      // 空闲 → 一次原子写「用户消息＋空占位＋页面记录＋队列置 inflight」并返回 sent
+      // 空闲 → 一次原子写「用户消息＋空占位＋页面记录＋队列置 inflight」并返回 sent。
+      // 条目对象只建一次：busy 拒绝时原样带回给 requeue（id/record/pageKey 全程一致）
+      const queueItem: QueueItem = {
+        id: uid('q_'),
+        sessionId: session.id,
+        createdAt: Date.now(),
+        source: input.source,
+        pageKey: pageKey(),
+        msg: userMsg,
+        ...(record ? { record } : {}),
+      };
       const res = (await chrome.runtime.sendMessage({
         type: 'queue.op',
         op: 'submit',
         sessionId: session.id,
-        item: {
-          id: uid('q_'),
-          sessionId: session.id,
-          source: input.source,
-          pageKey: pageKey(),
-          msg: userMsg,
-          ...(record ? { record } : {}),
-        },
+        item: queueItem,
       }).catch(() => undefined)) as
         | { ok: true; result: { mode: 'sent'; session: Session; mid: string; record?: PageSourceRecord } | { mode: 'queued'; state: QueueState } | { mode: 'full'; state: QueueState } }
         | { ok: false; message?: string }
@@ -2408,6 +2432,7 @@ export function App({ setHostPos, drainPending }: Props) {
           return { ...prev, [recordSent.key]: recordSent };
         });
       }
+      dispatchItemRef.current = { sessionId: session.id, mid: res.result.mid, item: queueItem };
       await beginStream(res.result.session.id, res.result.session, res.result.mid);
       return { mode: 'sent' };
     } catch (e) {
@@ -2501,7 +2526,10 @@ export function App({ setHostPos, drainPending }: Props) {
         setToolStatus(null);
         void refreshSessions(false);
         void (async () => {
-          const res = await queueOp({ op: 'requeue', sessionId }).catch(() => undefined);
+          // 原样退回：带上 dispatch/submit 交给本轮的原始条目（pageKey/record 不经邮戳反推）
+          const reg = dispatchItemRef.current;
+          const requeueItem = reg && reg.sessionId === sessionId && reg.mid === mid ? reg.item : undefined;
+          const res = await queueOp({ op: 'requeue', sessionId, ...(requeueItem ? { item: requeueItem } : {}) }).catch(() => undefined);
           if (res?.ok) await refreshQueueState(sessionId);
         })();
         showToast('err', m.message ?? '同一对话正在生成回答，请等待完成');

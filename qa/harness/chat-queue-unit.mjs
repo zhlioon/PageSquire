@@ -752,6 +752,40 @@ await record('T22-requeue-after-placeholder-cleaned', async () => {
   assert.equal(local[qkOf('s22')].items[0].source, 'quick');
 });
 
+await record('T23-requeue-preserves-original-item', async () => {
+  const d = deps();
+  seedSession('s23');
+  const original = {
+    id: 'q1',
+    sessionId: 's23',
+    createdAt: 42,
+    source: 'quick',
+    pageKey: 'http://site/page-key',
+    msg: { role: 'user', content: '带邮戳的问题', ts: 1000, stamp: { title: '邮戳页', url: 'http://stamp-url/', text: '' } },
+    record: { url: 'http://stamp-url/', key: 'k', title: '邮戳页', text: '正文', chars: 2, truncated: false, capturedAt: 1 },
+  };
+  const sent = await op({ op: 'submit', sessionId: 's23', item: original }, d);
+  assert.equal(sent.mode, 'sent');
+  const r = await op({ op: 'requeue', sessionId: 's23', item: original }, d);
+  assert.equal(r.requeued, true);
+  const requeued = local[qkOf('s23')].items[0];
+  assert.equal(requeued.id, 'q1');
+  assert.equal(requeued.pageKey, 'http://site/page-key', 'pageKey 原样保留（不由邮戳反推）');
+  assert.deepEqual(requeued.record, original.record, 'record 原样保留');
+  assert.equal(requeued.source, 'quick');
+  assert.equal(requeued.createdAt, 42);
+  // 不带 item → 旧口径由邮戳 URL 还原
+  await op({ op: 'cancel', sessionId: 's23', itemId: 'q1' }, d);
+  const sent2 = await op(
+    { op: 'submit', sessionId: 's23', item: { ...original, id: 'q2', msg: { ...original.msg, content: '第二条' } } },
+    d,
+  );
+  assert.equal(sent2.mode, 'sent', 'q1 已取消 → q2 立即发送');
+  const r2 = await op({ op: 'requeue', sessionId: 's23' }, d);
+  assert.equal(r2.requeued, true);
+  assert.equal(local[qkOf('s23')].items[0].pageKey, 'http://stamp-url/', '无 item 时按邮戳 URL 还原');
+});
+
 const failed = results.filter((r) => !r.pass);
 console.log(`\n=== chat-queue-unit: ${results.length - failed.length}/${results.length} passed ===`);
 if (failed.length) process.exit(1);

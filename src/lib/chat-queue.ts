@@ -266,7 +266,7 @@ export type QueueOpPayload =
   | { op: 'pause'; sessionId: string; reason: unknown }
   | { op: 'resume'; sessionId: string }
   | { op: 'resumeReason'; sessionId: string; reason: unknown }
-  | { op: 'requeue'; sessionId: string };
+  | { op: 'requeue'; sessionId: string; item?: unknown };
 
 export type SubmitQueueResult =
   | { mode: 'sent'; session: Session; mid: string; record?: PageSourceRecord }
@@ -382,7 +382,7 @@ export async function handleQueueOp(payload: QueueOpPayload, deps: QueueOpDeps):
         return { state: next.state };
       }
       case 'requeue':
-        return requeueOp(sessionId, now);
+        return requeueOp(sessionId, payload.item, now);
       default:
         throw new Error(`未知队列操作: ${String((payload as { op?: unknown }).op)}`);
     }
@@ -536,10 +536,13 @@ async function dispatchOp(
  *  由自动接续再发（此后 dispatch 在对方未结束时命中运行登记 → busy，不会形成重试循环）。
  *  会话锁内核对并只动末尾两条：摘掉该条的用户消息（ts === inflight.userTs）与仍是空占位的
  *  那条（mid === inflight.mid），清 inflight，条目放回 items[0]，会话记录与队列键同一次写入。
+ *  载荷可携带原提交的 item（内容脚本手上就有 dispatch 返回的那份）：id 与 inflight.itemId
+ *  一致且字段合法时，pageKey/record 原样沿用（邮戳 URL 与提交时 pageKey() 未必逐字相同，
+ *  反推会误触「已切换网页」暂停）；不带或对不上时按旧口径由邮戳 URL 尽力还原。
  *  - 占位已被回答（内容非空）→ 该条已被接管收尾：只清 inflight，不动消息、不退回；
  *  - 末尾既无该占位也无对应用户消息（被别的操作改写/列表清理只摘了占位后消息也不在）→
  *    保守清 inflight，不退回（避免重复）。 */
-async function requeueOp(sessionId: string, now: () => number): Promise<QueueOpResult> {
+async function requeueOp(sessionId: string, rawItem: unknown, now: () => number): Promise<QueueOpResult> {
   const s = await requireSessionOrThrow(sessionId);
   const state = await getQueueState(sessionId);
   const inflight = state.inflight;
@@ -564,19 +567,40 @@ async function requeueOp(sessionId: string, now: () => number): Promise<QueueOpR
     await writeQueueState(sessionId, nextState);
     return { ok: true, state: nextState, requeued: false };
   }
-  // 由在途项与该条用户消息还原等价条目（record 已随 dispatch 写入页面记录，同文本复用
-  // 语义下无需携带；pageKey 由邮戳 URL 尽力还原）
-  const requeuedItem: QueueItem = {
-    id: inflight.itemId,
-    sessionId,
-    createdAt: inflight.at,
-    source: inflight.source,
-    pageKey: (removedUser.stamp?.url ?? '').split('#', 1)[0] ?? '',
-    msg: removedUser,
-  };
+  // 还原条目：优先用调用方带回的原 item（id 须与 inflight 对上）；否则由在途项+邮戳还原
+  let item: QueueItem | null = null;
+  if (
+    rawItem &&
+    typeof rawItem === 'object' &&
+    (rawItem as QueueItem).id === inflight.itemId &&
+    isQueueSource((rawItem as QueueItem).source) &&
+    typeof (rawItem as QueueItem).pageKey === 'string' &&
+    normalizeUserMsg((rawItem as QueueItem).msg)
+  ) {
+    const raw = rawItem as QueueItem;
+    item = {
+      id: raw.id,
+      sessionId,
+      createdAt: isFiniteNumber(raw.createdAt) ? raw.createdAt : inflight.at,
+      source: raw.source,
+      pageKey: raw.pageKey,
+      msg: removedUser,
+      ...(normalizePageRecord(raw.record) ? { record: raw.record } : {}),
+    };
+  }
+  if (!item) {
+    item = {
+      id: inflight.itemId,
+      sessionId,
+      createdAt: inflight.at,
+      source: inflight.source,
+      pageKey: (removedUser.stamp?.url ?? '').split('#', 1)[0] ?? '',
+      msg: removedUser,
+    };
+  }
   const nextState: QueueState = {
     ...state,
-    items: [requeuedItem, ...state.items],
+    items: [item, ...state.items],
     inflight: undefined,
     updatedAt: now(),
   };
