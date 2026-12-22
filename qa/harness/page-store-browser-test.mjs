@@ -230,7 +230,7 @@ try {
   await sleep(500);
 
   // ---------- 用例 5：框选提问 → 选中文字条目分列、页面正文条目仍在 ----------
-  await page.evaluate(() => {
+  const selectChapterA = () => page.evaluate(() => {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const idx = (n.textContent ?? '').indexOf('章甲 方法');
@@ -245,7 +245,20 @@ try {
       }
     }
   });
+  await selectChapterA();
+  // 0.7：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
+  // （收起按「点外部」关小窗、草稿保留），再重设同一选区（removeAllRanges+addRange
+  // 触发 selectionchange 让划选图标重现）后走「点图标 → 小窗 → 点球转移」
+  if (await page.getByTestId('ps-panel').isVisible().catch(() => false)) {
+    await page.getByTestId('btn-collapse').click();
+    await page.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+    await sleep(300);
+    await selectChapterA();
+  }
   await page.getByTestId('btn-page-quote').click();
+  await page.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByTestId('ps-ball').click();
+  await page.getByTestId('quote-question').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('quote-question').press('Enter');
   const prev4 = await latestAssistant();
   await ask('针对选区提问 MRKSEL');

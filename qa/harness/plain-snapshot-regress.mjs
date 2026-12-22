@@ -141,7 +141,7 @@ try {
   // R2 选区优先（C4 不变）
   {
     const st = (await askAndStamp(`${PAGE}/plain.html`, '针对选区提问 R2Q', async (p) => {
-      await p.evaluate(() => {
+      const selectFirstParagraph = () => p.evaluate(() => {
         const el = document.querySelectorAll('article p')[0];
         const range = document.createRange();
         range.selectNodeContents(el);
@@ -149,8 +149,21 @@ try {
         sel.removeAllRanges();
         sel.addRange(range);
       });
+      await selectFirstParagraph();
+      // 0.7：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
+      // （收起按「点外部」关小窗、草稿保留），重设同一选区让划选图标重现后再走转移
+      if (await p.getByTestId('ps-panel').isVisible().catch(() => false)) {
+        await p.getByTestId('btn-collapse').click();
+        await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+        await sleep(300);
+        await selectFirstParagraph();
+      }
       await p.getByTestId('btn-page-quote').click();
+      await p.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
+      await p.getByTestId('ps-ball').click();
+      await p.getByTestId('quote-question').waitFor({ state: 'visible', timeout: 5000 });
       await p.getByTestId('quote-question').press('Enter');
+      await sleep(400);
     })) ?? { stamp: null };
     const ok = !!st.stamp && st.stamp.mode === 'selection' && (st.stamp?.text ?? '').includes('BODYSEG-PLAIN');
     rec.record('R2-selection-first-unchanged', ok, `mode=${st.stamp?.mode} hasSel=${(st.stamp?.text ?? '').includes('BODYSEG-PLAIN')}`);

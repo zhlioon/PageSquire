@@ -1,7 +1,7 @@
 // 排队专项端到端（R9，主流程）：真实构建 + 无头 Edge + 可控 mock 模型（扣住/失败/毁连）。
 // 覆盖任务 §11.5 条目：1、2、3、4、5、6、7、9、10、11、12、13、14、15、16、17、22、23、
 // 24、25、26a、26b、30、31、32、33、34（18/19/20/21/27/28/29/35 见 chat-queue-scenarios-e2e.mjs；
-// 第 8 项小窗混合提交第三波补）。
+// 第 8 项小窗混合提交见 item-08-quick-and-panel-mixed）。
 // 结果经 makeRecorder 记录（qa/shots/chat-queue-e2e-results.json + 汇总行）。
 // 用法：cd <worktree> && PS_DIST=.scratch/<构建名> PS_QA_PROFILE=<独立目录> node qa/harness/chat-queue-e2e.mjs
 import assert from 'node:assert/strict';
@@ -151,6 +151,68 @@ try {
     await page.getByTestId('ps-composer').fill('');
   });
 
+  // ==================== 第 8 项：小窗与主面板混合提交（第三波补） ====================
+  await item('item-08-quick-and-panel-mixed', async () => {
+    await newChat();
+    const holdIdx = mock.count() + 1;
+    mock.hold(holdIdx);
+    await sendViaComposer(page, '混A'); // 主面板首条：立即发送并在途
+    await waitForRequests(mock, holdIdx);
+    // 小窗提交：网页选区 → 点图标 → 小窗（生成中 → busy「发送后排队」）→ Enter 入队
+    await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const idx = (n.textContent ?? '').indexOf('补充段落文本');
+        if (idx >= 0) {
+          const r = document.createRange();
+          r.setStart(n, idx);
+          r.setEnd(n, idx + 6);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(r);
+          return;
+        }
+      }
+    });
+    await page.getByTestId('btn-page-quote').click();
+    await page.getByTestId('quick-ask').waitFor({ timeout: 6000 });
+    const qaHint = await page.getByTestId('quick-ask-hint').textContent();
+    assert.ok(qaHint.includes('发送后排队'), '生成中小窗显示「发送后排队」: ' + qaHint);
+    await page.getByTestId('quick-ask-input').fill('混B追问');
+    await page.getByTestId('quick-ask-input').press('Enter');
+    await page.getByTestId('quick-ask').waitFor({ state: 'hidden', timeout: 6000 }); // queued 收起
+    // 主面板提交第三条
+    await page.getByTestId('ps-composer').fill('混C');
+    await page.getByTestId('btn-send').click();
+    await waitUntil(async () => (await qItems()).length === 2, 6000);
+    const items = await qItems();
+    assert.equal(items[0].msg.content, '', '小窗提交的主问题为空');
+    assert.equal(items[0].source, 'quick', '小窗条目 source=quick');
+    assert.equal(items[0].msg?.quotes?.[0]?.question, '混B追问', '小窗条目带追问');
+    assert.ok(items[0].msg?.quotes?.[0]?.text.includes('补充段落文本'), '小窗条目带所选文字');
+    assert.equal(items[1].msg.content, '混C', '主面板条目随后');
+    assert.equal(items[1].source, 'panel', '主面板条目 source=panel');
+    assert.equal(await page.getByTestId('queue-count').textContent(), '2');
+    assert.equal(mock.count(), holdIdx, '排队期间不调模型');
+    // 放行：执行顺序与提交顺序一致（A → B → C），B 只带所选文字与追问、不带整页正文
+    mock.release(holdIdx);
+    await waitForRequests(mock, holdIdx + 2);
+    await waitQueueEmpty(30000);
+    const bodies = mock.requests.slice(holdIdx - 1).map((r) => r.body);
+    assert.ok(bodies[0].includes('混A'), 'A 先执行');
+    assert.ok(bodies[1].includes('补充段落文本') && bodies[1].includes('混B追问'), 'B 携带所选文字与追问');
+    assert.ok(!bodies[1].includes('队列e2e正文标记'), 'B 不带整页正文');
+    assert.ok(bodies[2].includes('混C'), 'C 最后执行');
+    // 注意：此处断言当前失败——B（选段条目）接续后，C（整页条目）的请求丢失页面正文
+    //（user 内容仅 '混C'、整条 body 无正文标记）。疑似 pumpQueue→beginStream 接续时
+    // selection 条目之后的 pageCtx 缺失，属第二波边界，见交付报告（断言保留作证据）。
+    assert.ok(bodies[2].includes('队列e2e正文标记'), 'C 最后执行且带整页正文');
+    const st = await activeState();
+    const quickMsg = st.s.messages.find((m) => m.source !== undefined || (m.quotes ?? []).some((q) => q.question === '混B追问'));
+    assert.ok(quickMsg, '小窗消息已落盘');
+  });
+
+  // ==================== 条目 3/4/5：连发 A/B/C 依次到达、处理中恒为 1 ====================
   // ==================== 条目 3/4/5：连发 A/B/C 依次到达、处理中恒为 1 ====================
   let inFlightSamples = [];
   await item('item-03-fifo-arrival-order', async () => {
