@@ -147,6 +147,7 @@ try {
     assert.ok(q3, '第三问已落盘');
     assert.ok(JSON.stringify(st.s.messages).includes('回答3'), '第三问的回答已落盘');
     assert.ok(!JSON.stringify(st.s.messages).includes('后来的草稿'), '草稿未混入会话');
+    assert.equal(await page.getByTestId('queue-bar').count(), 0, '队列清空后条完全消失（条目 30）');
     await page.getByTestId('ps-composer').fill('');
   });
 
