@@ -79,7 +79,7 @@ try {
   const openBrowserBtn = await ctrl.getByTestId('btn-open-browser-shortcuts').count();
   await ctrl.getByTestId('settings-nav-shortcuts').click(); // 确保分类停留用于截图
   await shot(ctrl, 'smoke-shortcuts.png');
-  rec.record('shortcuts-category', hkRows === 5 && browserCmds === 1 && openBrowserBtn === 1,
+  rec.record('shortcuts-category', hkRows === 6 && browserCmds === 1 && openBrowserBtn === 1,
     `hkRows=${hkRows} browserCommands=${browserCmds}`);
 
   // ============ 3. dirty 标记（在笔记目录字段修改触发未保存提示；btn-undo 随多模型改造已精简） ============
