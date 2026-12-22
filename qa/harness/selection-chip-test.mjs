@@ -112,12 +112,26 @@ try {
     }
   };
 
-  const clickPageQuote = async () => {
+  /** 0.7 起点划选图标＝打开快捷提问小窗；本套件的「确认引用」路径改为：
+   *  点图标 → 小窗 → 点主图标转移 → 进入引用编辑态并聚焦。原「追问输入聚焦」断言保留。
+   *  面板展开时（转移入口是收起态主图标）：先收面板（收起会按「点外部」关小窗、草稿保留），
+   *  调用方须传 reselect 重设同一网页选区——图标只在 selectionchange 后重现；随后点图标
+   *  重开小窗（草稿恢复同段内容）再点球转移，确认语义不变。 */
+  const clickPageQuote = async (reselect) => {
+    if (await p.getByTestId('ps-panel').isVisible().catch(() => false)) {
+      if (!reselect) throw Error('面板展开时确认引用需要 reselect 重设选区');
+      await p.getByTestId('btn-collapse').click();
+      await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+      await sleep(300);
+      await reselect();
+    }
     const logo = p.getByTestId('btn-page-quote');
     await logo.waitFor({ state: 'visible', timeout: 5000 });
     const size = await logo.boundingBox();
     if (!size || size.width > 24 || size.height > 24) throw Error('网页追问按钮超出紧凑尺寸');
     await logo.click();
+    await p.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
+    await p.getByTestId('ps-ball').click();
     const editor = p.getByTestId('quote-question');
     await editor.waitFor({ state: 'visible', timeout: 5000 });
     if (!await waitUntil(() => editor.evaluate(el => el.matches(':focus')), 2500)) throw Error('追问输入未聚焦');
@@ -189,7 +203,7 @@ try {
       if (picked.trim() !== expected.trim()) {
         throw new Error(`拖选落空：预期「${expected}」，实际选区前 40 字「${picked.slice(0, 40)}」`);
       }
-      if (!opts.noAsk) await clickPageQuote();
+      if (!opts.noAsk) await clickPageQuote(opts.reselect);
     }
   };
 
@@ -267,6 +281,10 @@ try {
     p.evaluate(({ id, start, end }) => {
       const el = document.getElementById(id);
       el.focus();
+      // 控件内选区会镜像到文档选区；收起面板后重设同一选区时镜像无变化、不再派发
+      // selectionchange，划选跟踪不重启——先清文档镜像再设选区，让最后一次
+      // selectionchange 时镜像有内容（pageQuoteCandidate 依赖它取文字）。
+      window.getSelection()?.removeAllRanges();
       el.setSelectionRange(start, end);
     }, { id, start, end });
 
@@ -451,7 +469,8 @@ try {
 
   // ==================== S3：第二条写追问 → 主输入框为空可发送 → 请求带原文与追问 ====================
   await editRowQuestion(2, '葡萄园的第二段追问');
-  const s3Focus = await composerFocused();
+  // 确认后的焦点回主输入框走 setTimeout(0)，轮询等落定（断言本身不变）
+  const s3Focus = await waitUntil(composerFocused, 2000);
   // 主输入框为空：发送按钮可用（E3，与回答引用一致）
   const s3SendEnabled = await p.getByTestId('btn-send').isEnabled();
   const s3Before = bodies.length;
@@ -483,8 +502,10 @@ try {
   await quoteBtn.waitFor({ state: 'visible', timeout: 5000 });
   await quoteBtn.click();
   await p.getByTestId('quote-question').press('Enter');
-  await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
-  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
+  // 0.7：网页拖选的确认走「小窗→点球转移」（面板展开时 helper 内先收起再重设选区）
+  await hostDragSelect('这里的金色麦田随风起伏', 3, 4, { reselect: () => hostScriptSelect('这里的金色麦田随风起伏', 3, 4) });
+  await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9, { reselect: () => hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9) });
+  await openPanel();
   const s4CountOk = await waitQuoteCount(3);
   const s4Rows = s4CountOk ? await openPopoverAndRead() : [];
   const s4OrderOk = s4Rows.length === 3 && !s4Rows[0].page && s4Rows[1].page && s4Rows[2].page; // 回答引用在前（A4）
@@ -631,7 +652,7 @@ try {
 
   // ==================== S8：宿主页 <textarea> 里划选照常进清单（C4） ====================
   await hostFieldSelect('host-ta', 2, 6);
-  await clickPageQuote();
+  await clickPageQuote(() => hostFieldSelect('host-ta', 2, 6));
   await openPanel();
   const s8Appeared = await waitQuoteCount(1);
   const s8Rows = s8Appeared ? await openPopoverAndRead() : [];
@@ -661,7 +682,7 @@ try {
   const s9FocusSettled = await waitUntil(composerFocused, 2000);
   // 非按住方式（脚本设置选区）：选区停止变化 160ms 后出现按钮
   await hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9);
-  await clickPageQuote();
+  await clickPageQuote(() => hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9));
   const s9bOk = await waitUntil(async () => (await quoteCount()) === 2, 5000);
   rec.record('S9-settle-rules', s9aOk && s9FocusSettled && s9bOk, `pauseOne=${s9aOk} focusSettled=${s9FocusSettled} scriptSettleTwo=${s9bOk} firstTry=${s9bOk}`);
 
@@ -675,7 +696,7 @@ try {
   }
   await closePopover();
   await waitUntil(async () => (await quoteCount()) === 0, 3000);
-  await p.evaluate((selLen) => {
+  const selectLongParagraph = (selLen) => p.evaluate((selLen) => {
     const walker = document.createTreeWalker(document.getElementById('p-long'), NodeFilter.SHOW_TEXT);
     const n = walker.nextNode();
     const r = document.createRange();
@@ -684,8 +705,9 @@ try {
     const sel = document.getSelection();
     sel.removeAllRanges();
     sel.addRange(r);
-  }, 200500);
-  await clickPageQuote();
+  }, selLen);
+  await selectLongParagraph(200500);
+  await clickPageQuote(() => selectLongParagraph(200500));
   await openPanel();
   const s10Appeared = await waitQuoteCount(1);
   // B6 标注在悬浮清单行内：悬停打开清单后读取
@@ -714,23 +736,40 @@ try {
     `appeared=${s10Appeared} note=${s10OversizeNote} stamp=${JSON.stringify(s10Msg ? { ...s10Msg.stamp, text: `${s10Msg.stamp.text.length}字` } : null)}`,
   );
 
-  // S11：引用随草稿隔离和恢复。（等待口径：S10 的 20 万字选段落库仍在后台会话锁队列排水时，
-  // 新对话的列表读取会排队——实测 UI 切换可被堵数秒；先等最近一轮回答落盘，再把固定 sleep
-  // 改为轮询并放宽新对话轮询窗。断言口径不变：新对话清空、切回恢复、刷新恢复逐项成立）
-  const s11Settled = await waitUntil(async () => {
-    const streaming = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="btn-stop"]'));
-    if (streaming) return false;
-    return ctrl.evaluate(async () => {
-      const aid = (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'];
-      if (!aid) return false;
-      const recS = (await chrome.storage.local.get('ps.s.' + aid))['ps.s.' + aid];
-      if (!recS) return false;
-      const assistants = recS.messages.filter((m) => m.role === 'assistant');
-      const last = assistants[assistants.length - 1];
-      return !!last && !!String(last.content ?? '').trim();
-    });
-  }, 20000);
-  if (!s11Settled) throw new Error('S11 前置未就绪：最近一轮回答 20 秒内未落盘');
+  // S11：引用随草稿隔离和恢复。（前置加固 R4b：原条件「无停止按钮＋最后一条回答非空」在
+  // S10 刚点发送、用户消息已落库但回答还没开始时也成立（「最后一条回答」是上一轮的），
+  // S11 会在 S10 仍在发送中就开始。改为：①无停止按钮；②活动会话最后一条用户消息 =
+  // '超长选区提问'；③它之后的回答非空；④条件成立后再连续两轮确认稳定。
+  // 断言口径不变：新对话清空、切回恢复、刷新恢复逐项成立）
+  const s11ReadyCheck = () => ctrl.evaluate(async () => {
+    const aid = (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'];
+    if (!aid) return false;
+    const recS = (await chrome.storage.local.get('ps.s.' + aid))['ps.s.' + aid];
+    if (!recS) return false;
+    const users = recS.messages.filter((m) => m.role === 'user');
+    const lastUser = users[users.length - 1];
+    if (!lastUser || lastUser.content !== '超长选区提问') return false;
+    const idx = recS.messages.indexOf(lastUser);
+    const assistants = recS.messages.slice(idx + 1).filter((m) => m.role === 'assistant');
+    const last = assistants[assistants.length - 1];
+    return !!last && !!String(last.content ?? '').trim();
+  });
+  const s11Settled = await (async () => {
+    const ok = await waitUntil(async () => {
+      const streaming = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="btn-stop"]'));
+      if (streaming) return false;
+      return s11ReadyCheck();
+    }, 20000);
+    if (!ok) return false;
+    // ④再连续两轮确认稳定（两次轮询间隔内条件始终成立）
+    for (let i = 0; i < 2; i++) {
+      await sleep(400);
+      const streaming = await p.evaluate(() => !!document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid="btn-stop"]'));
+      if (streaming || !(await s11ReadyCheck())) return false;
+    }
+    return true;
+  })();
+  if (!s11Settled) throw new Error('S11 前置未就绪：S10 的回答（超长选区提问之后）20 秒内未落盘');
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4);
   await openPanel();
   const s11Base = await waitQuoteCount(1);
