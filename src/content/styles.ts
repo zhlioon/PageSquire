@@ -1330,6 +1330,72 @@ const SHELL_CSS = `
 ::-webkit-scrollbar-thumb { background: var(--ps-border-default); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--ps-border-strong); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ===== 快捷提问小窗（网页选区附近；position:fixed 视口坐标，Shadow DOM 根下与 .panel 同级，
+   白底抬升表面 + 强边界 + 弹出阴影，与 .quote-popover 同一体系；z-index 高于划选图标 100） ===== */
+.quick-ask {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-2);
+  width: min(360px, calc(100vw - 16px));
+  padding: var(--ps-space-3);
+  border: 1px solid var(--ps-border-strong);
+  border-radius: var(--ps-radius-control);
+  background: var(--ps-surface-panel);
+  box-shadow: var(--ps-shadow-pop);
+  color: var(--ps-text-primary);
+  overscroll-behavior: contain;
+}
+.quick-ask-quote {
+  flex: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--ps-font-caption);
+  line-height: 1.7;
+}
+.quick-ask-quote-note { flex: none; margin: 0; font-size: var(--ps-font-caption); line-height: 1.7; color: var(--ps-text-secondary); }
+/* 追问输入框：.field 观感（暖边界、8px 圆角、13px），自动增高到 120px 后内部滚动 */
+.quick-ask-row { flex: 1 1 auto; min-height: 0; display: flex; gap: var(--ps-space-2); align-items: flex-end; }
+.quick-ask-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 42px;
+  max-height: 120px;
+  border: 1px solid var(--ps-border-warm);
+  border-radius: 8px;
+  padding: 10px 11px;
+  background: var(--ps-surface-panel);
+  font-size: var(--ps-font-label);
+  line-height: 1.7;
+  color: var(--ps-text-primary);
+  resize: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.quick-ask-input::placeholder { color: var(--ps-text-disabled); }
+.quick-ask-input:focus-visible { outline: 2px solid var(--ps-focus-ring); outline-offset: 0; }
+.quick-ask-row .send { flex: none; }
+/* 提示行：排队/队列满/错误/模型引导；错误用状态色文字，其余低强调 */
+.quick-ask-hint {
+  flex: none;
+  display: flex;
+  gap: var(--ps-space-2);
+  align-items: baseline;
+  font-size: var(--ps-font-caption);
+  line-height: 1.7;
+  color: var(--ps-text-secondary);
+}
+.quick-ask-hint-err { color: var(--ps-status-error-text); }
+.quick-ask-hint-busy { color: var(--ps-text-secondary); }
+/* 收起动画残影：本体已卸下，残影独立缩小淡出，不拦截网页点击与划选 */
+.quick-ask-ghost { pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .quick-ask, .quick-ask-ghost { animation: none; transition: none; }
+}
 `;
 
 /**

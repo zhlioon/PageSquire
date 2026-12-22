@@ -88,6 +88,9 @@ import {
 } from './stamp';
 import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups, useQuoteSelection } from './QuoteFollowups';
 import { PageQuoteButton } from './PageQuoteButton';
+import { QuickAsk, type QuickAskHandle } from './QuickAsk';
+import type { SubmitResult } from './submit-types';
+import { useQuickAskShortcut } from './quick-ask-shortcut';
 import { ChatProgress } from './ChatProgress';
 import { finalActivity } from '../shared/chat-activity';
 import type { ChatActivity } from '../shared/types';
@@ -211,6 +214,28 @@ const modelHints = {
   permission: '尚未授权访问当前模型服务，请前往设置授权。',
 };
 
+/** 快捷提问小窗的桩提交（第三波替换为统一提交入口 submitQuestion）。
+ *  测试桥：读宿主 <html> 的 data-ps-qa-quick-ask 决定返回的 SubmitResult——
+ *  'queued'（缺省）| 'sent' | 'full' | 'error' | 'blocked'；每次提交往
+ *  data-ps-qa-quick-ask-count 累加计数供断言，并保持 80ms 异步延迟模拟往返。 */
+async function quickAskSubmitStub(_input: {
+  text: string;
+  question: string;
+  sourcePage: { url: string; title: string };
+}): Promise<SubmitResult> {
+  const mode = document.documentElement.getAttribute('data-ps-qa-quick-ask') || 'queued';
+  const el = document.documentElement;
+  el.dataset.psQaQuickAskCount = String(Number(el.dataset.psQaQuickAskCount ?? '0') + 1);
+  await new Promise((r) => setTimeout(r, 80));
+  switch (mode) {
+    case 'sent': return { mode: 'sent' };
+    case 'full': return { mode: 'full' };
+    case 'blocked': return { mode: 'blocked', hint: '尚未配置 AI 模型，配置后即可提问。' };
+    case 'error': return { mode: 'error', message: '提交失败，请重试' };
+    default: return { mode: 'queued' };
+  }
+}
+
 interface Props {
   setHostPos: (x: number, y: number) => void;
   drainPending: () => Array<
@@ -270,6 +295,8 @@ export function App({ setHostPos, drainPending }: Props) {
   const [cmdForm, setCmdForm] = useState(false);
   const [cmdDraft, setCmdDraft] = useState({ label: '', prompt: '' });
   const [pageQuoteEnabled, setPageQuoteEnabled] = useState(false);
+  /** 快捷提问小窗句柄（划选图标 onAsk 与快捷键都经它打开；第三波补 takeOver/reset 接线） */
+  const quickAskRef = useRef<QuickAskHandle | null>(null);
   const allComposerQuotes = quoteDrafts;
   /** A3 layer：顶栏标题→history；source-trigger/引用管理→sources；字幕→transcript；
    *  页面全文→pagefull；更多菜单→tasks；任务卡→note。null=主对话 */
@@ -383,6 +410,12 @@ export function App({ setHostPos, drainPending }: Props) {
   );
   const shortcutsRef = useRef<PanelShortcutMap>(shortcuts);
   shortcutsRef.current = shortcuts;
+  // 快捷提问快捷键（默认 Alt+Q，设置页可改/禁用）：网页聚焦且有选中文字时生效，与浮窗内
+  // 快捷键分层——浮窗内按键由下方循环处理且跳过 quickAsk。会话未就绪前不注册（与图标一致）
+  useQuickAskShortcut({
+    combo: sessionsReady && shortcutsRef.current.quickAsk !== null ? shortcutsRef.current.quickAsk : null,
+    onTrigger: (candidate) => quickAskRef.current?.open(candidate),
+  });
   /** 会话按页面绑定（设置项 sessionPerTab，开=每个页面（标签页内按 URL）独立会话，关=全局共享）。
    *  初值取默认 true，挂载读回实际设置后纠正；ps.settings 变更热更新。ref 供事件回调读最新值
    *  （含挂载初始化路径与轮询闭包） */
@@ -540,6 +573,9 @@ export function App({ setHostPos, drainPending }: Props) {
     if (!visible) show(false);
     setPendingPageQuote(id);
   }
+  // 0.6.0 的「点图标展开面板加引用」入口，第一波已被快捷提问小窗取代（onAsk 直开小窗）；
+  // askFromPage 保留给第三波的「转移到主面板」接线复用，暂以占位读取保住定义。
+  void askFromPage;
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const workspaceOf = () => panelRef.current?.querySelector<HTMLElement>('.workspace') ?? null;
   const activeRef = useRef<Session | null>(null);
@@ -2993,6 +3029,9 @@ export function App({ setHostPos, drainPending }: Props) {
       case 'sourcesPanel':
         openLayer('sources');
         return;
+      case 'quickAsk':
+        // 快捷提问不归浮窗内快捷键管（网页聚焦且有选中文字时才生效，见 quick-ask-shortcut.ts）
+        return;
     }
   }
 
@@ -3009,6 +3048,7 @@ export function App({ setHostPos, drainPending }: Props) {
       const combo = formatKeyCombo(e);
       if (combo) {
         for (const { id } of PANEL_SHORTCUT_META) {
+          if (id === 'quickAsk') continue; // 不在浮窗内拦截这个键（网页聚焦时由 quick-ask-shortcut.ts 处理）
           if (shortcutsRef.current[id] === combo) {
             e.preventDefault();
             e.stopPropagation();
@@ -3262,12 +3302,26 @@ export function App({ setHostPos, drainPending }: Props) {
     return null;
   }
 
+  // 划选图标 → 打开快捷提问小窗（0.6.0 的「展开面板加引用」行为由快捷提问取代；
+  // 转移到主面板的接线在第三波）。小窗与图标共用「任一入口开启即渲染」的口径。
   const pageButton = sessionsReady && pageQuoteEnabled && !askConfirm && !editConfirm && !cmdForm
-    ? <PageQuoteButton key={pageUrl} onAsk={askFromPage} /> : null;
+    ? <PageQuoteButton key={pageUrl} onAsk={(candidate) => quickAskRef.current?.open(candidate)} /> : null;
+  const quickAsk = sessionsReady && (pageQuoteEnabled || shortcuts.quickAsk !== null)
+    ? <QuickAsk
+        ref={quickAskRef}
+        pageUrl={pageUrl}
+        panelVisible={visible}
+        busy={false}
+        modelBlocked={null}
+        launcherRef={launcherRef}
+        submit={quickAskSubmitStub}
+      />
+    : null;
   if (!visible) {
     return (
       <>
         {pageButton}
+        {quickAsk}
         <button
           class={`launcher${ballActive ? ' is-generating' : ''}`}
           ref={launcherRef}
@@ -3752,6 +3806,7 @@ export function App({ setHostPos, drainPending }: Props) {
   return (
     <>
     {pageButton}
+    {quickAsk}
     <div
       class="panel"
       ref={panelRef}

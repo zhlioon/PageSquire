@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Logo } from '../shared/ui/Icon';
 import { pageQuoteCandidate } from './stamp';
+import type { QuickAskCandidate } from './quick-ask-position';
 
-/** 只在选区附近显示入口。网页选择本身不聚焦、不写草稿，也不改动宿主选区。 */
-export function PageQuoteButton({ onAsk }: { onAsk: (text: string) => void }) {
+/** 只在选区附近显示入口。网页选择本身不聚焦、不写草稿，也不改动宿主选区。
+ *  onAsk 收到整个候选（含定位信息），由接线方决定打开快捷提问小窗或其他动作。 */
+export function PageQuoteButton({ onAsk }: { onAsk: (candidate: QuickAskCandidate) => void }) {
   const [candidate, setCandidate] = useState<ReturnType<typeof pageQuoteCandidate>>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -59,7 +61,7 @@ export function PageQuoteButton({ onAsk }: { onAsk: (text: string) => void }) {
     onBlur={() => setCandidate(null)}
     onClick={() => {
       setCandidate(null);
-      if (candidate.url === location.href) onAsk(candidate.text);
+      if (candidate.url === location.href) onAsk(candidate);
     }}>
     <Logo size={15} />
   </button>;

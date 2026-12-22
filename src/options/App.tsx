@@ -1761,7 +1761,7 @@ export function App() {
               <ToggleRow
                 id="setting-pageQuoteButton"
                 label="网页划选追问"
-                desc="选中网页文字时显示书童图标，点击后加入引用并编辑追问。"
+                desc="选中网页文字时显示书童图标，点击后在选区附近打开快捷提问小窗。关闭后图标不显示，仍可用「快捷提问」快捷键。"
                 testid="page-quote-button"
                 checked={s.pageQuoteButton !== false}
                 onChange={(v) => patchField('pageQuoteButton', v)}
@@ -2018,7 +2018,7 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
   return (
     <>
       <p class="shortcuts-info">
-        浮窗快捷键只在浮窗内生效（不劫持页面与 B 站播放器按键）。点击键位后录入组合键，按 Esc 取消录入；修改后点击底部「保存设置」。
+        浮窗快捷键只在浮窗内生效（不劫持页面与 B 站播放器按键）；「快捷提问」例外——在网页有焦点且有选中文字时生效。点击键位后录入组合键，按 Esc 取消录入；修改后点击底部「保存设置」。
       </p>
       <div class="hk-list" data-testid="shortcut-list">
         {PANEL_SHORTCUT_META.map((meta) => {

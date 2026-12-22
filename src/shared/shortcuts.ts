@@ -1,13 +1,15 @@
 // 浮窗内快捷键：动作清单、默认键与组合键的格式化/校验（content 匹配执行 + options 录制共用）。
 // 与浏览器级 manifest commands 分层：浏览器级按键浏览器先消费、页面收不到；
 // 浮窗内快捷键仅在浮窗展开且按键发生在浮窗内时拦截（不劫持页面与 B 站播放器按键）。
+// 例外：quickAsk（快捷提问）不在浮窗内生效——它在宿主网页有焦点且有选中文字时触发。
 
 export type PanelShortcutAction =
   | 'stopOrCollapse' // 先逐层关闭弹层与详情；回到主对话后，生成中停止回答，否则收起浮窗
   | 'newChat' // 新对话
   | 'copyLastReply' // 复制最后一条 AI 回复
   | 'historyDrawer' // 历史会话抽屉
-  | 'sourcesPanel'; // 引用页面面板
+  | 'sourcesPanel' // 引用页面面板
+  | 'quickAsk'; // 快捷提问（宿主网页聚焦且有选中文字时生效，见文件头例外说明）
 
 export interface PanelShortcutMeta {
   id: PanelShortcutAction;
@@ -26,6 +28,7 @@ export const PANEL_SHORTCUT_META: PanelShortcutMeta[] = [
   { id: 'copyLastReply', label: '复制最后一条回复', desc: '复制最近一条 AI 回复到剪贴板' },
   { id: 'historyDrawer', label: '历史会话', desc: '打开历史会话抽屉' },
   { id: 'sourcesPanel', label: '引用页面', desc: '打开引用页面面板（查看实际进入上下文的页面）' },
+  { id: 'quickAsk', label: '快捷提问', desc: '网页上选中文字后，在选区附近打开快捷提问小窗（网页聚焦时生效）' },
 ];
 
 /** 默认键（全 Alt 系：避开浏览器保留键 Ctrl+N/T/W 等） */
@@ -35,6 +38,7 @@ export const DEFAULT_PANEL_SHORTCUTS: Record<PanelShortcutAction, string> = {
   copyLastReply: 'Alt+C',
   historyDrawer: 'Alt+H',
   sourcesPanel: 'Alt+R',
+  quickAsk: 'Alt+Q',
 };
 
 /** 生效映射：动作 → 组合键；null = 已禁用 */

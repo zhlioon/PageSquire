@@ -11,6 +11,7 @@ import type { SelectionStampBody } from '../shared/quote-followups';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { normalizeSourceUrl } from '../lib/context';
 import { extractPageStructure } from './page-structure';
+import type { QuickAskCandidate } from './quick-ask-position';
 
 /** 浮窗宿主 id（选区跟踪时用于排除面板内文本选择） */
 const HOST_ID = '__pagesquire_host__';
@@ -90,8 +91,10 @@ function isPanelSelection(sel: Selection | null): boolean {
   return nodeUnderRoot(range.startContainer, root) && nodeUnderRoot(range.endContainer, root);
 }
 
-/** 只在需要显示按钮时读取位置。禁止把面板自身、密码及复制兜底的选区当成网页选段。 */
-export function pageQuoteCandidate() {
+/** 只在需要显示按钮/快捷提问时读取位置。禁止把面板自身、密码及复制兜底的选区当成网页选段。
+ *  返回值在 { text, x, y, url } 基础上带 rects（视口内可见行矩形，输入框选区为控件边界）
+ *  与 range（普通选区的 Range 克隆，供快捷提问小窗滚动/缩放后重定位）——判定规则不变。 */
+export function pageQuoteCandidate(): (QuickAskCandidate & { x: number; y: number }) | null {
   if (Date.now() < suppressTrackUntil) return null;
   const sel = window.getSelection();
   if (!sel || isPanelSelection(sel) || insideCopyHelper(sel.anchorNode) || insideCopyHelper(sel.focusNode)) return null;
@@ -100,10 +103,18 @@ export function pageQuoteCandidate() {
   if (inField && (field.type === 'password' || insideCopyHelper(field))) return null;
   const text = String(sel).trim();
   if (!text) return null;
-  // 文本框内部选区没有 Range，用控件边界避让。普通选区沿首尾可见行定位。
+  // 文本框内部选区没有 Range，用控件边界避让。普通选区沿首尾可见行定位，
+  // 并克隆 Range 供小窗在滚动/缩放后重新取行矩形。
+  const range = !inField && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : undefined;
   const rects = inField ? [field.getBoundingClientRect()] : sel.rangeCount ? [...sel.getRangeAt(0).getClientRects()] : [];
   const rows = rects.filter(r => r.width && r.height && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth);
   if (!rows.length) return null;
+  const base = {
+    text,
+    rects: rows.map(r => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })),
+    ...(range ? { range } : {}),
+    url: location.href,
+  };
   const size = 24, gap = 8;
   const hostRect = document.getElementById(HOST_ID)?.getBoundingClientRect();
   const overlaps = (x: number, y: number, r: DOMRect) =>
@@ -113,11 +124,11 @@ export function pageQuoteCandidate() {
   const context = sel.focusNode?.parentElement;
   let nearby: DOMRect[] = [];
   if (!inField && context && (context.textContent?.length ?? 0) < 8000) {
-    const range = document.createRange();
-    range.selectNodeContents(context);
-    nearby = [...range.getClientRects()];
+    const nearbyRange = document.createRange();
+    nearbyRange.selectNodeContents(context);
+    nearby = [...nearbyRange.getClientRects()];
   }
-  let fallback: { text: string; x: number; y: number; url: string } | null = null;
+  let fallback: (QuickAskCandidate & { x: number; y: number }) | null = null;
   for (const edge of [rows[rows.length - 1]!, rows[0]!]) {
     const right = Math.min(innerWidth - size - gap, Math.max(gap, edge.right - size));
     const left = Math.max(gap, edge.left);
@@ -128,7 +139,7 @@ export function pageQuoteCandidate() {
     ] as const) {
       if (x < 2 || x + size > innerWidth - 2 || y < 2 || y + size > innerHeight - 2) continue;
       if (rows.some(row => overlaps(x, y, row)) || (hostRect && overlaps(x, y, hostRect))) continue;
-      const candidate = { text, x, y, url: location.href };
+      const candidate = { ...base, x, y };
       if (nearby.every(row => !overlaps(x, y, row))) return candidate;
       fallback ??= candidate;
     }
