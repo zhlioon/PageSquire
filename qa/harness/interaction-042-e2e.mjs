@@ -11,7 +11,7 @@
 // 0.4.4 修订（15~17）：原位追问浮窗改为「逐条录入、汇总后统一提交」——Enter 确认本条保存到底部输入框（不发送）、
 //       Shift+Enter 换行、IME 组合态（isComposing / keyCode 229）不触发；空内容按 Enter 等同「完成」（引用保留）；
 //       多处逐条录入后在底部汇总一次发送，正文按序包含每处摘录与问题，发送后草稿清空。
-// 0.7 适配（引用编辑器整合）：独立悬浮 QuoteEditor 取消，I3/I5/I14 改为断言编辑态渲染在底部
+// 本轮适配（引用编辑器整合进底部输入区）：独立悬浮 QuoteEditor 取消，I3/I5/I14 改为断言编辑态渲染在底部
 //       .composer-box 内（文档流、无第二层边界/阴影、无「条目附近」落点）；自动聚焦/暂存/关闭保留/
 //       收起不残留/回原文滚动/逐条录入与汇总发送断言保留不变。
 import assert from 'node:assert/strict';
@@ -420,7 +420,7 @@ try {
     { timeout: 10000 },
   );
 
-  // I03：引用编辑态（0.7 起渲染在底部 .composer-box 内，不再有浮层避让）：直接聚焦、
+  // I03：引用编辑态（本轮起渲染在底部 .composer-box 内，不再有浮层避让）：直接聚焦、
   // 处于输入容器内、关闭保留、收起面板不残留
   await pageA.evaluate(() => {
     const msgs = document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('.messages');
@@ -534,7 +534,7 @@ try {
   await editor.waitFor({ state: 'hidden' });
 
   // 注入一条旧引用（无 sourceMid）并刷新页面加载草稿，验证无来源定位的旧引用也能进入编辑态
-  // （0.7 起编辑态渲染在 .composer-box 内，不再有「条目附近」的浮层落点）
+  // （本轮起编辑态渲染在 .composer-box 内，不再有「条目附近」的浮层落点）
   await sleep(300);
   await ctrl.evaluate(async () => {
     const all = await chrome.storage.local.get(null);
@@ -817,7 +817,7 @@ try {
     await sleep(120);
   };
 
-  // I14：引用编辑态在底部输入容器内（0.7 起不再有独立浮窗分层）——自身无边界/阴影（沿用
+  // I14：引用编辑态在底部输入容器内（本轮起不再有独立浮窗分层）——自身无边界/阴影（沿用
   // .composer-box 的边界与圆角，不出现第二层）；内输入框沿用 .field 规格但无第二层边框、
   // resize:none；摘录左竖线
   await scrollToTop();

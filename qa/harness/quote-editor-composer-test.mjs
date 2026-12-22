@@ -1,4 +1,4 @@
-// 0.7 引用编辑器整合进底部输入区（任务书 B）：独立悬浮 QuoteEditor 取消，编辑态渲染在
+// 本轮引用编辑器整合进底部输入区（任务书 B）：独立悬浮 QuoteEditor 取消，编辑态渲染在
 // .composer-box 内，普通态/编辑态两态互斥——任何时刻只有一个主要输入区域，编辑态无发送入口。
 // 真实构建（PS_DIST）+ 无头 Edge + 本地 mock 模型（记录每个请求体与顺序），全新 PS_QA_PROFILE。
 // 用法：cd <worktree> && PS_DIST=.scratch/dist-b PS_QA_PROFILE=<独立目录> node qa/harness/quote-editor-composer-test.mjs
@@ -245,7 +245,7 @@ try {
       return null;
     }, needle);
 
-  /** 网页选区落定后点划选图标：0.7 起先开快捷提问小窗，点主图标转移进引用编辑态
+  /** 网页选区落定后点划选图标：本轮起先开快捷提问小窗，点主图标转移进引用编辑态
    *  （本套件所有调用点都在 collapsePanel() 之后，转移入口的收起态主图标可用）。
    *  「编辑态聚焦」断言保留。 */
   const clickPageQuote = async () => {

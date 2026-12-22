@@ -368,7 +368,7 @@ try {
       sel.addRange(range);
     });
     await selectAlphaParagraph();
-    // 0.7：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
+    // 本轮：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
     //（收起按「点外部」关小窗、草稿保留），重设同一选区让划选图标重现后再走转移
     await pageA.getByTestId('btn-page-quote').click();
     await pageA.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });

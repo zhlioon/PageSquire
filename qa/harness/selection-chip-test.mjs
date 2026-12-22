@@ -112,7 +112,7 @@ try {
     }
   };
 
-  /** 0.7 起点划选图标＝打开快捷提问小窗；本套件的「确认引用」路径改为：
+  /** 本轮起点划选图标＝打开快捷提问小窗；本套件的「确认引用」路径改为：
    *  点图标 → 小窗 → 点主图标转移 → 进入引用编辑态并聚焦。原「追问输入聚焦」断言保留。
    *  面板展开时（转移入口是收起态主图标）：先收面板（收起会按「点外部」关小窗、草稿保留），
    *  调用方须传 reselect 重设同一网页选区——图标只在 selectionchange 后重现；随后点图标
@@ -502,7 +502,7 @@ try {
   await quoteBtn.waitFor({ state: 'visible', timeout: 5000 });
   await quoteBtn.click();
   await p.getByTestId('quote-question').press('Enter');
-  // 0.7：网页拖选的确认走「小窗→点球转移」（面板展开时 helper 内先收起再重设选区）
+  // 本轮：网页拖选的确认走「小窗→点球转移」（面板展开时 helper 内先收起再重设选区）
   await hostDragSelect('这里的金色麦田随风起伏', 3, 4, { reselect: () => hostScriptSelect('这里的金色麦田随风起伏', 3, 4) });
   await hostDragSelect('山坡上紫色葡萄园连绵不绝', 3, 9, { reselect: () => hostScriptSelect('山坡上紫色葡萄园连绵不绝', 3, 9) });
   await openPanel();

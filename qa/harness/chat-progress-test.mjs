@@ -48,7 +48,7 @@ try {
   let p = await ctx.newPage();
   p.setDefaultTimeout(12000);
   const narrow = [320, 360, 390];
-  // 引用编辑态整合进 .composer-box 后，编辑态不再渲染主输入框与发送按钮（0.7 任务书 B）：
+  // 引用编辑态整合进 .composer-box 后，编辑态不再渲染主输入框与发送按钮（本轮任务书 B）：
   // edit=true 时只量 ps-panel 与指定 testid（编辑态容器/追问输入框），不量 ps-composer/btn-send。
   const checkFit = async (width, ids, edit = false) => {
     await p.setViewportSize({ width, height: 800 });
@@ -88,7 +88,7 @@ try {
     await button.waitFor();
     const info = await button.boundingBox();
     assert.ok(info.x >= 0 && info.x + info.width <= width && info.width <= 24);
-    // 0.7：点图标＝打开快捷提问小窗；转移进引用编辑态需点收起态主图标——面板展开时
+    // 本轮（快捷提问小窗＋引用编辑器整合）：点图标＝打开快捷提问小窗；转移进引用编辑态需点收起态主图标——面板展开时
     // 先收起（收起按「点外部」关小窗、草稿保留），重设选区让图标重现后再走转移
     const reselectNarrow = () => p.evaluate(() => {
       const node = document.getElementById('narrow-sel-target');

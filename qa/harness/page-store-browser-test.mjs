@@ -246,7 +246,7 @@ try {
     }
   });
   await selectChapterA();
-  // 0.7：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
+  // 本轮：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
   // （收起按「点外部」关小窗、草稿保留），再重设同一选区（removeAllRanges+addRange
   // 触发 selectionchange 让划选图标重现）后走「点图标 → 小窗 → 点球转移」
   if (await page.getByTestId('ps-panel').isVisible().catch(() => false)) {
