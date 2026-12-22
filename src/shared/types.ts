@@ -309,6 +309,53 @@ export interface SessionSubtitleSource {
   fetchedAt: number;
 }
 
+// ===================== 消息排队引擎（queue.op，architecture §2.1） =====================
+
+/** 队列暂停原因（paused 非空时后台 dispatch 一律拒绝；见暂停与恢复总表） */
+export type QueuePauseReason = 'stopped' | 'failed' | 'page' | 'refresh' | 'model' | 'session' | 'uncertain';
+
+/** 待发送队列条目（忙时入队；内容在提交时冻结，I6） */
+export interface QueueItem {
+  /** 内容脚本生成：uid('q_')；提交重试沿用同一个 id（幂等键，I3） */
+  id: string;
+  sessionId: string;
+  /** 提交时间 */
+  createdAt: number;
+  /** 主面板 / 快捷提问小窗 */
+  source: 'panel' | 'quick';
+  /** 提交时所在网页的 pageKey（去 hash 的 URL），用于「切到其他网页即暂停」 */
+  pageKey: string;
+  /** 完整的用户消息（含 stamp；网页选段与追问在 quotes）——与立即发送写入的完全同形 */
+  msg: ChatMessage;
+  /** 整页提问时的页面正文记录（与 appendUserMessageWithPageSource 的 record 同口径） */
+  record?: PageSourceRecord;
+}
+
+/** 在途项：已写入对话历史、尚未收尾（或结果未明）的那一条 */
+export interface QueueInflight {
+  itemId: string;
+  /** 该条对应的助手占位 mid */
+  mid: string;
+  /** 该条用户消息的 ts（续启核对定位用） */
+  userTs: number;
+  /** 该条用户消息的 stamp（续启时给 pageCtx 用） */
+  stamp?: PageStamp;
+  source: 'panel' | 'quick';
+  /** 发起提交/分发的标签页（续启归属判定；无标签页上下文时缺省） */
+  tabId?: number;
+  at: number;
+}
+
+/** 单会话队列状态（整键存于 queueKey(sessionId)；读取一律经 readQueueState 归一化） */
+export interface QueueState {
+  /** 待发送，按提交顺序 */
+  items: QueueItem[];
+  /** 空 = 可自动执行 */
+  paused: QueuePauseReason[];
+  inflight?: QueueInflight;
+  updatedAt: number;
+}
+
 export type TaskStatus =
   | 'queued' // 排队中
   | 'fetching' // 抓字幕

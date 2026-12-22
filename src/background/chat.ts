@@ -1496,6 +1496,18 @@ export function emptyUserTurnIndexes(messages: LlmChatMessage[]): number[] {
 export const TOOL_LOOP_CLOSING_PROMPT =
   '【收尾指示】本轮工具调用已达次数上限，本次请求没有提供任何工具。请直接依据上面已经获得的资料回答用户的问题：说明已读取资料覆盖的范围，没有读到或无法确认的部分如实说明，不要推测。若工具回执说明还有未读完且可续读的内容，须在回答开头明确告诉用户本次读到的范围与剩余量，并说明回复「继续」即可从断点接着读。';
 
+// ---- 运行登记（本轮队列引擎，I1）：会话 id → 正在执行的模型请求 ----
+// chat.start 时登记；该轮每一处置 finalized = true 的地方（完成/失败/停止/chat.stop/接管收尾）
+// 经端口级 finalizeRun 注销。与存储层的 inflight（ps.q.<sid>）共同保证「同一会话任一时刻
+// 至多一个正在执行的模型请求」；SW 重启后登记清空，存储里的 inflight 由 dispatch 的续启核对兜底。
+const chatRuns = new Map<string, { mid: string; port: chrome.runtime.Port; at: number }>();
+
+/** 该会话是否有正在执行的模型请求（queue.op / session.op 互斥判定的唯一查询口；返回副本防误改） */
+export function chatRunOf(sessionId: string): { mid: string; at: number } | undefined {
+  const run = chatRuns.get(sessionId);
+  return run ? { mid: run.mid, at: run.at } : undefined;
+}
+
 export function registerChatPort(): void {
   chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'ps-chat') return;
@@ -1509,6 +1521,16 @@ export function registerChatPort(): void {
     let detached = false;
     let finalized = false;
     let acc = '';
+    // 运行登记：本端口当前登记的会话（chat.start 登记、finalizeRun/chat.start 换流时让位）
+    let runSessionId: string | null = null;
+    // 收尾统一入口：置 finalized 并注销该轮的运行登记（避免各收尾点漏注销）
+    const finalizeRun = () => {
+      finalized = true;
+      if (runSessionId) {
+        chatRuns.delete(runSessionId);
+        runSessionId = null;
+      }
+    };
 
     const stop = () => {
       stopKeepalive?.();
@@ -1517,7 +1539,7 @@ export function registerChatPort(): void {
 
     port.onDisconnect.addListener(() => {
       if (!finalized) {
-        // 页面已走而流未收尾：SW 接管完成落盘（gen 不失效，回调继续有效）
+        // 页面已走而流未收尾：SW 接管完成落盘（gen 不失效，回调继续有效；登记保留至收尾）
         detached = true;
         return;
       }
@@ -1529,7 +1551,7 @@ export function registerChatPort(): void {
     port.onMessage.addListener((msg) => {
       if (msg?.type === 'chat.stop') {
         // 用户主动停止/切会话/新对话：页面侧自己落盘部分内容，SW 中止且不承担落盘
-        finalized = true;
+        finalizeRun();
         generation++;
         abort?.abort();
         stop();
@@ -1544,6 +1566,17 @@ export function registerChatPort(): void {
       };
       // Phase2 refresh_page：发起对话的标签页 id（port.sender.tab），重抓快照的路由目标
       const senderTabId = pageCtx?.skipLivePage ? undefined : port.sender?.tab?.id;
+
+      // 运行登记互斥（I1）：同一会话已有别的端口在跑 → 不启动、也不中止本端口旧流，
+      // 回 busy 错误让调用方本地收场并从存储重读（内容脚本收到 busy:true 不向会话写任何东西）。
+      // 同端口重复 start 维持现有「先中止旧流」并更新登记（下方）。
+      const existingRun = sessionId ? chatRuns.get(sessionId) : undefined;
+      if (existingRun && existingRun.port !== port) {
+        try {
+          port.postMessage({ type: 'error', message: '同一对话正在生成回答，请等待完成', busy: true });
+        } catch { /* 接收端已断开 */ }
+        return;
+      }
 
       // 本轮流的水位：页面在世→转发由页面落盘；断开后→SW 按 sid/mid 回写
       const sid = sessionId && mid ? sessionId : null;
@@ -1605,6 +1638,14 @@ export function registerChatPort(): void {
       abort = new AbortController();
       stop();
       stopKeepalive = startKeepalive();
+      // 同端口换流：旧流已中止，旧登记让位（不同会话清除；同会话由下方覆盖更新 mid/at）
+      if (runSessionId && runSessionId !== sessionId) chatRuns.delete(runSessionId);
+      runSessionId = null;
+      if (sid) {
+        // 运行登记（I1）：登记本轮在跑的会话与 mid，收尾（finalizeRun）时注销
+        chatRuns.set(sessionId!, { mid: streamMid!, port, at: Date.now() });
+        runSessionId = sessionId!;
+      }
       const send = (m: unknown): void => {
         if (gen !== generation) return; // 旧流/已停止：不再发送
         try {
@@ -1621,7 +1662,7 @@ export function registerChatPort(): void {
       /** 工具路径收尾：回执或笔记卡片即最终回复（页面在世→经端口 done；断开→SW 回写会话记录）。
        *  卡片轮的 text 为同轮模型文字（与文字路径收尾同口径）；无 noteDraft 时该参数不生效。 */
       const finishWithReceipt = async (receipt: string, noteDraft?: NoteCardData, text?: string): Promise<void> => {
-        finalized = true;
+        finalizeRun();
         stop();
         // 终态工具轮不再回喂模型；原始搜索记录先写独立键（路C），随后发出的载荷剥掉 output
         //（搜索词随 queries 出站，供历史清单与 read_chat_reference 回查使用）。
@@ -1668,7 +1709,7 @@ export function registerChatPort(): void {
           }
           const failRequest = async (errMsg: string): Promise<void> => {
             if (closing) { await finishWithReceipt(closing.receipt); return; } // 收尾轮失败兜底：回落回执，不向用户报错
-            finalized = true;
+            finalizeRun();
             stop();
             // 原始搜索记录先写独立键（路C），错误载荷剥掉 output
             await saveSearchOutput();
@@ -2013,7 +2054,7 @@ export function registerChatPort(): void {
                   round -= 1; // 重试不占工具轮预算；本轮零文字增量，UI 无残留
                   continue;
                 }
-                finalized = true;
+                finalizeRun();
                 stop();
                 if (emptyBody) {
                   // 收尾轮空返（自动重试一次后仍空，含 length 空返）：回落回执，不让用户拿不到数据
@@ -2103,6 +2144,9 @@ export function registerChatPort(): void {
                 }
               }
             } catch (e) {
+              // 旧流被同端口新 start 抢占中止（gen 失效）时不再收尾：否则旧流的工具失败会
+              // 覆盖新流的 finalized 标志并误清新流的运行登记（本轮登记互斥依赖其准确）
+              if (gen !== generation) return;
               await finishWithReceipt(`工具执行失败：${e instanceof Error ? e.message : String(e)}`);
               return;
             }
@@ -2156,7 +2200,7 @@ export function registerChatPort(): void {
           stop();
           if (gen !== generation) return;
           if (closing) { await finishWithReceipt(closing.receipt); return; } // 收尾轮请求异常：回落回执，不向用户报错
-          finalized = true;
+          finalizeRun();
           const message =
             e instanceof LlmConfigError || e instanceof LlmInputBudgetError
               ? e.message

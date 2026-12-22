@@ -21,7 +21,7 @@ import {
   sessionRecordWrite,
   type PageSourceMap,
 } from '../shared/storage';
-import { feedbackKey, pagesKey, searchTraceKey, subtitleKey } from '../shared/constants';
+import { feedbackKey, pagesKey, queueKey, searchTraceKey, subtitleKey } from '../shared/constants';
 import { uid, localDateTime } from '../shared/util';
 import { deleteSessionDraft } from '../shared/drafts';
 
@@ -216,7 +216,11 @@ export async function appendUserMessageWithPageSource(
   });
 }
 
-/** 按 mid 替换指定占位消息（找不到时追加），只写该会话记录键 */
+/** 按 mid 替换指定占位消息（找不到时追加）。
+ *  队列收尾挂钩（I7）：写入助手消息且替换的是空占位（流式收尾的正常形态），或占位已不在、
+ *  本次按 mid 追加（占位被列表读取清掉后的后台接管落盘形态）时，若该 mid 命中队列在途项
+ * （ps.q.<id> 的 inflight），则在同一次 set 里把 inflight 清掉——页面侧收尾与后台接管收尾
+ *  两条路都经过这里。只在这类收尾形状的写入才读队列键（其余路径不多一次读）。 */
 export async function replaceMessageByMid(
   sessionId: string,
   mid: string,
@@ -229,10 +233,43 @@ export async function replaceMessageByMid(
     const s = await getSessionRecord(sessionId);
     if (!s) return null;
     const idx = s.messages.findIndex((m) => m.mid === mid);
+    const old = idx >= 0 ? s.messages[idx] : undefined;
     const messages = [...s.messages];
     if (idx >= 0) messages[idx] = msg;
     else messages.push(msg);
     const next = { ...s, messages, updatedAt: Date.now() };
+    const finalizeShaped =
+      msg.role === 'assistant' &&
+      !!mid &&
+      (idx < 0 ||
+        (!!old && old.role === 'assistant' && !old.content && !old.note && !old.error && !old.incomplete));
+    if (finalizeShaped) {
+      const qk = queueKey(sessionId);
+      const raw = (await chrome.storage.local.get(qk))[qk];
+      // 轻量核对（不整键归一化，避免与 lib/chat-queue 相互依赖）：inflight.mid 命中才合并写
+      const inflightMid =
+        raw && typeof raw === 'object' && !Array.isArray(raw)
+          ? (raw as { inflight?: { mid?: unknown } }).inflight?.mid
+          : undefined;
+      if (inflightMid === mid) {
+        const { inflight: _cleared, ...rest } = raw as Record<string, unknown>;
+        const restItems = Array.isArray((rest as { items?: unknown }).items)
+          ? (rest as { items: unknown[] }).items
+          : [];
+        const write = await sessionRecordWrite(next);
+        if (restItems.length === 0) {
+          // 清 inflight 后无待发送项：按队列不变量 paused 一并视为空 → 全空删键
+          //（审查 R1 建议 4，与 lib/chat-queue 的 writeQueueState「全空删键」同口径；
+          // 本文件不反向依赖该模块，故就地收敛，不把「空 items＋陈旧 paused」写回存储）
+          await chrome.storage.local.set(write);
+          await chrome.storage.local.remove(qk);
+        } else {
+          write[qk] = { ...rest, updatedAt: Date.now() };
+          await chrome.storage.local.set(write);
+        }
+        return next;
+      }
+    }
     await putSessionRecord(next);
     return next;
   });
@@ -271,6 +308,7 @@ export async function deleteSession(id: string): Promise<void> {
     await deleteSessionDraft(id);
     await deletePageSources(id); // 页面正文记录随会话级联清理（R2）
     await deleteSessionMaterials(id); // 字幕原文与弹幕快照键随会话级联清理（路C）
+    await chrome.storage.local.remove(queueKey(id)); // 待发送队列键随会话级联清理（I8）
     if ((await getActiveSessionId()) === id) {
       const rest = Object.values(await getSessions()).sort((a, b) => b.updatedAt - a.updatedAt);
       await setActiveSessionId(rest[0]?.id);
@@ -294,6 +332,7 @@ export async function deleteSessionIfEmpty(sessionId: string): Promise<boolean> 
     await deleteSessionDraft(sessionId);
     await deletePageSources(sessionId); // 页面正文记录随会话级联清理（R2）
     await deleteSessionMaterials(sessionId); // 材料键随会话级联清理（路C）
+    await chrome.storage.local.remove(queueKey(sessionId)); // 待发送队列键随会话级联清理（I8）
     return true;
   });
 }
@@ -311,6 +350,7 @@ export async function deleteSessionIfExpired(sessionId: string, cutoff: number):
     await deleteSessionDraft(sessionId);
     await deletePageSources(sessionId); // 页面正文记录随会话级联清理（R2）
     await deleteSessionMaterials(sessionId); // 材料键随会话级联清理（路C）
+    await chrome.storage.local.remove(queueKey(sessionId)); // 待发送队列键随会话级联清理（I8）
     return true;
   });
 }

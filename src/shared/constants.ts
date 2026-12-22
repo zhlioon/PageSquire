@@ -83,6 +83,17 @@ export function searchTraceKey(sessionId: string): string {
   return `ps.srch.${sessionId}`;
 }
 
+/** 单会话待发送队列键（queue.op submit/dispatch 的排队状态，QueueState 整键存取）。
+ *  与 ps.s.<id> 同风格独立成键：不同标签页并发提交天然原子隔离；会话删除/过期清理时
+ *  级联删除（对照 deleteSessionDraft）。队列全空时删键，「没有键」与「空状态」等价。 */
+export function queueKey(sessionId: string): string {
+  return `ps.q.${sessionId}`;
+}
+
+/** 待发送队列上限（条）：忙时 submit 入队保持顺序，达到上限后直接拒绝（mode:'full'），
+ *  不覆盖旧项、不丢用户输入（输入框草稿由界面保留） */
+export const QUEUE_MAX_ITEMS = 10;
+
 export const DEFAULT_SETTINGS: Settings = {
   /** 新建配置的 URL 与模型名初始为空，由用户/预设选择填充（占位提示在界面层） */
   llmBaseUrl: '',

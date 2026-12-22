@@ -14,8 +14,9 @@ import {
   KEYS,
 } from '../shared/storage';
 import { withSessionLock } from '../lib/sessions';
+import { handleQueueOp } from '../lib/chat-queue';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
-import { registerChatPort } from './chat';
+import { chatRunOf, registerChatPort } from './chat';
 import { registerPreloadLifecycle, startVideoPreload } from './video-preload';
 import { feedbackCache } from '../lib/feedback-cache';
 import {
@@ -575,6 +576,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             }
             case 'retryFailedReply': {
               const { sessionId, failedMid } = msg as { sessionId: string; failedMid: string };
+              // 运行登记互斥：该会话有在跑请求时不给重试（与 queue.op dispatch 的 busy 判定同源）
+              if (chatRunOf(sessionId)) throw new Error('同一对话正在生成回答，请稍后再试');
               result = await retryFailedReply(sessionId, failedMid);
               break;
             }
@@ -584,6 +587,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 index: number;
                 newText: string;
               };
+              // 运行登记互斥：编辑重生成会改写会话历史，生成期间一律拒绝
+              if (chatRunOf(sessionId)) throw new Error('同一对话正在生成回答，请稍后再试');
               result = await editUserMessageAndRegenerate(sessionId, index, newText);
               break;
             }
@@ -619,6 +624,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               sendResponse({ ok: false, message: `未知会话操作: ${String(op)}` });
               return;
           }
+          sendResponse({ ok: true, result });
+        } catch (e) {
+          sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      case 'queue.op': {
+        // 消息排队引擎（queue.op submit/dispatch/cancel/pause/resume/resumeReason）：
+        // 每个操作整体在会话锁内裁决（lib/chat-queue.ts）；运行登记从 chat.ts 注入，
+        // tabId 取发起方标签页（供 dispatch 续启归属判定；扩展页等无 tab 上下文为 undefined）
+        try {
+          const payload = msg as { sessionId?: string };
+          if (!payload?.sessionId) throw new Error('缺少会话 ID');
+          const result = await handleQueueOp(
+            { ...(msg as Record<string, unknown>), tabId: _sender?.tab?.id } as Parameters<typeof handleQueueOp>[0],
+            { isRunning: (sid) => !!chatRunOf(sid), runningMid: (sid) => chatRunOf(sid)?.mid },
+          );
           sendResponse({ ok: true, result });
         } catch (e) {
           sendResponse({ ok: false, message: e instanceof Error ? e.message : String(e) });
