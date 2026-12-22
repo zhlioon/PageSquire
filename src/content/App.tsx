@@ -60,14 +60,18 @@ import {
 import {
   listSessions,
   createSession,
-  appendMessage,
-  appendUserMessageWithPageSource,
   replaceMessageByMid,
   deleteSession,
   setSourcePinned,
   editUserMessageAndRegenerate,
   retryFailedReply,
 } from '../lib/sessions';
+// 消息排队引擎（第二波接线，architecture §2.6）：队列状态归一化与 queue.op 回执类型；
+// import 锚点独立于既有块（多人同文件改动约定）
+import { readQueueState, type QueueOpResult } from '../lib/chat-queue';
+import { queueKey, sessionKey, QUEUE_MAX_ITEMS } from '../shared/constants';
+import type { PageSourceRecord, QueuePauseReason, QueueState } from '../shared/types';
+import { QueueBar } from './QueueBar';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
 import {
@@ -609,6 +613,27 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 收尾落盘在途时非空（见 finishAssistant）：切会话前须等它结束——其末尾 setActive(旧会话)
    *  若晚于切换提交落地，会把旧会话设回当前 */
   const finishingRef = useRef<Promise<void> | null>(null);
+  // ---- 消息排队引擎（第二波接线，architecture §2.5/§2.6）----
+  /** 当前活动会话的待发送队列状态（null = 无活动会话或未装载）：随会话切换装载，
+   *  队列键 storage 变化实时更新；切换会话后不得显示上一个会话的队列 */
+  const [queue, setQueue] = useState<QueueState | null>(null);
+  const queueRef = useRef<QueueState | null>(null);
+  queueRef.current = queue;
+  /** 队列自动接续在途标志：同一时刻只允许一个 dispatch 在途（pumpQueue 单飞） */
+  const pumpingRef = useRef(false);
+  /** 队列接续防抖定时器（触发时机③：队列键/会话记录键的 storage 变化驱动） */
+  const pumpDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 队列连续执行中（R6 悬浮球呼吸不闪断）：成功收尾且有后续项时在 setStreaming(false)
+   *  之前同步置位，dispatch 接续完成（started→流已起）或确认无法接续时复位 */
+  const [queueBusy, setQueueBusy] = useState(false);
+  const queueBusyRef = useRef(queueBusy);
+  queueBusyRef.current = queueBusy;
+  /** 启动暂停标记（R4）：每个文档生命周期只做一次 pause('refresh') */
+  const refreshPausedRef = useRef(false);
+  /** 本轮流式是否由 retryReply 发起（R4：重试成功收尾 → resumeReason('failed')） */
+  const retryTurnRef = useRef(false);
+  /** 被重试的失败消息是否带 modelIssue（R4：重试成功同时 resumeReason('model')） */
+  const retryHadModelIssueRef = useRef(false);
   /** 已流式输出的累计文本（停止/切换会话时保留部分内容用） */
   const accRef = useRef('');
   /** 仅供本轮收尾：停止或断线时仍保留已收到的来源。 */
@@ -1664,6 +1689,65 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }, [sessionsReady, active?.id]);
 
+  // 活动会话的待发送队列状态（R2）：随会话切换装载一次（active 为空 → null，切换后不显示
+  // 上一会话的队列）；队列键的 storage 变化实时更新（读写都带会话复核，防迟到装载串会话）
+  useEffect(() => {
+    const sid = active?.id;
+    if (!sid) {
+      setQueue(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const key = queueKey(sid);
+    void chrome.storage.local.get(key)
+      .then((raw) => {
+        if (!cancelled) setQueue(readQueueState(raw[key]));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionsReady, active?.id]);
+
+  // 队列接续触发时机③（R3）：当前活动会话的队列键或会话记录键在存储里变化 → 防抖后尝试
+  // 自动接续（覆盖：刷新前/别的标签页里后台接管的那次生成结束后接着执行；含本页收尾链路的
+  // 存储写入）。pumpQueue 自带前置门与单飞，这里只负责"notify"
+  useEffect(() => {
+    const sid = active?.id;
+    if (!sid) return undefined;
+    const qKey = queueKey(sid);
+    const sKey = sessionKey(sid);
+    return onStorageChanged((changedKey) => {
+      if (changedKey !== qKey && changedKey !== sKey) return;
+      if (changedKey === qKey && activeRef.current?.id === sid) {
+        void chrome.storage.local.get(qKey)
+          .then((raw) => {
+            if (activeRef.current?.id === sid) setQueue(readQueueState(raw[qKey]));
+          })
+          .catch(() => undefined);
+      }
+      schedulePump();
+    });
+  }, [sessionsReady, active?.id]);
+
+  // R4：启动后第一次拿到活动会话（sessionsReady 后）时，其队列非空（有待发送项或 inflight）
+  // → pause('refresh')：刷新/整页导航后不自动接续，由用户手动「继续」。每个文档生命周期只做一次
+  useEffect(() => {
+    if (!sessionsReady || refreshPausedRef.current) return;
+    const sid = active?.id;
+    if (!sid) return; // 空白新鲜态：等真正拿到会话的那一次再判
+    refreshPausedRef.current = true;
+    void (async () => {
+      try {
+        const q = await readQueueOf(sid);
+        if (q.items.length > 0 || q.inflight) {
+          await chrome.runtime.sendMessage({ type: 'queue.op', op: 'pause', sessionId: sid, reason: 'refresh' }).catch(() => undefined);
+          await refreshQueueState(sid);
+        }
+      } catch { /* ignore */ }
+    })();
+  }, [sessionsReady, active?.id]);
+
   async function refreshSessions(followActive: boolean) {
     const list = await listSessions();
     setSessions(list);
@@ -2009,27 +2093,192 @@ export function App({ setHostPos, drainPending }: Props) {
     return s;
   }
 
-  async function send(text: string, fromComposer = false) {
-    const q = text.trim();
-    // 网页与回答引用均只随主动发送的草稿交付，快捷指令不消费草稿。
-    const quotes = fromComposer ? quoteDraftRef.current : [];
-    if ((!q && !hasQuoteQuestion(quotes)) || streaming || sendingRef.current) return;
-    if (perTabRef.current && pageKey() !== pageKeyRef.current) {
-      showToast('err', '页面正在切换，请稍后再发送');
-      return;
+  // ---- 消息排队引擎：队列辅助（R2/R3/R4，import 锚点见文件头 chat-queue 引入处）----
+
+  /** queue.op 消息封装：断连/无响应一律回 undefined（调用方按「结果未明」处理） */
+  async function queueOp(payload: Record<string, unknown>): Promise<{ ok?: boolean; result?: QueueOpResult; message?: string } | undefined> {
+    try {
+      return (await chrome.runtime.sendMessage({ type: 'queue.op', ...payload })) as
+        | { ok?: boolean; result?: QueueOpResult; message?: string }
+        | undefined;
+    } catch {
+      return undefined;
     }
-    sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
+  }
+
+  /** 读取指定会话的队列状态（readQueueState 归一化；读失败按空态处理） */
+  async function readQueueOf(sid: string): Promise<QueueState> {
+    try {
+      const raw = (await chrome.storage.local.get(queueKey(sid)))[queueKey(sid)];
+      return readQueueState(raw);
+    } catch {
+      return readQueueState(undefined);
+    }
+  }
+
+  /** 立即重读当前活动会话的队列状态（写操作回执后同步刷新，不等 storage 事件） */
+  async function refreshQueueState(sid: string): Promise<void> {
+    if (activeRef.current?.id !== sid) return;
+    const q = await readQueueOf(sid);
+    if (activeRef.current?.id === sid) setQueue(q);
+  }
+
+  /** 触发时机③的防抖入口：存储变化驱动的自动接续。pumpQueue 自带单飞（pumpingRef），
+   *  防抖只为合并同一轮落盘引发的多个存储事件 */
+  function schedulePump(): void {
+    if (pumpDebounceRef.current) clearTimeout(pumpDebounceRef.current);
+    pumpDebounceRef.current = setTimeout(() => {
+      pumpDebounceRef.current = null;
+      void pumpQueue();
+    }, 120);
+  }
+
+  /** 暂停指定会话的队列（R4）：仅当该会话队列非空（有待发送项或 inflight）才发——
+   *  不给从未用过队列的会话制造队列键（后台 pauseOp 对空队列亦拒绝写入，双保险） */
+  async function pauseQueue(reason: QueuePauseReason, sessionId?: string): Promise<void> {
+    const sid = sessionId ?? activeRef.current?.id;
+    if (!sid) return;
+    const q = sid === activeRef.current?.id ? queueRef.current : null;
+    if (q && q.items.length === 0 && !q.inflight) return;
+    const res = await queueOp({ op: 'pause', sessionId: sid, reason });
+    if (res?.ok) await refreshQueueState(sid);
+  }
+
+  /** 只清一个暂停原因（R4：重试成功后自动恢复用；还有别的原因时仍暂停） */
+  async function resumeReasonQueueOp(reason: QueuePauseReason, sessionId?: string): Promise<void> {
+    const sid = sessionId ?? activeRef.current?.id;
+    if (!sid) return;
+    const res = await queueOp({ op: 'resumeReason', sessionId: sid, reason });
+    if (res?.ok) await refreshQueueState(sid);
+  }
+
+  /** 手动「继续」（R4）：resume 清全部原因 → 立即尝试接续 */
+  async function resumeQueueManually(): Promise<void> {
+    const sid = activeRef.current?.id;
+    if (!sid) return;
+    const res = await queueOp({ op: 'resume', sessionId: sid });
+    if (!res?.ok) return;
+    await refreshQueueState(sid);
+    void pumpQueue({ manual: true });
+  }
+
+  /** 取消一条待发送项（R4）：返回 ok:false（已出队/不存在）时只刷新状态，不报错弹窗 */
+  async function cancelQueuedItem(itemId: string): Promise<void> {
+    const sid = activeRef.current?.id;
+    if (!sid) return;
+    await queueOp({ op: 'cancel', sessionId: sid, itemId }).catch(() => undefined);
+    await refreshQueueState(sid);
+  }
+
+  /** 自动接续（R3）：把队列里下一条送进现有流式链路。前置不满足/无需接续时静默返回；
+   *  dispatch 结果未明（无响应/失败）→ pause('uncertain')。manual=true 跳过网页比对（用户显式继续）。 */
+  async function pumpQueue({ manual = false }: { manual?: boolean } = {}): Promise<void> {
+    if (pumpingRef.current) return; // 单飞：后到的直接返回（在途那次负责复位 queueBusy）
+    // 流式/发送/收尾在途时直接返回且不复位 queueBusy——可能正有 beginStream 在起，
+    // 此刻复位会让悬浮球呼吸闪断（R6）；之后的存储事件仍会再次触发接续
+    if (streamingRef.current || sendingRef.current || finishingRef.current) return;
+    pumpingRef.current = true;
+    try {
+      const sid = activeRef.current?.id;
+      const state = queueRef.current;
+      if (!sid || !state || (state.items.length === 0 && !state.inflight)) {
+        setQueueBusy(false); // 队列已空：接续结束
+        return;
+      }
+      // paused 非空 → 不自动接续；唯一例外：只差 model 原因且配置已修好 → 清 model 后继续
+      let modelChecked = false;
+      if (state.paused.length > 0) {
+        if (!state.paused.includes('model')) {
+          setQueueBusy(false);
+          return;
+        }
+        if (!(await modelReady())) {
+          setQueueBusy(false);
+          return; // 仍不可用：保持暂停（modelReady 已给过引导 toast）
+        }
+        await resumeReasonQueueOp('model');
+        modelChecked = true;
+      }
+      // 自动触发前比对网页：当前网页 ≠ 首项提交时的网页 → pause('page')，不分发
+      //（页面快照已冻结，beginStream 经 retryStamp 走 skipLivePage，不会串用当前网页）
+      if (!manual && state.items.length > 0 && pageKey() !== state.items[0]?.pageKey) {
+        await pauseQueue('page');
+        setQueueBusy(false);
+        return;
+      }
+      if (!modelChecked && !(await modelReady())) {
+        await pauseQueue('model');
+        setQueueBusy(false);
+        return;
+      }
+      const res = await queueOp({ op: 'dispatch', sessionId: sid, resume: manual });
+      if (!res?.ok) {
+        // 分发请求失败或无响应（结果未明）：uncertain 暂停（dispatch 按 I3 幂等，重试不会重复发送）
+        await pauseQueue('uncertain');
+        showToast('err', '待发送的问题暂未发出：上一条的执行结果未确认，已暂停');
+        setQueueBusy(false);
+        await refreshQueueState(sid);
+        return;
+      }
+      const result = res.result;
+      await refreshQueueState(sid);
+      if (!result || !('mode' in result) || result.mode !== 'started') {
+        setQueueBusy(false); // inflight/paused/empty/busy：不动
+        return;
+      }
+      // beginStream 前复核仍是该会话（期间切走则不开始；inflight 留给续启/接管）
+      if (activeRef.current?.id !== sid) return;
+      const record = result.item.record;
+      if (record) {
+        // 与存储层同一规则（B5）：同文本复用旧记录（保留其概要状态）
+        setPageStore((prev) => {
+          const old = prev[record.key];
+          if (old && old.text === record.text) return prev;
+          return { ...prev, [record.key]: record };
+        });
+      }
+      await beginStream(sid, result.session, result.mid, result.item.msg.stamp);
+      // streaming 已被 beginStream 同步置 true：同一拍卸下「队列接续中」标志（R6 不闪断）
+      setQueueBusy(false);
+    } finally {
+      pumpingRef.current = false;
+    }
+  }
+
+  /** 统一提交入口（R1，architecture §2.6）：主面板发送/快捷指令与（第三波）快捷提问小窗共用。
+   *  忙（回答生成中、已有待发送项或在途）时由后台 queue.op submit 仲裁入队，空闲立即发送。
+   *  source='quick'（快捷提问小窗）：绝不读写主输入框草稿与引用清单、不弹 toast、不展开面板。 */
+  async function submitQuestion(input: {
+    question: string;
+    quotes: QuoteFollowup[];
+    source: 'panel' | 'quick';
+    /** 仅 panel 路径区分主输入框发送（消费草稿）与快捷指令（不消费草稿）——草稿清理条件与旧 send 逐字段相同 */
+    fromComposer?: boolean;
+  }): Promise<SubmitResult> {
+    const q = input.question.trim();
+    const quotes = input.quotes;
+    if (!q && !hasQuoteQuestion(quotes)) return { mode: 'error', message: '请输入要发送的问题' };
+    // 页面正在切换：提交可能落错页面，直接拒绝（输入由调用方保留）
+    if (perTabRef.current && pageKey() !== pageKeyRef.current) {
+      return { mode: 'error', message: '页面正在切换，请稍后再发送' };
+    }
+    // 模型不可用：给引导（.model-help 照常显示），不清输入
+    if (!(await modelReady())) {
+      const hint = modelInfo?.blocked ? modelHints[modelInfo.blocked] : '无法读取模型配置，请刷新页面后重试。';
+      return { mode: 'blocked', hint };
+    }
+    // panel 路径「等落盘后再清草稿」的既有语义：序号与作用域键在此刻捕获
     const fromDraftSid = activeDraftSidRef.current;
     const draftVersion = composerTouchedSeqRef.current;
-    const clearDraft = fromComposer || !quoteDraftRef.current.length;
+    const fromComposer = input.fromComposer ?? input.source === 'panel';
+    const clearDraft = input.source === 'panel' && (fromComposer || !quoteDraftRef.current.length);
+    const wasBlank = activeRef.current == null;
     try {
-      if (!await modelReady()) return;
-      const wasBlank = activeRef.current == null;
       const selBody = quoteSelectionBody(quotes, STAMP_TEXT_LIMIT);
       const stamp = captureStamp(selBody);
       const session = await ensureSession(stamp);
-      // R2：整页提问的正文搬入页面记录（ps.pages.<sessionId>，同文本复用旧记录），
-      // 消息上的 stamp.text 置空、chars/truncated 保留；框选/失败邮戳照旧随消息走
+      // R1：整页提问的正文搬入页面记录（ps.pages.<sessionId>，同文本复用旧记录），
+      // 消息上的 stamp.text 置空、chars/truncated/biliState 保留；框选/失败邮戳照旧随消息走
       const record = pageRecordFromStamp(stamp);
       const msgStamp: PageStamp = record
         ? {
@@ -2046,28 +2295,36 @@ export function App({ setHostPos, drainPending }: Props) {
         role: 'user', content: q, ts: Date.now(), stamp: msgStamp,
         ...(quotes.length ? { quotes: quotes.map((quote) => ({ ...quote, question: quote.question.trim() })) } : {}),
       };
-      const mid = uid('m_');
-      // 立即落盘：用户消息（+页面记录，一次原子写） + 带 mid 的助手占位（完成/出错按 mid 回写，绝不覆盖他人消息）
-      let updated = await appendUserMessageWithPageSource(session.id, userMsg, record ?? undefined);
-      if (!updated) throw new Error('会话已变化，问题仍保留在输入区');
-      if (record) {
-        // 与存储层同一规则（B5）：同文本复用旧记录（保留其概要状态），否则已有概要会被
-        // 无概要的新抓取记录盖成「暂无」
-        setPageStore((prev) => {
-          const old = prev[record.key];
-          if (old && old.text === record.text) return prev;
-          return { ...prev, [record.key]: record };
-        });
+      // 后台仲裁（会话锁内）：忙 → 入队（上限 QUEUE_MAX_ITEMS，超出 full 不写入）；
+      // 空闲 → 一次原子写「用户消息＋空占位＋页面记录＋队列置 inflight」并返回 sent
+      const res = (await chrome.runtime.sendMessage({
+        type: 'queue.op',
+        op: 'submit',
+        sessionId: session.id,
+        item: {
+          id: uid('q_'),
+          sessionId: session.id,
+          source: input.source,
+          pageKey: pageKey(),
+          msg: userMsg,
+          ...(record ? { record } : {}),
+        },
+      }).catch(() => undefined)) as
+        | { ok: true; result: { mode: 'sent'; session: Session; mid: string; record?: PageSourceRecord } | { mode: 'queued'; state: QueueState } | { mode: 'full'; state: QueueState } }
+        | { ok: false; message?: string }
+        | undefined;
+      if (!res?.ok) {
+        const message = res?.message ?? '发送失败，请重试';
+        if (input.source === 'panel') showToast('err', message);
+        return { mode: 'error', message };
       }
-      updated = await appendMessage(session.id, {
-        role: 'assistant',
-        content: '',
-        ts: Date.now(),
-        mid,
-      });
-      if (!updated) throw new Error('会话已变化，问题仍保留在输入区');
-      // 等消息落盘后再清草稿。快捷指令不会消费用户正在编辑的引用。
-      if (activeDraftSidRef.current === fromDraftSid) {
+      if (res.result.mode === 'full') {
+        // 队列已满：不清任何输入（输入与引用保留）
+        if (input.source === 'panel') showToast('err', `待发送队列已满（最多 ${QUEUE_MAX_ITEMS} 条），请稍后再发`);
+        return { mode: 'full' };
+      }
+      // sent / queued：问题已落盘 → 清草稿（仅 panel；条件与旧 send 一致：等落盘后再清）
+      if (input.source === 'panel' && activeDraftSidRef.current === fromDraftSid) {
         if (clearDraft && composerTouchedSeqRef.current === draftVersion) {
           composerTouchedSeqRef.current += 1;
           cancelComposerDraftTimer();
@@ -2086,9 +2343,39 @@ export function App({ setHostPos, drainPending }: Props) {
           void setComposerDraft(session.id, inputRefValue.current, quoteDraftRef.current);
         }
       }
-      await beginStream(session.id, updated, mid);
-    } catch (error) {
-      showToast('err', error instanceof Error ? error.message : '发送失败，请重试');
+      if (res.result.mode === 'queued') {
+        await refreshQueueState(session.id);
+        return { mode: 'queued' };
+      }
+      // sent：pageStore 同步（同文本复用旧记录），接现有流式链路
+      const recordSent = res.result.record;
+      if (recordSent) {
+        setPageStore((prev) => {
+          const old = prev[recordSent.key];
+          if (old && old.text === recordSent.text) return prev;
+          return { ...prev, [recordSent.key]: recordSent };
+        });
+      }
+      await beginStream(res.result.session.id, res.result.session, res.result.mid);
+      return { mode: 'sent' };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '发送失败，请重试';
+      if (input.source === 'panel') showToast('err', message);
+      return { mode: 'error', message };
+    }
+  }
+
+  /** 主面板发送（Enter/发送按钮/快捷指令）：统一走 submitQuestion。回答生成中提交＝入队
+   *  （原「streaming 时直接 return」取消）；sendingRef 同步置位防双发，仅用于 panel 路径。 */
+  async function send(text: string, fromComposer = false) {
+    const q = text.trim();
+    // 网页与回答引用均只随主动发送的草稿交付，快捷指令不消费草稿。
+    const quotes = fromComposer ? quoteDraftRef.current : [];
+    if (!q && !hasQuoteQuestion(quotes)) return;
+    if (sendingRef.current) return;
+    sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
+    try {
+      await submitQuestion({ question: text, quotes, source: 'panel', fromComposer });
     } finally {
       sendingRef.current = false;
     }
@@ -2106,6 +2393,10 @@ export function App({ setHostPos, drainPending }: Props) {
         await refreshSessions(false);
         return;
       }
+      // R4：标记本轮为重试——成功收尾（无 error、非 stopped）时自动恢复队列
+      //（resumeReason('failed')；被重试的失败带 modelIssue → 同时 resumeReason('model')）
+      retryTurnRef.current = true;
+      retryHadModelIssueRef.current = !!failed.modelIssue;
       await beginStream(s.id, result.session, result.mid, result.session.messages.at(-2)?.stamp);
     } catch (error) {
       showToast('err', error instanceof Error ? error.message : '重试失败，请稍后再试。');
@@ -2144,8 +2435,25 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     portRef.current = port;
     let acc = '';
-    port.onMessage.addListener((m: { type: string; text?: string; full?: string; note?: NoteCardData; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated' | 'interrupted'; incompleteDetail?: string; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; name?: string; search?: SearchTrace }) => {
+    port.onMessage.addListener((m: { type: string; text?: string; full?: string; note?: NoteCardData; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated' | 'interrupted'; incompleteDetail?: string; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; name?: string; search?: SearchTrace; busy?: boolean }) => {
       if (pendingMidRef.current !== mid || portRef.current !== port || finishedRef.current) return;
+      if (m.type === 'error' && m.busy) {
+        // R5：后台运行登记拒绝（I1——同会话别的端口正在生成）。不得调用 finishAssistant
+        //（不向会话写任何东西）：本地收场（占位与流式状态清掉、断开端口），从存储重读会话，
+        // toast 说明。占位由 refreshSessions → listSessions 的空占位清理一并摘除
+        finishedRef.current = true;
+        abortStream();
+        pendingMidRef.current = null;
+        accRef.current = '';
+        searchRef.current = undefined;
+        setStreaming(false);
+        setStreamText('');
+        setSearchStage(null);
+        setToolStatus(null);
+        void refreshSessions(false);
+        showToast('err', m.message ?? '同一对话正在生成回答，请等待完成');
+        return;
+      }
       if (m.type === 'chat.activity') {
         const { index, step } = m as typeof m & { index: number; step: ChatActivity };
         const next = activityRef.current.slice();
@@ -2272,6 +2580,14 @@ export function App({ setHostPos, drainPending }: Props) {
       ...(searchRef.current ? { search: searchRef.current } : {}),
     };
     const updated = await replaceMessageByMid(sessionId, mid, aiMsg).catch(() => null);
+    // R6：队列连续执行期间悬浮球呼吸不闪断——成功收尾且本会话队列有待发送项且未暂停时，
+    // 在 setStreaming(false) 之前同步置位（自动接续 started 后由 pumpQueue 同拍复位；
+    // dispatch 无法接续/前置不满足时也由 pumpQueue 复位）
+    const sidQueue = sessionId === activeRef.current?.id ? queueRef.current : null;
+    if (!error && incomplete !== 'stopped' && sidQueue && sidQueue.items.length > 0 && sidQueue.paused.length === 0) {
+      queueBusyRef.current = true;
+      setQueueBusy(true);
+    }
     // G2：流式态与最终消息必须同帧提交——setStreaming(false) 若在落盘前先行，中间帧会
     // 同时出现「流式气泡已卸下 + 占位消息（空 content）不渲染」的空档，消息区高度塌缩
     // 把 scrollTop 夹紧、钉底跟随被打断，收尾就跳回提问处。
@@ -2290,7 +2606,30 @@ export function App({ setHostPos, drainPending }: Props) {
     pendingMidRef.current = null;
     accRef.current = '';
     searchRef.current = undefined;
-    // 新输出的未读状态由会话输出指纹 effect 统一维护，避免收尾把已读正文重新标成未读。
+    // ---- R4 暂停/恢复触发（仅当该会话队列非空才发，不给没用过队列的会话制造队列键）----
+    const wasRetry = retryTurnRef.current;
+    const wasRetryModelIssue = retryHadModelIssueRef.current;
+    retryTurnRef.current = false;
+    retryHadModelIssueRef.current = false;
+    if (error) {
+      // 回答失败收尾（含连接断开）→ 暂停；模型配置相关失败同时暂停 model 原因
+      await pauseQueue('failed', sessionId);
+      if (recoveryRef.current.modelIssue) await pauseQueue('model', sessionId);
+    } else if (incomplete === 'stopped') {
+      // 用户主动停止（停止按钮/Esc 链停止/切会话切页引起的停流）→ 暂停
+      await pauseQueue('stopped', sessionId);
+    } else if (updated && wasRetry) {
+      // 重试成功收尾 → 自动恢复（还有别的原因时仍暂停）；带 modelIssue 的一次失败被
+      // 重试成功 → 同时清 model 原因
+      await resumeReasonQueueOp('failed', sessionId);
+      if (wasRetryModelIssue) await resumeReasonQueueOp('model', sessionId);
+    }
+    if (updated && !error && incomplete !== 'stopped') {
+      // R3 触发时机①：成功收尾（非 stopped、非 error）→ 接续队列。经防抖调度：此刻
+      // finishingRef 仍是本次收尾在途（pump 的前置门），待收尾 Promise 落定后门即打开。
+      // 未读规则不变：新输出的未读状态由会话输出指纹 effect 统一维护，收起态收尾照旧置未读
+      schedulePump();
+    }
   }
 
   /** 停止当前流式：保留已生成部分并标记 incomplete='stopped'（非错误气泡，R3），返回这次收尾的 Promise；
@@ -2374,6 +2713,28 @@ export function App({ setHostPos, drainPending }: Props) {
       abortStream();
     }
   }
+  // settlePendingStream 的发后不管语义已由 stopStreamingAndWait 取代（R12：onNewChat 与
+  // onSwitch 同口径先停流并等收尾落盘）；保留定义供既有引用位回退排查，勿删。
+  void settlePendingStream;
+
+  /** R12：发送在途（用户消息已落盘、尚未进入流式的窗口）等待——此刻切走，随后 beginStream
+   *  开头的 setActive(旧会话) 会把界面设回旧会话。25ms 轮询等 sendingRef 清零，上限 5 秒
+   *  放行（不得永久卡住新对话）。 */
+  async function waitSendSettled(): Promise<void> {
+    const deadline = Date.now() + 5000;
+    while (sendingRef.current && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  /** R4：切走前旧会话队列的暂停登记——旧会话有待发送项且 paused 为空 → pause('session')。
+   *  读最新队列状态判定（停止流引起的 'stopped' 暂停已落盘，不重复登记 session 原因）。 */
+  async function pauseSessionQueueIfPending(prevSid: string): Promise<void> {
+    const q = await readQueueOf(prevSid);
+    if (q.items.length > 0 && q.paused.length === 0) {
+      await queueOp({ op: 'pause', sessionId: prevSid, reason: 'session' });
+    }
+  }
 
   async function onNewChat() {
     // 空白新鲜态（本页无会话）没有可弃内容，不必空建——只聚焦输入框，首条消息发出时才懒建
@@ -2385,8 +2746,17 @@ export function App({ setHostPos, drainPending }: Props) {
       setTimeout(() => inputRef.current?.focus(), 50);
       return;
     }
+    // R12：先等发送在途走完（否则 beginStream 的 setActive 会把旧会话设回当前），
+    // 再停流并等收尾落盘（与 onSwitch 同口径，替换发后不管的 settlePendingStream）。
+    // 序号作废：等待期间用户又点了新对话/切了会话，早先的调用让位于最后一次选择。
+    const seq = ++switchSeqRef.current;
+    await waitSendSettled();
+    if (seq !== switchSeqRef.current) return;
+    const prevSid = activeRef.current?.id;
     await flushCurrentDrafts();
-    settlePendingStream();
+    await stopStreamingAndWait();
+    if (seq !== switchSeqRef.current) return;
+    if (prevSid) void pauseSessionQueueIfPending(prevSid);
     setStreaming(false);
     resetTaskCards(); // B2：切会话 → 任务卡片消失
     setEditingNoteKey(null);
@@ -2401,6 +2771,7 @@ export function App({ setHostPos, drainPending }: Props) {
     setMenuOpen(false);
     setLayer(null);
     const s = await createSession(captureStamp());
+    if (seq !== switchSeqRef.current) return;
     await refreshSessions(false);
     activeRef.current = s;
     setActive(s);
@@ -2421,11 +2792,19 @@ export function App({ setHostPos, drainPending }: Props) {
   async function onSwitch(id: string) {
     let restoredNoteEdit = false;
     if (id !== activeRef.current?.id) {
+      // R12：与 onNewChat 同口径——先等发送在途走完，再停流等收尾落盘；序号作废保证
+      // 并发的切换/新建以最后一次选择为准（参照 switchSessionForPage 的 switchSeqRef 做法）
+      const seq = ++switchSeqRef.current;
+      await waitSendSettled();
+      if (seq !== switchSeqRef.current) return;
+      const prevSid = activeRef.current?.id;
       await flushCurrentDrafts();
       // 生成中：先停流并等收尾落盘。收尾末尾的 setActive(旧会话) 必须早于下面的 setActive(目标) 落地——
       // 收尾要 3 次存储往返而切换只要 1 次，发后不管的 settlePendingStream 会让旧会话被设回当前
       //（存储与页面绑定已是目标会话，面板却停在旧会话）
       await stopStreamingAndWait();
+      if (seq !== switchSeqRef.current) return;
+      if (prevSid && prevSid !== id) void pauseSessionQueueIfPending(prevSid);
       setStreaming(false);
       resetTaskCards(); // B2：切会话 → 任务卡片消失
       setEditingNoteKey(null);
@@ -2483,6 +2862,10 @@ export function App({ setHostPos, drainPending }: Props) {
     const settled = await stopStreamingAndWait();
     if (seq !== switchSeqRef.current) return;
     if (sendingRef.current || sidForPage(readUiMirror(), newKey) !== bound) return;
+    // R4：切走前旧会话队列未暂停且有待发送项 → pause('session')
+    //（停止流引起的 'stopped' 已在 stopStreamingAndWait 落盘，此处读最新状态不会重复登记）
+    const prevSid = activeRef.current?.id;
+    if (prevSid) void pauseSessionQueueIfPending(prevSid);
     // 走到这里已无在途流（停流在上方等完了，发送在途已作废重试）
     setStreaming(false);
     resetTaskCards(); // B2：切会话 → 任务卡片消失
@@ -3288,8 +3671,10 @@ export function App({ setHostPos, drainPending }: Props) {
   const hasPendingDot = menuTaskCount > 0;
   /** 当前使用的模型配置（输入区切换入口按钮文字；脱敏条目） */
   const activeModelEntry = modelInfo?.profiles.find((p) => p.id === modelInfo.activeId);
-  /** D6 两态（仅收起态 launcher）：活动中 = 回答生成中或后台任务运行中（光晕呼吸，不渲染红点差异） */
-  const ballActive = streaming || hasRunning;
+  /** D6 两态（仅收起态 launcher）：活动中 = 回答生成中、队列接续中或后台任务运行中
+   *  （光晕呼吸，不渲染红点差异）。queueBusy 覆盖「收尾成功→下一条 beginStream」的间隙，
+   *  队列连续执行期间呼吸不出现哪怕一帧的熄灭（R6） */
+  const ballActive = streaming || queueBusy || hasRunning;
   /** D5：红点 = 有未读回答 **或** 有没看过的转写结果/失败；进行中只呼吸不亮点。
    *  点球只展开面板不算看过——要进后台任务或读到卡片才灭 */
   const hasBallDot = unread || menuTaskCount > 0;
@@ -4118,6 +4503,13 @@ export function App({ setHostPos, drainPending }: Props) {
                 {modelInfo.blocked === 'missing' ? '去配置模型 →' : '去设置 →'}
               </button>}
           </div>}
+          {/* 待发送条（R7）：composer-box 之外、两种输入态（普通/引用编辑）下都可见；队列空不渲染 */}
+          <QueueBar
+            queue={queue}
+            onResume={() => void resumeQueueManually()}
+            onCancel={(itemId) => void cancelQueuedItem(itemId)}
+            onOpenModelSettings={() => openModelSettings()}
+          />
           <div class="composer-box">
             {/* 两态输入区（architecture §4）：引用编辑态只渲染来源行＋摘录＋追问输入框＋「完成」——
                 不渲染主输入框、胶囊行与工具/发送行（任何时刻只有一个可编辑的问题输入框与一个输入容器，
@@ -4235,15 +4627,29 @@ export function App({ setHostPos, drainPending }: Props) {
                   modelInfo ? modelInfo.legacyModel || (modelInfo.profiles.length ? '选择模型' : '未配置模型') : '当前模型…'}</span>
                 <Icon name="down" size={10} />
               </button>
+              {/* R8：生成中「停止＋发送」并存——停止保持可达（中性样式、不再占用主操作位），
+                  发送在生成中用于提交排队（有文字或带追问的引用时可用；模型不可用时禁用）；
+                  空闲只渲染发送按钮（现状外观） */}
+              {streaming && (
+                <button
+                  class="stop-btn"
+                  data-testid="btn-stop"
+                  aria-label="停止生成"
+                  title="停止生成（保留已生成部分）"
+                  onClick={onStopStreaming}
+                >
+                  <Icon name="stop" size={17} />
+                </button>
+              )}
               <button
                 class="send"
-                data-testid={streaming ? 'btn-stop' : 'btn-send'}
-                aria-label={streaming ? '停止生成' : '发送问题'}
-                title={streaming ? '停止生成（保留已生成部分）' : '发送问题'}
-                disabled={!streaming && (!!modelInfo?.blocked || (!input.trim() && !hasQuoteQuestion(allComposerQuotes)))}
-                onClick={() => (streaming ? onStopStreaming() : void send(input, true))}
+                data-testid="btn-send"
+                aria-label="发送问题"
+                title={streaming ? '加入待发送队列，当前回答完成后自动发送' : '发送问题'}
+                disabled={!!modelInfo?.blocked || (!input.trim() && !hasQuoteQuestion(allComposerQuotes))}
+                onClick={() => void send(input, true)}
               >
-                <Icon name={streaming ? 'stop' : 'up'} size={17} />
+                <Icon name="up" size={17} />
               </button>
             </div>
             </>)}
