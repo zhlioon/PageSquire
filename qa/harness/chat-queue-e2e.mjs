@@ -475,6 +475,11 @@ try {
 
   // ==================== 矮视口溢出（预审 #2）：360×480 + 队列展开 + 长输入 ====================
   await item('item-36-short-viewport-no-overflow', async () => {
+    // 上一条用例收起了面板：先展开（若已展开则跳过）
+    if (!(await page.getByTestId('ps-panel').isVisible().catch(() => false))) {
+      await page.getByTestId('ps-ball').click();
+      await page.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    }
     await newChat();
     await page.setViewportSize({ width: 360, height: 480 });
     await page.waitForTimeout(400);
@@ -485,6 +490,15 @@ try {
     await sendViaComposer(page, '窄B');
     await sendViaComposer(page, '窄C');
     await waitUntil(async () => (await qItems()).length === 2, 6000);
+    const geo = await page.evaluate(() => {
+      const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+      const panel = root?.querySelector('.panel');
+      const toggle = root?.querySelector('[data-testid="queue-toggle"]');
+      const pr = panel?.getBoundingClientRect();
+      const tr = toggle?.getBoundingClientRect();
+      return { vh: window.innerHeight, panelTop: pr?.top, panelBottom: pr?.bottom, panelH: pr?.height, toggleTop: tr?.top, toggleBottom: tr?.bottom, toggleVisible: !!toggle && tr.bottom <= window.innerHeight };
+    });
+    console.log('DIAG-36: ' + JSON.stringify(geo));
     await page.getByTestId('queue-toggle').click(); // 展开列表
     await page.getByTestId('ps-composer').fill('很长的多行输入'.repeat(30));
     await page.waitForTimeout(400); // 等高度自适应与版式落定
