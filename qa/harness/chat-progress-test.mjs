@@ -101,17 +101,18 @@ try {
     });
     await button.click();
     await p.getByTestId('quick-ask').waitFor();
-    const collapseIfOpen = async () => {
-      if (!(await p.getByTestId('ps-panel').isVisible().catch(() => false))) return;
+    // 本轮交互下的转移：面板收起时「点图标 → 小窗 → 点球」一步到位；面板展开时转移
+    // 入口（收起态主图标）不可用——先收面板（按「点外部」关小窗、草稿保留）、重设同一
+    // 选区让划选图标重现（selectionchange 不再自动派发，必须显式重设）、再点图标开小窗
+    if (await p.getByTestId('ps-panel').isVisible().catch(() => false)) {
       await p.getByTestId('btn-collapse').click();
       await p.getByTestId('ps-panel').waitFor({ state: 'hidden' });
       await p.waitForTimeout(300);
       await reselectNarrow();
-    };
-    await collapseIfOpen();
-    await p.getByTestId('btn-page-quote').waitFor();
-    await p.getByTestId('btn-page-quote').click();
-    await p.getByTestId('quick-ask').waitFor();
+      await p.getByTestId('btn-page-quote').waitFor();
+      await p.getByTestId('btn-page-quote').click();
+      await p.getByTestId('quick-ask').waitFor();
+    }
     await p.getByTestId('ps-ball').click();
     await checkFit(width, ['model-help','quote-editor','quote-question'], true);
     await p.getByTestId('quote-question').fill('A 页专属追问');
