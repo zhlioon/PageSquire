@@ -265,7 +265,8 @@ export type QueueOpPayload =
   | { op: 'cancel'; sessionId: string; itemId: unknown }
   | { op: 'pause'; sessionId: string; reason: unknown }
   | { op: 'resume'; sessionId: string }
-  | { op: 'resumeReason'; sessionId: string; reason: unknown };
+  | { op: 'resumeReason'; sessionId: string; reason: unknown }
+  | { op: 'requeue'; sessionId: string };
 
 export type SubmitQueueResult =
   | { mode: 'sent'; session: Session; mid: string; record?: PageSourceRecord }
@@ -283,7 +284,8 @@ export type QueueOpResult =
   | SubmitQueueResult
   | DispatchQueueResult
   | { ok: boolean; state: QueueState }
-  | { state: QueueState };
+  | { state: QueueState }
+  | { ok: true; state: QueueState; requeued: boolean };
 
 /** 读取队列状态的小工具（路由/诊断用）：读队列键 → readQueueState 归一化 */
 export async function getQueueState(sessionId: string): Promise<QueueState> {
@@ -379,6 +381,8 @@ export async function handleQueueOp(payload: QueueOpPayload, deps: QueueOpDeps):
         if (next.changed) await writeQueueState(sessionId, next.state);
         return { state: next.state };
       }
+      case 'requeue':
+        return requeueOp(sessionId, now);
       default:
         throw new Error(`未知队列操作: ${String((payload as { op?: unknown }).op)}`);
     }
@@ -525,4 +529,59 @@ async function dispatchOp(
   write[queueKey(sessionId)] = nextState;
   await chrome.storage.local.set(write);
   return { mode: 'started', item: first, session: next, mid, state: nextState };
+}
+
+/** requeue（R5 收尾，主控预审#1）：busy 拒绝后的原样退回——dispatch 已写入会话的那一条，
+ *  因同会话别的端口正在生成被 chat.start 拒绝时，把该条退回队列头部，等对方那一轮结束后
+ *  由自动接续再发（此后 dispatch 在对方未结束时命中运行登记 → busy，不会形成重试循环）。
+ *  会话锁内核对并只动末尾两条：摘掉该条的用户消息（ts === inflight.userTs）与仍是空占位的
+ *  那条（mid === inflight.mid），清 inflight，条目放回 items[0]，会话记录与队列键同一次写入。
+ *  - 占位已被回答（内容非空）→ 该条已被接管收尾：只清 inflight，不动消息、不退回；
+ *  - 末尾既无该占位也无对应用户消息（被别的操作改写/列表清理只摘了占位后消息也不在）→
+ *    保守清 inflight，不退回（避免重复）。 */
+async function requeueOp(sessionId: string, now: () => number): Promise<QueueOpResult> {
+  const s = await requireSessionOrThrow(sessionId);
+  const state = await getQueueState(sessionId);
+  const inflight = state.inflight;
+  if (!inflight) return { ok: true, state, requeued: false };
+  const messages = [...s.messages];
+  const last = messages.at(-1);
+  if (last && last.role === 'assistant' && last.mid === inflight.mid) {
+    const emptyPlaceholder = !last.content && !last.note && !last.error && !last.incomplete;
+    if (!emptyPlaceholder) {
+      const nextState: QueueState = { ...state, inflight: undefined, updatedAt: now() };
+      await writeQueueState(sessionId, nextState);
+      return { ok: true, state: nextState, requeued: false };
+    }
+    messages.pop();
+  }
+  const tail = messages.at(-1);
+  const removedUser = tail && tail.role === 'user' && tail.ts === inflight.userTs
+    ? messages.pop()
+    : undefined;
+  if (!removedUser) {
+    const nextState: QueueState = { ...state, inflight: undefined, updatedAt: now() };
+    await writeQueueState(sessionId, nextState);
+    return { ok: true, state: nextState, requeued: false };
+  }
+  // 由在途项与该条用户消息还原等价条目（record 已随 dispatch 写入页面记录，同文本复用
+  // 语义下无需携带；pageKey 由邮戳 URL 尽力还原）
+  const requeuedItem: QueueItem = {
+    id: inflight.itemId,
+    sessionId,
+    createdAt: inflight.at,
+    source: inflight.source,
+    pageKey: (removedUser.stamp?.url ?? '').split('#', 1)[0] ?? '',
+    msg: removedUser,
+  };
+  const nextState: QueueState = {
+    ...state,
+    items: [requeuedItem, ...state.items],
+    inflight: undefined,
+    updatedAt: now(),
+  };
+  const write = await sessionRecordWrite({ ...s, messages, updatedAt: now() });
+  write[queueKey(sessionId)] = nextState;
+  await chrome.storage.local.set(write);
+  return { ok: true, state: nextState, requeued: true };
 }

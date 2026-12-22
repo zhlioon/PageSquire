@@ -21,6 +21,10 @@
 //  14  取消到空清 paused、全空删键；空队列 pause 不落键；「失败→取消→直接发→再入队→自动分发」不被陈旧原因挡住
 //  15  item.sessionId 与目标会话不符被拒
 //  16  续启时占位在但用户消息 ts 不符 → 按 rewritten 处理
+// 预审补充（R5 收尾）：
+//  17–22  queue.op requeue：busy 拒绝后原样退回队首（摘该轮消息与空占位、同一次 set）、
+//         已被接管收尾只清 inflight、末尾被改写不退回、原待发送保持顺序、无 inflight 不写、
+//         占位被列表清理后仍可退回
 // 用法：node qa/harness/chat-queue-unit.mjs
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -670,6 +674,82 @@ await record('T16-resume-user-ts-mismatch-rewritten', async () => {
   assert.equal(r2.mode, 'started');
   assert.equal(r2.item.id, 'qX', '清 inflight 后继续出队');
   assert.equal(local[qkOf('s16b')].inflight.itemId, 'qX');
+});
+
+// ==================== 17–22 queue.op requeue（预审补充：busy 拒绝后的原样退回） ====================
+await record('T17-requeue-returns-item-to-head', async () => {
+  const d = deps();
+  seedSession('s17');
+  const sent = await op({ op: 'submit', sessionId: 's17', item: mkItem('s17', 'q1', '被拒的这一条') }, d);
+  assert.equal(sent.mode, 'sent');
+  setLog = [];
+  const r = await op({ op: 'requeue', sessionId: 's17' }, d);
+  assert.equal(r.ok, true);
+  assert.equal(r.requeued, true, '该条退回队首');
+  assert.equal(setLog.length, 1, '会话与队列同一次 set');
+  assert.deepEqual(lastSetKeys(), ['ps.q.s17', 'ps.s.s17']);
+  assert.deepEqual(sessionOf('s17').messages, [], '该轮用户消息与空占位已摘掉');
+  const q = local[qkOf('s17')];
+  assert.equal(q.inflight, undefined);
+  assert.equal(q.items.length, 1);
+  assert.equal(q.items[0].id, 'q1');
+  assert.deepEqual(q.items[0].msg, userMsg('被拒的这一条'));
+  // 退回后 dispatch 重新发出该条（FIFO 从头）
+  const disp = await op({ op: 'dispatch', sessionId: 's17' }, d);
+  assert.equal(disp.mode, 'started');
+  assert.equal(disp.item.id, 'q1');
+});
+
+await record('T18-requeue-answered-turn-only-clears-inflight', async () => {
+  const d = deps();
+  seedSession('s18', [userMsg('旧问题'), { role: 'assistant', content: '已被接管收尾的回答', ts: 2000, mid: 'm_ph' }]);
+  local[qkOf('s18')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 999, source: 'panel', at: 5 }, updatedAt: 5 };
+  setLog = [];
+  const r = await op({ op: 'requeue', sessionId: 's18' }, d);
+  assert.equal(r.requeued, false, '已被回答的轮次不退回');
+  assert.equal(sessionOf('s18').messages.length, 2, '消息保留');
+  assert.equal(r.state.inflight, undefined, 'inflight 已清');
+  assert.equal(local[qkOf('s18')], undefined, '清后队列全空 → 键删除');
+});
+
+await record('T19-requeue-rewritten-tail-clears-inflight', async () => {
+  seedSession('s19', [{ role: 'assistant', content: '别的操作改写的', ts: 2000, mid: 'm_done' }]);
+  local[qkOf('s19')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 999, source: 'panel', at: 5 }, updatedAt: 5 };
+  const r = await op({ op: 'requeue', sessionId: 's19' }, deps());
+  assert.equal(r.requeued, false, '末尾对不上不退回');
+  assert.equal(r.state.inflight, undefined);
+  assert.equal(local[qkOf('s19')], undefined, '清后队列全空 → 键删除');
+});
+
+await record('T20-requeue-queued-items-kept-in-order', async () => {
+  const d = deps();
+  seedSession('s20');
+  await op({ op: 'submit', sessionId: 's20', item: mkItem('s20', 'qA', 'A') }, d);
+  await op({ op: 'submit', sessionId: 's20', item: mkItem('s20', 'qB', 'B') }, d); // 忙 → 入队
+  const r = await op({ op: 'requeue', sessionId: 's20' }, d);
+  assert.equal(r.requeued, true);
+  assert.deepEqual(local[qkOf('s20')].items.map((i) => i.id), ['qA', 'qB'], '退回到队首、原待发送保持顺序');
+  const disp = await op({ op: 'dispatch', sessionId: 's20' }, d);
+  assert.equal(disp.mode, 'started');
+  assert.equal(disp.item.id, 'qA');
+});
+
+await record('T21-requeue-without-inflight-noop', async () => {
+  seedSession('s21');
+  local[qkOf('s21')] = { items: [], paused: [], updatedAt: 5 };
+  setLog = [];
+  const r = await op({ op: 'requeue', sessionId: 's21' }, deps());
+  assert.equal(r.requeued, false);
+  assert.equal(setLog.length, 0, '无 inflight 不写');
+});
+
+await record('T22-requeue-after-placeholder-cleaned', async () => {
+  seedSession('s22', [userMsg('占位被清的问题')]);
+  local[qkOf('s22')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'quick', at: 5 }, updatedAt: 5 };
+  const r = await op({ op: 'requeue', sessionId: 's22' }, deps());
+  assert.equal(r.requeued, true, '占位不在但用户消息在尾 → 退回');
+  assert.deepEqual(sessionOf('s22').messages, [], '用户消息摘掉');
+  assert.equal(local[qkOf('s22')].items[0].source, 'quick');
 });
 
 const failed = results.filter((r) => !r.pass);

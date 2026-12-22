@@ -630,6 +630,11 @@ export function App({ setHostPos, drainPending }: Props) {
   queueBusyRef.current = queueBusy;
   /** 启动暂停标记（R4）：每个文档生命周期只做一次 pause('refresh') */
   const refreshPausedRef = useRef(false);
+  /** model 暂停的引导 toast 已弹标志（同一轮暂停只弹一次；恢复可用后复位） */
+  const modelHintShownRef = useRef(false);
+  /** 待发送条列表展开态（受控提升到 App：展开/收起改变 composer-wrap 高度，
+   *  syncComposerHeight 的上限重算须随它触发，矮窗口不溢出） */
+  const [queueListOpen, setQueueListOpen] = useState(false);
   /** 本轮流式是否由 retryReply 发起（R4：重试成功收尾 → resumeReason('failed')） */
   const retryTurnRef = useRef(false);
   /** 被重试的失败消息是否带 modelIssue（R4：重试成功同时 resumeReason('model')） */
@@ -1303,11 +1308,16 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // 内容变化（输入/粘贴/删除/失败回填/发送清空）与弹层开合（＋弹出层/自定义指令表单/引用清单
   // 改变 extra→上限；引用编辑态进入/退出时主输入框卸载/重挂载）立即重测；
+  // 待发送条出现/条数变化/列表展开收起同样改变 extra → 随队列状态重算（矮窗口不溢出）；
   // 面板尺寸变化（拖宽/调窗口/浏览器缩放）经 ResizeObserver 重算夹紧
   useEffect(() => {
     if (!visible) return;
     syncComposerHeight();
-  }, [visible, input, quoteDrafts, plusOpen, cmdForm, quoteEditor]);
+  }, [visible, input, quoteDrafts, plusOpen, cmdForm, quoteEditor, queue, queueListOpen]);
+  // 队列清空后自动回折叠（与新条目再次入队时默认收起同口径）
+  useEffect(() => {
+    if (!queue?.items.length) setQueueListOpen(false);
+  }, [queue?.items.length]);
 
   useEffect(() => {
     if (!visible) return;
@@ -2170,8 +2180,18 @@ export function App({ setHostPos, drainPending }: Props) {
     await refreshQueueState(sid);
   }
 
+  /** model 暂停原因的引导 toast：同一轮暂停只弹一次——自动接续会被存储事件反复触发，
+   *  不反复弹（面板收起时也不展开面板，纯 toast）；恢复可用后复位 */
+  function showModelHintOnce(info: PanelModelInfo | null): void {
+    if (modelHintShownRef.current) return;
+    modelHintShownRef.current = true;
+    showToast('err', info?.blocked ? modelHints[info.blocked] : '无法读取模型配置，请刷新页面后重试。');
+  }
+
   /** 自动接续（R3）：把队列里下一条送进现有流式链路。前置不满足/无需接续时静默返回；
-   *  dispatch 结果未明（无响应/失败）→ pause('uncertain')。manual=true 跳过网页比对（用户显式继续）。 */
+   *  dispatch 结果未明（无响应/失败）→ pause('uncertain')。manual=true 跳过网页比对（用户显式继续）。
+   *  判定一律读存储最新状态（不依赖 React 渲染时序——手动「继续」与自动接续是否成立
+   *  不该随渲染节拍漂移）；finishAssistantNow 置 queueBusy 的那次判断保持同步（G2）。 */
   async function pumpQueue({ manual = false }: { manual?: boolean } = {}): Promise<void> {
     if (pumpingRef.current) return; // 单飞：后到的直接返回（在途那次负责复位 queueBusy）
     // 流式/发送/收尾在途时直接返回且不复位 queueBusy——可能正有 beginStream 在起，
@@ -2180,8 +2200,12 @@ export function App({ setHostPos, drainPending }: Props) {
     pumpingRef.current = true;
     try {
       const sid = activeRef.current?.id;
-      const state = queueRef.current;
-      if (!sid || !state || (state.items.length === 0 && !state.inflight)) {
+      if (!sid) {
+        setQueueBusy(false);
+        return;
+      }
+      const state = await readQueueOf(sid);
+      if (state.items.length === 0 && !state.inflight) {
         setQueueBusy(false); // 队列已空：接续结束
         return;
       }
@@ -2192,11 +2216,14 @@ export function App({ setHostPos, drainPending }: Props) {
           setQueueBusy(false);
           return;
         }
-        if (!(await modelReady())) {
+        const info = await refreshModelInfo();
+        if (!info || info.blocked) {
+          showModelHintOnce(info);
           setQueueBusy(false);
-          return; // 仍不可用：保持暂停（modelReady 已给过引导 toast）
+          return; // 仍不可用：保持暂停（引导只弹一次）
         }
         await resumeReasonQueueOp('model');
+        modelHintShownRef.current = false;
         modelChecked = true;
       }
       // 自动触发前比对网页：当前网页 ≠ 首项提交时的网页 → pause('page')，不分发
@@ -2206,10 +2233,14 @@ export function App({ setHostPos, drainPending }: Props) {
         setQueueBusy(false);
         return;
       }
-      if (!modelChecked && !(await modelReady())) {
-        await pauseQueue('model');
-        setQueueBusy(false);
-        return;
+      if (!modelChecked) {
+        const info = await refreshModelInfo();
+        if (!info || info.blocked) {
+          await pauseQueue('model');
+          showModelHintOnce(info);
+          setQueueBusy(false);
+          return;
+        }
       }
       const res = await queueOp({ op: 'dispatch', sessionId: sid, resume: manual });
       if (!res?.ok) {
@@ -2247,12 +2278,30 @@ export function App({ setHostPos, drainPending }: Props) {
 
   /** 统一提交入口（R1，architecture §2.6）：主面板发送/快捷指令与（第三波）快捷提问小窗共用。
    *  忙（回答生成中、已有待发送项或在途）时由后台 queue.op submit 仲裁入队，空闲立即发送。
-   *  source='quick'（快捷提问小窗）：绝不读写主输入框草稿与引用清单、不弹 toast、不展开面板。 */
+   *  source='quick'（快捷提问小窗）：绝不读写主输入框草稿与引用清单、不弹 toast、不展开面板。
+   *  发送锁在此统一持有（入口同步置位、finally 清零，覆盖 quick 路径——R12 的
+   *  waitSendSettled 与切换在途防护都看 sendingRef）。 */
   async function submitQuestion(input: {
     question: string;
     quotes: QuoteFollowup[];
     source: 'panel' | 'quick';
     /** 仅 panel 路径区分主输入框发送（消费草稿）与快捷指令（不消费草稿）——草稿清理条件与旧 send 逐字段相同 */
+    fromComposer?: boolean;
+  }): Promise<SubmitResult> {
+    if (sendingRef.current) return { mode: 'error', message: '正在发送，请稍候' };
+    sendingRef.current = true;
+    try {
+      return await submitQuestionInner(input);
+    } finally {
+      sendingRef.current = false;
+    }
+  }
+
+  /** submitQuestion 的实际执行体（发送锁由 submitQuestion 统一持有） */
+  async function submitQuestionInner(input: {
+    question: string;
+    quotes: QuoteFollowup[];
+    source: 'panel' | 'quick';
     fromComposer?: boolean;
   }): Promise<SubmitResult> {
     const q = input.question.trim();
@@ -2262,9 +2311,12 @@ export function App({ setHostPos, drainPending }: Props) {
     if (perTabRef.current && pageKey() !== pageKeyRef.current) {
       return { mode: 'error', message: '页面正在切换，请稍后再发送' };
     }
-    // 模型不可用：给引导（.model-help 照常显示），不清输入
-    if (!(await modelReady())) {
-      const hint = modelInfo?.blocked ? modelHints[modelInfo.blocked] : '无法读取模型配置，请刷新页面后重试。';
+    // 模型不可用：给引导（.model-help 照常显示），不清输入。提示取本次刷新的回执
+    //（modelInfo 闭包值可能滞后一帧），主路径与 pumpQueue 的 model 暂停共用判定口径
+    const info = await refreshModelInfo();
+    if (!info || info.blocked) {
+      const hint = info?.blocked ? modelHints[info.blocked] : '无法读取模型配置，请刷新页面后重试。';
+      showToast('err', hint);
       return { mode: 'blocked', hint };
     }
     // panel 路径「等落盘后再清草稿」的既有语义：序号与作用域键在此刻捕获
@@ -2366,19 +2418,15 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** 主面板发送（Enter/发送按钮/快捷指令）：统一走 submitQuestion。回答生成中提交＝入队
-   *  （原「streaming 时直接 return」取消）；sendingRef 同步置位防双发，仅用于 panel 路径。 */
+   *  （原「streaming 时直接 return」取消）；发送锁在 submitQuestion 内统一持有（覆盖
+   *  quick 路径），这里只保留入口的同步防重入判断。 */
   async function send(text: string, fromComposer = false) {
     const q = text.trim();
     // 网页与回答引用均只随主动发送的草稿交付，快捷指令不消费草稿。
     const quotes = fromComposer ? quoteDraftRef.current : [];
     if (!q && !hasQuoteQuestion(quotes)) return;
-    if (sendingRef.current) return;
-    sendingRef.current = true; // 同步置位，覆盖所有 await 间隙
-    try {
-      await submitQuestion({ question: text, quotes, source: 'panel', fromComposer });
-    } finally {
-      sendingRef.current = false;
-    }
+    if (sendingRef.current) return; // 同步防重入（置位/清零在 submitQuestion 内）
+    await submitQuestion({ question: text, quotes, source: 'panel', fromComposer });
   }
 
   async function retryReply(failed: ChatMessage) {
@@ -2440,7 +2488,8 @@ export function App({ setHostPos, drainPending }: Props) {
       if (m.type === 'error' && m.busy) {
         // R5：后台运行登记拒绝（I1——同会话别的端口正在生成）。不得调用 finishAssistant
         //（不向会话写任何东西）：本地收场（占位与流式状态清掉、断开端口），从存储重读会话，
-        // toast 说明。占位由 refreshSessions → listSessions 的空占位清理一并摘除
+        // toast 说明。该条经 queue.op requeue 原样退回队列头部（引擎锁内核对该轮的用户消息
+        // 与空占位后摘掉），等对方那一轮结束后由自动接续再发——问题不会因此丢失或卡死
         finishedRef.current = true;
         abortStream();
         pendingMidRef.current = null;
@@ -2451,6 +2500,10 @@ export function App({ setHostPos, drainPending }: Props) {
         setSearchStage(null);
         setToolStatus(null);
         void refreshSessions(false);
+        void (async () => {
+          const res = await queueOp({ op: 'requeue', sessionId }).catch(() => undefined);
+          if (res?.ok) await refreshQueueState(sessionId);
+        })();
         showToast('err', m.message ?? '同一对话正在生成回答，请等待完成');
         return;
       }
@@ -2703,20 +2756,6 @@ export function App({ setHostPos, drainPending }: Props) {
     }
   }
 
-  /** 切换/新建前若仍在流式：保留已生成部分并按"已停止"标记回写（不再静默丢弃，R3） */
-  function settlePendingStream() {
-    const mid = pendingMidRef.current;
-    const s = activeRef.current;
-    if (mid && s && !finishedRef.current) {
-      void finishAssistant(mid, s.id, accRef.current, undefined, 'stopped');
-    } else {
-      abortStream();
-    }
-  }
-  // settlePendingStream 的发后不管语义已由 stopStreamingAndWait 取代（R12：onNewChat 与
-  // onSwitch 同口径先停流并等收尾落盘）；保留定义供既有引用位回退排查，勿删。
-  void settlePendingStream;
-
   /** R12：发送在途（用户消息已落盘、尚未进入流式的窗口）等待——此刻切走，随后 beginStream
    *  开头的 setActive(旧会话) 会把界面设回旧会话。25ms 轮询等 sendingRef 清零，上限 5 秒
    *  放行（不得永久卡住新对话）。 */
@@ -2747,7 +2786,7 @@ export function App({ setHostPos, drainPending }: Props) {
       return;
     }
     // R12：先等发送在途走完（否则 beginStream 的 setActive 会把旧会话设回当前），
-    // 再停流并等收尾落盘（与 onSwitch 同口径，替换发后不管的 settlePendingStream）。
+    // 再停流并等收尾落盘（与 onSwitch 同口径）。
     // 序号作废：等待期间用户又点了新对话/切了会话，早先的调用让位于最后一次选择。
     const seq = ++switchSeqRef.current;
     await waitSendSettled();
@@ -2800,7 +2839,7 @@ export function App({ setHostPos, drainPending }: Props) {
       const prevSid = activeRef.current?.id;
       await flushCurrentDrafts();
       // 生成中：先停流并等收尾落盘。收尾末尾的 setActive(旧会话) 必须早于下面的 setActive(目标) 落地——
-      // 收尾要 3 次存储往返而切换只要 1 次，发后不管的 settlePendingStream 会让旧会话被设回当前
+      // 收尾要 3 次存储往返而切换只要 1 次，不等收尾的「发后不管」式停止会让旧会话被设回当前
       //（存储与页面绑定已是目标会话，面板却停在旧会话）
       await stopStreamingAndWait();
       if (seq !== switchSeqRef.current) return;
@@ -2833,7 +2872,7 @@ export function App({ setHostPos, drainPending }: Props) {
    *  不经此处）。全程经 ref 读实时值——轮询闭包停留在首次渲染，读不到最新 state。
    *  三步：先取会话列表 → 确实要换会话时停掉进行中的回答并**等它落盘** → 同步提交。
    *  - 停流必须等：finishAssistant 末尾 setActive(旧会话)，不等它落地就切，旧会话会被设回当前
-   *   （onSwitch 用的 settlePendingStream 发后不管，这里不能用）；
+   *   （与 onSwitch / onNewChat 的 stopStreamingAndWait 同口径，不能用发后不管的停止）；
    *  - 列表先取：取列表与收尾同帧提交，不出现"旧会话收尾帧 → 新会话"的中间帧。
    *  目标会话与当前相同（同一会话绑在多个页面上）不算切换：不停止生成、不清卡片，
    *  只推进基线。提交前复核，任一不成立即本轮作废、不推进 pageKeyRef，下个 tick 重试：
@@ -4506,6 +4545,8 @@ export function App({ setHostPos, drainPending }: Props) {
           {/* 待发送条（R7）：composer-box 之外、两种输入态（普通/引用编辑）下都可见；队列空不渲染 */}
           <QueueBar
             queue={queue}
+            open={queueListOpen}
+            onToggleOpen={() => setQueueListOpen((v) => !v)}
             onResume={() => void resumeQueueManually()}
             onCancel={(itemId) => void cancelQueuedItem(itemId)}
             onOpenModelSettings={() => openModelSettings()}

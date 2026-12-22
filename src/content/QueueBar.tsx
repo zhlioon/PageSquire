@@ -3,7 +3,6 @@
 // （序号＋摘要＋取消）。队列空（无待发送项且无在途项）整体不渲染；inflight 存在但已暂停
 // 且没有待发送项时，渲染一条只含原因与「继续」的条（用户可手动接续那条未完成的消息）。
 // 样式取中性轻量口径：辅助文字角色、4px 间距尺度，不加大边框与阴影、不用大面积强调色。
-import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '../shared/ui/Icon';
 import type { QueueItem, QueuePauseReason, QueueState } from '../shared/types';
 
@@ -31,19 +30,17 @@ function itemSummary(item: QueueItem): string {
 
 export function QueueBar(props: {
   queue: QueueState | null;
+  /** 列表展开态受控于宿主（App）：展开/收起改变 composer-wrap 高度，输入框上限重算须随之触发 */
+  open: boolean;
+  onToggleOpen: () => void;
   onResume: () => void;
   onCancel: (itemId: string) => void;
   onOpenModelSettings: () => void;
 }) {
-  const { queue, onResume, onCancel, onOpenModelSettings } = props;
-  const [open, setOpen] = useState(false);
+  const { queue, open, onToggleOpen, onResume, onCancel, onOpenModelSettings } = props;
   const items = queue?.items ?? [];
   const paused = queue?.paused ?? [];
   const hasItems = items.length > 0;
-  // 队列清空后自动回到折叠（再次入队时默认收起）
-  useEffect(() => {
-    if (!hasItems) setOpen(false);
-  }, [hasItems]);
   const pausedActive = paused.length > 0;
   // 只在没有待发送项且（无 inflight 或 inflight 未暂停）时不渲染；
   // inflight＋暂停且无待发送项 → 只含原因与「继续」的最小条
@@ -60,7 +57,7 @@ export function QueueBar(props: {
             data-testid="queue-toggle"
             aria-expanded={open && hasItems}
             title={open ? '收起待发送列表' : '展开待发送列表'}
-            onClick={() => setOpen((v) => !v)}
+            onClick={onToggleOpen}
           >
             待发送 <span data-testid="queue-count">{items.length}</span>
             <Icon name={open ? 'down' : 'up'} size={10} />
@@ -88,6 +85,7 @@ export function QueueBar(props: {
               <span class="queue-summary" title={itemSummary(item)}>{itemSummary(item)}</span>
               <button
                 class="queue-cancel"
+                data-testid="queue-cancel"
                 aria-label={`取消第 ${index + 1} 条待发送`}
                 title={`取消第 ${index + 1} 条待发送`}
                 onClick={() => onCancel(item.id)}
