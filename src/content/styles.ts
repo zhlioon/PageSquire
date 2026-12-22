@@ -791,6 +791,97 @@ const SHELL_CSS = `
 .send:hover:not(:disabled) { background: var(--ps-action-hover); }
 .send:disabled { opacity: 0.35; }
 .send svg { width: 17px; height: 17px; }
+/* 生成中的「停止」按钮（R8）：与发送并存、不占用主操作位——中性样式：
+   轻分区底、主文字色图标，尺寸与发送一致（32×32、9px 圆角） */
+.stop-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--ps-surface-inset);
+  color: var(--ps-text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.stop-btn:hover { background: var(--ps-border-default); }
+.stop-btn svg { width: 17px; height: 17px; }
+
+/* 待发送队列条（R7）：composer-wrap 内、composer-box 之上的轻量状态条——
+   辅助文字角色、4px 尺度间距；不加大边框与阴影、不用大面积强调色、不加悬浮层 */
+.queue-bar { margin-bottom: var(--ps-space-2); min-width: 0; }
+.queue-bar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-2);
+  min-width: 0;
+}
+.queue-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ps-space-1);
+  font-size: var(--ps-font-caption);
+  color: var(--ps-text-secondary);
+  padding: 2px var(--ps-space-2);
+  border-radius: 6px;
+  min-height: 24px;
+  flex: none;
+}
+.queue-toggle:hover { background: var(--ps-surface-inset); color: var(--ps-text-primary); }
+.queue-reason {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ps-font-caption);
+  color: var(--ps-text-secondary);
+}
+.queue-resume { flex: none; }
+.queue-list {
+  margin: var(--ps-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-2);
+  min-height: 28px;
+  padding: 2px var(--ps-space-1);
+}
+.queue-item + .queue-item { border-top: 1px solid var(--ps-border-default); }
+.queue-index {
+  flex: none;
+  min-width: 16px;
+  text-align: right;
+  font-size: var(--ps-font-caption);
+  color: var(--ps-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.queue-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ps-font-label);
+  color: var(--ps-text-primary);
+}
+.queue-cancel {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ps-icon-muted);
+}
+.queue-cancel:hover { background: var(--ps-surface-inset); color: var(--ps-text-primary); }
 
 /* ＋ 弹出层（快捷指令 / 自定义指令管理 / 引用管理）与自定义指令表单 */
 .plus-pop { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
