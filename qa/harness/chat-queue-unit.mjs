@@ -1,0 +1,677 @@
+// 白盒单测：消息排队引擎（lib/chat-queue.ts）纯函数 + handleQueueOp 锁内裁决 +
+// sessions.ts 的收尾/删除挂钩（I7/I8）。不联网、不开浏览器。
+// 写法沿 model-recovery-060-unit.mjs / quote-page-selection-unit-test.mjs：
+// esbuild 内存打包真实 TS 模块（lib/chat-queue.ts + lib/sessions.ts 的导出），
+// 桩掉 globalThis.chrome.storage.local 为内存实现，并记录每次 set/get 的键。
+// 覆盖（任务书 R6 的 12 条）：
+//   1  空闲 submit → sent：一次 set 同时写会话键＋队列键，末尾 [用户消息, 空占位]，inflight 指向该 mid
+//   2  忙时 submit（运行登记在跑 / 有 inflight / 有待发送项）→ queued，顺序追加，record/msg 冻结（I6）
+//   3  同一 itemId 重复 submit → 同一 mid，不产生第二条用户消息（I3）
+//   4  上限：已满 10 条 → 第 11 条 full，队列不变
+//   5  cancel：待发送项可取消；对 inflight 的 itemId 取消 ok:false
+//   6  dispatch：paused 拒绝不写 / inflight 在跑 / busy / empty / 正常 started 一次 set 且 FIFO
+//   7  续启：占位仍在直跑不写 / 占位被清补回占位 / 末尾被改写清 inflight 继续 / 别的标签页 foreign 不写
+//   8  pause 幂等；resume 清空；resumeReason 只清一个
+//   9  收尾挂钩：replaceMessageByMid 命中 inflight 同一次 set 清掉；非命中不多写；非收尾形状不多读
+//  10  删除会话三条路径都删队列键
+//  11  readQueueState 对缺失/损坏/非法条目的归一化（「没有键」与「空状态」相同）
+//  12  带页面记录的提交：同文本复用旧记录不写页面键、不同文本覆盖（与页面键同一次 set）
+// 审查 R1 退回单补充：
+//  13  同一 itemId 先 queued 再重试 → 不重复入队（I3）
+//  14  取消到空清 paused、全空删键；空队列 pause 不落键；「失败→取消→直接发→再入队→自动分发」不被陈旧原因挡住
+//  15  item.sessionId 与目标会话不符被拒
+//  16  续启时占位在但用户消息 ts 不符 → 按 rewritten 处理
+// 用法：node qa/harness/chat-queue-unit.mjs
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const srcRoot = process.env.PS_SRC_ROOT ? path.resolve(process.env.PS_SRC_ROOT) : path.resolve(import.meta.dirname, '../..');
+const { build } = createRequire(path.join(import.meta.dirname, '../../package.json'))('esbuild');
+
+const bundle = await build({
+  stdin: {
+    contents: `
+      export * as queue from './src/lib/chat-queue';
+      export { replaceMessageByMid, deleteSession, deleteSessionIfEmpty, deleteSessionIfExpired } from './src/lib/sessions';
+    `,
+    resolveDir: srcRoot,
+    loader: 'ts',
+  },
+  bundle: true,
+  write: false,
+  platform: 'browser',
+  format: 'esm',
+  target: 'es2022',
+});
+
+const local = {};
+let setLog = []; // 每次 chrome.storage.local.set 写入的键集合
+let getLog = []; // 每次 chrome.storage.local.get 读取的键集合
+function mockStorage(data) {
+  return {
+    async set(values) {
+      setLog.push(Object.keys(values));
+      Object.assign(data, structuredClone(values));
+    },
+    async get(keys) {
+      const list = keys == null ? Object.keys(data) : [keys].flat();
+      getLog.push([...list]);
+      if (keys == null) return structuredClone(data);
+      return Object.fromEntries(list.map((key) => [key, structuredClone(data[key])]));
+    },
+    async remove(key) {
+      for (const k of [].concat(key)) delete data[k];
+    },
+  };
+}
+// 必须在 import 打包产物之前装好桩：模块链顶层不允许触碰 chrome，函数体内的调用在运行期解析
+globalThis.chrome = { storage: { local: mockStorage(local) } };
+
+const mod = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`
+);
+const { queue } = mod;
+
+// ---- 结果收集 ----
+const results = [];
+async function record(id, fn) {
+  try {
+    await fn();
+    results.push({ id, pass: true });
+    console.log(`PASS  ${id}`);
+  } catch (e) {
+    results.push({ id, pass: false, detail: String(e?.message ?? e) });
+    console.log(`FAIL  ${id}  -- ${String(e?.stack ?? e).slice(0, 500)}`);
+  }
+}
+
+// ---- 公共工具 ----
+let clock = 1_000_000;
+const deps = ({ runMid = undefined } = {}) => ({
+  isRunning: () => runMid !== undefined,
+  runningMid: () => runMid,
+  now: () => (clock += 1000),
+});
+const op = (payload, d) => queue.handleQueueOp(payload, d);
+
+const qkOf = (id) => 'ps.q.' + id;
+function seedSession(id, messages = []) {
+  local['ps.s.' + id] = { id, title: '测试会话', createdAt: 1, updatedAt: 1, messages: structuredClone(messages) };
+  const idx = (local['ps.sessions'] ??= []);
+  if (!idx.includes(id)) idx.push(id);
+}
+function mkItem(sid, id, content, extra = {}) {
+  const { msg, ...rest } = extra;
+  return {
+    id,
+    sessionId: sid,
+    source: 'panel',
+    pageKey: 'http://127.0.0.1/page',
+    msg: { role: 'user', content, ts: 1000, ...(msg ?? {}) },
+    ...rest,
+  };
+}
+const lastSetKeys = () => (setLog.length ? [...setLog[setLog.length - 1]].sort() : []);
+const sessionOf = (id) => local['ps.s.' + id];
+const userMsg = (m) => ({ role: 'user', content: m, ts: 1000 });
+
+// ==================== 1 空闲 submit → sent ====================
+await record('T1-submit-idle-sent-single-set', async () => {
+  const d = deps();
+  seedSession('s1');
+  setLog = [];
+  const r = await op({ op: 'submit', sessionId: 's1', item: mkItem('s1', 'q1', '第一问') }, d);
+  assert.equal(r.mode, 'sent');
+  assert.equal(sessionOf('s1').messages.length, 2);
+  assert.deepEqual(sessionOf('s1').messages[0], userMsg('第一问'));
+  const ph = sessionOf('s1').messages[1];
+  assert.equal(ph.role, 'assistant');
+  assert.equal(ph.content, '');
+  assert.equal(ph.mid, r.mid);
+  assert.ok(r.mid, 'sent 返回 mid');
+  const q = local[qkOf('s1')];
+  assert.equal(q.inflight.mid, r.mid);
+  assert.equal(q.inflight.itemId, 'q1');
+  assert.equal(q.inflight.userTs, 1000);
+  assert.deepEqual(q.items, []);
+  assert.equal(setLog.length, 1, '只有一次 set');
+  assert.deepEqual(lastSetKeys(), ['ps.q.s1', 'ps.s.s1'], '同一次 set 同时含会话键与队列键');
+});
+
+// ==================== 2 忙时 submit → queued（三种忙 + I6 冻结） ====================
+await record('T2-submit-busy-queues-in-order', async () => {
+  const record0 = { url: 'http://127.0.0.1/page', key: 'k1', title: '页', text: '整页正文', chars: 4, truncated: false, capturedAt: 9 };
+  // 2a 运行登记在跑
+  const da = deps({ runMid: 'run-1' });
+  seedSession('s2a');
+  setLog = [];
+  const ra = await op({ op: 'submit', sessionId: 's2a', item: mkItem('s2a', 'qa', '登记在跑时提交', { record: record0 }) }, da);
+  assert.equal(ra.mode, 'queued');
+  assert.equal(setLog.length, 1);
+  assert.deepEqual(lastSetKeys(), ['ps.q.s2a'], '忙时只写队列键');
+  assert.equal(local[qkOf('s2a')].items.length, 1);
+  assert.equal(typeof local[qkOf('s2a')].items[0].createdAt, 'number');
+  // I6：record 与 msg 原样冻结
+  assert.deepEqual(local[qkOf('s2a')].items[0].record, record0);
+  assert.deepEqual(local[qkOf('s2a')].items[0].msg, userMsg('登记在跑时提交'));
+
+  // 2b 有待发送项 → 排在其后
+  setLog = [];
+  const rb = await op({ op: 'submit', sessionId: 's2a', item: mkItem('s2a', 'qb', '第二条') }, deps());
+  assert.equal(rb.mode, 'queued');
+  assert.deepEqual(local[qkOf('s2a')].items.map((i) => i.id), ['qa', 'qb']);
+
+  // 2c 有 inflight
+  seedSession('s2c');
+  const sent = await op({ op: 'submit', sessionId: 's2c', item: mkItem('s2c', 'qx', '在途') }, deps());
+  assert.equal(sent.mode, 'sent');
+  setLog = [];
+  const rc = await op({ op: 'submit', sessionId: 's2c', item: mkItem('s2c', 'qy', '排队') }, deps());
+  assert.equal(rc.mode, 'queued');
+  assert.deepEqual(local[qkOf('s2c')].items.map((i) => i.id), ['qy']);
+});
+
+// ==================== 3 同一 itemId 重复 submit（I3） ====================
+await record('T3-submit-item-id-idempotent', async () => {
+  const d = deps();
+  seedSession('s3');
+  await op({ op: 'submit', sessionId: 's3', item: mkItem('s3', 'q1', '只发一次') }, d);
+  setLog = [];
+  const again = await op({ op: 'submit', sessionId: 's3', item: mkItem('s3', 'q1', '只发一次') }, d);
+  assert.equal(again.mode, 'sent');
+  assert.equal(setLog.length, 0, '幂等重试不写存储');
+  assert.equal(sessionOf('s3').messages.length, 2, '会话里不出现第二条用户消息');
+  assert.equal(local[qkOf('s3')].inflight.mid, again.mid);
+});
+
+// ==================== 4 上限 full ====================
+await record('T4-submit-full-at-cap', async () => {
+  const d = deps();
+  seedSession('s4');
+  await op({ op: 'submit', sessionId: 's4', item: mkItem('s4', 'q0', '在途') }, d); // sent → inflight（忙）
+  for (let i = 1; i <= 10; i++) {
+    const r = await op({ op: 'submit', sessionId: 's4', item: mkItem('s4', 'q' + i, '第' + i + '条') }, d);
+    assert.equal(r.mode, 'queued', '第' + i + '条入队');
+  }
+  setLog = [];
+  const r11 = await op({ op: 'submit', sessionId: 's4', item: mkItem('s4', 'q11', '第11条') }, d);
+  assert.equal(r11.mode, 'full');
+  assert.equal(setLog.length, 0, 'full 不写入');
+  assert.equal(local[qkOf('s4')].items.length, 10, '队列不变');
+  assert.deepEqual(local[qkOf('s4')].items.map((i) => i.id), Array.from({ length: 10 }, (_, i) => 'q' + (i + 1)));
+});
+
+// ==================== 5 cancel ====================
+await record('T5-cancel-queued-ok-inflight-refused', async () => {
+  const d = deps();
+  seedSession('s5');
+  await op({ op: 'submit', sessionId: 's5', item: mkItem('s5', 'qA', '在途') }, d); // sent → inflight
+  await op({ op: 'submit', sessionId: 's5', item: mkItem('s5', 'qB', '待发送') }, d); // queued
+  setLog = [];
+  const ok = await op({ op: 'cancel', sessionId: 's5', itemId: 'qB' }, d);
+  assert.equal(ok.ok, true);
+  assert.deepEqual(local[qkOf('s5')].items, [], '待发送项已移除');
+  assert.equal(setLog.length, 1);
+  assert.deepEqual(lastSetKeys(), ['ps.q.s5']);
+  const refused = await op({ op: 'cancel', sessionId: 's5', itemId: 'qA' }, d); // inflight 的 itemId
+  assert.equal(refused.ok, false, '对 inflight 取消 ok:false');
+  const missing = await op({ op: 'cancel', sessionId: 's5', itemId: 'nope' }, d);
+  assert.equal(missing.ok, false);
+  assert.equal(setLog.length, 1, '取消失败不写存储');
+});
+
+// ==================== 6 dispatch 各分支 ====================
+await record('T6-dispatch-paused-inflight-busy-empty-fifo', async () => {
+  const d = deps();
+  // 6a paused 非空 → paused 且不改任何存储
+  seedSession('s6');
+  await op({ op: 'submit', sessionId: 's6', item: mkItem('s6', 'qA', 'A') }, d);
+  await op({ op: 'submit', sessionId: 's6', item: mkItem('s6', 'qB', 'B') }, d);
+  await op({ op: 'pause', sessionId: 's6', reason: 'stopped' }, d);
+  setLog = [];
+  const paused = await op({ op: 'dispatch', sessionId: 's6' }, d);
+  assert.equal(paused.mode, 'paused');
+  assert.deepEqual(paused.state.paused, ['stopped']);
+  assert.equal(setLog.length, 0, 'paused 不写存储');
+
+  // 6b inflight 在跑 → inflight/running:true
+  await op({ op: 'resume', sessionId: 's6' }, d);
+  const runMid = local[qkOf('s6')].inflight.mid;
+  setLog = [];
+  const inflight = await op({ op: 'dispatch', sessionId: 's6' }, deps({ runMid }));
+  assert.equal(inflight.mode, 'inflight');
+  assert.equal(inflight.running, true);
+  assert.equal(setLog.length, 0);
+
+  // 6c 运行登记在跑但无 inflight → busy
+  const busyState = { items: [mkItem('s6c', 'qz', 'Z', { createdAt: 5 })], paused: [], updatedAt: 5 };
+  seedSession('s6c');
+  local[qkOf('s6c')] = structuredClone(busyState);
+  setLog = [];
+  const busy = await op({ op: 'dispatch', sessionId: 's6c' }, deps({ runMid: 'other-mid' }));
+  assert.equal(busy.mode, 'busy');
+  assert.equal(setLog.length, 0, 'busy 不写存储');
+
+  // 6d 空 → empty
+  seedSession('s6d');
+  setLog = [];
+  const empty = await op({ op: 'dispatch', sessionId: 's6d' }, d);
+  assert.equal(empty.mode, 'empty');
+  assert.equal(setLog.length, 0);
+
+  // 6e 正常 started：一次 set 完成「写历史＋占位」「出队」「置新 inflight」，FIFO。
+  // dispatch 有 inflight 时按 I3 幂等（重复 dispatch 返回同一条），逐次出队需先收尾清 inflight
+  //（真实链路即 replaceMessageByMid 收尾，这里走真实函数一并覆盖挂钩）。
+  seedSession('s6e');
+  await op({ op: 'submit', sessionId: 's6e', item: mkItem('s6e', 'qA', 'A') }, deps({ runMid: 'run-x' })); // 登记在跑 → 入队
+  await op({ op: 'submit', sessionId: 's6e', item: mkItem('s6e', 'qB', 'B') }, deps({ runMid: 'run-x' }));
+  await op({ op: 'submit', sessionId: 's6e', item: mkItem('s6e', 'qC', 'C') }, deps({ runMid: 'run-x' }));
+  const seen = [];
+  for (let i = 0; i < 3; i++) {
+    setLog = [];
+    const r = await op({ op: 'dispatch', sessionId: 's6e' }, d);
+    assert.equal(r.mode, 'started');
+    seen.push(r.item.msg.content);
+    assert.equal(setLog.length, 1, '每次 started 只有一次 set');
+    assert.deepEqual(lastSetKeys(), ['ps.q.s6e', 'ps.s.s6e']);
+    assert.equal(r.state.items.length, 2 - i);
+    assert.equal(r.state.inflight.itemId, ['qA', 'qB', 'qC'][i]);
+    assert.equal(sessionOf('s6e').messages.at(-1).mid, r.mid);
+    assert.equal(sessionOf('s6e').messages.at(-2).content, seen[i]);
+    assert.equal(sessionOf('s6e').messages.at(-1).content, '');
+    // dispatch 重试幂等（I3）：inflight 未收尾时重复 dispatch 返回同一条、不写存储
+    setLog = [];
+    const again = await op({ op: 'dispatch', sessionId: 's6e' }, d);
+    assert.equal(again.mode, 'started');
+    assert.equal(again.mid, r.mid, 'dispatch 重试返回同一 mid');
+    assert.equal(again.item.id, r.item.id);
+    assert.equal(setLog.length, 0, 'dispatch 重试不写存储');
+    // 收尾（真实 replaceMessageByMid 路径）：清 inflight，下一条才可出队；
+    // 最后一条收尾后队列全空 → 队列键删除（挂钩与 writeQueueState 同口径）
+    setLog = [];
+    await mod.replaceMessageByMid('s6e', r.mid, { role: 'assistant', content: '回答' + i, ts: 500 + i, mid: r.mid });
+    assert.equal(setLog.length, 1, '收尾一次 set');
+    if (i < 2) {
+      assert.deepEqual(lastSetKeys(), ['ps.q.s6e', 'ps.s.s6e']);
+      assert.equal(local[qkOf('s6e')].inflight, undefined, '收尾清 inflight');
+    } else {
+      assert.deepEqual(lastSetKeys(), ['ps.s.s6e'], '全空收尾只写会话键');
+      assert.equal(local[qkOf('s6e')], undefined, '收尾后队列全空 → 键删除');
+    }
+  }
+  assert.deepEqual(seen, ['A', 'B', 'C'], 'FIFO 出队顺序');
+  const emptyEnd = await op({ op: 'dispatch', sessionId: 's6e' }, d);
+  assert.equal(emptyEnd.mode, 'empty');
+});
+
+// ==================== 7 续启 ====================
+await record('T7-dispatch-resume-placeholder-restore-rewritten-foreign', async () => {
+  const d = deps();
+  // 7a inflight 未在跑且占位仍在 → started，不新增消息、不写存储
+  seedSession('s7a');
+  await op({ op: 'submit', sessionId: 's7a', item: mkItem('s7a', 'q1', '续启问题') }, d);
+  const before = structuredClone(sessionOf('s7a'));
+  setLog = [];
+  const r7a = await op({ op: 'dispatch', sessionId: 's7a' }, d);
+  assert.equal(r7a.mode, 'started');
+  assert.equal(setLog.length, 0, '占位仍在时不写存储');
+  assert.deepEqual(sessionOf('s7a'), before, '不新增消息');
+  assert.equal(r7a.mid, local[qkOf('s7a')].inflight.mid);
+  assert.equal(r7a.item.id, 'q1');
+  assert.deepEqual(r7a.item.msg, userMsg('续启问题'));
+
+  // 7b 占位被清（末尾是该条用户消息）→ started 且补回占位（单独一次 set）
+  seedSession('s7b');
+  local[qkOf('s7b')] = {
+    items: [],
+    paused: [],
+    inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'panel', at: 5 },
+    updatedAt: 5,
+  };
+  seedSession('s7b', [userMsg('占位被清')]);
+  setLog = [];
+  const r7b = await op({ op: 'dispatch', sessionId: 's7b' }, d);
+  assert.equal(r7b.mode, 'started');
+  assert.equal(r7b.mid, 'm_ph');
+  assert.equal(setLog.length, 1);
+  assert.deepEqual(lastSetKeys(), ['ps.s.s7b'], '补占位单独一次 set');
+  const tail = sessionOf('s7b').messages.slice(-2);
+  assert.deepEqual(tail[0], userMsg('占位被清'));
+  assert.equal(tail[1].role, 'assistant');
+  assert.equal(tail[1].mid, 'm_ph');
+  assert.equal(tail[1].content, '');
+  assert.deepEqual(r7b.item.msg, userMsg('占位被清'));
+
+  // 7c 末尾被改写 → 清 inflift 并继续后续判定（此处 items[0] 直接出队）
+  seedSession('s7c', [userMsg('旧问题'), { role: 'assistant', content: '改写后的回答', ts: 2000, mid: 'm_done' }]);
+  local[qkOf('s7c')] = {
+    items: [structuredClone({ ...mkItem('s7c', 'qX', '下一条', { createdAt: 7 }) })],
+    paused: [],
+    inflight: { itemId: 'q1', mid: 'm_ph', userTs: 999, source: 'panel', at: 5 },
+    updatedAt: 5,
+  };
+  setLog = [];
+  const r7c = await op({ op: 'dispatch', sessionId: 's7c' }, d);
+  assert.equal(r7c.mode, 'started');
+  assert.equal(r7c.item.id, 'qX');
+  assert.equal(local[qkOf('s7c')].inflight.itemId, 'qX', '旧 inflight 已清、新 inflight 就位');
+  assert.equal(setLog.length, 1);
+  assert.deepEqual(lastSetKeys(), ['ps.q.s7c', 'ps.s.s7c']);
+
+  // 7c' 改写后无待发送且未在跑 → empty 且队列键收敛
+  seedSession('s7c2', [{ role: 'assistant', content: '改写', ts: 2000, mid: 'm_done' }]);
+  local[qkOf('s7c2')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 999, source: 'panel', at: 5 }, updatedAt: 5 };
+  const r7c2 = await op({ op: 'dispatch', sessionId: 's7c2' }, d);
+  assert.equal(r7c2.mode, 'empty');
+  assert.equal(local[qkOf('s7c2')], undefined, '队列键已删');
+
+  // 7c'' 改写后运行登记在跑 → busy：inflight 已清；清后队列全空 → 队列键按「空即删键」收敛
+  seedSession('s7c3', [{ role: 'assistant', content: '改写', ts: 2000, mid: 'm_done' }]);
+  local[qkOf('s7c3')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 999, source: 'panel', at: 5 }, updatedAt: 5 };
+  const r7c3 = await op({ op: 'dispatch', sessionId: 's7c3' }, deps({ runMid: 'run-y' }));
+  assert.equal(r7c3.mode, 'busy');
+  assert.equal(r7c3.state.inflight, undefined, '返回状态里 inflight 已清');
+  assert.equal(local[qkOf('s7c3')], undefined, '清后全空 → 队列键删除');
+
+  // 7d 属于别的标签页且不带 resume → inflight/foreign，不写任何东西
+  seedSession('s7d');
+  local[qkOf('s7d')] = {
+    items: [],
+    paused: [],
+    inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'panel', tabId: 7, at: 5 },
+    updatedAt: 5,
+  };
+  seedSession('s7d', [userMsg('别页在途')]);
+  setLog = [];
+  const foreign = await op({ op: 'dispatch', sessionId: 's7d', tabId: 8 }, d);
+  assert.equal(foreign.mode, 'inflight');
+  assert.equal(foreign.running, false);
+  assert.equal(foreign.foreign, true);
+  assert.equal(setLog.length, 0, 'foreign 不写任何东西');
+  // 带 resume → 续启（占位被清路径，补回占位）
+  setLog = [];
+  const resumed = await op({ op: 'dispatch', sessionId: 's7d', tabId: 8, resume: true }, d);
+  assert.equal(resumed.mode, 'started');
+  assert.equal(resumed.mid, 'm_ph');
+  assert.equal(setLog.length, 1);
+});
+
+// ==================== 8 pause 幂等 / resume 清空 / resumeReason 只清一个 / 空队列不落键 ====================
+await record('T8-pause-resume-resumeReason', async () => {
+  const d = deps();
+  // 空队列（无待发送项且无在途项）pause 不落键（审查必修 2：不登记会挡住新消息的陈旧原因）
+  seedSession('s8');
+  setLog = [];
+  const p0 = await op({ op: 'pause', sessionId: 's8', reason: 'failed' }, d);
+  assert.equal(setLog.length, 0, '空队列 pause 不写');
+  assert.deepEqual(p0.state.paused, [], '原样返回');
+  assert.equal(local[qkOf('s8')], undefined);
+  // 有待发送项时：幂等追加 / 只清一个 / resume 清空（items 保留，键仍在）
+  local[qkOf('s8')] = { items: [mkItem('s8', 'qz', '排队', { createdAt: 1 })], paused: [], updatedAt: 1 };
+  setLog = [];
+  const p1 = await op({ op: 'pause', sessionId: 's8', reason: 'failed' }, d);
+  assert.deepEqual(p1.state.paused, ['failed']);
+  assert.equal(setLog.length, 1);
+  setLog = [];
+  const p2 = await op({ op: 'pause', sessionId: 's8', reason: 'failed' }, d);
+  assert.equal(setLog.length, 0, 'pause 幂等：已有该原因不写');
+  assert.deepEqual(p2.state.paused, ['failed']);
+  const p3 = await op({ op: 'pause', sessionId: 's8', reason: 'page' }, d);
+  assert.deepEqual(p3.state.paused, ['failed', 'page']);
+  const rr = await op({ op: 'resumeReason', sessionId: 's8', reason: 'failed' }, d);
+  assert.deepEqual(rr.state.paused, ['page'], 'resumeReason 只清一个');
+  const res = await op({ op: 'resume', sessionId: 's8' }, d);
+  assert.deepEqual(res.state.paused, [], 'resume 清空');
+  assert.equal(local[qkOf('s8')].items.length, 1, '待发送项保留，键仍在');
+  // 无 items 无 inflight 但残留陈旧 paused（旧版本数据）→ resume 收敛为全空并删键
+  seedSession('s8b');
+  local[qkOf('s8b')] = { items: [], paused: ['stopped'], updatedAt: 2 };
+  setLog = [];
+  const res2 = await op({ op: 'resume', sessionId: 's8b' }, d);
+  assert.deepEqual(res2.state.paused, []);
+  assert.equal(local[qkOf('s8b')], undefined, '收敛后全空删键');
+});
+
+// ==================== 9 收尾挂钩（I7） ====================
+await record('T9-finalize-hook-clears-inflight', async () => {
+  const d = deps();
+  seedSession('s9');
+  const sent = await op({ op: 'submit', sessionId: 's9', item: mkItem('s9', 'q1', '在途') }, d);
+  setLog = []; getLog = [];
+  const updated = await mod.replaceMessageByMid('s9', sent.mid, {
+    role: 'assistant', content: '回答完成', ts: 99, mid: sent.mid,
+  });
+  assert.equal(updated.messages.at(-1).content, '回答完成');
+  assert.equal(setLog.length, 1, '会话记录与队列键在同一次 set 里写入');
+  assert.deepEqual(lastSetKeys(), ['ps.s.s9'], '全空收尾只写会话键');
+  assert.equal(local[qkOf('s9')], undefined, 'inflight 已清且队列全空 → 键删除');
+
+  // 非 inflight 的 mid：追加路径命中钩子但 inflight.mid 不等 → 只写会话键，inflight 保留
+  const sent2 = await op({ op: 'submit', sessionId: 's9', item: mkItem('s9', 'q2', '第二条') }, d);
+  setLog = [];
+  await mod.replaceMessageByMid('s9', 'm_other', { role: 'assistant', content: '别条', ts: 100, mid: 'm_other' });
+  assert.equal(setLog.length, 1);
+  assert.deepEqual(lastSetKeys(), ['ps.s.s9'], '不命中不多写队列键');
+  assert.equal(local[qkOf('s9')].inflight.mid, sent2.mid, 'inflight 保留');
+
+  // 覆盖已完成回复（旧消息非空占位）：钩子不触发，不多读、不多写
+  setLog = []; getLog = [];
+  await mod.replaceMessageByMid('s9', 'm_other', { role: 'assistant', content: '覆盖完成', ts: 101, mid: 'm_other' });
+  assert.equal(getLog.filter((keys) => keys.includes(qkOf('s9'))).length, 0, '不多读队列键');
+  assert.deepEqual(lastSetKeys(), ['ps.s.s9'], '不多写队列键');
+
+  // 用户消息形状的写入：钩子不触发
+  setLog = []; getLog = [];
+  await mod.replaceMessageByMid('s9', 'm_u', { role: 'user', content: '用户消息', ts: 102 });
+  assert.equal(getLog.filter((keys) => keys.includes(qkOf('s9'))).length, 0, '不多读队列键');
+  assert.deepEqual(lastSetKeys(), ['ps.s.s9']);
+});
+
+// ==================== 10 删除会话三条路径都删队列键 ====================
+await record('T10-delete-session-removes-queue-key', async () => {
+  for (const [id, seedMsgs] of [['d1', [userMsg('x')]], ['d2', []], ['d3', [userMsg('y')]]]) {
+    seedSession(id, seedMsgs);
+    local[qkOf(id)] = { items: [structuredClone(mkItem(id, 'qz', '排队', { createdAt: 1 }))], paused: [], updatedAt: 1 };
+  }
+  local['ps.s.d3'].updatedAt = 1; // 令 deleteSessionIfExpired 的 cutoff 判定成立
+  await mod.deleteSession('d1');
+  await mod.deleteSessionIfEmpty('d2');
+  await mod.deleteSessionIfExpired('d3', 2);
+  for (const id of ['d1', 'd2', 'd3']) {
+    assert.equal(local[qkOf(id)], undefined, id + ' 的队列键已级联删除');
+    assert.equal(local['ps.s.' + id], undefined);
+  }
+});
+
+// ==================== 11 readQueueState 归一化 ====================
+await record('T11-readQueueState-normalizes', async () => {
+  const empty = queue.emptyQueueState();
+  assert.deepEqual(empty, { items: [], paused: [], updatedAt: 0 });
+  for (const bad of [undefined, null, 42, 'x', [], {}]) {
+    assert.deepEqual(queue.readQueueState(bad), empty, String(bad));
+  }
+  // 存储里的空状态与「没有键」视为相同
+  assert.deepEqual(queue.readQueueState({ items: [], paused: [], updatedAt: 12345 }), empty);
+  // 残缺对象：非法条目丢弃、非法原因过滤去重、损坏 inflight 丢弃
+  const valid = mkItem('sid', 'ok', '合法', { createdAt: 7 });
+  const raw = {
+    items: [null, 'junk', { id: 'bad' }, valid, { ...valid, msg: { role: 'assistant', content: 'x', ts: 1 } }],
+    paused: ['bogus', 'failed', 'failed', 'page'],
+    inflight: 'garbage',
+    updatedAt: 'nope',
+  };
+  const r = queue.readQueueState(raw);
+  assert.deepEqual(r.items, [valid]);
+  assert.deepEqual(r.paused, ['failed', 'page']);
+  assert.equal(r.inflight, undefined);
+  assert.equal(r.updatedAt, 0);
+  // 合法 inflight 保留
+  const okF = { itemId: 'i', mid: 'm', userTs: 1, source: 'quick', at: 2, tabId: 3, stamp: { title: 't' } };
+  const r2 = queue.readQueueState({ items: [], paused: [], inflight: okF, updatedAt: 9 });
+  assert.deepEqual(r2.inflight, okF);
+  assert.deepEqual(r2.items, []);
+  // 纯函数：忙判定 / 入队 / 续启核对
+  assert.equal(queue.isQueueBusy(empty, false), false);
+  assert.equal(queue.isQueueBusy(empty, true), true);
+  assert.equal(queue.enqueueItem(empty, valid, 1).mode, 'queued');
+  const verdict = queue.sessionTailVerdict(
+    [userMsg('q'), { role: 'assistant', content: '', ts: 2, mid: 'm_ph' }],
+    { itemId: 'i', mid: 'm_ph', userTs: 1000, source: 'panel', at: 1 },
+  );
+  assert.equal(verdict, 'placeholder');
+});
+
+// ==================== 12 带页面记录的提交 ====================
+await record('T12-submit-page-record-reuse-and-replace', async () => {
+  const d = deps();
+  const rec = (text) => ({ url: 'http://127.0.0.1/p', key: 'k', title: '页', text, chars: text.length, truncated: false, capturedAt: 1 });
+  // 12a 同文本复用旧记录：不写页面键
+  seedSession('s12a');
+  local['ps.pages.s12a'] = { k: rec('同一份正文') };
+  setLog = [];
+  const rA = await op({ op: 'submit', sessionId: 's12a', item: mkItem('s12a', 'q1', '整页提问', { record: rec('同一份正文') }) }, d);
+  assert.equal(rA.mode, 'sent');
+  assert.equal(rA.record.text, '同一份正文');
+  assert.equal(setLog.length, 1);
+  assert.deepEqual(lastSetKeys(), ['ps.q.s12a', 'ps.s.s12a'], '同文本不写页面键');
+  assert.equal(local['ps.pages.s12a'].k.capturedAt, 1, '旧记录原样保留');
+
+  // 12b 不同文本覆盖：页面键与队列键/会话键同一次 set
+  seedSession('s12b');
+  local['ps.pages.s12b'] = { k: rec('旧正文') };
+  setLog = [];
+  const rB = await op({ op: 'submit', sessionId: 's12b', item: mkItem('s12b', 'q1', '整页提问', { record: rec('新的正文') }) }, d);
+  assert.equal(rB.mode, 'sent');
+  assert.equal(setLog.length, 1);
+  assert.ok(lastSetKeys().includes('ps.pages.s12b'), '页面键随同一次 set 写入');
+  assert.equal(local['ps.pages.s12b'].k.text, '新的正文');
+
+  // 12c dispatch 出队时同样遵守复用规则
+  seedSession('s12c');
+  local['ps.pages.s12c'] = { k: rec('出队同文') };
+  const queued = await op(
+    { op: 'submit', sessionId: 's12c', item: mkItem('s12c', 'q1', '排队', { record: rec('出队同文') }) },
+    deps({ runMid: 'run-1' }),
+  );
+  assert.equal(queued.mode, 'queued');
+  setLog = [];
+  const rC = await op({ op: 'dispatch', sessionId: 's12c' }, d);
+  assert.equal(rC.mode, 'started');
+  assert.equal(setLog.length, 1);
+  assert.deepEqual(lastSetKeys(), ['ps.q.s12c', 'ps.s.s12c'], '同文本出队不写页面键');
+});
+
+// ==================== 13 同一 itemId 先 queued 再重试（审查必修 1，I3 入队幂等） ====================
+await record('T13-submit-queued-idempotent', async () => {
+  seedSession('s13');
+  const item = mkItem('s13', 'q1', '重试不重复');
+  const first = await op({ op: 'submit', sessionId: 's13', item }, deps({ runMid: 'run-1' }));
+  assert.equal(first.mode, 'queued');
+  assert.deepEqual(local[qkOf('s13')].items.map((i) => i.id), ['q1']);
+  setLog = [];
+  const again = await op({ op: 'submit', sessionId: 's13', item }, deps({ runMid: 'run-1' }));
+  assert.equal(again.mode, 'queued', '重试仍返回 queued');
+  assert.equal(setLog.length, 0, '重试不写存储');
+  const q = local[qkOf('s13')];
+  assert.deepEqual(q.items.map((i) => i.id), ['q1'], 'items 仍只有一条');
+  assert.equal(q.items[0].createdAt, first.state.items[0].createdAt, '以首次入队位置为准');
+  // 混合幂等：该 id 已在 items 时，即使运行登记已空闲也不再走立即发送
+  const idle = await op({ op: 'submit', sessionId: 's13', item }, deps());
+  assert.equal(idle.mode, 'queued', '已入队的 itemId 不改走 sent');
+  assert.equal(setLog.length, 0);
+  assert.equal(local['ps.s.s13'].messages.length, 0, '会话不产生消息');
+});
+
+// ==================== 14 空队列不残留暂停原因（审查必修 2） ====================
+await record('T14-empty-queue-clears-stale-paused', async () => {
+  const d = deps();
+  // 14a 取消到「无待发送且无在途」→ paused 清空、键删除
+  seedSession('s14a');
+  local[qkOf('s14a')] = { items: [mkItem('s14a', 'qB', '待取消', { createdAt: 3 })], paused: ['failed'], updatedAt: 3 };
+  setLog = [];
+  const c = await op({ op: 'cancel', sessionId: 's14a', itemId: 'qB' }, d);
+  assert.equal(c.ok, true);
+  assert.deepEqual(c.state.paused, [], '取消到空清 paused');
+  assert.equal(local[qkOf('s14a')], undefined, '全空删键');
+  // 14b 仍有 inflight 时取消到空不清 paused（不变量只约束「无待发送且无在途」）
+  seedSession('s14b');
+  local[qkOf('s14b')] = {
+    items: [mkItem('s14b', 'qB', 'B', { createdAt: 2 })],
+    paused: ['failed'],
+    inflight: { itemId: 'qD', mid: 'm_d', userTs: 1000, source: 'panel', at: 5 },
+    updatedAt: 5,
+  };
+  const c2 = await op({ op: 'cancel', sessionId: 's14b', itemId: 'qB' }, d);
+  assert.equal(c2.ok, true);
+  assert.deepEqual(c2.state.paused, ['failed'], '仍有在途项时 paused 保留');
+  assert.equal(local[qkOf('s14b')].paused.length, 1);
+  // 14c 空队列 pause 不落键（T8 已覆盖一例，这里补「刚清空后立刻 pause」的时序）
+  seedSession('s14c');
+  local[qkOf('s14c')] = { items: [mkItem('s14c', 'qC', 'C', { createdAt: 4 })], paused: [], updatedAt: 4 };
+  await op({ op: 'cancel', sessionId: 's14c', itemId: 'qC' }, d); // 取消到空 → 键删除
+  setLog = [];
+  const p = await op({ op: 'pause', sessionId: 's14c', reason: 'failed' }, d);
+  assert.equal(setLog.length, 0, '清空后 pause 不写');
+  assert.deepEqual(p.state.paused, []);
+  assert.equal(local[qkOf('s14c')], undefined);
+  // 14d 整条链路：入队 B → 失败暂停 → 取消 B → 直接发 D → 生成中入队 E → D 收尾 → E 正常自动分发
+  seedSession('s14d');
+  await op({ op: 'submit', sessionId: 's14d', item: mkItem('s14d', 'qB', 'B') }, deps({ runMid: 'run-1' }));
+  await op({ op: 'pause', sessionId: 's14d', reason: 'failed' }, d);
+  assert.deepEqual(local[qkOf('s14d')].paused, ['failed']);
+  await op({ op: 'cancel', sessionId: 's14d', itemId: 'qB' }, d);
+  assert.equal(local[qkOf('s14d')], undefined, '取消到空键删除、paused 不残留');
+  const sentD = await op({ op: 'submit', sessionId: 's14d', item: mkItem('s14d', 'qD', 'D') }, d);
+  assert.equal(sentD.mode, 'sent');
+  await op({ op: 'submit', sessionId: 's14d', item: mkItem('s14d', 'qE', 'E') }, d); // D 生成中 → 入队
+  await mod.replaceMessageByMid('s14d', sentD.mid, { role: 'assistant', content: 'D答', ts: 9, mid: sentD.mid });
+  const disp = await op({ op: 'dispatch', sessionId: 's14d' }, d);
+  assert.equal(disp.mode, 'started', '不被陈旧 paused 挡住');
+  assert.equal(disp.item.id, 'qE');
+});
+
+// ==================== 15 item.sessionId 与目标会话不符被拒（审查必修 3） ====================
+await record('T15-submit-session-id-mismatch-rejected', async () => {
+  seedSession('s15');
+  const bad = { ...mkItem('s15', 'q1', 'x'), sessionId: 'other-session' };
+  await assert.rejects(
+    op({ op: 'submit', sessionId: 's15', item: bad }, deps()),
+    (e) => e instanceof Error && e.message === '无效的队列条目',
+  );
+  assert.equal(local['ps.s.s15'].messages.length, 0, '未写入会话');
+  assert.equal(local[qkOf('s15')], undefined, '未写队列');
+});
+
+// ==================== 16 续启核对：占位在但用户消息 ts 不符 → 按 rewritten 处理（审查必修 3） ====================
+await record('T16-resume-user-ts-mismatch-rewritten', async () => {
+  const d = deps();
+  // 末尾是该 inflight 的空占位，但其前面的用户消息 ts 与 inflight.userTs 不符 → 不续跑
+  seedSession('s16', [userMsg('旧问题'), { role: 'assistant', content: '', ts: 2000, mid: 'm_ph' }]);
+  local[qkOf('s16')] = {
+    items: [],
+    paused: [],
+    inflight: { itemId: 'q1', mid: 'm_ph', userTs: 999, source: 'panel', at: 5 },
+    updatedAt: 5,
+  };
+  setLog = [];
+  const r = await op({ op: 'dispatch', sessionId: 's16' }, d);
+  assert.equal(r.mode, 'empty', '不续跑：清 inflight 后无待发送项');
+  assert.equal(local[qkOf('s16')], undefined, 'inflight 已清、全空删键');
+  // 变体：清 inflight 后有待发送项 → 继续出队下一条
+  seedSession('s16b', [userMsg('旧问题'), { role: 'assistant', content: '', ts: 2000, mid: 'm_ph' }]);
+  local[qkOf('s16b')] = {
+    items: [mkItem('s16b', 'qX', '下一条', { createdAt: 7 })],
+    paused: [],
+    inflight: { itemId: 'q1', mid: 'm_ph', userTs: 999, source: 'panel', at: 5 },
+    updatedAt: 5,
+  };
+  const r2 = await op({ op: 'dispatch', sessionId: 's16b' }, d);
+  assert.equal(r2.mode, 'started');
+  assert.equal(r2.item.id, 'qX', '清 inflight 后继续出队');
+  assert.equal(local[qkOf('s16b')].inflight.itemId, 'qX');
+});
+
+const failed = results.filter((r) => !r.pass);
+console.log(`\n=== chat-queue-unit: ${results.length - failed.length}/${results.length} passed ===`);
+if (failed.length) process.exit(1);
