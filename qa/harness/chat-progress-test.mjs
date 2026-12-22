@@ -75,6 +75,7 @@ try {
     await p.waitForTimeout(250);
     await p.evaluate(() => {
       const node = document.querySelector('p');
+      node.id = 'narrow-sel-target';
       node.textContent = '选中段落' + 'Abcd'.repeat(40);
       node.style.overflowWrap='anywhere';
       const range = document.createRange();
@@ -87,7 +88,31 @@ try {
     await button.waitFor();
     const info = await button.boundingBox();
     assert.ok(info.x >= 0 && info.x + info.width <= width && info.width <= 24);
+    // 0.7：点图标＝打开快捷提问小窗；转移进引用编辑态需点收起态主图标——面板展开时
+    // 先收起（收起按「点外部」关小窗、草稿保留），重设选区让图标重现后再走转移
+    const reselectNarrow = () => p.evaluate(() => {
+      const node = document.getElementById('narrow-sel-target');
+      if (!node) return;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
     await button.click();
+    await p.getByTestId('quick-ask').waitFor();
+    const collapseIfOpen = async () => {
+      if (!(await p.getByTestId('ps-panel').isVisible().catch(() => false))) return;
+      await p.getByTestId('btn-collapse').click();
+      await p.getByTestId('ps-panel').waitFor({ state: 'hidden' });
+      await p.waitForTimeout(300);
+      await reselectNarrow();
+    };
+    await collapseIfOpen();
+    await p.getByTestId('btn-page-quote').waitFor();
+    await p.getByTestId('btn-page-quote').click();
+    await p.getByTestId('quick-ask').waitFor();
+    await p.getByTestId('ps-ball').click();
     await checkFit(width, ['model-help','quote-editor','quote-question'], true);
     await p.getByTestId('quote-question').fill('A 页专属追问');
     await p.getByTestId('quote-question').press('Enter');

@@ -359,7 +359,7 @@ try {
 
   // ============ OPT-C5 选区优先（stamp.mode=selection，面板「✂ 选区 N 字符」） ============
   if (RUN('C5')) {
-    await pageA.evaluate(() => {
+    const selectAlphaParagraph = () => pageA.evaluate(() => {
       const p = document.querySelectorAll('article p')[1]; // 正文第一段（BODYSEG-ALPHA）
       const range = document.createRange();
       range.selectNodeContents(p);
@@ -367,7 +367,21 @@ try {
       sel.removeAllRanges();
       sel.addRange(range);
     });
+    await selectAlphaParagraph();
+    // 0.7：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
+    //（收起按「点外部」关小窗、草稿保留），重设同一选区让划选图标重现后再走转移
     await pageA.getByTestId('btn-page-quote').click();
+    await pageA.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
+    if (await pageA.getByTestId('ps-panel').isVisible().catch(() => false)) {
+      await pageA.getByTestId('btn-collapse').click();
+      await pageA.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+      await sleep(300);
+      await selectAlphaParagraph();
+      await pageA.getByTestId('btn-page-quote').click();
+      await pageA.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
+    }
+    await pageA.getByTestId('ps-ball').click();
+    await pageA.getByTestId('quote-question').waitFor({ state: 'visible', timeout: 5000 });
     await pageA.getByTestId('quote-question').press('Enter');
     if (!LIVE) await askAndDigest(pageA, '针对选区提问 MRKC5SEL', 'MRKC5SEL');
     else { await ask(pageA, '针对选区提问 MRKC5SEL'); await waitAnswer(pageA, 120000); }

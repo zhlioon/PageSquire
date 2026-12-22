@@ -78,14 +78,25 @@ try {
   await wizard.close();
   await seed([], undefined);
   await host.bringToFront();
-  await host.locator('article p').evaluate(el => {
+  const selectArticle = () => host.locator('article p').evaluate(el => {
     const range = document.createRange();
     range.selectNodeContents(el);
     window.getSelection().removeAllRanges();
     window.getSelection().addRange(range);
   });
+  await selectArticle();
+  // 0.7：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
+  //（收起按「点外部」关小窗、草稿保留），重设同一选区让划选图标重现后再走转移
   await host.getByTestId('btn-page-quote').click();
+  await host.getByTestId('quick-ask').waitFor();
+  await host.getByTestId('btn-collapse').click();
+  await host.getByTestId('ps-panel').waitFor({ state: 'hidden' });
+  await selectArticle();
+  await host.getByTestId('btn-page-quote').click();
+  await host.getByTestId('quick-ask').waitFor();
+  await host.getByTestId('ps-ball').click();
   const followup = host.getByTestId('quote-question');
+  await followup.waitFor();
   await followup.fill('引用追问内容');
   await followup.press('Enter');
   const configure = await openSettings(help.getByRole('button'));
