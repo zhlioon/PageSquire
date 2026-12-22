@@ -44,6 +44,8 @@ export interface QuickAskHandle {
   /** 打开/切换到该选段的小窗，恢复该选段草稿 */
   open(candidate: QuickAskCandidate): void;
   isOpen(): boolean;
+  /** 关闭小窗、保留该选段草稿（Esc 逐层链最内层与组件内 Esc/点外部共用） */
+  close(): void;
   /** 有小窗在编辑 → 返回内容并关闭小窗、清该选段草稿；否则 null */
   takeOver(): QuickAskTakeover | null;
   /** 页面切换/卸载：关闭小窗、清空全部临时草稿 */
@@ -87,7 +89,7 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
   const [pos, setPos] = useState<PlaceQuickAskResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [sticky, setSticky] = useState<StickyHint | null>(null);
-  /** submit 返回 blocked 而 App 尚未传 modelBlocked 时的本地提示（桩阶段） */
+  /** submit 返回 blocked 而 props.modelBlocked 尚未有值时的兜底提示（modelInfo 异步刷新的间隙） */
   const [blockedLocal, setBlockedLocal] = useState<{ hint: string } | null>(null);
   /** 收起动画的残影：小窗本体已卸下，残影独立播放缩小淡出（pointer-events: none） */
   const [ghost, setGhost] = useState<{
@@ -237,8 +239,7 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     }
   }
 
-  /** 桩阶段 submit 返回 blocked 而 App 尚未传 modelBlocked 时的兜底入口；
-   *  第三波接线统一提交入口后 modelBlocked 常有值，此兜底不再被走到。 */
+  /** submit 返回 blocked 而 props.modelBlocked 尚未有值（modelInfo 异步刷新间隙）时的兜底入口 */
   function openModelSettingsFallback() {
     void chrome.runtime.sendMessage({ type: 'open.modelSettings' }).catch(() => undefined);
   }
@@ -247,6 +248,7 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
   const handle: QuickAskHandle = {
     open,
     isOpen: () => selRef.current !== null,
+    close,
     takeOver() {
       const s = selRef.current;
       const input = inputRef.current;
@@ -302,15 +304,26 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     );
   }, [pos]);
 
-  // 打开期间：页面滚动（捕获、passive）与窗口缩放跟随重定位
+  // 打开期间：页面滚动（捕获、passive）与窗口缩放跟随重定位；Esc 在 document 捕获阶段
+  // 关小窗（R8：小窗是最内层，不管焦点在小窗输入框、面板内还是宿主网页上都先关它，
+  // preventDefault+stopPropagation 不让面板收起链与网页收到；closeTopmost 的小窗层是
+  // 另一条入口——浮窗内快捷键循环先拦时经它关闭，两条路互斥不重复关）。关闭后草稿保留。
   const openNow = sel !== null;
   useEffect(() => {
     if (!openNow) return;
     document.addEventListener('scroll', reposition, { capture: true, passive: true });
     window.addEventListener('resize', reposition);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
+    document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('scroll', reposition, { capture: true } as EventListenerOptions);
       window.removeEventListener('resize', reposition);
+      document.removeEventListener('keydown', onKey, true);
     };
   }, [openNow]);
 
@@ -401,14 +414,6 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
             top: `${pos?.top ?? -9999}px`,
             ...(pos ? { maxHeight: `${pos.maxHeight}px` } : {}),
             visibility: pos ? 'visible' : 'hidden',
-          }}
-          onKeyDown={(e: KeyboardEvent) => {
-            if (e.key === 'Escape' && !e.isComposing) {
-              // Esc 关闭不发送；不冒泡到宿主页
-              e.preventDefault();
-              e.stopPropagation();
-              close();
-            }
           }}
         >
           <div class="quick-ask-quote" data-testid="quick-ask-quote" title={sel.text}>

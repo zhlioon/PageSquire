@@ -218,28 +218,6 @@ const modelHints = {
   permission: '尚未授权访问当前模型服务，请前往设置授权。',
 };
 
-/** 快捷提问小窗的桩提交（第三波替换为统一提交入口 submitQuestion）。
- *  测试桥：读宿主 <html> 的 data-ps-qa-quick-ask 决定返回的 SubmitResult——
- *  'queued'（缺省）| 'sent' | 'full' | 'error' | 'blocked'；每次提交往
- *  data-ps-qa-quick-ask-count 累加计数供断言，并保持 80ms 异步延迟模拟往返。 */
-async function quickAskSubmitStub(_input: {
-  text: string;
-  question: string;
-  sourcePage: { url: string; title: string };
-}): Promise<SubmitResult> {
-  const mode = document.documentElement.getAttribute('data-ps-qa-quick-ask') || 'queued';
-  const el = document.documentElement;
-  el.dataset.psQaQuickAskCount = String(Number(el.dataset.psQaQuickAskCount ?? '0') + 1);
-  await new Promise((r) => setTimeout(r, 80));
-  switch (mode) {
-    case 'sent': return { mode: 'sent' };
-    case 'full': return { mode: 'full' };
-    case 'blocked': return { mode: 'blocked', hint: '尚未配置 AI 模型，配置后即可提问。' };
-    case 'error': return { mode: 'error', message: '提交失败，请重试' };
-    default: return { mode: 'queued' };
-  }
-}
-
 interface Props {
   setHostPos: (x: number, y: number) => void;
   drainPending: () => Array<
@@ -534,11 +512,16 @@ export function App({ setHostPos, drainPending }: Props) {
   }, [visible]);
 
   // 面板展开并确认该条目已在草稿清单后进入编辑态（编辑态渲染在 .composer-box 内，无需定位计算）。
-  const [pendingPageQuote, setPendingPageQuote] = useState<string | null>(null);
+  // initial 供快捷提问小窗转移时恢复追问输入框的光标与选区。
+  const [pendingPageQuote, setPendingPageQuote] = useState<{
+    id: string; initial?: { caret?: number; select?: { start: number; end: number } };
+  } | null>(null);
   useLayoutEffect(() => {
     if (!visible || !pendingPageQuote) return;
-    if (!quoteDrafts.some((quote) => quote.id === pendingPageQuote)) return;
-    setQuoteEditor({ id: pendingPageQuote });
+    if (!quoteDrafts.some((quote) => quote.id === pendingPageQuote.id)) return;
+    setQuoteEditor(pendingPageQuote.initial
+      ? { id: pendingPageQuote.id, initial: pendingPageQuote.initial }
+      : { id: pendingPageQuote.id });
     setPendingPageQuote(null);
   }, [visible, pendingPageQuote, quoteDrafts]);
 
@@ -562,24 +545,75 @@ export function App({ setHostPos, drainPending }: Props) {
     setQuoteEditor(initial ? { id, initial } : { id });
   }
 
-  function askFromPage(text: string) {
+  /** 快捷提问小窗的提交：把小窗内容组装成单条网页选段引用，走统一提交入口
+   *  （source:'quick'——不读写主输入框草稿与引用清单、不弹 toast、不展开面板）。 */
+  async function quickAskSubmit(input: {
+    text: string;
+    question: string;
+    sourcePage: { url: string; title: string };
+  }): Promise<SubmitResult> {
+    const quotes: QuoteFollowup[] = [{
+      id: uid('quote_'),
+      text: input.text,
+      question: input.question,
+      origin: 'page',
+      at: Date.now(),
+      sourcePage: input.sourcePage,
+    }];
+    return submitQuestion({ question: '', quotes, source: 'quick' });
+  }
+
+  /** 主图标轻点/键盘激活（收起态的两处入口统一走这里）：快捷提问小窗编辑中 →
+   *  把选段与问题转移到主面板的引用编辑态（architecture §3.5）；否则照常展开。
+   *  转移全程不发送、不调模型、不动主输入框草稿、不清其他引用。 */
+  function openPanelFromLauncher() {
+    // ① 页面正在切换：不转移（小窗草稿随 pageUrl 变化的 reset() 自然清掉），照常展开并提示
     if (perTabRef.current && pageKey() !== pageKeyRef.current) {
-      show(false);
+      show();
       showToast('err', '页面已切换，请重新划选');
       return;
     }
-    const { id } = addPageQuote(text, { url: location.href, title: document.title || location.hostname });
+    // ② 无小窗在编辑：照常展开
+    const t = quickAskRef.current?.takeOver() ?? null;
+    if (!t) {
+      show();
+      return;
+    }
+    // ③ 转移：展开（不抢主输入框焦点）→ 关闭各层/菜单/弹出层（沿用原 askFromPage 的收尾）
+    show(false);
     window.getSelection()?.removeAllRanges();
     setLayer(null);
+    setPagefullSrc(null);
     setMenuOpen(false);
     setModelMenuOpen(false);
     setPlusOpen(false);
-    if (!visible) show(false);
-    setPendingPageQuote(id);
+    setCmdForm(false);
+    // ④ 确定承载条目（保护规则，§3.5；同文字条目可能有多条——先找「追问相同」的）：
+    //    b) 已有同页同文条目的追问与 t.question trim 后完全相同 → 不改，直接进该条目编辑态；
+    //    a) 否则：新加入的条目（addPageQuote 同页同文去重），或已有条目追问为空 → 写入 t.question；
+    //    c) 否则：已有条目全部有不同非空追问 → 不覆盖，另建一条同文字、同来源的引用承载（并存）。
+    const { id } = addPageQuote(t.text, t.sourcePage);
+    let carrierId = id;
+    const sameText = quoteDraftRef.current.filter((q) => q.origin === 'page'
+      && q.text === t.text && q.sourcePage?.url === t.sourcePage.url);
+    const sameQ = sameText.find((q) => q.question.trim() === t.question.trim());
+    if (sameQ) {
+      carrierId = sameQ.id;
+    } else {
+      const first = sameText[0];
+      if (!first || !first.question.trim()) {
+        onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === carrierId ? { ...quote, question: t.question } : quote));
+      } else {
+        carrierId = uid('quote_');
+        onComposerInput(inputRefValue.current, [...quoteDraftRef.current, {
+          id: carrierId, text: t.text, question: t.question, origin: 'page', at: Date.now(), sourcePage: t.sourcePage,
+        }]);
+      }
+    }
+    // ⑤ 进入该条目的编辑态并恢复光标/选区（面板刚由收起变展开时经 pendingPageQuote
+    //    等 .composer-box 渲染出来，与第二波 askFromPage 同机制）
+    setPendingPageQuote({ id: carrierId, initial: { caret: t.caret, select: t.select } });
   }
-  // 0.6.0 的「点图标展开面板加引用」入口，第一波已被快捷提问小窗取代（onAsk 直开小窗）；
-  // askFromPage 保留给第三波的「转移到主面板」接线复用，暂以占位读取保住定义。
-  void askFromPage;
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const workspaceOf = () => panelRef.current?.querySelector<HTMLElement>('.workspace') ?? null;
   const activeRef = useRef<Session | null>(null);
@@ -3001,8 +3035,8 @@ export function App({ setHostPos, drainPending }: Props) {
    *  不与指针路径双触发。 */
   const ballPointerTapRef = useRef(false);
   function onBallClick(): void {
-    if (ballPointerTapRef.current) return; // 指针轻点已在 pointerup 里 show()
-    show();
+    if (ballPointerTapRef.current) return; // 指针轻点已在 pointerup 里处理
+    openPanelFromLauncher();
   }
   function onBallPointerDown(e: preact.JSX.TargetedEvent<HTMLElement, PointerEvent>) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -3047,7 +3081,7 @@ export function App({ setHostPos, drainPending }: Props) {
       } else {
         ballPointerTapRef.current = true; // 抑制随后的合成 click，防双 show
         setTimeout(() => (ballPointerTapRef.current = false), 400);
-        show();
+        openPanelFromLauncher();
       }
     };
     el.addEventListener('pointermove', onMove);
@@ -3378,6 +3412,13 @@ export function App({ setHostPos, drainPending }: Props) {
    *  每层关闭后恢复焦点到浮窗内（a3.js 回 composer）——否则焦点随层卸载落到 body，
    *  后续按键不再发自浮窗内，Esc 链会断在半路。 */
   function closeTopmost(): boolean {
+    // 快捷提问小窗是最内层（R8）：Esc 先关它——不管主面板展开还是收起、焦点是否在小窗
+    // 输入框里。小窗自身在 document 捕获阶段的 Esc 处理是另一条入口（先于本链触发时
+    // stopPropagation 使本层收不到），两条路互斥不重复关；关闭保留草稿、面板不收起。
+    if (quickAskRef.current?.isOpen()) {
+      quickAskRef.current.close();
+      return true;
+    }
     if (askConfirm) {
       setAskConfirm(null);
       return true;
@@ -3754,19 +3795,33 @@ export function App({ setHostPos, drainPending }: Props) {
     return null;
   }
 
-  // 划选图标 → 打开快捷提问小窗（0.6.0 的「展开面板加引用」行为由快捷提问取代；
-  // 转移到主面板的接线在第三波）。小窗与图标共用「任一入口开启即渲染」的口径。
+  // 划选图标 → 打开快捷提问小窗；编辑中点主图标 → 转移到主面板（openPanelFromLauncher）。
+  // 小窗与图标共用「任一入口开启即渲染」的口径。
   const pageButton = sessionsReady && pageQuoteEnabled && !askConfirm && !editConfirm && !cmdForm
     ? <PageQuoteButton key={pageUrl} onAsk={(candidate) => quickAskRef.current?.open(candidate)} /> : null;
+  // 小窗的模型不可用引导（R1）：'choose' 展开面板走现有「选择模型 →」路径；其余开设置页。
+  // submitQuestion 返回的 blocked 只是 modelInfo 异步刷新间隙的兜底显示（R1 口径）。
+  const quickAskModelBlocked = !modelInfo?.blocked ? null : {
+    hint: modelHints[modelInfo.blocked],
+    actionLabel: modelInfo.blocked === 'choose' ? '选择模型' : modelInfo.blocked === 'missing' ? '去配置模型' : '去设置',
+    onAction: () => {
+      if (modelInfo!.blocked === 'choose') {
+        show(false);
+        setTimeout(() => modelBtnRef.current?.click(), 80); // 面板渲染后展开模型切换菜单
+      } else {
+        openModelSettings(modelInfo.activeId);
+      }
+    },
+  };
   const quickAsk = sessionsReady && (pageQuoteEnabled || shortcuts.quickAsk !== null)
     ? <QuickAsk
         ref={quickAskRef}
         pageUrl={pageUrl}
         panelVisible={visible}
-        busy={false}
-        modelBlocked={null}
+        busy={streaming || (queue?.items.length ?? 0) > 0 || !!queue?.inflight}
+        modelBlocked={quickAskModelBlocked}
         launcherRef={launcherRef}
-        submit={quickAskSubmitStub}
+        submit={quickAskSubmit}
       />
     : null;
   if (!visible) {
