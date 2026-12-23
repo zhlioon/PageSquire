@@ -1217,8 +1217,8 @@ try {
   await item('item-61-reinject-content-single-instance', async () => {
     await resetForQueueScenario(false);
     const origin = mock.origin();
-    const p = await openQueuePage(ctx, origin + '/');
     const idsBefore = new Set(await queryTabIds());
+    const p = await openQueuePage(ctx, origin + '/');
     const holdIdx = mock.count() + 1;
     mock.hold(holdIdx);
     try {
