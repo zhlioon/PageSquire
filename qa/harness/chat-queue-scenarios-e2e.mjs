@@ -352,17 +352,24 @@ try {
   const barTextOf = (pg) =>
     pg.evaluate(() =>
       document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid="queue-bar"]')?.textContent ?? '');
-  const twoTabNoRefreshPause = async (id, tab2Path) => {
+  const twoTabNoRefreshPause = async (id, tab2Path, texts) => {
+    // 清场（含上一条目失败残留的扣住响应与暂停队列）：放行全部被扣住的响应，
+    // 清会话/草稿/队列键 → 本条目用全新会话，消息文案条目独立避免跨条目断言污染
+    for (let n = 1; n <= mock.count(); n++) mock.release(n);
     await ctrl.evaluate(async () => {
+      const all = await chrome.storage.local.get(null);
+      const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.') || k.startsWith('ps.d.') || k.startsWith('ps.q.'));
+      rm.push('ps.sessions', 'ps.activeSessionId');
+      await chrome.storage.local.remove(rm);
       const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
       await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: false } });
     });
     const p1 = await openQueuePage(ctx, mock.origin() + '/');
     const holdIdx = mock.count() + 1;
     mock.hold(holdIdx);
-    await sendViaComposer(p1, '新页A');
+    await sendViaComposer(p1, texts[0]);
     await waitForRequests(mock, holdIdx);
-    await sendViaComposer(p1, '新页B');
+    await sendViaComposer(p1, texts[1]);
     await waitUntil(async () => (await qItems()).length === 1, 8000);
     // 标签页二新开（同会话；标签页一不刷新）
     const p2 = await openQueuePage(ctx, mock.origin() + tab2Path);
@@ -378,11 +385,11 @@ try {
     mock.release(holdIdx);
     await waitForRequests(mock, holdIdx + 1);
     await waitQueueEmpty();
-    assert.equal(mock.requests.slice(holdIdx).filter((r) => r.body.includes('新页B')).length, 1, 'B 恰好发送一次');
+    assert.equal(mock.requests.slice(holdIdx).filter((r) => r.body.includes(texts[1])).length, 1, 'B 恰好发送一次');
     const st = await activeState();
-    assert.equal(st.s.messages.filter((m) => m.content === '新页B').length, 1, '存储无重复问题');
-    const idxA = st.s.messages.findIndex((m) => m.content === '新页A');
-    const idxB = st.s.messages.findIndex((m) => m.content === '新页B');
+    assert.equal(st.s.messages.filter((m) => m.content === texts[1]).length, 1, '存储无重复问题');
+    const idxA = st.s.messages.findIndex((m) => m.content === texts[0]);
+    const idxB = st.s.messages.findIndex((m) => m.content === texts[1]);
     assert.ok(idxA >= 0 && idxB > idxA, '顺序 A→B');
     await p1.close();
     await p2.close();
@@ -391,8 +398,8 @@ try {
       await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: true } });
     });
   };
-  await item('item-36-tab2-same-url-no-refresh-pause', () => twoTabNoRefreshPause('item-36', '/'));
-  await item('item-37-tab2-diff-url-no-refresh-pause', () => twoTabNoRefreshPause('item-37', '/other'));
+  await item('item-36-tab2-same-url-no-refresh-pause', () => twoTabNoRefreshPause('item-36', '/', ['同址A', '同址B']));
+  await item('item-37-tab2-diff-url-no-refresh-pause', () => twoTabNoRefreshPause('item-37', '/other', ['异址A', '异址B']));
 
   console.log('\n模型请求总数: ' + mock.count());
 } catch (e) {
