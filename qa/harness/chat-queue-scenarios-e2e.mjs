@@ -346,6 +346,54 @@ try {
     });
   });
 
+  // ==================== 条目 36/37：共享会话下新开标签页不误登记刷新暂停（R2 缺陷 4） ====================
+  // 标签页一 A 扣住、B 入队后，另开一个标签页二（原页面不刷新）：另一个文档首次挂载不是
+  // 「本页刷新」，不得登记任何暂停、不得显示「网页已刷新」；放行 A 后 B 自动接续恰好一次。
+  const barTextOf = (pg) =>
+    pg.evaluate(() =>
+      document.getElementById('__pagesquire_host__')?.shadowRoot?.querySelector('[data-testid="queue-bar"]')?.textContent ?? '');
+  const twoTabNoRefreshPause = async (id, tab2Path) => {
+    await ctrl.evaluate(async () => {
+      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: false } });
+    });
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdIdx = mock.count() + 1;
+    mock.hold(holdIdx);
+    await sendViaComposer(p1, '新页A');
+    await waitForRequests(mock, holdIdx);
+    await sendViaComposer(p1, '新页B');
+    await waitUntil(async () => (await qItems()).length === 1, 8000);
+    // 标签页二新开（同会话；标签页一不刷新）
+    const p2 = await openQueuePage(ctx, mock.origin() + tab2Path);
+    await p2.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    await p1.waitForTimeout(1500);
+    const qMid = await qOf((await activeState()).sid);
+    assert.deepEqual(qMid.paused, [], '标签页二挂载后不登记任何暂停');
+    const bar1 = await barTextOf(p1);
+    const bar2 = await barTextOf(p2);
+    assert.ok(!bar1.includes('网页已刷新') && !bar2.includes('网页已刷新'),
+      `两个标签页都不显示「网页已刷新」 bar1=${JSON.stringify(bar1)} bar2=${JSON.stringify(bar2)}`);
+    // 放行 A → B 自动接续恰好一次、顺序 A→B、队列表清空、无重复
+    mock.release(holdIdx);
+    await waitForRequests(mock, holdIdx + 1);
+    await waitQueueEmpty();
+    assert.equal(mock.requests.slice(holdIdx).filter((r) => r.body.includes('新页B')).length, 1, 'B 恰好发送一次');
+    const st = await activeState();
+    assert.equal(st.s.messages.filter((m) => m.content === '新页B').length, 1, '存储无重复问题');
+    const idxA = st.s.messages.findIndex((m) => m.content === '新页A');
+    const idxB = st.s.messages.findIndex((m) => m.content === '新页B');
+    assert.ok(idxA >= 0 && idxB > idxA, '顺序 A→B');
+    await p1.close();
+    await p2.close();
+    await ctrl.evaluate(async () => {
+      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: true } });
+    });
+  };
+  await item('item-36-tab2-same-url-no-refresh-pause', () => twoTabNoRefreshPause('item-36', '/'));
+  await item('item-37-tab2-diff-url-no-refresh-pause', () => twoTabNoRefreshPause('item-37', '/other'));
+
   console.log('\n模型请求总数: ' + mock.count());
 } catch (e) {
   console.log('套件异常中止: ' + String(e?.stack ?? e).slice(0, 500));
