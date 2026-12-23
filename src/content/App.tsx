@@ -2434,9 +2434,13 @@ export function App({ setHostPos, drainPending }: Props) {
         if (input.source === 'panel') showToast('err', `待发送队列已满（最多 ${QUEUE_MAX_ITEMS} 条），请稍后再发`);
         return { mode: 'full' };
       }
-      // sent / queued：问题已落盘 → 清草稿（仅 panel；条件与旧 send 一致：等落盘后再清）
-      if (input.source === 'panel' && activeDraftSidRef.current === fromDraftSid) {
-        if (clearDraft && composerTouchedSeqRef.current === draftVersion) {
+      // sent / queued：问题已落盘 → 草稿收尾。panel 且消费主草稿（clearDraft）时按旧规则清输入
+      // （等落盘后再清）；空白首建（panel 与 quick 都可能）把空白态草稿迁移给新会话：panel 发送的
+      // 那条已随消息落盘（上面照旧清掉，剩下的原样迁移）；quick 不消费主草稿（主问题与引用都不是
+      // 这次发送的内容），原样转交。迁移把 activeDraftSidRef/lastLoadedDraftSidRef 指向新会话，
+      // 自动加载草稿 effect 因 lastLoadedDraftSidRef 已同步而跳过，不会把输入区清空（R2 缺陷 1）
+      if (activeDraftSidRef.current === fromDraftSid) {
+        if (input.source === 'panel' && clearDraft && composerTouchedSeqRef.current === draftVersion) {
           composerTouchedSeqRef.current += 1;
           cancelComposerDraftTimer();
           applyComposerDraft('', []);
