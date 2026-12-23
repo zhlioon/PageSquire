@@ -1193,6 +1193,137 @@ try {
     && (cmdKeys.length === 0 || (!!browserErrText && browserErrText.includes('浏览器级命令'))),
     `key=${rowText}->${disabledText}->${restoredText} recording=${JSON.stringify(recordingText)} panelErr=${JSON.stringify(panelErrText)} cmdKeys=${JSON.stringify(cmdKeys)} browserErr=${JSON.stringify(browserErrText)}`);
 
+  // ==================== S16 空白新对话草稿迁移（R2 缺陷 1） ====================
+  // 空白态（无活动会话）下主输入框已有草稿（可含引用），本页第一次提问若来自快捷提问小窗，
+  // 由它新建会话后主草稿与引用必须原样转交给新会话（quick 不消费主草稿，也不是这次发送的
+  // 内容）；空白草稿键清空、刷新后仍在。主面板首条发送的既有行为（发送的清掉、其余迁移）不变。
+  // 模型请求一律不得误带主草稿与引用原文。
+  const draftsBrief = () =>
+    ctrl.evaluate(async () => {
+      const all = await chrome.storage.local.get(null);
+      const out = {};
+      for (const [k, v] of Object.entries(all)) {
+        if (!k.startsWith('ps.d.')) continue;
+        out[k] = {
+          composer: typeof v?.composer === 'string' ? v.composer : '',
+          quotes: Array.isArray(v?.quotes) ? v.quotes.map((q) => String(q.text ?? '').slice(0, 12)) : [],
+        };
+      }
+      return out;
+    });
+  const blankDraftsWithContent = (d) =>
+    Object.entries(d).filter(([k, v]) => k.includes('__blank__') && ((v.composer ?? '').length > 0 || v.quotes.length > 0));
+  const countQuoteSummaries = () =>
+    p.evaluate(() =>
+      document.querySelector('#__pagesquire_host__').shadowRoot.querySelectorAll('[data-testid=composer-quotes] [data-testid=quote-summary]').length);
+  const collapsePanel = async () => {
+    if (!(await p.getByTestId('ps-panel').isVisible().catch(() => false))) return;
+    await p.keyboard.press('Escape');
+    await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 }).catch(async () => {
+      await p.getByTestId('btn-collapse').click();
+      await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+    });
+    await sleep(300);
+  };
+  /** S16a/S16b/S16c 共用流程：空白态写主草稿（withQuote 再加 1 条网页引用）→ 本页首次提问走小窗 →
+   *  断言新会话主草稿与引用保留、刷新后仍在、空白键清空、请求不误带主草稿/引用 */
+  const runBlankFirstQuick = async (label, { withQuote, perTab }) => {
+    replyText = '空白迁移答';
+    failStatus = 0;
+    holdNext = 0;
+    await seed();
+    if (perTab) await patchSettings({ sessionPerTab: true });
+    await p.reload({ waitUntil: 'load' });
+    await p.getByTestId('ps-ball').waitFor({ state: 'visible', timeout: 15000 });
+    await sleep(600);
+    // ① 空白新对话：主输入框写入主问题草稿；withQuote 时先收面板、划选转移 1 条网页引用
+    await openPanel();
+    await p.getByTestId('ps-composer').fill('保留我的主问题草稿');
+    if (withQuote) {
+      await collapsePanel();
+      await openQuickAsk('p-a', 3, 4); // 金色麦田
+      await transferViaBall();
+      await p.getByTestId('quote-question').press('Enter'); // 空追问确认 → 引用进清单
+      await sleep(400);
+    }
+    await collapsePanel();
+    const setupBlank = blankDraftsWithContent(await draftsBrief());
+    rec.record(`${label}-setup-blank-draft`, setupBlank.length === 1 && setupBlank[0][1].composer === '保留我的主问题草稿'
+      && (!withQuote || setupBlank[0][1].quotes.length === 1),
+      `blank=${JSON.stringify(setupBlank)}`);
+    // ② 本页首次提问来自小窗（由它新建会话）；主草稿/引用不是这次发送的内容
+    await openQuickAsk(withQuote ? 'p-c' : 'p-a', 3, 4);
+    await p.getByTestId('quick-ask-input').fill('新会话首问');
+    const beforeReq = requestCount;
+    await p.keyboard.press('Enter');
+    const reqOk = await waitUntil(() => requestCount === beforeReq + 1, 10000);
+    await sleep(1000);
+    const reqBodies = bodies.slice(beforeReq);
+    const leakOk = reqBodies.length === 1
+      && !(JSON.stringify(reqBodies[0]?.messages ?? [])).includes('保留我的主问题草稿')
+      && !(withQuote && (JSON.stringify(reqBodies[0]?.messages ?? [])).includes('金色麦田'));
+    // ③ 展开主面板：主草稿与引用还在
+    await openPanel();
+    const composer1 = await composerValue();
+    const quotes1 = await countQuoteSummaries();
+    rec.record(`${label}-panel-kept`, composer1 === '保留我的主问题草稿' && quotes1 === (withQuote ? 1 : 0),
+      `composer=${JSON.stringify(composer1)} quotes=${quotes1}`);
+    await waitPanelSettled();
+    // ④ 刷新后展开仍如此（草稿已迁移进新会话键）
+    await collapsePanel();
+    await p.reload({ waitUntil: 'load' });
+    await p.getByTestId('ps-ball').waitFor({ state: 'visible', timeout: 15000 });
+    await sleep(800);
+    await openPanel();
+    const composer2 = await composerValue();
+    const quotes2 = await countQuoteSummaries();
+    rec.record(`${label}-reload-kept`, composer2 === '保留我的主问题草稿' && quotes2 === (withQuote ? 1 : 0),
+      `composer=${JSON.stringify(composer2)} quotes=${quotes2}`);
+    // ⑤ 空白草稿键已清空（perTab 下键名带 pageKey，一并核对）
+    const afterBlank = blankDraftsWithContent(await draftsBrief());
+    rec.record(`${label}-blank-key-cleared`, afterBlank.length === 0, `blank=${JSON.stringify(afterBlank)}`);
+    // ⑥ 模型请求不误带主草稿与引用原文
+    rec.record(`${label}-request-no-leak`, reqOk && leakOk, `reqOk=${reqOk} leakOk=${leakOk} n=${reqBodies.length}`);
+    await collapsePanel();
+  };
+  // T1a：主草稿 + 1 条引用（完整复现路径）
+  await runBlankFirstQuick('S16a-blank-quick-with-quote', { withQuote: true, perTab: false });
+  // T1b：只写主问题、不加引用的最简版
+  await runBlankFirstQuick('S16b-blank-quick-text-only', { withQuote: false, perTab: false });
+  // T1c：perTab 开启（空白草稿键带 pageKey）时同样成立
+  await runBlankFirstQuick('S16c-blank-quick-per-tab', { withQuote: true, perTab: true });
+  await patchSettings({ sessionPerTab: false });
+  // T1d：主面板路径回归——空白态首条从主面板发送：发送的清掉、引用随消息带走、空白键不残留
+  {
+    replyText = '空白迁移答';
+    failStatus = 0;
+    holdNext = 0;
+    await seed();
+    await p.reload({ waitUntil: 'load' });
+    await p.getByTestId('ps-ball').waitFor({ state: 'visible', timeout: 15000 });
+    await sleep(600);
+    await openPanel();
+    await p.getByTestId('ps-composer').fill('面板首条主问题');
+    await collapsePanel();
+    await openQuickAsk('p-a', 3, 4);
+    await transferViaBall();
+    await p.getByTestId('quote-question').press('Enter');
+    await sleep(400);
+    const t1dBefore = requestCount;
+    await p.getByTestId('btn-send').click();
+    const t1dReq = await waitUntil(() => requestCount === t1dBefore + 1, 10000);
+    await sleep(600);
+    const t1dComposer = await composerValue();
+    const t1dQuotes = await countQuoteSummaries();
+    const t1dBodyHasMain = (JSON.stringify(bodies.at(-1)?.messages ?? [])).includes('面板首条主问题');
+    rec.record('S16d-panel-first-send-cleared', t1dReq && t1dBodyHasMain && t1dComposer === '' && t1dQuotes === 0,
+      `req=${requestCount - t1dBefore} composer=${JSON.stringify(t1dComposer)} quotes=${t1dQuotes} bodyHasMain=${t1dBodyHasMain}`);
+    const t1dBlank = blankDraftsWithContent(await draftsBrief());
+    rec.record('S16d-panel-blank-key-cleared', t1dBlank.length === 0, `blank=${JSON.stringify(t1dBlank)}`);
+    await waitPanelSettled();
+    await collapsePanel();
+  }
+
   await p.close();
   await ctrl.close();
 } finally {
