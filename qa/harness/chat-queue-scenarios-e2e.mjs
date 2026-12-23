@@ -1133,6 +1133,65 @@ try {
     }
   });
 
+  // ---- 条目 59/60（退回修复 1）：同时打开 2/3 个标签页接管同一在途项 → 认领互斥 ----
+  // 现象（主控探针 6/6 轮异常）：两个标签页同时走到「原负责页不在 → 接管」，后到者被
+  // 运行登记拒绝后走 requeue，把 A 的提问摘掉放回队首，先到者仍在生成 → A 重复生成、
+  // 会话错乱、后续 B 被判失败。修复后：续启认领互斥 + busy 拒绝不退回。
+  // 同时打开（Promise.all 并发导航，不逐个等挂载——错开首次接续就不是竞态了），
+  // 断言：3 次请求、A 只 1 次、顺序 A→B→C、同一时间最多 1 个请求、roles 序列正确、
+  // 全程无暂停；连跑 5 轮。
+  const assertRaceTakeover = async (count0, label) => {
+    await waitForRequests(mock, count0 + 1);
+    await waitQueueSettled(30000);
+    assert.equal(mock.count(), count0 + 3, `${label}：恰好 3 次模型请求`);
+    const lastUserOf = (body) => {
+      try {
+        const arr = JSON.parse(body).messages;
+        for (let i = arr.length - 1; i >= 0; i--) if (arr[i].role === 'user') return arr[i].content;
+      } catch { /* ignore */ }
+      return '?';
+    };
+    const slice = mock.requests.slice(count0);
+    assert.deepEqual(slice.map((r) => lastUserOf(r.body)), ['重启A', '重启B', '重启C'], `${label}：顺序 A→B→C`);
+    assert.equal(slice.filter((r) => lastUserOf(r.body) === '重启A').length, 1, `${label}：A 只请求 1 次`);
+    assert.ok(
+      slice.every((r, i) => i === 0 || r.at >= slice[i - 1].finishedAt),
+      `${label}：同一时间最多 1 个请求`,
+    );
+    const sid = await sidOf();
+    const s = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id], sid);
+    assert.equal(
+      s.messages.map((m) => m.role).join(','),
+      'user,assistant,user,assistant,user,assistant,user,assistant',
+      `${label}：roles 为 user,assistant 重复 4 次（历史 1 组 + 接管与后续 3 轮）`,
+    );
+    assert.deepEqual((await rawQOf())?.paused ?? [], [], `${label}：全程无暂停`);
+  };
+  const raceTakeoverRound = async (label, tabCount) => {
+    await resetForQueueScenario(false);
+    const origin = mock.origin();
+    const count0 = mock.count();
+    await seedRestartState('qa-race-' + tabCount, origin, { inflight: { tabId: 999999 } });
+    const pages = await Promise.all(
+      Array.from({ length: tabCount }, async () => {
+        const p = await ctx.newPage();
+        await p.goto(origin + '/', { waitUntil: 'load' });
+        return p;
+      }),
+    );
+    try {
+      await assertRaceTakeover(count0, label);
+    } finally {
+      for (const p of pages) await p.close().catch(() => undefined);
+    }
+  };
+  await item('item-59-takeover-race-2-tabs-5-rounds', async () => {
+    for (let round = 1; round <= 5; round++) await raceTakeoverRound(`item-59 第${round}轮(2页)`, 2);
+  });
+  await item('item-60-takeover-race-3-tabs-5-rounds', async () => {
+    for (let round = 1; round <= 5; round++) await raceTakeoverRound(`item-60 第${round}轮(3页)`, 3);
+  });
+
   console.log('\n模型请求总数: ' + mock.count());
 } catch (e) {
   console.log('套件异常中止: ' + String(e?.stack ?? e).slice(0, 500));

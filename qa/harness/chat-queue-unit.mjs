@@ -290,13 +290,18 @@ await record('T6-dispatch-paused-inflight-busy-empty-fifo', async () => {
     assert.equal(sessionOf('s6e').messages.at(-1).mid, r.mid);
     assert.equal(sessionOf('s6e').messages.at(-2).content, seen[i]);
     assert.equal(sessionOf('s6e').messages.at(-1).content, '');
-    // dispatch 重试幂等（I3）：inflight 未收尾时重复 dispatch 返回同一条、不写存储
+    // dispatch 重试幂等（I3）：inflight 未收尾时重复 dispatch 返回同一条、不新增消息；
+    // 续启认领（退回修复 1）落盘：重试只写队列键（刷新认领），不写会话键
     setLog = [];
     const again = await op({ op: 'dispatch', sessionId: 's6e' }, d);
     assert.equal(again.mode, 'started');
     assert.equal(again.mid, r.mid, 'dispatch 重试返回同一 mid');
     assert.equal(again.item.id, r.item.id);
-    assert.equal(setLog.length, 0, 'dispatch 重试不写存储');
+    assert.equal(again.resumed, true, '重试走的是续启路径');
+    assert.equal(setLog.length, 1, 'dispatch 重试只写一次');
+    assert.deepEqual(lastSetKeys(), ['ps.q.s6e'], 'dispatch 重试只写队列键（认领）');
+    assert.equal(sessionOf('s6e').messages.length, 2 * (i + 1), '重试不新增消息');
+    assert.equal(again.state.inflight.claim && again.state.inflight.mid === r.mid, true, '重试刷新认领且指向同一在途项');
     // 收尾（真实 replaceMessageByMid 路径）：清 inflight，下一条才可出队；
     // 最后一条收尾后队列全空 → 队列键删除（挂钩与 writeQueueState 同口径）
     setLog = [];
@@ -318,20 +323,25 @@ await record('T6-dispatch-paused-inflight-busy-empty-fifo', async () => {
 // ==================== 7 续启 ====================
 await record('T7-dispatch-resume-placeholder-restore-rewritten-foreign', async () => {
   const d = deps();
-  // 7a inflight 未在跑且占位仍在 → started，不新增消息、不写存储
+  // 7a inflight 未在跑且占位仍在 → started；不新增消息；续启认领落盘（退回修复 1：
+  // 只写队列键一次，会话键不动）
   seedSession('s7a');
   await op({ op: 'submit', sessionId: 's7a', item: mkItem('s7a', 'q1', '续启问题') }, d);
   const before = structuredClone(sessionOf('s7a'));
   setLog = [];
   const r7a = await op({ op: 'dispatch', sessionId: 's7a' }, d);
   assert.equal(r7a.mode, 'started');
-  assert.equal(setLog.length, 0, '占位仍在时不写存储');
+  assert.equal(r7a.resumed, true, '占位仍在的续启带 resumed 标记');
+  assert.equal(setLog.length, 1, '只写一次（认领落盘）');
+  assert.deepEqual(lastSetKeys(), ['ps.q.s7a'], '占位仍在时只写队列键（认领）');
   assert.deepEqual(sessionOf('s7a'), before, '不新增消息');
+  const claim7a = local[qkOf('s7a')].inflight.claim;
+  assert.ok(claim7a && typeof claim7a.id === 'string' && claim7a.id.length > 0, '认领已落盘（带随机 id）');
   assert.equal(r7a.mid, local[qkOf('s7a')].inflight.mid);
   assert.equal(r7a.item.id, 'q1');
   assert.deepEqual(r7a.item.msg, userMsg('续启问题'));
 
-  // 7b 占位被清（末尾是该条用户消息）→ started 且补回占位（单独一次 set）
+  // 7b 占位被清（末尾是该条用户消息）→ started 且补回占位＋认领（同一次 set）
   seedSession('s7b');
   local[qkOf('s7b')] = {
     items: [],
@@ -343,9 +353,11 @@ await record('T7-dispatch-resume-placeholder-restore-rewritten-foreign', async (
   setLog = [];
   const r7b = await op({ op: 'dispatch', sessionId: 's7b' }, d);
   assert.equal(r7b.mode, 'started');
+  assert.equal(r7b.resumed, true);
   assert.equal(r7b.mid, 'm_ph');
   assert.equal(setLog.length, 1);
-  assert.deepEqual(lastSetKeys(), ['ps.s.s7b'], '补占位单独一次 set');
+  assert.deepEqual(lastSetKeys(), ['ps.q.s7b', 'ps.s.s7b'], '补占位与认领同一次 set');
+  assert.ok(local[qkOf('s7b')].inflight.claim, '认领已落盘');
   const tail = sessionOf('s7b').messages.slice(-2);
   assert.deepEqual(tail[0], userMsg('占位被清'));
   assert.equal(tail[1].role, 'assistant');
@@ -934,14 +946,24 @@ await record('T28-queue-op-gate-dispatch-integration', async () => {
 
 await record('T30-requeue-preserves-fromTabId', async () => {
   const d = deps();
+  // 真实「出队新条目被 busy 拒 → requeue 退回」路径（R5 不变）：出队 inflight 无认领，
+  // requeue 原样保留提交页身份
   seedSession('s30');
-  await op({ op: 'submit', sessionId: 's30', item: mkItem('s30', 'q1', '在途'), tabId: 9 }, d); // sent → inflight
+  const queuedItem = { ...mkItem('s30', 'q1', '出队条目', { createdAt: 5 }), fromTabId: 9 };
+  local[qkOf('s30')] = { items: [structuredClone(queuedItem)], paused: [], updatedAt: 5 };
   const disp = await op({ op: 'dispatch', sessionId: 's30', tabId: 9 }, d);
   assert.equal(disp.mode, 'started');
+  assert.equal(disp.resumed, undefined, '出队路径无 resumed 标记');
+  assert.equal(local[qkOf('s30')].inflight.claim, undefined, '出队路径不写认领');
   setLog = [];
   const r = await op({ op: 'requeue', sessionId: 's30', item: disp.item }, d);
   assert.equal(r.requeued, true);
   assert.equal(local[qkOf('s30')].items[0].fromTabId, 9, 'requeue 原样保留提交页身份');
+  // submit 立即发送不写认领（认领只属于续启路径）
+  seedSession('s30b');
+  const sent = await op({ op: 'submit', sessionId: 's30b', item: mkItem('s30b', 'q1', '立即发送'), tabId: 9 }, d);
+  assert.equal(sent.mode, 'sent');
+  assert.equal(local[qkOf('s30b')].inflight.claim, undefined, 'submit 立即发送不写认领');
 });
 
 await record('T31-gate-unknown-session-safe', async () => {
@@ -1002,9 +1024,12 @@ await record('T34-dispatch-takeover-when-owner-gone', async () => {
   setLog = [];
   const r = await op({ op: 'dispatch', sessionId: 's34', tabId: 8 }, { ...d, async probeOwner(inflight) { asked++; assert.equal(inflight.mid, 'm_ph'); return undefined; } });
   assert.equal(r.mode, 'started', '原负责页不在 → 接管续启');
+  assert.equal(r.resumed, true, '接管续启带 resumed 标记');
   assert.equal(r.mid, 'm_ph', '接管后返回同一 mid');
   assert.equal(asked, 1, '只询问一次');
-  assert.equal(setLog.length, 0, '占位仍在时不写存储');
+  assert.equal(setLog.length, 1, '只写一次（认领落盘）');
+  assert.deepEqual(lastSetKeys(), ['ps.q.s34'], '占位仍在时只写队列键（认领）');
+  assert.equal(local[qkOf('s34')].inflight.tabId, 8, '接管后 inflight.tabId 改记接管方');
   // 原负责页还在（应答 ok 且 pageKey＝邮戳去 hash）→ 维持现状 foreign、不接管、不写
   seedSession('s34b', [userMsg('别页在途'), { role: 'assistant', content: '', ts: 2000, mid: 'm_ph' }]);
   local[qkOf('s34b')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'panel', tabId: 7, at: 5, stamp: { title: 't', url: 'http://site/page#x', text: '' } }, updatedAt: 5 };
@@ -1043,21 +1068,25 @@ await record('T35-gate-dispatch-wait-loop', async () => {
   // ③：无同址页但有标签页在加载 → 每 400ms 重做①②；第二轮②命中 → yield
   let broadcasts = 0;
   let waits = 0;
+  let clock35 = 0;
   assert.equal(await queue.pageGateVerdict({
     ...base,
     anyTabOnPage: async () => { broadcasts += 1; return broadcasts >= 2; },
     anyTabLoading: async () => true,
-    wait: async (ms) => { waits += ms; },
+    wait: async (ms) => { waits += ms; clock35 += ms; },
+    now: () => clock35,
   }), 'yield');
   assert.equal(broadcasts, 2, '③里重做了②');
   assert.ok(waits >= 400 && waits < 5000, '每轮等待 400ms（累计 ' + waits + 'ms）');
-  // ④：加载中但始终无人应答 → 5 秒上限后 legacy
+  // ④：加载中但始终无人应答 → 按实际经过时间 5 秒上限后 legacy（退回修复 2）
   let waitedTotal = 0;
+  let clock35b = 0;
   assert.equal(await queue.pageGateVerdict({
     ...base,
     anyTabOnPage: async () => false,
     anyTabLoading: async () => true,
-    wait: async (ms) => { waitedTotal += ms; },
+    wait: async (ms) => { waitedTotal += ms; clock35b += ms; },
+    now: () => clock35b,
   }), 'legacy', '加载中但始终无应答 → 上限后 legacy');
   assert.ok(waitedTotal >= 5000, '等待达到 5 秒上限（累计 ' + waitedTotal + 'ms）');
   assert.ok(waitedTotal < 5600, '不超过上限太多（累计 ' + waitedTotal + 'ms）');
@@ -1070,6 +1099,190 @@ await record('T35-gate-dispatch-wait-loop', async () => {
     wait: async () => { waitCalls += 1; },
   }), 'legacy');
   assert.equal(waitCalls, 0, '无加载时不等待');
+  // 退回修复 2：①询问的耗时计入 5 秒预算——每次询问耗 2 秒（虚拟时钟），至多 3 轮
+  //（2+2+2=6 秒 ≥ 5 秒在第 3 轮前截断），不会出现「等待短、询问长」拖满 30 秒的形态
+  let dutyCalls = 0;
+  let clock35c = 0;
+  let waits35c = 0;
+  const verdictSlow = await queue.pageGateVerdict({
+    ...base,
+    submitterOnDuty: async () => { dutyCalls += 1; clock35c += 2000; return false; },
+    anyTabOnPage: async () => false,
+    anyTabLoading: async () => true,
+    wait: async (ms) => { waits35c += ms; clock35c += ms; },
+    now: () => clock35c,
+  });
+  assert.equal(verdictSlow, 'legacy', '慢询问下同样以上限收尾');
+  assert.ok(dutyCalls <= 4, '慢询问计入预算，至多 4 轮询问（含循环外那一次，实际 ' + dutyCalls + ' 轮）');
+  // 上限按实际经过时间：不再开始超出预算的新动作；最后一轮已在途的动作（wait 400 +
+  // 询问 2000 = 2400ms）是固有开销，总时长 ≤ 5s + 一轮完整动作
+  assert.ok(clock35c < 10000, '总时长 ≤ 5s 上限 + 一轮完整动作（虚拟累计 ' + clock35c + 'ms）');
+});
+
+// ==================== 36–41 续启认领互斥（退回修复 1） ====================
+
+/** 通用「重启恢复」现场：会话末尾 [用户消息, 空占位]，inflight 指向该占位 */
+function seedResumed(sessionId, opts = {}) {
+  seedSession(sessionId, [userMsg('接管问题'), { role: 'assistant', content: '', ts: 2000, mid: 'm_ph' }]);
+  local[qkOf(sessionId)] = {
+    items: [],
+    paused: [],
+    inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'panel', tabId: 7, at: 5, ...opts },
+    updatedAt: 5,
+  };
+}
+
+await record('T36-claim-exclusive-and-grace', async () => {
+  const d = deps();
+  // ①两个调用方对同一在途项各走一遍「首次进锁 → 询问不在 → 二次进锁」：只有一个 started
+  seedResumed('s36');
+  let asked8 = 0;
+  const r8 = await op({ op: 'dispatch', sessionId: 's36', tabId: 8 }, {
+    ...d,
+    async probeOwner() { asked8 += 1; return undefined; },
+  });
+  assert.equal(r8.mode, 'started');
+  assert.equal(r8.resumed, true);
+  assert.equal(r8.mid, 'm_ph');
+  const claim8 = local[qkOf('s36')].inflight.claim;
+  assert.ok(claim8, '接管方认领已落盘');
+  assert.equal(claim8.tabId, 8, '认领方＝接管方标签页');
+  assert.equal(local[qkOf('s36')].inflight.tabId, 8, 'inflight.tabId 改记接管方');
+  // 同一标签页同时段第二个调用方……不同标签页 tab 9：认领宽限内直接 foreign（不询问）
+  let asked9 = 0;
+  const r9 = await op({ op: 'dispatch', sessionId: 's36', tabId: 9 }, {
+    ...d,
+    async probeOwner() { asked9 += 1; return undefined; },
+  });
+  assert.deepEqual(r9, { mode: 'inflight', state: r9.state, running: false, foreign: true }, '宽限内其他标签页 → foreign');
+  assert.equal(asked9, 0, '宽限内不询问');
+  assert.equal(asked8, 1, '先到者询问一次');
+  // ③认领方自己再次 dispatch 不被宽限挡住：同 mid、不新增消息
+  setLog = [];
+  const r8again = await op({ op: 'dispatch', sessionId: 's36', tabId: 8 }, d);
+  assert.equal(r8again.mode, 'started');
+  assert.equal(r8again.mid, 'm_ph');
+  assert.equal(sessionOf('s36').messages.length, 2, '认领方重入不新增消息');
+  // 宽限过期且无运行登记 → 可被接管（认领方若在启动前就没了，不能因此卡死）
+  local[qkOf('s36')].inflight.claim = { ...local[qkOf('s36')].inflight.claim, at: local[qkOf('s36')].inflight.claim.at - 6000 };
+  const dSlow = deps();
+  let asked9b = 0;
+  const r9b = await op({ op: 'dispatch', sessionId: 's36', tabId: 9 }, {
+    ...dSlow,
+    async probeOwner() { asked9b += 1; return undefined; },
+  });
+  assert.equal(r9b.mode, 'started', '认领过期且无运行登记 → 可接管');
+  assert.equal(asked9b, 1, '过期后走询问');
+  // 宽限过期但运行登记在跑 → inflight/running（在宽限检查之前命中）
+  const runningMid = local[qkOf('s36')].inflight.mid;
+  const r9c = await op({ op: 'dispatch', sessionId: 's36', tabId: 9 }, deps({ runMid: runningMid }));
+  assert.deepEqual(r9c, { mode: 'inflight', state: r9c.state, running: true });
+});
+
+await record('T37-claim-recheck-on-second-lock', async () => {
+  // ②接管复核：锁外询问期间认领被别人写入（第一次没有 → 第二次有）→ foreign 不接管
+  const d = deps();
+  seedResumed('s37');
+  const r = await op({ op: 'dispatch', sessionId: 's37', tabId: 8 }, {
+    ...d,
+    async probeOwner() {
+      // 模拟「询问期间别的标签页抢先认领」：直接改存储里的 inflight.claim
+      const q = local[qkOf('s37')];
+      q.inflight = { ...q.inflight, claim: { tabId: 9, at: q.inflight.at, id: 'c_racer' } };
+      return undefined;
+    },
+  });
+  assert.deepEqual(r, { mode: 'inflight', state: r.state, running: false, foreign: true }, '复核认领已变 → foreign');
+  assert.equal(local[qkOf('s37')].inflight.claim.id, 'c_racer', '抢先认领者的标记未被覆盖');
+  // 认领未变（两次都没有）→ 接管照旧
+  seedResumed('s37b');
+  const r2 = await op({ op: 'dispatch', sessionId: 's37b', tabId: 8 }, { ...d, async probeOwner() { return undefined; } });
+  assert.equal(r2.mode, 'started', '认领未变 → 接管');
+  // 认领未变（前后同一个）→ 接管照旧（认领过期后仍是旧认领的场景）
+  seedResumed('s37c');
+  const oldClaim = { tabId: 7, at: 1, id: 'c_old' };
+  local[qkOf('s37c')].inflight = { ...local[qkOf('s37c')].inflight, claim: oldClaim };
+  const d37 = { ...deps(), now: () => 900000 }; // 认领远超宽限
+  const r3 = await op({ op: 'dispatch', sessionId: 's37c', tabId: 8 }, { ...d37, async probeOwner() { return undefined; } });
+  assert.equal(r3.mode, 'started', '旧认领未变（过期）→ 接管');
+  assert.notEqual(local[qkOf('s37c')].inflight.claim.id, 'c_old', '接管后写入新认领');
+  // 认领变了（旧 → 新）→ foreign
+  seedResumed('s37d');
+  local[qkOf('s37d')].inflight = { ...local[qkOf('s37d')].inflight, claim: oldClaim };
+  const r4 = await op({ op: 'dispatch', sessionId: 's37d', tabId: 8 }, {
+    ...d37,
+    async probeOwner() {
+      const q = local[qkOf('s37d')];
+      q.inflight = { ...q.inflight, claim: { tabId: 9, at: 2, id: 'c_newer' } };
+      return undefined;
+    },
+  });
+  assert.equal(r4.mode, 'inflight', '认领从旧换新 → foreign');
+  assert.equal(r4.foreign, true);
+});
+
+await record('T38-readQueueState-preserves-claim', async () => {
+  // ⑤读取归一化保留合法认领、剔除非法认领（inflight 本身不丢）
+  const ok = { itemId: 'i', mid: 'm', userTs: 1, source: 'panel', tabId: 3, at: 2, claim: { tabId: 5, at: 10, id: 'c1' } };
+  const r1 = queue.readQueueState({ items: [], paused: [], inflight: ok, updatedAt: 9 });
+  assert.deepEqual(r1.inflight.claim, { tabId: 5, at: 10, id: 'c1' }, '合法认领保留');
+  const noTab = { itemId: 'i', mid: 'm', userTs: 1, source: 'panel', at: 2, claim: { at: 10, id: 'c2' } };
+  const r2 = queue.readQueueState({ items: [], paused: [], inflight: noTab, updatedAt: 9 });
+  assert.deepEqual(r2.inflight.claim, { at: 10, id: 'c2' }, '无 tabId 的认领保留');
+  for (const bad of [null, 'x', 5, { at: 'x', id: 'c' }, { at: 1 }, { id: 'c' }, { at: 1, id: '' }]) {
+    const r3 = queue.readQueueState({ items: [], paused: [], inflight: { itemId: 'i', mid: 'm', userTs: 1, source: 'panel', at: 2, claim: bad }, updatedAt: 9 });
+    assert.equal(r3.inflight.claim, undefined, '非法认领剔除（' + JSON.stringify(bad) + '）');
+    assert.ok(r3.inflight, 'inflight 本身不丢');
+  }
+});
+
+await record('T39-dispatch-new-item-no-claim', async () => {
+  // ⑥出队新条目的路径不写认领、无 resumed 标记
+  const d = deps();
+  seedSession('s39');
+  local[qkOf('s39')] = { items: [structuredClone(mkItem('s39', 'qN', '新条目', { createdAt: 7 }))], paused: [], updatedAt: 7 };
+  setLog = [];
+  const r = await op({ op: 'dispatch', sessionId: 's39', tabId: 3 }, d);
+  assert.equal(r.mode, 'started');
+  assert.equal(r.resumed, undefined, '出队路径无 resumed 标记');
+  assert.equal(local[qkOf('s39')].inflight.claim, undefined, '出队的新 inflight 不写认领');
+  assert.equal(setLog.length, 1, '出队仍是一次原子写');
+});
+
+await record('T40-requeue-claimed-inflight-noop', async () => {
+  // 4（引擎侧）：续启被运行登记拒绝时不退回——带认领的 inflight 一律 no-op，不动消息不动队列
+  const d = deps();
+  seedResumed('s40');
+  const claim = { tabId: 8, at: 5, id: 'c_owner' };
+  local[qkOf('s40')].inflight = { ...local[qkOf('s40')].inflight, claim };
+  const before = structuredClone(sessionOf('s40'));
+  const qBefore = structuredClone(local[qkOf('s40')]);
+  setLog = [];
+  const r = await op({ op: 'requeue', sessionId: 's40', item: mkItem('s40', 'q1', '接管问题', { createdAt: 5 }) }, d);
+  assert.equal(r.ok, true);
+  assert.equal(r.requeued, false, '带认领的在途项不退回');
+  assert.equal(setLog.length, 0, '不写存储');
+  assert.deepEqual(sessionOf('s40'), before, '会话消息不动');
+  assert.deepEqual(local[qkOf('s40')], qBefore, '队列键不动（认领保留，等认领方收尾清理）');
+  // 对照：无认领的 inflight（出队/立即发送被拒）照旧退回
+  seedResumed('s40b');
+  const r2 = await op({ op: 'requeue', sessionId: 's40b', item: mkItem('s40b', 'q1', '接管问题', { createdAt: 5 }) }, d);
+  assert.equal(r2.requeued, true, '无认领的在途项照旧退回（R5 不变）');
+});
+
+await record('T41-manual-resume-bypasses-grace', async () => {
+  // 认领宽限内，手动「继续」（resume）不受影响：异址标签页可立即续启
+  const d = deps();
+  seedResumed('s41');
+  // 先让 tab 8 认领
+  await op({ op: 'dispatch', sessionId: 's41', tabId: 8 }, { ...d, async probeOwner() { return undefined; } });
+  assert.ok(local[qkOf('s41')].inflight.claim, '认领已就位');
+  // tab 9 手动继续：绕过宽限 → 续启 started（同一 mid）
+  const r = await op({ op: 'dispatch', sessionId: 's41', tabId: 9, resume: true }, d);
+  assert.equal(r.mode, 'started', '手动「继续」不受认领宽限影响');
+  assert.equal(r.resumed, true);
+  assert.equal(r.mid, local[qkOf('s41')].inflight.mid);
+  assert.equal(sessionOf('s41').messages.length, 2, '不新增消息');
 });
 
 const failed = results.filter((r) => !r.pass);
