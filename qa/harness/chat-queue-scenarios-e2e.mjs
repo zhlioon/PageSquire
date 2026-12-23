@@ -166,64 +166,69 @@ try {
     const p = await openQueuePage(ctx, mock.origin() + '/');
     const holdIdx = mock.count() + 1;
     mock.hold(holdIdx);
-    await sendViaComposer(p, '刷新A');
-    await waitForRequests(mock, holdIdx);
-    await sendViaComposer(p, '刷新B');
-    await sendViaComposer(p, '刷新C');
-    await waitUntil(async () => (await qItems()).length === 2, 6000);
-    // 刷新：网页内容变为「刷新后正文标记」（提交时的快照仍是打开时的「队列e2e正文标记」）
-    mock.armNextHtml('<title>队列e2e</title><article><p>刷新后正文标记</p><p>公共段落</p></article>');
-    await p.reload();
-    await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
-    // 新文档挂载起全程采样「待发送」条文案（覆盖放行 A 前后与 B/C 自动接续）
-    const barSample = sampleShadowText(p, '[data-testid="queue-bar"]', 12000, 40);
-    // 刷新后到放行 A 期间：无暂停登记、无「网页已刷新」、无新请求
-    await p.waitForTimeout(1500);
-    assert.equal(mock.count(), holdIdx, '刷新后不产生新请求（A 仍在后台生成）');
-    const q1 = await qOf((await activeState()).sid);
-    assert.deepEqual(q1?.paused ?? [], [], '刷新后不登记任何暂停');
-    assert.equal(q1?.items?.length, 2, '刷新后队列保留');
-    assert.ok(
-      !(await barTextOf(p)).includes('网页已刷新'),
-      '不显示「网页已刷新」 bar=' + JSON.stringify(await barTextOf(p)),
-    );
-    // 放行 A：后台接管收尾落盘 → B 自动接续（无需手动继续）
-    mock.release(holdIdx);
-    await waitForRequests(mock, holdIdx + 2);
-    await waitQueueEmpty(30000);
-    const samples = await barSample;
-    assert.ok(
-      samples.every((t) => !t.includes('网页已刷新') && !t.includes('已暂停')),
-      '全程「待发送」条无暂停文案: ' + JSON.stringify(samples.filter((t) => t !== 'hidden').slice(0, 6)),
-    );
-    assert.equal(mock.count(), holdIdx + 2, 'A→B→C 共 3 次请求');
-    const lastUserOf = (body) => {
-      try {
-        const arr = JSON.parse(body).messages;
-        for (let i = arr.length - 1; i >= 0; i--) if (arr[i].role === 'user') return arr[i].content;
-      } catch { /* ignore */ }
-      return '?';
-    };
-    assert.deepEqual(
-      mock.requests.slice(holdIdx - 1).map((r) => lastUserOf(r.body)),
-      ['刷新A', '刷新B', '刷新C'],
-      '顺序 A→B→C',
-    );
-    assert.ok(
-      mock.requests.slice(holdIdx - 1).every((r, i) => i === 0 || r.at >= mock.requests[holdIdx - 2 + i].finishedAt),
-      '无并发（每一请求在前一请求收尾后到达）',
-    );
-    const reqB = mock.requests[holdIdx];
-    assert.ok(reqB.body.includes('队列e2e正文标记'), 'B 的请求带提交时的页面正文');
-    assert.ok(!reqB.body.includes('刷新后正文标记'), 'B 的请求不带刷新后的页面正文');
-    assert.ok(reqB.body.includes('回答' + holdIdx + '：'), 'B 的请求带 A 的回答');
-    const st = await activeState();
-    assert.equal(st.s.messages.filter((m) => m.content === '刷新B').length, 1, '存储无重复问题');
-    await p.close();
-    await ctrl.evaluate(async () => {
-      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
-      await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: true } });
-    });
+    try {
+      await sendViaComposer(p, '刷新A');
+      await waitForRequests(mock, holdIdx);
+      await sendViaComposer(p, '刷新B');
+      await sendViaComposer(p, '刷新C');
+      await waitUntil(async () => (await qItems()).length === 2, 6000);
+      // 刷新：网页内容变为「刷新后正文标记」（提交时的快照仍是打开时的「队列e2e正文标记」）
+      mock.armNextHtml('<title>队列e2e</title><article><p>刷新后正文标记</p><p>公共段落</p></article>');
+      await p.reload();
+      await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+      // 新文档挂载起全程采样「待发送」条文案（覆盖放行 A 前后与 B/C 自动接续）
+      const barSample = sampleShadowText(p, '[data-testid="queue-bar"]', 12000, 40);
+      // 刷新后到放行 A 期间：无暂停登记、无「网页已刷新」、无新请求
+      await p.waitForTimeout(1500);
+      assert.equal(mock.count(), holdIdx, '刷新后不产生新请求（A 仍在后台生成）');
+      const q1 = await qOf((await activeState()).sid);
+      assert.deepEqual(q1?.paused ?? [], [], '刷新后不登记任何暂停');
+      assert.equal(q1?.items?.length, 2, '刷新后队列保留');
+      assert.ok(
+        !(await barTextOf(p)).includes('网页已刷新'),
+        '不显示「网页已刷新」 bar=' + JSON.stringify(await barTextOf(p)),
+      );
+      // 放行 A：后台接管收尾落盘 → B 自动接续（无需手动继续）
+      mock.release(holdIdx);
+      await waitForRequests(mock, holdIdx + 2);
+      await waitQueueEmpty(30000);
+      const samples = await barSample;
+      assert.ok(
+        samples.every((t) => !t.includes('网页已刷新') && !t.includes('已暂停')),
+        '全程「待发送」条无暂停文案: ' + JSON.stringify(samples.filter((t) => t !== 'hidden').slice(0, 6)),
+      );
+      assert.equal(mock.count(), holdIdx + 2, 'A→B→C 共 3 次请求');
+      const lastUserOf = (body) => {
+        try {
+          const arr = JSON.parse(body).messages;
+          for (let i = arr.length - 1; i >= 0; i--) if (arr[i].role === 'user') return arr[i].content;
+        } catch { /* ignore */ }
+        return '?';
+      };
+      assert.deepEqual(
+        mock.requests.slice(holdIdx - 1).map((r) => lastUserOf(r.body)),
+        ['刷新A', '刷新B', '刷新C'],
+        '顺序 A→B→C',
+      );
+      assert.ok(
+        mock.requests.slice(holdIdx - 1).every((r, i) => i === 0 || r.at >= mock.requests[holdIdx - 2 + i].finishedAt),
+        '无并发（每一请求在前一请求收尾后到达）',
+      );
+      const reqB = mock.requests[holdIdx];
+      assert.ok(reqB.body.includes('队列e2e正文标记'), 'B 的请求带提交时的页面正文');
+      assert.ok(!reqB.body.includes('刷新后正文标记'), 'B 的请求不带刷新后的页面正文');
+      assert.ok(reqB.body.includes('回答' + holdIdx + '：'), 'B 的请求带 A 的回答');
+      const st = await activeState();
+      assert.equal(st.s.messages.filter((m) => m.content === '刷新B').length, 1, '存储无重复问题');
+    } finally {
+      // 失败时也不扣住响应/留着页面，避免污染后续用例
+      mock.release(holdIdx);
+      await p.close();
+      await ctrl.evaluate(async () => {
+        const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+        await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: true } });
+      });
+    }
   });
 
   // ==================== 条目 19：SPA 换页 → page 暂停；继续后用 X 的快照 ====================
@@ -885,27 +890,31 @@ try {
     const p = await openQueuePage(ctx, mock.origin() + '/');
     const holdIdx = mock.count() + 1;
     mock.hold(holdIdx);
-    await sendViaComposer(p, '停止刷A');
-    await waitForRequests(mock, holdIdx);
-    await sendViaComposer(p, '停止刷B');
-    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
-    await p.getByTestId('btn-stop').click();
-    await waitUntil(async () => ((await rawQOf())?.paused ?? []).includes('stopped'), 10000);
-    assert.deepEqual((await rawQOf()).paused, ['stopped'], '停止 → paused=[stopped]、inflight 已清');
-    await p.reload({ waitUntil: 'load' });
-    await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
-    await p.waitForTimeout(1500);
-    const q = await rawQOf();
-    assert.deepEqual(q?.paused ?? [], ['stopped'], '刷新后暂停保留、原因不变');
-    assert.equal(q?.items?.length, 1, '待发送项保留');
-    assert.equal(mock.count(), holdIdx, '刷新后不自动发送');
-    assert.ok((await p.getByTestId('queue-reason').textContent()).includes('已停止'), '文案不变');
-    assert.equal(await p.getByTestId('queue-resume').count(), 1, '「继续」可用');
-    await p.getByTestId('queue-resume').click();
-    await waitForRequests(mock, holdIdx + 1);
-    await waitQueueSettled();
-    assert.ok(mock.requests[holdIdx].body.includes('停止刷B'), '继续后 B 发出');
-    await p.close();
+    try {
+      await sendViaComposer(p, '停止刷A');
+      await waitForRequests(mock, holdIdx);
+      await sendViaComposer(p, '停止刷B');
+      await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+      await p.getByTestId('btn-stop').click();
+      await waitUntil(async () => ((await rawQOf())?.paused ?? []).includes('stopped'), 10000);
+      assert.deepEqual((await rawQOf()).paused, ['stopped'], '停止 → paused=[stopped]、inflight 已清');
+      await p.reload({ waitUntil: 'load' });
+      await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+      await p.waitForTimeout(1500);
+      const q = await rawQOf();
+      assert.deepEqual(q?.paused ?? [], ['stopped'], '刷新后暂停保留、原因不变');
+      assert.equal(q?.items?.length, 1, '待发送项保留');
+      assert.equal(mock.count(), holdIdx, '刷新后不自动发送');
+      assert.ok((await p.getByTestId('queue-reason').textContent()).includes('已停止'), '文案不变');
+      assert.equal(await p.getByTestId('queue-resume').count(), 1, '「继续」可用');
+      await p.getByTestId('queue-resume').click();
+      await waitForRequests(mock, holdIdx + 1);
+      await waitQueueSettled();
+      assert.ok(mock.requests[holdIdx].body.includes('停止刷B'), '继续后 B 发出');
+    } finally {
+      mock.release(holdIdx);
+      await p.close();
+    }
   });
 
   // ---- 条目 50（S3）：刷新后网址变了（刷新时跳转到别的网址）→ 与改动前一致：page 暂停 ----
@@ -914,30 +923,34 @@ try {
     const p = await openQueuePage(ctx, mock.origin() + '/');
     const holdIdx = mock.count() + 1;
     mock.hold(holdIdx);
-    await sendViaComposer(p, '跳转A');
-    await waitForRequests(mock, holdIdx);
-    await sendViaComposer(p, '跳转B');
-    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
-    mock.armRedirect('/y'); // 刷新这一次 GET 302 到 /y
-    await p.reload({ waitUntil: 'load' });
-    await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
-    assert.equal(new URL(p.url()).pathname, '/y', '刷新时跳转到 /y');
-    mock.release(holdIdx); // 放行 A：后台接管落盘（与 item-45 同一手法）
-    await waitUntil(async () => ((await rawQOf())?.paused ?? []).includes('page'), 20000);
-    const q = await rawQOf();
-    assert.ok(q.paused.includes('page'), '跳转后 page 暂停');
-    assert.ok(!q.paused.includes('refresh'), '不登记 refresh');
-    assert.equal(mock.count(), holdIdx, '暂停期间不自动发送');
-    assert.ok((await p.getByTestId('queue-reason').textContent()).includes('已切换到其他网页'), '文案与改动前一致');
-    await p.getByTestId('queue-resume').click();
-    await waitForRequests(mock, holdIdx + 1);
-    await waitQueueSettled();
-    assert.ok(mock.requests[holdIdx].body.includes('跳转B'), '继续后 B 发出');
-    assert.ok(
-      mock.requests[holdIdx].body.includes('页面X专属正文标记') && !mock.requests[holdIdx].body.includes('页面Y专属正文标记'),
-      '继续后使用提交时的冻结快照',
-    );
-    await p.close();
+    try {
+      await sendViaComposer(p, '跳转A');
+      await waitForRequests(mock, holdIdx);
+      await sendViaComposer(p, '跳转B');
+      await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+      mock.armRedirect('/y'); // 刷新这一次 GET 302 到 /y
+      await p.reload({ waitUntil: 'load' });
+      await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+      assert.equal(new URL(p.url()).pathname, '/y', '刷新时跳转到 /y');
+      mock.release(holdIdx); // 放行 A：后台接管落盘（与 item-45 同一手法）
+      await waitUntil(async () => ((await rawQOf())?.paused ?? []).includes('page'), 20000);
+      const q = await rawQOf();
+      assert.ok(q.paused.includes('page'), '跳转后 page 暂停');
+      assert.ok(!q.paused.includes('refresh'), '不登记 refresh');
+      assert.equal(mock.count(), holdIdx, '暂停期间不自动发送');
+      assert.ok((await p.getByTestId('queue-reason').textContent()).includes('已切换到其他网页'), '文案与改动前一致');
+      await p.getByTestId('queue-resume').click();
+      await waitForRequests(mock, holdIdx + 1);
+      await waitQueueSettled();
+      assert.ok(mock.requests[holdIdx].body.includes('跳转B'), '继续后 B 发出');
+      assert.ok(
+        mock.requests[holdIdx].body.includes('页面X专属正文标记') && !mock.requests[holdIdx].body.includes('页面Y专属正文标记'),
+        '继续后使用提交时的冻结快照',
+      );
+    } finally {
+      mock.release(holdIdx);
+      await p.close();
+    }
   });
 
   // ---- 条目 51（S4）：扩展重载（chrome.runtime.reload）→ 重注入后 A 被接管重生成一次，B/C 自动继续 ----
@@ -946,19 +959,24 @@ try {
     const p = await openQueuePage(ctx, mock.origin() + '/');
     const holdIdx = mock.count() + 1;
     mock.hold(holdIdx);
-    await sendViaComposer(p, '重载A');
-    await waitForRequests(mock, holdIdx);
-    await sendViaComposer(p, '重载B');
-    await sendViaComposer(p, '重载C');
-    await waitUntil(async () => (await rawQOf())?.items?.length === 2, 8000);
-    // 扩展重载：SW 重启（运行登记清空、A 的在途请求被中止）；本机测试页有 host 权限，
-    // recoverOrphanTabs 会重新注入 content.js → 新文档挂载 → 初始接续
-    const extId2 = await getExtId(ctx); // getExtId 内部强制重载扩展
-    await ctrl.close();
-    ctrl = await openExtPage(ctx, extId2, 'options.html');
-    await ctrl.waitForTimeout(800);
-    await assertAutoTakeover(p, holdIdx, '扩展重载'); // 原 A 请求占第 holdIdx 个序号，新 3 次从 holdIdx+1 起
-    await p.close();
+    try {
+      await sendViaComposer(p, '重载A');
+      await waitForRequests(mock, holdIdx);
+      await sendViaComposer(p, '重载B');
+      await sendViaComposer(p, '重载C');
+      await waitUntil(async () => (await rawQOf())?.items?.length === 2, 8000);
+      // 扩展重载：SW 重启（运行登记清空、A 的在途请求被中止）；本机测试页有 host 权限，
+      // recoverOrphanTabs 会重新注入 content.js → 新文档挂载 → 初始接续
+      const extId2 = await getExtId(ctx); // getExtId 内部强制重载扩展
+      await ctrl.close();
+      ctrl = await openExtPage(ctx, extId2, 'options.html');
+      await ctrl.waitForTimeout(800);
+      await assertAutoTakeover(p, holdIdx, '扩展重载'); // 原 A 请求占第 holdIdx 个序号，新 3 次从 holdIdx+1 起
+    } finally {
+      // 重载后原请求连接已死，release 写响应失败无害；失败时也不扣住后续用例
+      mock.release(holdIdx);
+      await p.close();
+    }
   });
 
   // ---- 条目 52（S5①）：失效值＝不存在的标签页 id → 自动接管 ----
@@ -1068,15 +1086,18 @@ try {
     await seedRestartState('qa-s9', origin, { inflight: { tabId: 999999 } });
     mock.hold(count0 + 1); // 扣住接管重生成的请求（先于到达设置）
     const p = await openQueuePage(ctx, origin + '/');
-    await waitForRequests(mock, count0 + 1);
-    await p.getByTestId('btn-stop').waitFor({ timeout: 10000 });
-    await p.getByTestId('btn-stop').click();
-    await waitUntil(async () => ((await rawQOf())?.paused ?? []).includes('stopped'), 10000);
-    assert.deepEqual((await rawQOf()).paused, ['stopped'], '接管重生成中停止 → stopped 暂停');
-    assert.equal(mock.count(), count0 + 1, '停止后不再有新请求');
-    assert.ok((await p.getByTestId('queue-reason').textContent()).includes('已停止'), '文案与现状一致');
-    mock.release(count0 + 1); // 清场：放行被扣住的响应
-    await p.close();
+    try {
+      await waitForRequests(mock, count0 + 1);
+      await p.getByTestId('btn-stop').waitFor({ timeout: 10000 });
+      await p.getByTestId('btn-stop').click();
+      await waitUntil(async () => ((await rawQOf())?.paused ?? []).includes('stopped'), 10000);
+      assert.deepEqual((await rawQOf()).paused, ['stopped'], '接管重生成中停止 → stopped 暂停');
+      assert.equal(mock.count(), count0 + 1, '停止后不再有新请求');
+      assert.ok((await p.getByTestId('queue-reason').textContent()).includes('已停止'), '文案与现状一致');
+    } finally {
+      mock.release(count0 + 1); // 清场：放行被扣住的响应
+      await p.close();
+    }
   });
 
   // ---- 条目 58（S10）：默认设置（每个页面独立会话）：A 在途、B 排队时刷新 → 自动继续，2 次请求 ----
@@ -1085,23 +1106,27 @@ try {
     const p = await openQueuePage(ctx, mock.origin() + '/');
     const holdIdx = mock.count() + 1;
     mock.hold(holdIdx);
-    await sendViaComposer(p, '独立刷A');
-    await waitForRequests(mock, holdIdx);
-    await sendViaComposer(p, '独立刷B');
-    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
-    mock.armNextHtml('<title>独立会话</title><article><p>刷新后正文标记S10</p><p>公共段落</p></article>');
-    await p.reload({ waitUntil: 'load' });
-    await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
-    await waitQueueSettled(30000);
-    assert.equal(mock.count(), holdIdx + 1, '刷新后自动继续：A（后台收尾）+ B 共 2 次请求');
-    assert.deepEqual((await rawQOf())?.paused ?? [], [], '无暂停');
-    assert.ok(mock.requests[holdIdx].body.includes('独立刷B'), 'B 在 A 之后发出');
-    assert.ok(!mock.requests[holdIdx].body.includes('刷新后正文标记S10'), 'B 用提交时的冻结快照');
-    await p.close();
-    await ctrl.evaluate(async () => {
-      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
-      await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: true } });
-    });
+    try {
+      await sendViaComposer(p, '独立刷A');
+      await waitForRequests(mock, holdIdx);
+      await sendViaComposer(p, '独立刷B');
+      await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+      mock.armNextHtml('<title>独立会话</title><article><p>刷新后正文标记S10</p><p>公共段落</p></article>');
+      await p.reload({ waitUntil: 'load' });
+      await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+      await waitQueueSettled(30000);
+      assert.equal(mock.count(), holdIdx + 1, '刷新后自动继续：A（后台收尾）+ B 共 2 次请求');
+      assert.deepEqual((await rawQOf())?.paused ?? [], [], '无暂停');
+      assert.ok(mock.requests[holdIdx].body.includes('独立刷B'), 'B 在 A 之后发出');
+      assert.ok(!mock.requests[holdIdx].body.includes('刷新后正文标记S10'), 'B 用提交时的冻结快照');
+    } finally {
+      mock.release(holdIdx);
+      await p.close();
+      await ctrl.evaluate(async () => {
+        const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+        await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: true } });
+      });
+    }
   });
 
   console.log('\n模型请求总数: ' + mock.count());

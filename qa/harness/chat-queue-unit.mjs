@@ -848,17 +848,17 @@ await record('T25-page-gate-verdict-branches', async () => {
   // ②广播：有活着的标签页报告在队首网址 → yield
   assert.equal(await queue.pageGateVerdict({
     callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(false),
-    anyTabOnPage: async () => true, tabsLoading: async () => false,
+    anyTabOnPage: async () => true, anyTabLoading: async () => false,
   }), 'yield');
   // 旧数据（条目无提交页信息）：①跳过 → ②广播有同址活页 → yield（不再一律 legacy）
   assert.equal(await queue.pageGateVerdict({
     callerTabId: 22, callerPageKey: 'http://o/other', first: { ...mkItem('s25', 'q1', '旧数据'), pageKey: 'http://site/page' }, submitterOnDuty: duty(true),
-    anyTabOnPage: async () => true, tabsLoading: async () => false,
+    anyTabOnPage: async () => true, anyTabLoading: async () => false,
   }), 'yield');
   // 旧数据 + 广播无应答 + 无标签页在加载 → legacy
   assert.equal(await queue.pageGateVerdict({
     callerTabId: 22, callerPageKey: 'http://o/other', first: { ...mkItem('s25', 'q1', '旧数据'), pageKey: 'http://site/page' }, submitterOnDuty: duty(false),
-    anyTabOnPage: async () => false, tabsLoading: async () => false,
+    anyTabOnPage: async () => false, anyTabLoading: async () => false,
   }), 'legacy');
   // 队首为空 → proceed
   assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first: undefined, submitterOnDuty: duty(true) }), 'proceed');
@@ -1046,7 +1046,7 @@ await record('T35-gate-dispatch-wait-loop', async () => {
   assert.equal(await queue.pageGateVerdict({
     ...base,
     anyTabOnPage: async () => { broadcasts += 1; return broadcasts >= 2; },
-    tabsLoading: async () => true,
+    anyTabLoading: async () => true,
     wait: async (ms) => { waits += ms; },
   }), 'yield');
   assert.equal(broadcasts, 2, '③里重做了②');
@@ -1056,7 +1056,7 @@ await record('T35-gate-dispatch-wait-loop', async () => {
   assert.equal(await queue.pageGateVerdict({
     ...base,
     anyTabOnPage: async () => false,
-    tabsLoading: async () => true,
+    anyTabLoading: async () => true,
     wait: async (ms) => { waitedTotal += ms; },
   }), 'legacy', '加载中但始终无应答 → 上限后 legacy');
   assert.ok(waitedTotal >= 5000, '等待达到 5 秒上限（累计 ' + waitedTotal + 'ms）');
@@ -1066,7 +1066,7 @@ await record('T35-gate-dispatch-wait-loop', async () => {
   assert.equal(await queue.pageGateVerdict({
     ...base,
     anyTabOnPage: async () => false,
-    tabsLoading: async () => false,
+    anyTabLoading: async () => false,
     wait: async () => { waitCalls += 1; },
   }), 'legacy');
   assert.equal(waitCalls, 0, '无加载时不等待');
