@@ -707,6 +707,59 @@ try {
     await sleep(200);
   }
 
+  // ==================== S6c 提示行出现后小窗重新落位（QA 退回第 1 轮·退回 2） ====================
+  // 视口底部选段 → 小窗放上方；面板提交占住发送锁（请求扣住）期间小窗提交被本地拒绝
+  // →「正在发送，请稍候」提示行在打开之后出现，小窗自然高度 +28.4px：必须按自然高度
+  // 重新落位——盒底仍贴选区上沿、不盖选段，而不是向下长高压住选段。
+  await p.evaluate(() => { window.scrollTo(0, document.body.scrollHeight); });
+  await sleep(400);
+  {
+    holdNext = 1; // 扣住面板提交的请求：发送锁稳定占用，小窗提交必被本地拒绝（S14 的裸时序竞态不进来）
+    await openPanel();
+    await p.getByTestId('ps-composer').fill('占锁并发提交');
+    await scriptSelect('p-tail', 0, 5); // 页尾段落贴视口下沿 → 小窗放上方
+    await sleep(200);
+    const s6cRows = await selRows();
+    const s6cSelTop = s6cRows[0].top;
+    await pressCombo('q');
+    await qaVisible();
+    await sleep(250);
+    await p.getByTestId('quick-ask-input').fill('撞锁的这一问');
+    await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      root.querySelector('[data-testid=ps-composer]').focus();
+    });
+    await p.keyboard.press('Enter'); // 面板提交占锁
+    await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      root.querySelector('[data-testid=quick-ask-input]').focus();
+    });
+    await p.keyboard.press('Enter'); // 小窗提交撞锁 → 本地拒绝、提示行出现
+    const s6cHintOk = await waitUntil(async () => (await hintVisible(200)) && (await hintText()).includes('稍候'), 6000);
+    await sleep(500);
+    const m6c = await qaInnerRects();
+    const vp6c = await p.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    const boxInVp6c = m6c && m6c.box.left >= 6 && m6c.box.top >= 6 && m6c.box.right <= vp6c.w - 6 && m6c.box.bottom <= vp6c.h - 6;
+    const inputInBox6c = m6c && m6c.input.top >= m6c.box.top - 0.5 && m6c.input.bottom <= m6c.box.bottom + 0.5;
+    const selOverlap6c = m6c ? Math.max(0, Math.min(m6c.box.bottom, s6cRows.at(-1).bottom) - Math.max(m6c.box.top, s6cRows[0].top)) : 999;
+    const pinOk6c = m6c ? Math.abs(m6c.box.bottom - (s6cSelTop - 8)) < 3 : false;
+    rec.record('S6c-error-hint-reposition-above',
+      s6cHintOk && !!m6c && pinOk6c && selOverlap6c === 0 && boxInVp6c && inputInBox6c,
+      `hint=${s6cHintOk} pin=${pinOk6c} boxBottom=${m6c?.box.bottom.toFixed(1)} selTop=${s6cSelTop.toFixed(1)} selOverlap=${selOverlap6c.toFixed(1)} boxInVp=${boxInVp6c} inputInBox=${inputInBox6c} box=${JSON.stringify(m6c?.box)}`);
+    // 收尾：放行面板回答 → 落库 → 关小窗 → 收面板
+    releaseAll();
+    await waitReplyStored('占锁并发提交', 15000);
+    await waitPanelSettled();
+    await p.keyboard.press('Escape'); // 焦点在小窗输入框：Esc 只关小窗（生成中不冒泡停止）
+    await qaHidden(3000);
+    await p.getByTestId('btn-collapse').click();
+    await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
+    await sleep(300);
+    await clearSelection();
+    await p.evaluate(() => { window.scrollTo(0, 0); }); // 本场景把页面留在底部：回滚到顶，后续场景的选段才在视口内
+    await sleep(300);
+  }
+
   // ==================== S7 请求失败（R5.7） ====================
   replyText = '失败前文本';
   failStatus = 500;
@@ -1068,6 +1121,83 @@ try {
   await p.setViewportSize({ width: 1280, height: 900 });
   await sleep(400);
   await p.evaluate(() => { window.scrollTo(0, 0); }); // 视口改小后页面停在深处：回滚到顶，后续选段才在视口内
+  await sleep(300);
+
+  // ==================== S10 焦点环完整（QA 退回第 1 轮·退回 1） ====================
+  // 输入行的溢出兜底裁剪不得裁掉输入框外侧 2px 的焦点环（DESIGN §2.2/§7.2：小窗打开即
+  // 聚焦，焦点环是「已聚焦、可直接输入」的提示）。做法：对输入框四周截图，在页面里用
+  // canvas 解码后读边框外 1px 处四个边中点的像素，应为焦点环色 #B83C36（容差 25）。
+  const isRingColor = (rgb) => Math.abs(rgb[0] - 184) <= 25 && Math.abs(rgb[1] - 60) <= 25 && Math.abs(rgb[2] - 54) <= 25;
+  const checkFocusRing = async (label) => {
+    const info = await p.evaluate(() => {
+      const root = document.querySelector('#__pagesquire_host__').shadowRoot;
+      const input = root.querySelector('[data-testid=quick-ask-input]');
+      const r = input.getBoundingClientRect();
+      return { focused: root.activeElement === input, dpr: window.devicePixelRatio, rect: { left: r.left, top: r.top, width: r.width, height: r.height } };
+    });
+    const pad = 8;
+    const clip = { x: Math.floor(info.rect.left - pad), y: Math.floor(info.rect.top - pad), width: Math.ceil(info.rect.width + pad * 2), height: Math.ceil(info.rect.height + pad * 2) };
+    const buf = await p.screenshot({ clip });
+    const pixels = await p.evaluate(async ({ b64, rect, pad, dpr }) => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + b64;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const px = (x, y) => { const d = g.getImageData(x, y, 1, 1).data; return [d[0], d[1], d[2]]; };
+      // 输入框边框盒左上角在截图内的位置（截图起点取整造成的小偏移要补回）
+      const ox = Math.round((rect.left - Math.floor(rect.left - pad)) * dpr);
+      const oy = Math.round((rect.top - Math.floor(rect.top - pad)) * dpr);
+      const w = Math.round(rect.width * dpr);
+      const h = Math.round(rect.height * dpr);
+      return {
+        top: [px(ox + Math.floor(w / 2), oy - 1), px(ox + Math.floor(w / 2), oy - 2)],
+        bottom: [px(ox + Math.floor(w / 2), oy + h), px(ox + Math.floor(w / 2), oy + h + 1)],
+        left: [px(ox - 1, oy + Math.floor(h / 2)), px(ox - 2, oy + Math.floor(h / 2))],
+        right: [px(ox + w, oy + Math.floor(h / 2)), px(ox + w + 1, oy + Math.floor(h / 2))],
+      };
+    }, { b64: buf.toString('base64'), rect: info.rect, pad, dpr: info.dpr });
+    const sides = ['top', 'bottom', 'left', 'right'];
+    const ok = info.focused && sides.every((s) => pixels[s].some(isRingColor));
+    rec.record(label, ok, `focused=${info.focused} top=${JSON.stringify(pixels.top)} bottom=${JSON.stringify(pixels.bottom)} left=${JSON.stringify(pixels.left)} right=${JSON.stringify(pixels.right)}`);
+  };
+  // S10l 常规一行状态：四边焦点环完整
+  await scriptSelect('p-a', 3, 4);
+  await pressCombo('q');
+  await qaVisible();
+  await sleep(250);
+  await checkFocusRing('S10l-focus-ring-normal');
+  await closeQA();
+  await clearSelection();
+  // S10m 限高状态（300 高视口、选段夹在中间、六行输入内部滚动）：四边焦点环仍完整
+  await p.setViewportSize({ width: 1280, height: 300 });
+  await sleep(400);
+  await p.evaluate(() => { window.scrollTo(0, document.getElementById('p-deep').offsetTop - 150); });
+  await sleep(400);
+  await scriptSelect('p-deep', 6, 8);
+  await pressCombo('q');
+  await qaVisible();
+  await sleep(200);
+  {
+    const input = p.getByTestId('quick-ask-input');
+    await input.fill('');
+    await sleep(80);
+    for (let i = 1; i <= 6; i++) {
+      if (i > 1) await input.press('Shift+Enter');
+      await input.type(`第${i}行`);
+      await sleep(150);
+    }
+    await sleep(300);
+    await checkFocusRing('S10m-focus-ring-limited');
+    await closeQA();
+    await clearSelection();
+  }
+  await p.setViewportSize({ width: 1280, height: 900 });
+  await sleep(400);
+  await p.evaluate(() => { window.scrollTo(0, 0); });
   await sleep(300);
 
   // ==================== S11 转移（R5.8） ====================
