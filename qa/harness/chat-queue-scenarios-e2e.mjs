@@ -176,8 +176,9 @@ try {
       mock.armNextHtml('<title>队列e2e</title><article><p>刷新后正文标记</p><p>公共段落</p></article>');
       await p.reload();
       await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
-      // 新文档挂载起全程采样「待发送」条文案（覆盖放行 A 前后与 B/C 自动接续）
-      const barSample = sampleShadowText(p, '[data-testid="queue-bar"]', 12000, 40);
+      // 新文档挂载起全程采样「待发送」条文案（覆盖放行 A 前后与 B/C 自动接续；
+      // 失败路径 finally 关页会打断采样，静默归空避免 unhandled rejection 打崩套件）
+      const barSample = sampleShadowText(p, '[data-testid="queue-bar"]', 12000, 40).catch(() => []);
       // 刷新后到放行 A 期间：无暂停登记、无「网页已刷新」、无新请求
       await p.waitForTimeout(1500);
       assert.equal(mock.count(), holdIdx, '刷新后不产生新请求（A 仍在后台生成）');
@@ -215,7 +216,7 @@ try {
         '无并发（每一请求在前一请求收尾后到达）',
       );
       const reqB = mock.requests[holdIdx];
-      assert.ok(reqB.body.includes('队列e2e正文标记'), 'B 的请求带提交时的页面正文');
+      assert.ok(reqB.body.includes('页面X专属正文标记'), 'B 的请求带提交时的页面正文');
       assert.ok(!reqB.body.includes('刷新后正文标记'), 'B 的请求不带刷新后的页面正文');
       assert.ok(reqB.body.includes('回答' + holdIdx + '：'), 'B 的请求带 A 的回答');
       const st = await activeState();
@@ -857,8 +858,8 @@ try {
   };
 
   // S4/S5 的接管断言：A 被接管重新生成一次（同一条用户消息＋完整回答各一条）→ B、C 依次发出
-  //（新请求共 3 次，序号 count0+1 起）；全程无暂停、无重复消息、顺序正确。
-  const assertAutoTakeover = async (p, count0, label) => {
+  //（新请求共 3 次，序号 count0+1 起）；全程无暂停、无重复消息、顺序正确。texts=[A,B,C] 的用户消息文案。
+  const assertAutoTakeover = async (p, count0, label, texts = ['重启A', '重启B', '重启C']) => {
     const sid = await sidOf();
     await waitForRequests(mock, count0 + 1);
     await waitQueueSettled(30000);
@@ -870,13 +871,13 @@ try {
       } catch { /* ignore */ }
       return '?';
     };
-    assert.deepEqual(mock.requests.slice(count0).map((r) => lastUserOf(r.body)), ['重启A', '重启B', '重启C'], `${label}：顺序 A→B→C`);
+    assert.deepEqual(mock.requests.slice(count0).map((r) => lastUserOf(r.body)), texts, `${label}：顺序 A→B→C`);
     const s = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id], sid);
-    assert.equal(s.messages.filter((m) => m.role === 'user' && m.content === '重启A').length, 1, `${label}：A 用户消息只有一条`);
-    const idxA = s.messages.findIndex((m) => m.content === '重启A');
+    assert.equal(s.messages.filter((m) => m.role === 'user' && m.content === texts[0]).length, 1, `${label}：A 用户消息只有一条`);
+    const idxA = s.messages.findIndex((m) => m.content === texts[0]);
     const ansA = s.messages[idxA + 1];
     assert.ok(ansA && ansA.role === 'assistant' && (ansA.content ?? '').includes('回答'), `${label}：A 完整回答只有一条`);
-    for (const q of ['重启B', '重启C']) {
+    for (const q of [texts[1], texts[2]]) {
       assert.equal(s.messages.filter((m) => m.role === 'user' && m.content === q).length, 1, `${label}：${q} 不重复`);
     }
     assert.deepEqual((await rawQOf())?.paused ?? [], [], `${label}：全程无暂停`);
@@ -971,7 +972,7 @@ try {
       await ctrl.close();
       ctrl = await openExtPage(ctx, extId2, 'options.html');
       await ctrl.waitForTimeout(800);
-      await assertAutoTakeover(p, holdIdx, '扩展重载'); // 原 A 请求占第 holdIdx 个序号，新 3 次从 holdIdx+1 起
+      await assertAutoTakeover(p, holdIdx, '扩展重载', ['重载A', '重载B', '重载C']); // 原 A 请求占第 holdIdx 个序号，新 3 次从 holdIdx+1 起
     } finally {
       // 重载后原请求连接已死，release 写响应失败无害；失败时也不扣住后续用例
       mock.release(holdIdx);
@@ -1041,8 +1042,10 @@ try {
     const p2 = await openQueuePage(ctx, origin + '/');
     await p2.waitForTimeout(1500);
     assert.equal(mock.count(), count0 + 1, '仍有 stopped → 照旧暂停不发');
-    assert.deepEqual((await rawQOf())?.paused ?? [], ['stopped'], 'refresh 丢弃、stopped 保留');
-    assert.ok((await p2.getByTestId('queue-reason').textContent()).includes('已停止'), '显示 stopped 文案');
+    // 引擎只在读取时归一化丢弃 refresh，不改写存储：键里保留旧数据原样，
+    // 面板与 dispatch 都按归一化结果（['stopped']）走
+    assert.deepEqual((await rawQOf())?.paused ?? [], ['refresh', 'stopped'], '存储保留旧数据原样');
+    assert.ok((await p2.getByTestId('queue-reason').textContent()).includes('已停止'), '显示 stopped 文案（refresh 已被读取丢弃）');
     await p2.getByTestId('queue-resume').click();
     await waitForRequests(mock, count0 + 2);
     await waitQueueSettled();
@@ -1063,7 +1066,7 @@ try {
     const g1 = p1.goto(origin + '/', { waitUntil: 'load' }); // 原页慢加载
     await g2;
     await p2.getByTestId('ps-panel').waitFor({ timeout: 8000 });
-    const bar2Sample = sampleShadowText(p2, '[data-testid="queue-bar"]', 6000, 60);
+    const bar2Sample = sampleShadowText(p2, '[data-testid="queue-bar"]', 6000, 60).catch(() => []);
     await g1;
     await p1.getByTestId('ps-panel').waitFor({ timeout: 10000 });
     await assertAutoTakeover(p1, count0, 'S7 慢加载原页');
@@ -1114,6 +1117,7 @@ try {
       mock.armNextHtml('<title>独立会话</title><article><p>刷新后正文标记S10</p><p>公共段落</p></article>');
       await p.reload({ waitUntil: 'load' });
       await p.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+      mock.release(holdIdx); // 放行 A：SW 后台收尾落盘 → 新文档自动接续发 B
       await waitQueueSettled(30000);
       assert.equal(mock.count(), holdIdx + 1, '刷新后自动继续：A（后台收尾）+ B 共 2 次请求');
       assert.deepEqual((await rawQOf())?.paused ?? [], [], '无暂停');
