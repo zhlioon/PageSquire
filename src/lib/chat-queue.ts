@@ -76,7 +76,8 @@ function normalizePageRecord(raw: unknown): PageSourceRecord | null {
 }
 
 /** 单条队列条目校验。requireCreatedAt=false 用于 submit 入参（createdAt 由引擎补）；
- *  true 用于存储态读取（缺即视为非法条目丢弃）。非法 record 只丢记录、保留问题本身。 */
+ *  true 用于存储态读取（缺即视为非法条目丢弃）。非法 record 只丢记录、保留问题本身。
+ *  fromTabId 非法时剔除字段（该条按旧数据/R4 处理），不丢条目。 */
 export function normalizeQueueItem(raw: unknown, opts: { requireCreatedAt?: boolean } = {}): QueueItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const it = raw as QueueItem;
@@ -86,7 +87,14 @@ export function normalizeQueueItem(raw: unknown, opts: { requireCreatedAt?: bool
   const msg = normalizeUserMsg(it.msg);
   if (!msg) return null;
   const record = it.record === undefined ? undefined : normalizePageRecord(it.record) ?? undefined;
-  return { ...it, msg, ...(record ? { record } : {}) };
+  const { fromTabId: rawFromTabId, ...rest } = it;
+  const fromTabId = isFiniteNumber(rawFromTabId) ? rawFromTabId : undefined;
+  return {
+    ...rest,
+    msg,
+    ...(record ? { record } : {}),
+    ...(fromTabId !== undefined ? { fromTabId } : {}),
+  };
 }
 
 function normalizeQueueInflight(raw: unknown): QueueInflight | undefined {
@@ -202,6 +210,72 @@ export function dispatchPrecheck(
   return { kind: 'submit' };
 }
 
+// ===================== 提交页归属判定（外部复验 Q1：R1/R2/R3/R4） =====================
+// 名词：提交页＝提交队首条目的标签页（条目 fromTabId，按标签身份不按网址）；同址页＝当前
+// 网址（pageKey 口径）等于队首条目网址的任一标签页；旁观页＝两者皆非。
+// 判定集中在后台 gate（只读 queue.op），pumpQueue 与启动登记两个调用点共用同一口径；
+// 内容脚本只消费结果。在岗询问由 QueueOpDeps.probeTab 注入（Node 测试桩）。
+
+export type SubmitPageProbeResult = { ok?: boolean; pageKey?: string } | undefined;
+
+export interface GateInput {
+  /** 调用方（发起 gate 的文档所在标签页）；扩展页等无标签上下文为 undefined */
+  callerTabId?: number;
+  /** 调用方当前网页（pageKey 口径，调用方自带） */
+  callerPageKey?: string;
+  /** 队首条目（调用方读到的最新状态；gate 只读，判定过期由下游 dispatch 的锁内裁决兜底） */
+  first: QueueItem | undefined;
+  /** 提交页在岗询问（异步注入；缺省＝未知）。返回 true＝在岗（标签页存在且应答网址＝条目网址），
+   *  false＝不在岗，'unknown'＝询问不可用/超时 */
+  submitterOnDuty: () => Promise<boolean | 'unknown'>;
+}
+
+/** R1 自动接续前的网页比对（纯，异步仅因在岗询问注入）：
+ *  - 队首为空 → 'proceed'（调用方按空队列自行处理）；
+ *  - 旧数据无提交页（R4）/调用方无标签上下文 → 'legacy'（改动前行为，不卡住）；
+ *  - 调用方与队首同址（R5 分发权不变）→ 'proceed'；
+ *  - 调用方是提交页（自己离页了）→ 'legacy'（照旧登记 page）；
+ *  - 旁观页且提交页在岗 → 'yield'（静默让位，由提交页接着发）；
+ *  - 旁观页且提交页不在岗/询问未知 → 'legacy'（兜底：复查后 page 暂停＋手动「继续」）。 */
+export async function pageGateVerdict(input: GateInput): Promise<'proceed' | 'yield' | 'legacy'> {
+  const first = input.first;
+  if (!first) return 'proceed';
+  if (first.fromTabId === undefined) return 'legacy'; // R4：旧数据按改动前行为
+  if (input.callerTabId === undefined) return 'legacy'; // 无标签上下文：改动前行为
+  if (input.callerPageKey !== undefined && input.callerPageKey === first.pageKey) return 'proceed'; // R5
+  if (first.fromTabId === input.callerTabId) return 'legacy'; // 提交页自己离页：照旧登记 page
+  const duty = await input.submitterOnDuty();
+  return duty === true ? 'yield' : 'legacy';
+}
+
+/** R2 启动时的刷新登记（纯，异步仅因在岗询问注入）。在现有「本文档是 reload/back_forward/
+ *  重注入/导航类型未知」判定之外再加一道：
+ *  - 队首为空 → 'skip'（启动效果本就只看有待发送项）；
+ *  - 旧数据（R4）/无标签上下文 → 'register'（改动前行为）；
+ *  - 本文档是提交页（提交页自己刷新/恢复/被重注入）→ 'register'（照旧）；
+ *  - 提交页在岗 → 'skip'（旁观页刷新/恢复/被重注入，队列由提交页驱动）；
+ *  - 提交页不在岗且本文档网址＝队首网址 → 'register'（回同址的兜底，不丢用户输入）；
+ *  - 其余（旁观页且提交页死了）→ 'skip'。 */
+export async function refreshGateVerdict(input: GateInput): Promise<'register' | 'skip'> {
+  const first = input.first;
+  if (!first) return 'skip';
+  if (first.fromTabId === undefined) return 'register'; // R4
+  if (input.callerTabId === undefined) return 'register'; // 无标签上下文
+  if (first.fromTabId === input.callerTabId) return 'register'; // 提交页自己刷新
+  const duty = await input.submitterOnDuty();
+  if (duty === true) return 'skip'; // 提交页在岗
+  if (input.callerPageKey !== undefined && input.callerPageKey === first.pageKey) return 'register';
+  return 'skip';
+}
+
+/** R3 提交页转移（纯）：某标签页成功分发一条（出队并发送）之后，其余同网址条目的提交页
+ *  改记为该标签页（它已被证明停在该网页上并在驱动队列）；异址条目归属不动。
+ *  无标签上下文的分发（扩展页）不转移——无从证明在岗。 */
+export function transferSubmitOwnership(items: QueueItem[], pageKey: string, tabId: number | undefined): QueueItem[] {
+  if (tabId === undefined) return items;
+  return items.map((it) => (it.pageKey === pageKey ? { ...it, fromTabId: tabId } : it));
+}
+
 /** 续启核对（纯）：会话末尾是 inflight 的空占位 → 'placeholder'（直接续跑）；
  *  末尾是该条用户消息（占位被列表读取清掉）→ 'user-message'（补回同 mid 占位）；
  *  其余 = 该条已被别的操作改写（用户编辑/重生成/停止落盘等）→ 'rewritten'（清 inflight 继续判定） */
@@ -236,7 +310,8 @@ function findLastUserBeforeTail(messages: ChatMessage[], includeTail: boolean): 
 }
 
 /** 由 inflight 还原等价条目（续启 started 的返回值）：msg 用会话末尾那条用户消息。
- *  pageKey 尽力由邮戳 URL 还原（去 hash，与 content 侧 pageKey 同口径），仅作展示参考。 */
+ *  pageKey 尽力由邮戳 URL 还原（去 hash，与 content 侧 pageKey 同口径），仅作展示参考；
+ *  fromTabId 由 inflight.tabId 还原（发起提交/续启分发的同一标签页，R3/R4 语义一致）。 */
 export function itemFromInflight(inflight: QueueInflight, msg: ChatMessage, sessionId: string): QueueItem {
   return {
     id: inflight.itemId,
@@ -245,6 +320,7 @@ export function itemFromInflight(inflight: QueueInflight, msg: ChatMessage, sess
     source: inflight.source,
     pageKey: (msg.stamp?.url ?? '').split('#', 1)[0] ?? '',
     msg,
+    ...(inflight.tabId !== undefined ? { fromTabId: inflight.tabId } : {}),
   };
 }
 
@@ -255,6 +331,9 @@ export interface QueueOpDeps {
   isRunning(sessionId: string): boolean;
   /** 运行登记里在跑请求的 mid（无在跑 → undefined） */
   runningMid(sessionId: string): string | undefined;
+  /** R1/R2 提交页在岗询问（background/index.ts 注入 chrome.tabs.sendMessage＋超时；
+   *  缺省＝询问不可用，判定按「未知」走保守分支）。应答 ok 且 pageKey＝条目网址才算在岗 */
+  probeTab?(tabId: number, msg: { type: 'queue.pageProbe'; sessionId: string; itemId: string }): Promise<SubmitPageProbeResult>;
   /** 时钟注入（测试用）；缺省 Date.now */
   now?: () => number;
 }
@@ -266,7 +345,8 @@ export type QueueOpPayload =
   | { op: 'pause'; sessionId: string; reason: unknown }
   | { op: 'resume'; sessionId: string }
   | { op: 'resumeReason'; sessionId: string; reason: unknown }
-  | { op: 'requeue'; sessionId: string; item?: unknown };
+  | { op: 'requeue'; sessionId: string; item?: unknown }
+  | { op: 'gate'; sessionId: string; mode: 'dispatch' | 'refresh'; tabId?: number; pageKey?: string };
 
 export type SubmitQueueResult =
   | { mode: 'sent'; session: Session; mid: string; record?: PageSourceRecord }
@@ -285,7 +365,8 @@ export type QueueOpResult =
   | DispatchQueueResult
   | { ok: boolean; state: QueueState }
   | { state: QueueState }
-  | { ok: true; state: QueueState; requeued: boolean };
+  | { ok: true; state: QueueState; requeued: boolean }
+  | { verdict: 'proceed' | 'yield' | 'legacy' | 'register' | 'skip' };
 
 /** 读取队列状态的小工具（路由/诊断用）：读队列键 → readQueueState 归一化 */
 export async function getQueueState(sessionId: string): Promise<QueueState> {
@@ -335,10 +416,13 @@ async function mergePagesWrite(
 }
 
 /** queue.op 统一入口：每个操作整体在 withSessionLock(sessionId) 内执行（§2.3）。
+ *  例外：gate 只读且可能做最长 2s 的在岗询问，锁内执行会阻塞同会话 submit/dispatch——
+ *  锁外直读；判定过期由下游 dispatch 在锁内按最新状态裁决兜底（I3 幂等）。
  *  会话不存在抛 Error('会话已不存在')；入参非法抛 Error，均由路由转 {ok:false, message}。 */
 export async function handleQueueOp(payload: QueueOpPayload, deps: QueueOpDeps): Promise<QueueOpResult> {
   const sessionId = payload && isNonEmptyString(payload.sessionId) ? payload.sessionId : null;
   if (!sessionId) throw new Error('queue.op 缺少会话 ID');
+  if (payload.op === 'gate') return gateOp(payload, deps);
   const now = () => (deps.now ? deps.now() : Date.now());
   return withSessionLock(sessionId, async () => {
     switch (payload.op) {
@@ -394,6 +478,34 @@ function requirePauseReason(raw: unknown): QueuePauseReason {
   return raw;
 }
 
+/** gate：R1/R2 的提交页归属判定（只读，锁外）。mode=dispatch → 'proceed'|'yield'|'legacy'；
+ *  mode=refresh → 'register'|'skip'。会话/队列不存在按 proceed/skip（调用方后续 dispatch
+ *  自然 empty，启动效果本就只看有待发送项）。 */
+async function gateOp(
+  payload: Extract<QueueOpPayload, { op: 'gate' }>,
+  deps: QueueOpDeps,
+): Promise<QueueOpResult> {
+  const state = await getQueueState(payload.sessionId);
+  const first = state.items[0];
+  const input: GateInput = {
+    callerTabId: payload.tabId,
+    callerPageKey: payload.pageKey,
+    first,
+    submitterOnDuty: async () => {
+      if (!deps.probeTab || first?.fromTabId === undefined) return 'unknown';
+      const res = await deps.probeTab(first.fromTabId, {
+        type: 'queue.pageProbe',
+        sessionId: payload.sessionId,
+        itemId: first.id,
+      });
+      if (!res || res.ok !== true) return 'unknown';
+      return res.pageKey === first.pageKey;
+    },
+  };
+  const verdict = payload.mode === 'refresh' ? await refreshGateVerdict(input) : await pageGateVerdict(input);
+  return { verdict };
+}
+
 /** submit：忙 → 入队（顺序追加，上限 QUEUE_MAX_ITEMS）；空闲 → 立即发送（一次原子 set：
  *  会话记录追加用户消息＋空占位、页面记录按同文本复用规则合并、队列置 inflight）。
  *  幂等（I3）：该 itemId 已在途 → 不再写入，原样返回上次的 sent 结果。 */
@@ -416,7 +528,9 @@ async function submitOp(
   }
   if (isQueueBusy(state, deps.isRunning(sessionId))) {
     const t = now();
-    const queued = enqueueItem(state, { ...item, createdAt: t }, t);
+    // 提交页身份（Q1 R1/R2）：后台注入的 sender.tab.id 记入条目；无标签上下文不登记
+    const withOwner: QueueItem = payload.tabId === undefined ? item : { ...item, fromTabId: payload.tabId };
+    const queued = enqueueItem(state, { ...withOwner, createdAt: t }, t);
     if (queued.mode === 'full') return { mode: 'full', state: queued.state };
     await writeQueueState(sessionId, queued.state);
     return { mode: 'queued', state: queued.state };
@@ -522,7 +636,9 @@ async function dispatchOp(
   await mergePagesWrite(sessionId, first.record, write);
   const nextState: QueueState = {
     ...state,
-    items: state.items.slice(1),
+    // R3 提交页转移：分发成功后，其余同网址条目的提交页改记为分发标签页（它已被证明
+    // 停在该网页上并在驱动队列）；异址条目与无标签上下文的分发不动
+    items: transferSubmitOwnership(state.items.slice(1), first.pageKey, payload.tabId),
     inflight: inflightFromItem(first, mid, payload.tabId, t),
     updatedAt: t,
   };
@@ -586,6 +702,7 @@ async function requeueOp(sessionId: string, rawItem: unknown, now: () => number)
       pageKey: raw.pageKey,
       msg: removedUser,
       ...(normalizePageRecord(raw.record) ? { record: raw.record } : {}),
+      ...(isFiniteNumber(raw.fromTabId) ? { fromTabId: raw.fromTabId } : {}), // R4：原样保留提交页身份
     };
   }
   if (!item) {

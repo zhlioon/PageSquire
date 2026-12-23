@@ -15,6 +15,7 @@ import {
 } from '../shared/storage';
 import { withSessionLock } from '../lib/sessions';
 import { handleQueueOp } from '../lib/chat-queue';
+import type { SubmitPageProbeResult } from '../lib/chat-queue';
 import { probeRest, putNote, restConnFromSettings } from '../lib/localRest';
 import { chatRunOf, registerChatPort } from './chat';
 import { registerPreloadLifecycle, startVideoPreload } from './video-preload';
@@ -131,6 +132,28 @@ async function bootstrap(): Promise<void> {
   await ensureOffscreen();
   await refreshBadge();
   await sweepActionPopups();
+}
+
+/** 提交页在岗询问超时（R1/R2「冻结/休眠的提交页」兜底）。应答方（App.tsx 的
+ *  queue.pageProbe 监听）同步 sendResponse（只读 location.href），正常毫秒级；
+ *  2s 只覆盖极端调度延迟，不把后台标签页里活着的提交页误判成不在岗 */
+const QUEUE_PROBE_TIMEOUT_MS = 2000;
+
+/** R1/R2 提交页在岗询问：向提交页标签页转发 queue.pageProbe，带回其应答。
+ *  标签页已关/无界面脚本在听 → sendMessage 立即失败（undefined＝不在岗）；
+ *  冻结/休眠无应答 → 超时 undefined，调用方按「不在岗」处理（改动前兜底行为）。 */
+async function probeSubmitPageOnDuty(
+  tabId: number,
+  msg: { type: 'queue.pageProbe'; sessionId: string; itemId: string },
+): Promise<SubmitPageProbeResult> {
+  try {
+    return await Promise.race([
+      chrome.tabs.sendMessage(tabId, msg).catch(() => undefined) as Promise<SubmitPageProbeResult>,
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), QUEUE_PROBE_TIMEOUT_MS)),
+    ]);
+  } catch {
+    return undefined;
+  }
 }
 
 /** 扩展更新/重载后旧标签页恢复：content script 的 JS isolate 被浏览器终止，
@@ -631,15 +654,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case 'queue.op': {
-        // 消息排队引擎（queue.op submit/dispatch/cancel/pause/resume/resumeReason）：
-        // 每个操作整体在会话锁内裁决（lib/chat-queue.ts）；运行登记从 chat.ts 注入，
-        // tabId 取发起方标签页（供 dispatch 续启归属判定；扩展页等无 tab 上下文为 undefined）
+        // 消息排队引擎（queue.op submit/dispatch/cancel/pause/resume/resumeReason/gate）：
+        // 每个操作整体在会话锁内裁决（lib/chat-queue.ts；gate 只读，锁外）；运行登记从
+        // chat.ts 注入，tabId 取发起方标签页（提交页身份/续启归属判定；扩展页等无 tab
+        // 上下文为 undefined）
         try {
           const payload = msg as { sessionId?: string };
           if (!payload?.sessionId) throw new Error('缺少会话 ID');
           const result = await handleQueueOp(
             { ...(msg as Record<string, unknown>), tabId: _sender?.tab?.id } as Parameters<typeof handleQueueOp>[0],
-            { isRunning: (sid) => !!chatRunOf(sid), runningMid: (sid) => chatRunOf(sid)?.mid },
+            { isRunning: (sid) => !!chatRunOf(sid), runningMid: (sid) => chatRunOf(sid)?.mid, probeTab: probeSubmitPageOnDuty },
           );
           sendResponse({ ok: true, result });
         } catch (e) {

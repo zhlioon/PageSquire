@@ -1043,6 +1043,12 @@ export function App({ setHostPos, drainPending }: Props) {
         }
         toggle();
       }
+      if (m?.type === 'queue.pageProbe') {
+        // R1/R2 提交页在岗询问（后台 gate 判定用）：同步报告本文档当前 pageKey——
+        // 不经定时器（后台标签页的定时器节流不影响同步应答）；后台侧 2s 超时兜底
+        sendResponse({ ok: true, pageKey: pageKey() });
+        return false;
+      }
       if (m?.type === 'ui.collapse') collapsePanelRef.current(true);
       if (m?.type === 'ui.show') show();
       if (m?.type === 'ui.modelProfilesChanged' && visibleRef.current) void refreshModelInfo();
@@ -1800,11 +1806,12 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // R4：启动后第一次拿到活动会话（sessionsReady 后）时，其队列非空（有待发送项或 inflight）
   // 且是「刷新遗留」→ pause('refresh')：刷新/整页导航后不自动接续，由用户手动「继续」。
-  // 刷新遗留的判定（R2 缺陷 4）：本文档替换了同标签页的旧文档（导航类型 reload/back_forward，
-  // 含浏览器重启恢复的标签页——实测同为 back_forward），或本文档是重注入接管（脚本启动时宿主
-  // 已存在＝扩展重载/更新）。全新文档（navigate）首次挂载时，队列里的待发送项属于别的、还活着
-  // 的页面（多标签同会话，条目 35），不该登记 refresh——原实现把「文档首次挂载」一律当成
-  // 「本页刷新过」，共享会话下新开标签页会误暂停另一页正在驱动的队列。
+  // 刷新遗留的判定有两道（R2 缺陷 4 + Q1 修复）：第一道看本文档生命周期——本文档替换了同
+  // 标签页的旧文档（导航类型 reload/back_forward，含浏览器重启恢复的标签页——实测同为
+  // back_forward），或本文档是重注入接管（脚本启动时宿主已存在＝扩展重载/更新）；全新文档
+  // （navigate）首次挂载不登记。第二道看提交页归属（Q1：旁观页自己刷新/恢复/被重注入时，
+  // 导航类型同样是 reload/back_forward，不能替整个会话登记）——经后台 gate 按队列条目的
+  // 提交页标签身份（fromTabId）判定，见下方 gate 调用处的分支说明。
   // 每个文档生命周期只做一次——一次性标记在首次运行即消耗：本页首个会话若由自身发送创建
   // （挂载时 active 为空的新标签页），其队列是启动之后才产生的，不该被误登记 refresh
   // （否则刚入队的新消息会被挡住）
@@ -1826,6 +1833,14 @@ export function App({ setHostPos, drainPending }: Props) {
         // 条目 35）——那不是启动遗留物，误登记 refresh 会把新入队的消息挡住。inflight
         // 的恢复由 dispatch 的续启核对与手动「继续」覆盖（含 SW 重启后的死 inflight）
         if (q.items.length > 0) {
+          // Q1 修复（R2）：导航类型判定通过后还要过一道提交页归属 gate——本文档是提交页
+          // （同标签页刷新/恢复/重注入）→ 照旧登记；提交页在岗 → 旁观页的刷新/恢复/重注入
+          // 不替整个会话登记；提交页不在岗且本文档同址 → 照旧登记（回同址的兜底，不丢
+          // 用户输入）；其余（旁观页且提交页死了）→ 不登记。gate 无响应（结果未明）→
+          // 保守按改动前行为登记
+          const gate = await queueOp({ op: 'gate', mode: 'refresh', sessionId: sid, pageKey: pageKey() });
+          const verdict = (gate?.result as { verdict?: 'register' | 'skip' } | undefined)?.verdict;
+          if (verdict === 'skip') return;
           await chrome.runtime.sendMessage({ type: 'queue.op', op: 'pause', sessionId: sid, reason: 'refresh' }).catch(() => undefined);
           await refreshQueueState(sid);
         }
@@ -2303,9 +2318,31 @@ export function App({ setHostPos, drainPending }: Props) {
       }
       // 自动触发前比对网页：当前网页 ≠ 首项提交时的网页 → pause('page')，不分发
       //（页面快照已冻结，beginStream 经 retryStamp 走 skipLivePage，不会串用当前网页）。
-      // 多标签同会话（perTab 关）时，页面不符的标签页先给一个短接续窗口：持有匹配网页的
-      // 其他标签页可能 正在接续——窗口过后队列仍未被接走才登记暂停（单文档换页场景照常登记）
+      // Q1 修复（R1）：比对立判先问后台 gate——提交页按标签身份（条目 fromTabId）判定，
+      // 不只比网址。调用方是旁观页且提交页在岗 → 'yield' 静默让位（提交页正在生成上一条
+      // 时队首本来就在，不能由旁观页替整个会话登记暂停）；提交页自己离页/不在岗/旧数据
+      // （R4）/询问未知 → 'legacy' 照旧：先给一个短接续窗口（持有匹配网页的其他标签页可能
+      // 正在接续）——窗口过后队列仍未被接走才登记暂停。手动「继续」完全不看网页。
+      // pageRecheck（窗口到点的复查）同样先过 gate：否则提交页接走下一条开始生成时，
+      // 旁观页上一轮设下的窗口会到点误登记（Q1-a 的实际时序）
       if (!manual && state.items.length > 0 && pageKey() !== state.items[0]?.pageKey) {
+        const gate = await queueOp({ op: 'gate', mode: 'dispatch', sessionId: sid, pageKey: pageKey() });
+        const verdict = (gate?.result as { verdict?: 'proceed' | 'yield' | 'legacy' } | undefined)?.verdict;
+        if (verdict === 'yield') {
+          if (pageGraceRef.current) {
+            clearTimeout(pageGraceRef.current); // 静默让位：撤掉早先设下的复查窗口
+            pageGraceRef.current = null;
+          }
+          setQueueBusy(false);
+          return;
+        }
+        if (verdict === 'proceed') {
+          // gate 读到的状态已变（队首被接走或变成本文档同址条目）：本地 state 过期，
+          // 不设窗口也不登记——按最新状态裁决交给下游 dispatch（下个触发点重做）
+          setQueueBusy(false);
+          return;
+        }
+        // 'legacy'（提交页自己离页/不在岗/旧数据）与无响应（保守＝改动前行为）
         if (!pageRecheck) {
           if (pageGraceRef.current) clearTimeout(pageGraceRef.current);
           pageGraceRef.current = setTimeout(() => {

@@ -325,6 +325,10 @@ export interface QueueItem {
   source: 'panel' | 'quick';
   /** 提交时所在网页的 pageKey（去 hash 的 URL），用于「切到其他网页即暂停」 */
   pageKey: string;
+  /** 提交页的标签页 id（queue.op submit 由后台注入 sender.tab.id；扩展页等无标签上下文、
+   *  升级前的旧数据缺省）。R1/R2 的「提交页在岗」询问与 R3 归属转移都按这个标签身份判断，
+   *  不按网址——同网址的第二页刷新不能替提交页登记暂停 */
+  fromTabId?: number;
   /** 完整的用户消息（含 stamp；网页选段与追问在 quotes）——与立即发送写入的完全同形 */
   msg: ChatMessage;
   /** 整页提问时的页面正文记录（与 appendUserMessageWithPageSource 的 record 同口径） */
