@@ -1448,8 +1448,10 @@ const SHELL_CSS = `
   line-height: 1.7;
 }
 .quick-ask-quote-note { flex: none; margin: 0; font-size: var(--ps-font-caption); line-height: 1.7; color: var(--ps-text-secondary); }
-/* 追问输入框：.field 观感（暖边界、8px 圆角、13px），自动增高到 120px 后内部滚动 */
-.quick-ask-row { flex: 1 1 auto; min-height: 0; display: flex; gap: var(--ps-space-2); align-items: flex-end; }
+/* 追问输入框：.field 观感（暖边界、8px 圆角、13px），自动增高到 120px 后内部滚动；
+   行内 overflow:hidden 兜底——限高容器里输入框高度由脚本压回行内可用空间，
+   任何情况下不越过行边界（不遮引用行、不越出容器） */
+.quick-ask-row { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; gap: var(--ps-space-2); align-items: flex-end; }
 .quick-ask-input {
   flex: 1 1 auto;
   min-width: 0;

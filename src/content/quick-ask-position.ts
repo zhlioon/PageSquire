@@ -2,9 +2,11 @@
 // Range 只作为 DOM 类型出现，运行时方法不触碰 document）。
 // placeQuickAsk：由选区行矩形（视口坐标）推导小窗坐标。规则：优先放选区末行下方
 // （左缘对齐末行左缘）；下方放不下且上方空间更大则放首行上方；两侧都放不下整窗时
-// 放空间大的一侧并限制 maxHeight（小窗内部滚动，可用空间≥120 时 maxHeight 不低于
-// 120，放不下时取可用高度）；被迫与行重叠（选区贴近对侧边缘/视口极矮）时取重叠
-// 面积小的一侧。左右夹紧在视口内（各留 8），顶/底不越出视口，窗口再矮也给合法坐标。
+// 放空间大的一侧（可用空间≥120 时 maxHeight 不低于 120，放不下时取可用高度）；被迫
+// 与行重叠（选区贴近对侧边缘/视口极矮）时取重叠面积小的一侧。maxHeight 统一为所选
+// 一侧的可用高度（盒体可长高的上限）：放得下的一侧给足空间，输入增高后由调用方以
+// 同一条规则重新定位（放不下就换侧/限高）；放上方时盒底贴选区上沿。左右夹紧在视口内
+// （各留 8），顶/底不越出视口，窗口再矮也给合法坐标。
 
 /** 网页选段信息（pageQuoteCandidate 的返回内容；PageQuoteButton 与 QuickAsk 共用） */
 export interface QuickAskCandidate {
@@ -44,7 +46,8 @@ export interface PlaceQuickAskInput {
 export interface PlaceQuickAskResult {
   left: number;
   top: number;
-  /** CSS max-height：两侧放不下整窗时限制盒高（内部滚动） */
+  /** CSS max-height：所选一侧的可用高度（盒体可长高的上限；两侧放不下时即该侧可用
+   *  高度，输入框在容器内部滚动）。不是放置时刻的实测高度。 */
   maxHeight: number;
   placement: 'below' | 'above';
 }
@@ -112,13 +115,15 @@ export function placeQuickAsk(input: PlaceQuickAskInput): PlaceQuickAskResult {
   const belowAvail = vh - margin - belowTop; // 下方可用高度（末行下沿到视口底边距）
   const aboveAvail = first.top - gap - margin; // 上方可用高度（视口顶边距到首行上沿）
 
-  // 1) 末行下方放得下整窗 → 下方（左缘对齐末行）
+  // 1) 末行下方放得下整窗 → 下方（左缘对齐末行）。maxHeight=下方可用高度：输入增高后
+  //    盒体可在该侧长到可用高度为止，再高由调用方以同一条规则重新定位
   if (belowAvail >= input.height) {
-    return { left: clampLeft(last.left), top: belowTop, maxHeight: input.height, placement: 'below' };
+    return { left: clampLeft(last.left), top: belowTop, maxHeight: belowAvail, placement: 'below' };
   }
-  // 2) 下方放不下、上方放得下且空间更大 → 首行上方（左缘对齐首行）
+  // 2) 下方放不下、上方放得下且空间更大 → 首行上方（左缘对齐首行），盒底贴选区上沿；
+  //    maxHeight=上方可用高度（含义同上）
   if (aboveAvail >= input.height && aboveAvail > belowAvail) {
-    return { left: clampLeft(first.left), top: first.top - gap - input.height, maxHeight: input.height, placement: 'above' };
+    return { left: clampLeft(first.left), top: first.top - gap - input.height, maxHeight: aboveAvail, placement: 'above' };
   }
 
   // 3) 两侧都放不下整窗：放空间大的一侧（同大取下方），maxHeight = 该侧可用高度
@@ -126,11 +131,11 @@ export function placeQuickAsk(input: PlaceQuickAskInput): PlaceQuickAskResult {
   //   保证限制高度后的盒体完整落在该侧空隙里（顶点不越出视口）
   if (Math.max(belowAvail, aboveAvail) >= QUICK_ASK_MIN_BOX_H) {
     const below = belowAvail >= aboveAvail;
-    const renderedH = Math.min(input.height, below ? belowAvail : aboveAvail);
+    const avail = below ? belowAvail : aboveAvail;
     return {
       left: clampLeft(below ? last.left : first.left),
-      top: below ? belowTop : first.top - gap - renderedH,
-      maxHeight: renderedH,
+      top: below ? belowTop : first.top - gap - avail,
+      maxHeight: avail,
       placement: below ? 'below' : 'above',
     };
   }

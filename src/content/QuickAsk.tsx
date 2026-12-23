@@ -116,6 +116,9 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
   const focusPendingRef = useRef(false);
   /** 上一次渲染时是否处于打开态（识别 null→sel 的呼出） */
   const wasOpenRef = useRef(false);
+  /** 小窗自然高度（输入框不被限高压缩时）：定位判断用自然高度——被限高压缩后的实测
+   *  高度恰好等于该侧可用高度，会让 placeQuickAsk 误判「放得下」而不换侧/不限高 */
+  const naturalHRef = useRef(0);
   /** 上一帧 pageUrl（变化即 reset；首帧不 reset） */
   const prevPageUrlRef = useRef<string | undefined>(undefined);
 
@@ -150,12 +153,27 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     setBlockedLocal(null);
   }
 
-  /** 追问输入框自动增高（上限 QA_INPUT_MAX_H，之后内部滚动） */
+  /** 追问输入框自动增高（上限 QA_INPUT_MAX_H，之后内部滚动）。容器被限高（两侧空间都
+   *  放不下，maxHeight=该侧可用高度）时，把显式高度压回输入行被 flex 挤压后的可用空间
+   *  ——输入框在容器内部滚动，不再向上溢出盖住引用行/越出容器。压缩前的自然高度记入
+   *  naturalHRef 供定位判断使用 */
   function autoSize() {
     const el = inputRef.current;
-    if (!el) return;
+    const box = boxRef.current;
+    if (!el || !box) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, QA_INPUT_MAX_H)}px`;
+    // 自然盒高：容器已限高时读到的 offsetHeight 是压缩值，临时解除限高量一次
+    // （定位判断要用「长高后的大小」，见 naturalHRef；同步读写不产生中间绘制）
+    const prevMaxH = box.style.maxHeight;
+    box.style.maxHeight = 'none';
+    naturalHRef.current = box.offsetHeight;
+    box.style.maxHeight = prevMaxH;
+    const row = el.parentElement;
+    if (!(row instanceof HTMLElement)) return;
+    const rowH = row.clientHeight; // 限高容器里输入行的实际可用高度（未限高时=内容高度）
+    const border = el.offsetHeight - el.clientHeight; // 上下边框合计（clientHeight 不含边框）
+    if (rowH > 0 && el.offsetHeight > rowH) el.style.height = `${Math.max(rowH - border, 0)}px`;
   }
 
   /** 滚动/缩放后重定位：Range 还活着 → 用实时行矩形；选区已从文档移除/滚出视口 →
@@ -165,7 +183,7 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     const box = boxRef.current;
     if (!s || !box) return;
     const viewport = { width: window.innerWidth, height: window.innerHeight };
-    const measured = box.offsetHeight || 160;
+    const measured = naturalHRef.current || box.offsetHeight || 160; // 定位判断用自然高度（见 naturalHRef）
     const rp = repositionQuickAsk({ range: s.range, lastRects: s.rects, viewport, height: measured });
     if (rp) {
       s.rects = rp.rects; // 回存实际行矩形，Range 失效后仍可回退定位
@@ -274,14 +292,15 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
   if (typeof handleRef === 'function') handleRef(handle);
   else if (handleRef) handleRef.current = handle;
 
-  // 打开/切换：定位（渲染后实测高度）。聚焦放到定位结果落地之后——visibility:hidden
-  // 的元素不可聚焦，先定位再聚焦（仍不等动画结束即可输入）
+  // 打开/切换：先按当前内容压好输入框高度，再定位（渲染后实测高度）。聚焦放到定位
+  // 结果落地之后——visibility:hidden 的元素不可聚焦，先定位再聚焦（仍不等动画结束即可输入）
   useLayoutEffect(() => {
     if (!sel) {
       wasOpenRef.current = false;
       return;
     }
     wasOpenRef.current = true;
+    autoSize();
     reposition();
   }, [sel]);
 
@@ -304,6 +323,12 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
       ],
       { duration: OPEN_ANIM_MS, easing: 'ease-out' },
     );
+  }, [pos]);
+
+  // 定位结果变化（换侧/限高改变容器可用高度）后再压一次输入框高度：换到空间更大的
+  // 一侧时解除内部滚动，限高时按新上限收缩（幂等，直接改样式不触发渲染）
+  useLayoutEffect(() => {
+    if (pos) autoSize();
   }, [pos]);
 
   // 打开期间：页面滚动（捕获、passive）与窗口缩放跟随重定位；Esc 在 document 捕获阶段
@@ -329,8 +354,13 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     };
   }, [openNow]);
 
-  // 输入内容变化后重算输入框高度
-  useEffect(autoSize, [value]);
+  // 输入内容变化后：先重算输入框高度，再以新的实测高度重新走一遍定位（同一条规则：
+  // 放得下留在当前侧、必要时换侧、两侧放不下限高）——小窗随内容长高且不越界。
+  // 用 layout effect：高度与定位都在绘制前落定，不闪出「盖住引用行」的中间帧
+  useLayoutEffect(() => {
+    autoSize();
+    reposition();
+  }, [value]);
 
   // 点网页其他区域收起（捕获阶段 pointerdown；路径含小窗自身或 .launcher 不收起——
   // 主图标上的按下留给主图标自己的处理，窗口 blur 不关闭）。关闭后草稿保留。
