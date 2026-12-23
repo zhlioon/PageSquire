@@ -119,6 +119,9 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
   /** 小窗自然高度（输入框不被限高压缩时）：定位判断用自然高度——被限高压缩后的实测
    *  高度恰好等于该侧可用高度，会让 placeQuickAsk 误判「放得下」而不换侧/不限高 */
   const naturalHRef = useRef(0);
+  /** 提交开始那一刻的盒体矩形：提交期间 busy 提示行闪现会使容器长高/重定位，
+   *  收起残影按用户按下发送时的盒体起播，不起播位置跳动 */
+  const submitStartRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
   /** 上一帧 pageUrl（变化即 reset；首帧不 reset） */
   const prevPageUrlRef = useRef<string | undefined>(undefined);
 
@@ -215,7 +218,10 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     setSticky(null);
     setBlockedLocal(null);
     if (!box || propsRef.current.panelVisible || !launcher || reduceMotion()) return;
-    const r = box.getBoundingClientRect();
+    // 残影按提交开始那一刻的盒体起播（doSubmit 开头快照）：提交期间 busy 提示行闪现
+    // 会使容器长高/重定位，用户心智里小窗还在按下发送时的位置
+    const r = submitStartRectRef.current ?? box.getBoundingClientRect();
+    submitStartRectRef.current = null;
     if (!r.width || !r.height) return;
     const lr = launcher.getBoundingClientRect();
     setGhost({
@@ -234,6 +240,8 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     if (!s || submittingRef.current) return; // submittingRef 同步防重复（含渲染前的连续 Enter）
     const question = valueRef.current;
     if (!question.trim() || propsRef.current.modelBlocked) return;
+    const boxNow = boxRef.current;
+    submitStartRectRef.current = boxNow ? boxNow.getBoundingClientRect() : null; // 视口坐标（残影 left/top 同基准）
     submittingRef.current = true;
     setSubmitting(true);
     setSticky(null);
@@ -425,6 +433,15 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
   const oversize = !!sel && sel.text.length > STAMP_TEXT_LIMIT;
   const hintMode: 'blocked' | 'error' | 'full' | 'busy' | null =
     blocked ? 'blocked' : sticky?.kind === 'error' ? 'error' : sticky?.kind === 'full' ? 'full' : props.busy ? 'busy' : null;
+
+  // 提示行出现/消失（提交失败、队列满、busy、模型引导——含打开之后才出现的情形）改变
+  // 小窗自然高度：与输入变化同样重压高度并重新落位——放上方时盒底仍贴选区上沿、
+  // 放下方贴近视口底边时换侧/限高；否则多出的提示行把小窗往下顶、盖住选段
+  useLayoutEffect(() => {
+    if (!pos) return;
+    autoSize();
+    reposition();
+  }, [hintMode]);
 
   return (
     <>
