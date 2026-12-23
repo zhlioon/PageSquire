@@ -1675,9 +1675,13 @@ export function App({ setHostPos, drainPending }: Props) {
   }, []);
 
   // 首次会话加载完成或活动会话切换（含空白新鲜态）时自动加载对应会话草稿；
-  // 已由 onSwitch / onNewChat / locateTaskCard / send 显式同步过 lastLoadedDraftSidRef 时自动跳过，避免重复读取
+  // 已由 onSwitch / onNewChat / locateTaskCard / send 显式同步过 lastLoadedDraftSidRef 时自动跳过，避免重复读取。
+  // 发送在途（sendingRef）期间也让位：submitQuestionInner 建会话会写全局 active 指针，共享会话下
+  // 本页随存储事件在发送的 await 窗口内就切到新会话——此刻草稿归属由发送路径全权管理（空白首建
+  // 由其迁移改挂，失败则保持原作用域），自动加载若抢先 resetBeforeLoad 会清空输入区、并把
+  // activeDraftSidRef 切走令迁移守卫失效（R2 缺陷 1：空白态小窗首问在共享模式下必现）
   useEffect(() => {
-    if (!sessionsReady) return;
+    if (!sessionsReady || sendingRef.current) return;
     const targetSid = draftSidOf(activeRef.current);
     if (lastLoadedDraftSidRef.current === targetSid) return;
     void loadDraftForSession(activeRef.current, { resetBeforeLoad: lastLoadedDraftSidRef.current !== null });
