@@ -38,7 +38,9 @@ try {
   const p = await openQueuePage(ctx, mock.origin() + '/');
   const consoleLogs = [];
   p.on('console', (m) => {
-    if (m.text().includes('[ps-race]')) consoleLogs.push(m.text().slice(0, 120));
+    // 失败现场记录（外部首跑 race-newchat 第 3 轮失败过一次、未能复现）：收集页面 console
+    // 里 [ps 开头的全部日志（含产品侧 [ps-debug] 等），失败分支随现场一并输出
+    if (m.text().includes('[ps')) consoleLogs.push(m.text().slice(0, 200));
   });
 
   const state = async () =>
@@ -59,6 +61,49 @@ try {
     });
   const sessionOf = async (sid) =>
     ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id], sid);
+
+  // 失败现场记录（只加诊断，不改断言与通过条件）：外部首跑 race-newchat 第 3 轮失败过一次
+  //（.tmp/recheck-c0c71f8-qa/chat-queue-race-e2e.log），主控与后续复跑均未再现——失败那一刻
+  // 把完整现场一次抓全，供事后定位：全部会话记录（id/标题/每条消息角色与前 20 字/incomplete/
+  // error 标记）、ps.activeSessionId、本页绑定（sessionStorage 镜像的 sids）、全部队列键、
+  // 面板状态（空白/有会话/是否在生成/输入框内容）、页面 console 里 [ps 开头的日志。
+  async function captureFailureScene() {
+    const scene = await Promise.all([
+      ctrl.evaluate(async () => {
+        const brief = (s) => s && {
+          id: s.id,
+          title: s.title ?? '',
+          messages: (s.messages ?? []).map((m) => [m.role, String(m.content ?? '').slice(0, 20), m.incomplete ?? '', m.error ? 'error' : '']),
+        };
+        const all = await chrome.storage.local.get(null);
+        const sessions = Object.keys(all).filter((k) => k.startsWith('ps.s.')).map((k) => brief(all[k]));
+        const queues = Object.keys(all).filter((k) => k.startsWith('ps.q.')).map((k) => [k, all[k]]);
+        return {
+          activeSessionId: (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'] ?? '',
+          sessions,
+          queues,
+        };
+      }),
+      p.evaluate(() => {
+        const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+        let mirror = null;
+        try { mirror = JSON.parse(sessionStorage.getItem('__pagesquire_ui__') ?? 'null'); } catch { mirror = 'unparsable'; }
+        return {
+          mirror,
+          panel: {
+            empty: !!root?.querySelector('[data-testid="ps-empty"]'),
+            stop: !!root?.querySelector('[data-testid="btn-stop"]'),
+            composer: root?.querySelector('[data-testid="ps-composer"]')?.value ?? null,
+          },
+        };
+      }).catch((e) => ({ pageError: String(e).slice(0, 120) })),
+    ]);
+    const entry = {
+      scene: { ...scene[0], ...scene[1] },
+      consolePs: consoleLogs.slice(-30),
+    };
+    console.log('SCENE: ' + JSON.stringify(entry));
+  }
 
   async function record(id, fn) {
     try {
@@ -122,7 +167,7 @@ try {
       const after2s = await state();
       if (after2s.sid !== st.sid || !after2s.empty) failures.push(`第${round}轮:2 秒内跳回旧会话`);
       if (failures.length) {
-        // 诊断：旧会话记录、队列状态、面板状态
+        // 诊断：旧会话记录、队列状态、面板状态；再抓一次完整失败现场（SCENE）
         const diag = await Promise.all([
           sessionOf(before.sid),
           ctrl.evaluate(async () => {
@@ -139,6 +184,7 @@ try {
           }),
         ]);
         console.log(`DIAG-NC-R${round}: oldMsgs=${JSON.stringify((diag[0]?.messages ?? []).map((m) => [m.role, (m.content ?? '').slice(0, 24), m.incomplete ?? '']))} q=${JSON.stringify(diag[1].q)} panel=${JSON.stringify(diag[2])}`);
+        await captureFailureScene().catch(() => {});
         break; // 一轮失败即停止后续轮次（状态已不可信）
       }
     }
@@ -187,7 +233,10 @@ try {
       await p.waitForTimeout(2000);
       const after2s = await state();
       if (after2s.sid !== st.sid) failures.push(`第${round}轮:2 秒内跳回(${st.sid}→${after2s.sid})`);
-      if (failures.length) break;
+      if (failures.length) {
+        await captureFailureScene().catch(() => {});
+        break;
+      }
     }
     assert.equal(failures.length, 0, failures.join('；') || '5/5 轮通过');
   });
