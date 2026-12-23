@@ -121,12 +121,15 @@ function collectPageEntries(messages: ChatMessage[], pageStore?: PageSourceMap):
       const base = record ?? page!;
       out.push({
         key,
-        title: base.title,
-        url: base.url,
+        // 存储里的记录按不可信输入对待（队列引擎的归一化只保证 key/text）：title/url 缺失
+        // 时兜底，不让下游的标题截断（.slice）因 undefined 抛错、炸掉整轮请求（退回修复 1
+        // 期间由主控探针的残缺 record 构造暴露）
+        title: base.title ?? '',
+        url: base.url ?? key,
         text: record?.text ?? page!.text,
         mode: record ? 'page' : page!.mode === 'failed' ? 'failed' : 'page',
-        chars: base.chars,
-        truncated: base.truncated,
+        chars: base.chars ?? (record?.text ?? page!.text ?? '').length,
+        truncated: base.truncated ?? false,
         lastUsedAt: page?.ts ?? record?.capturedAt ?? 0,
         long: (record?.text ?? page!.text).length > LONG_TEXT_THRESHOLD && (record ? true : page!.mode !== 'failed'),
         ...(record ? { pageSource: record } : {}),
