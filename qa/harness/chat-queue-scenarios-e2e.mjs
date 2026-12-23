@@ -655,8 +655,13 @@ try {
     await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
     await p1.goto(mock.origin() + '/y', { waitUntil: 'load' }); // 同一标签页整页导航
     await p1.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    await p1.waitForTimeout(1200); // 跨过挂载触发的 400ms 复查窗口
+    // 退回修复 4：A 还在生成时不登记 page 暂停（保持改动前时点）——
+    // 此时点「继续」不会被吞（没有暂停可清；A 结束后的自动接续是唯一裁判）
+    assert.deepEqual((await rawQOf())?.paused ?? [], [], 'A 生成期间不登记 page 暂停');
+    assert.equal(await p1.getByTestId('queue-resume').count(), 0, 'A 生成期间无「继续」按钮');
     // 放行 A（后台接管落盘）：落盘的存储事件触发新文档（提交页自己，网址已不符）接续判定
-    // → page 暂停。A 扣住期间没有存储事件、无人触发接续，暂停条本就不会出现（基线一致）
+    // → 此刻才登记 page 暂停（与改动前时点一致）
     mock.release(holdA);
     await waitUntil(async () => ((await rawQOf())?.paused ?? []).includes('page'), 20000);
     const q = await rawQOf();
@@ -1190,6 +1195,75 @@ try {
   });
   await item('item-60-takeover-race-3-tabs-5-rounds', async () => {
     for (let round = 1; round <= 5; round++) await raceTakeoverRound(`item-60 第${round}轮(3页)`, 3);
+  });
+
+  // ---- 条目 61（退回修复 3）：活标签页被 recoverOrphanTabs 式重复注入 content.js ----
+  // 浏览器启动时后台会对有 host 权限域的活标签页再注入 content.js——旧构建会产生第二个
+  // 活实例（两个调度者同 tabId，无限循环调模型）。修复后：content 引导入口按隔离世界标记
+  // 防重入 + recoverOrphanTabs 注入前先询问活实例。判据：隔离世界的实例标记（存实例 id）
+  // 注入前后不变（重复注入既不挂载也不注册监听），且队列行为正常无循环。
+  const readInstanceFlag = (url) =>
+    ctrl.evaluate(async (pattern) => {
+      const tabs = await chrome.tabs.query({ url: pattern });
+      const tab = tabs.find((t) => t.id != null);
+      if (!tab?.id) return 'no-tab';
+      const [res] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => (globalThis).__pagesquireContentActive__ ?? null,
+      });
+      return res?.result ?? null;
+    }, url + '*');
+
+  await item('item-61-reinject-content-single-instance', async () => {
+    await resetForQueueScenario(false);
+    const origin = mock.origin();
+    const p = await openQueuePage(ctx, origin + '/');
+    const idsBefore = new Set(await queryTabIds());
+    const holdIdx = mock.count() + 1;
+    mock.hold(holdIdx);
+    try {
+      await sendViaComposer(p, '重注A');
+      await waitForRequests(mock, holdIdx);
+      await sendViaComposer(p, '重注B');
+      await sendViaComposer(p, '重注C');
+      await waitUntil(async () => (await rawQOf())?.items?.length === 2, 8000);
+      const flagBefore = await readInstanceFlag(origin + '/');
+      assert.ok(typeof flagBefore === 'string' && flagBefore.startsWith('i_'), `注入前活实例标记=${flagBefore}`);
+      // 模拟浏览器启动的 recoverOrphanTabs：对活标签页再注入一次 content.js
+      const tabId = (await queryTabIds()).find((id) => !idsBefore.has(id));
+      assert.ok(tabId !== undefined, '拿到标签页 id');
+      const injectRes = await ctrl.evaluate(async (tid) => {
+        try {
+          await chrome.scripting.executeScript({ target: { tabId: tid }, files: ['content.js'] });
+          return 'injected';
+        } catch (e) {
+          return 'err:' + String(e).slice(0, 80);
+        }
+      }, tabId);
+      assert.equal(injectRes, 'injected', '重复注入执行成功（防重入在 content 入口内）');
+      await p.waitForTimeout(800);
+      const flagAfter = await readInstanceFlag(origin + '/');
+      assert.equal(flagAfter, flagBefore, `重复注入后标记不变（无第二实例）before=${flagBefore} after=${flagAfter}`);
+      // 队列照常：放行 A → B、C 自动依次发出；无循环（3 秒内请求不再增长）
+      mock.release(holdIdx);
+      await waitForRequests(mock, holdIdx + 2);
+      await waitQueueSettled();
+      assert.equal(mock.count(), holdIdx + 2, 'A→B→C 共 3 次请求');
+      const countAfter = mock.count();
+      await p.waitForTimeout(3000);
+      assert.equal(mock.count(), countAfter, '无循环（3 秒内无新请求）');
+      assert.deepEqual((await rawQOf())?.paused ?? [], [], '无暂停');
+      const sid = await sidOf();
+      const s = await ctrl.evaluate(async (id) => (await chrome.storage.local.get('ps.s.' + id))['ps.s.' + id], sid);
+      assert.equal(
+        s.messages.map((m) => m.role).join(','),
+        'user,assistant,user,assistant,user,assistant',
+        '会话 roles 为 user,assistant 重复 3 次',
+      );
+    } finally {
+      mock.release(holdIdx);
+      await p.close();
+    }
   });
 
   console.log('\n模型请求总数: ' + mock.count());

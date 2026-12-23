@@ -202,10 +202,16 @@ async function anyTabLoading(): Promise<boolean> {
   }
 }
 
-/** 扩展更新/重载后旧标签页恢复：content script 的 JS isolate 被浏览器终止，
- *  但其注入的浮窗 DOM 仍是僵尸（点击无反应）。对有 host 权限的域（B 站/本地测试页）
- *  重新注入 content.js——mount() 会移除僵尸宿主重建活浮窗（状态从 storage 恢复）。
+/** 浏览器启动/扩展重载后旧标签页恢复。两种场景要区分（退回修复 3）：
+ *  - 扩展重载/更新：content script 的 JS isolate 已失效，浮窗 DOM 是僵尸 → 必须注入重建；
+ *  - 浏览器启动（--restore-last-session）：恢复出来的标签页界面脚本是活的（同一文档、
+ *    同一隔离世界）→ 无条件再注入会产生第二个活实例（两个调度者无限循环调模型）。
+ *  因此注入前先向标签页发一次在岗询问（复用 queue.pageProbe，短超时）：有活实例应答 →
+ *  跳过；无应答（脚本失效/无界面/僵尸）→ 注入重建。content 引导入口另有隔离世界标记
+ *  防重入兜底（双保险）。
  *  无权限的域（靠 activeTab 动态注入的页面）由用户点图标时经 summonFloating 重新注入。 */
+const RECOVER_PROBE_TIMEOUT_MS = 500;
+
 async function recoverOrphanTabs(): Promise<void> {
   try {
     const tabs = await chrome.tabs.query({ url: ['*://*.bilibili.com/*', 'http://127.0.0.1/*'] });
@@ -213,6 +219,14 @@ async function recoverOrphanTabs(): Promise<void> {
       tabs.map(async (t) => {
         if (!t.id) return;
         try {
+          const alive = await Promise.race([
+            chrome.tabs
+              .sendMessage(t.id, { type: 'queue.pageProbe', sessionId: '', itemId: '' })
+              .then((r) => !!(r as { ok?: boolean } | undefined)?.ok)
+              .catch(() => false),
+            new Promise<boolean>((r) => setTimeout(() => r(false), RECOVER_PROBE_TIMEOUT_MS)),
+          ]);
+          if (alive) return; // 活实例在：不注入
           await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content.js'] });
         } catch { /* 页面不支持注入或已导航离开 */ }
       }),

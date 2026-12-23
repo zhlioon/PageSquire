@@ -102,7 +102,7 @@ function normalizeQueueInflight(raw: unknown): QueueInflight | undefined {
   if (!isNonEmptyString(f.itemId) || !isNonEmptyString(f.mid) || !isFiniteNumber(f.userTs)) return undefined;
   if (!isQueueSource(f.source) || !isFiniteNumber(f.at)) return undefined;
   if (f.tabId !== undefined && !isFiniteNumber(f.tabId)) return undefined;
-  // 续启认领（退回修复 1）：字段齐全才保留；非法整体剔除（inflight 本身不丢）
+  // 续启认领（退回修复 1/3）：字段齐全才保留；非法整体剔除（inflight 本身不丢）
   let claim: QueueInflight['claim'];
   const rawClaim = f.claim;
   if (rawClaim && typeof rawClaim === 'object' && isFiniteNumber(rawClaim.at) && isNonEmptyString(rawClaim.id)) {
@@ -110,6 +110,9 @@ function normalizeQueueInflight(raw: unknown): QueueInflight | undefined {
       at: rawClaim.at,
       id: rawClaim.id,
       ...(rawClaim.tabId !== undefined && isFiniteNumber(rawClaim.tabId) ? { tabId: rawClaim.tabId } : {}),
+      ...(rawClaim.instanceId !== undefined && isNonEmptyString(rawClaim.instanceId)
+        ? { instanceId: rawClaim.instanceId }
+        : {}),
     };
   }
   // spread 后显式剔除原 claim 字段：非法认领（含 null）不得以 null 形态残留
@@ -208,6 +211,12 @@ function sameClaim(a: QueueInflight['claim'], b: QueueInflight['claim']): boolea
   return !!a && !!b && a.id === b.id;
 }
 
+/** 调用方是否是认领方（退回修复 3：按调度者实例 id，不只按标签页——同一标签页里的
+ *  两个界面实例 tabId 相同，只按标签页互斥挡不住） */
+function isClaimedBy(instanceId: string | undefined, claim: QueueInflight['claim']): boolean {
+  return !!instanceId && !!claim && claim.instanceId === instanceId;
+}
+
 export type DispatchPrecheck =
   | { kind: 'paused' }
   | { kind: 'inflight'; running: boolean; foreign?: boolean }
@@ -230,6 +239,7 @@ export function dispatchPrecheck(
     runningMid?: string;
     tabId?: number;
     resume?: boolean;
+    instanceId?: string;
     nowTs: number;
     probeOutcome?: { mid: string; alive: boolean; claimAtFirstProbe?: QueueInflight['claim'] };
   },
@@ -239,19 +249,16 @@ export function dispatchPrecheck(
     const inflight = state.inflight;
     if (input.runningMid === inflight.mid) return { kind: 'inflight', running: true };
     const sameTab = inflight.tabId === undefined || inflight.tabId === input.tabId;
-    // 认领宽限（退回修复 1）：认领方自己（sameTab）与手动「继续」不受影响
-    if (
-      !sameTab &&
-      !input.resume &&
-      inflight.claim &&
-      input.nowTs - inflight.claim.at < CLAIM_GRACE_MS
-    ) {
+    const selfClaim = isClaimedBy(input.instanceId, inflight.claim);
+    // 认领宽限（退回修复 1/3）：认领方自己（按实例 id；sameTab 仅作非认领态的快路径）
+    // 与手动「继续」不受影响
+    if (!selfClaim && !input.resume && inflight.claim && input.nowTs - inflight.claim.at < CLAIM_GRACE_MS) {
       return { kind: 'inflight', running: false, foreign: true };
     }
     // R3：锁外询问的结果只对同一个 inflight.mid 生效——锁内按最新状态重新判定，
     // inflight 已被别的操作推进（收尾/接管/换条目）时忽略该结果
     if (input.probeOutcome && input.probeOutcome.mid === inflight.mid) {
-      // 接管复核（退回修复 1）：询问前后认领标记变了（别人抢先认领/换认领）→ 等对方
+      // 接管复核（退回修复 1）：询问前后认领标记变了（别人已抢先认领/换认领）→ 等对方
       if (!sameClaim(inflight.claim, input.probeOutcome.claimAtFirstProbe)) {
         return { kind: 'inflight', running: false, foreign: true };
       }
@@ -427,7 +434,7 @@ export interface QueueOpDeps {
 
 export type QueueOpPayload =
   | { op: 'submit'; sessionId: string; item: unknown; tabId?: number }
-  | { op: 'dispatch'; sessionId: string; tabId?: number; resume?: boolean }
+  | { op: 'dispatch'; sessionId: string; tabId?: number; resume?: boolean; instanceId?: string }
   | { op: 'cancel'; sessionId: string; itemId: unknown }
   | { op: 'pause'; sessionId: string; reason: unknown }
   | { op: 'resume'; sessionId: string }
@@ -464,7 +471,9 @@ export type QueueOpResult =
   | { ok: boolean; state: QueueState }
   | { state: QueueState }
   | { ok: true; state: QueueState; requeued: boolean }
-  | { verdict: 'proceed' | 'yield' | 'legacy' };
+  /** gate：running＝该会话有正在执行的模型请求（退回修复 4：pumpQueue 的 page 复查
+   *  借此守卫「在途项还在生成时不登记 page 暂停」） */
+  | { verdict: 'proceed' | 'yield' | 'legacy'; running: boolean };
 
 /** 读取队列状态的小工具（路由/诊断用）：读队列键 → readQueueState 归一化 */
 export async function getQueueState(sessionId: string): Promise<QueueState> {
@@ -612,7 +621,7 @@ async function gateOp(
       : {}),
     ...(deps.anyTabLoading ? { anyTabLoading: () => deps.anyTabLoading!() } : {}),
   };
-  return { verdict: await pageGateVerdict(input) };
+  return { verdict: await pageGateVerdict(input), running: deps.isRunning(payload.sessionId) };
 }
 
 /** submit：忙 → 入队（顺序追加，上限 QUEUE_MAX_ITEMS）；空闲 → 立即发送（一次原子 set：
@@ -694,19 +703,27 @@ async function dispatchOp(
   }
 }
 
-/** 续启认领落盘（退回修复 1）：在途项带上认领标记（谁、何时、随机 id），tabId 改记为
- *  认领方（接管方刷新后按同标签页快路径直通；「按网址判在岗」不受影响——网址匹配用的是
- *  邮戳 stamp 而非该字段的标签页）。收尾/退回清 inflight 时随整个对象消失 */
+/** 续启认领落盘（退回修复 1/3）：在途项带上认领标记（哪个调度者实例、何时、随机 id），
+ *  tabId 改记为认领方标签页（接管方刷新后按同标签页快路径直通；「按网址判在岗」不受
+ *  影响——网址匹配用的是邮戳 stamp 而非该字段的标签页）。互斥按「标签页 + 实例 id」：
+ *  同一标签页里的另一个实例 tabId 相同，认领的 instanceId 不同，同样受宽限与复核约束。
+ *  收尾/退回清 inflight 时随整个对象消失 */
 function claimedInflight(
   state: QueueState,
   inflight: QueueInflight,
   tabId: number | undefined,
+  instanceId: string | undefined,
   t: number,
 ): QueueState {
   const claimed: QueueInflight = {
     ...inflight,
     ...(tabId !== undefined ? { tabId } : {}),
-    claim: { ...(tabId !== undefined ? { tabId } : {}), at: t, id: uid('c_') },
+    claim: {
+      ...(tabId !== undefined ? { tabId } : {}),
+      ...(instanceId !== undefined ? { instanceId } : {}),
+      at: t,
+      id: uid('c_'),
+    },
   };
   return { ...state, inflight: claimed, updatedAt: t };
 }
@@ -717,9 +734,10 @@ async function writeResumeClaim(
   state: QueueState,
   inflight: QueueInflight,
   tabId: number | undefined,
+  instanceId: string | undefined,
   t: number,
 ): Promise<{ state: QueueState; inflight: QueueInflight }> {
-  const nextQueueState = claimedInflight(state, inflight, tabId, t);
+  const nextQueueState = claimedInflight(state, inflight, tabId, instanceId, t);
   await writeQueueState(sessionId, nextQueueState);
   const stored = nextQueueState.inflight;
   return { state: nextQueueState, inflight: stored ?? inflight };
@@ -741,6 +759,7 @@ async function dispatchOpOnce(
     runningMid: deps.runningMid(sessionId),
     tabId: payload.tabId,
     resume: payload.resume,
+    instanceId: payload.instanceId,
     nowTs: now(),
     probeOutcome: probe,
   });
@@ -759,9 +778,9 @@ async function dispatchOpOnce(
     if (verdict === 'placeholder') {
       const userMsg = findLastUserBeforeTail(s.messages, false);
       if (userMsg && userMsg.ts === inflight.userTs) {
-        // 占位仍在且其用户消息与在途项对得上：续跑（不新增消息）；认领落盘（退回修复 1：
-        // 同一在途项同一时间只有一个标签页拿到 started），单独一次 set 队列键
-        const claimed = await writeResumeClaim(sessionId, state, inflight, payload.tabId, now());
+        // 占位仍在且其用户消息与在途项对得上：续跑（不新增消息）；认领落盘（退回修复 1/3：
+        // 同一在途项同一时间只有一个调度者实例拿到 started），单独一次 set 队列键
+        const claimed = await writeResumeClaim(sessionId, state, inflight, payload.tabId, payload.instanceId, now());
         return {
           mode: 'started',
           resumed: true,
@@ -783,7 +802,7 @@ async function dispatchOpOnce(
           updatedAt: t,
         };
         const write = await sessionRecordWrite(next);
-        write[queueKey(sessionId)] = claimedInflight(state, inflight, payload.tabId, t);
+        write[queueKey(sessionId)] = claimedInflight(state, inflight, payload.tabId, payload.instanceId, t);
         await chrome.storage.local.set(write);
         const nextQueueState = readQueueState(write[queueKey(sessionId)]);
         return {

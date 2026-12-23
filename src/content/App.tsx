@@ -126,6 +126,7 @@ import {
   type BallAnchor,
   type ScrollMemo,
 } from './ui-layout';
+import { INSTANCE_ID } from './instance';
 import { isAtBottom, canClearUnread, latestAnswerSignature } from './unread-rules';
 import {
   RUNNING_STAGES,
@@ -2153,10 +2154,11 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // ---- 消息排队引擎：队列辅助（R2/R3/R4，import 锚点见文件头 chat-queue 引入处）----
 
-  /** queue.op 消息封装：断连/无响应一律回 undefined（调用方按「结果未明」处理） */
+  /** queue.op 消息封装：断连/无响应一律回 undefined（调用方按「结果未明」处理）。
+   *  载荷带本上下文的调度者实例 id（退回修复 3：续启认领按「标签页＋实例」互斥） */
   async function queueOp(payload: Record<string, unknown>): Promise<{ ok?: boolean; result?: QueueOpResult; message?: string } | undefined> {
     try {
-      return (await chrome.runtime.sendMessage({ type: 'queue.op', ...payload })) as
+      return (await chrome.runtime.sendMessage({ type: 'queue.op', instanceId: INSTANCE_ID, ...payload })) as
         | { ok?: boolean; result?: QueueOpResult; message?: string }
         | undefined;
     } catch {
@@ -2285,7 +2287,8 @@ export function App({ setHostPos, drainPending }: Props) {
       // 旁观页上一轮设下的窗口会到点误登记（Q1-a 的实际时序）
       if (!manual && state.items.length > 0 && pageKey() !== state.items[0]?.pageKey) {
         const gate = await queueOp({ op: 'gate', mode: 'dispatch', sessionId: sid, pageKey: pageKey() });
-        const verdict = (gate?.result as { verdict?: 'proceed' | 'yield' | 'legacy' } | undefined)?.verdict;
+        const g = gate?.result as { verdict?: 'proceed' | 'yield' | 'legacy'; running?: boolean } | undefined;
+        const verdict = g?.verdict;
         if (verdict === 'yield') {
           if (pageGraceRef.current) {
             clearTimeout(pageGraceRef.current); // 静默让位：撤掉早先设下的复查窗口
@@ -2307,6 +2310,12 @@ export function App({ setHostPos, drainPending }: Props) {
             pageGraceRef.current = null;
             void pumpQueue({ pageRecheck: true });
           }, 400);
+        } else if (g?.running === true) {
+          // 退回修复 4：在途项还在生成时不登记 page 暂停（保持改动前时点——等它结束后，
+          // 由收尾落盘的存储事件触发下一轮接续再登记）。此时点「继续」也不会被吞：
+          // 暂停还没登记，A 结束后的自动接续是唯一裁判；若在这里登记，用户对 A 生成期间
+          // 点的「继续」会被 A 结束后的重新登记抵消（得点两次）
+          setQueueBusy(false);
         } else {
           await pauseQueue('page');
           setQueueBusy(false);

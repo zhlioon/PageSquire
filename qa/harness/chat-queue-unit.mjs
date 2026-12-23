@@ -905,8 +905,14 @@ await record('T28-queue-op-gate-dispatch-integration', async () => {
   // 旁观页 + 提交页在岗（应答网址匹配）→ yield（①）
   const onDuty = { async probeTab(tabId, msg) { assert.equal(tabId, 11); assert.equal(msg.type, 'queue.pageProbe'); return { ok: true, pageKey: 'http://site/page' }; } };
   setLog = [];
-  assert.equal((await gateDispatch(onDuty)).verdict, 'yield');
+  const r1 = await gateDispatch(onDuty);
+  assert.equal(r1.verdict, 'yield');
+  assert.equal(r1.running, false, 'gate 返回 running（退回修复 4：page 复查守卫用）');
   assert.equal(setLog.length, 0, 'gate 只读不写');
+  // gate 的 running 反映运行登记：会话在跑 → running=true（排队场景的 gate 查询同源）
+  local[qkOf('s28')] = structuredClone(state);
+  const rRun = await gateDispatch({ ...deps({ runMid: 'run-z' }), ...onDuty });
+  assert.equal(rRun.running, true, '运行登记在跑 → running=true');
   // 旁观页 + 提交页不在岗（应答网址不匹配）+ 无②③注入 → legacy
   const offDuty = { async probeTab() { return { ok: true, pageKey: 'http://site/elsewhere' }; } };
   assert.equal((await gateDispatch(offDuty)).verdict, 'legacy');
@@ -1137,7 +1143,7 @@ await record('T36-claim-exclusive-and-grace', async () => {
   // ①两个调用方对同一在途项各走一遍「首次进锁 → 询问不在 → 二次进锁」：只有一个 started
   seedResumed('s36');
   let asked8 = 0;
-  const r8 = await op({ op: 'dispatch', sessionId: 's36', tabId: 8 }, {
+  const r8 = await op({ op: 'dispatch', sessionId: 's36', tabId: 8, instanceId: 'inst-a' }, {
     ...d,
     async probeOwner() { asked8 += 1; return undefined; },
   });
@@ -1147,19 +1153,20 @@ await record('T36-claim-exclusive-and-grace', async () => {
   const claim8 = local[qkOf('s36')].inflight.claim;
   assert.ok(claim8, '接管方认领已落盘');
   assert.equal(claim8.tabId, 8, '认领方＝接管方标签页');
+  assert.equal(claim8.instanceId, 'inst-a', '认领方＝接管方实例 id（退回修复 3）');
   assert.equal(local[qkOf('s36')].inflight.tabId, 8, 'inflight.tabId 改记接管方');
   // 同一标签页同时段第二个调用方……不同标签页 tab 9：认领宽限内直接 foreign（不询问）
   let asked9 = 0;
-  const r9 = await op({ op: 'dispatch', sessionId: 's36', tabId: 9 }, {
+  const r9 = await op({ op: 'dispatch', sessionId: 's36', tabId: 9, instanceId: 'inst-b' }, {
     ...d,
     async probeOwner() { asked9 += 1; return undefined; },
   });
   assert.deepEqual(r9, { mode: 'inflight', state: r9.state, running: false, foreign: true }, '宽限内其他标签页 → foreign');
   assert.equal(asked9, 0, '宽限内不询问');
   assert.equal(asked8, 1, '先到者询问一次');
-  // ③认领方自己再次 dispatch 不被宽限挡住：同 mid、不新增消息
+  // ③认领方自己（同标签页同实例）再次 dispatch 不被宽限挡住：同 mid、不新增消息
   setLog = [];
-  const r8again = await op({ op: 'dispatch', sessionId: 's36', tabId: 8 }, d);
+  const r8again = await op({ op: 'dispatch', sessionId: 's36', tabId: 8, instanceId: 'inst-a' }, d);
   assert.equal(r8again.mode, 'started');
   assert.equal(r8again.mid, 'm_ph');
   assert.equal(sessionOf('s36').messages.length, 2, '认领方重入不新增消息');
@@ -1167,7 +1174,7 @@ await record('T36-claim-exclusive-and-grace', async () => {
   local[qkOf('s36')].inflight.claim = { ...local[qkOf('s36')].inflight.claim, at: local[qkOf('s36')].inflight.claim.at - 6000 };
   const dSlow = deps();
   let asked9b = 0;
-  const r9b = await op({ op: 'dispatch', sessionId: 's36', tabId: 9 }, {
+  const r9b = await op({ op: 'dispatch', sessionId: 's36', tabId: 9, instanceId: 'inst-b' }, {
     ...dSlow,
     async probeOwner() { asked9b += 1; return undefined; },
   });
@@ -1175,8 +1182,36 @@ await record('T36-claim-exclusive-and-grace', async () => {
   assert.equal(asked9b, 1, '过期后走询问');
   // 宽限过期但运行登记在跑 → inflight/running（在宽限检查之前命中）
   const runningMid = local[qkOf('s36')].inflight.mid;
-  const r9c = await op({ op: 'dispatch', sessionId: 's36', tabId: 9 }, deps({ runMid: runningMid }));
+  const r9c = await op({ op: 'dispatch', sessionId: 's36', tabId: 9, instanceId: 'inst-b' }, deps({ runMid: runningMid }));
   assert.deepEqual(r9c, { mode: 'inflight', state: r9c.state, running: true });
+});
+
+await record('T42-same-tab-two-instances-mutex', async () => {
+  // 退回修复 3（纵深防御）：同一标签页里的两个调度者实例 tabId 相同——续启互斥按实例 id：
+  // 实例 A 接管认领后，同标签页实例 B 在宽限内 dispatch → foreign（不询问）；实例 A 自己
+  // 重入 → started；同标签页实例 B 的手动「继续」仍可绕过（用户显式操作优先）
+  const d = deps();
+  seedResumed('s42', { tabId: 5 }); // 在途项原属本标签页（同标签页双实例场景）
+  // 无认领时的同标签页快路径：两个实例同时首次 dispatch（tabId 相同）——实例 1 续启认领
+  const r1 = await op({ op: 'dispatch', sessionId: 's42', tabId: 5, instanceId: 'inst-1' }, d);
+  assert.equal(r1.mode, 'started', '无认领时同标签页快路径续启');
+  assert.equal(local[qkOf('s42')].inflight.claim.instanceId, 'inst-1', '认领记录实例 id');
+  // 实例 2（同 tabId=5）：宽限内 → foreign，不询问
+  let asked = 0;
+  const r2 = await op({ op: 'dispatch', sessionId: 's42', tabId: 5, instanceId: 'inst-2' }, {
+    ...d,
+    async probeOwner() { asked += 1; return undefined; },
+  });
+  assert.deepEqual(r2, { mode: 'inflight', state: r2.state, running: false, foreign: true }, '同标签页第二实例 → foreign');
+  assert.equal(asked, 0, '同标签页第二实例不询问');
+  // 实例 1 重入 → started
+  const r3 = await op({ op: 'dispatch', sessionId: 's42', tabId: 5, instanceId: 'inst-1' }, d);
+  assert.equal(r3.mode, 'started', '认领实例自己重入');
+  // 实例 2 手动「继续」→ 绕过宽限 → 续启 started（同 mid）
+  const r4 = await op({ op: 'dispatch', sessionId: 's42', tabId: 5, instanceId: 'inst-2', resume: true }, d);
+  assert.equal(r4.mode, 'started', '同标签页第二实例的手动「继续」不受宽限影响');
+  assert.equal(r4.mid, 'm_ph');
+  assert.equal(sessionOf('s42').messages.length, 2, '全程不新增消息');
 });
 
 await record('T37-claim-recheck-on-second-lock', async () => {

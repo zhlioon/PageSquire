@@ -1,25 +1,25 @@
 // 浮窗 bootstrap：Shadow DOM 挂载（样式与页面双向隔离）
 import { render } from 'preact';
 import { App } from './App';
+import { INSTANCE_ID } from './instance';
 import { FLOAT_CSS } from './styles';
 import { hostPosFromMirror } from './ui-layout';
 import { decideWheel } from './wheel-guard';
 
 const HOST_ID = '__pagesquire_host__';
 
-// 模块级消息监听：脚本一执行即可收消息。
-// 若放在组件 useEffect 里，动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态。
+// 模块级消息队列：动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态，
+// 引导期先入队、挂载后消化（只由唯一活实例注册与消费，见下方防重入）
 type UiCommand = { type: 'ui.show' | 'ui.toggle' | 'ui.newChat' } | { type: 'task.locate' | 'ui.openReview'; taskId?: string };
 const pendingCommands: UiCommand[] = [];
-chrome.runtime.onMessage.addListener((msg) => {
-  const m = msg as { type?: string; taskId?: string };
-  if (m?.type === 'ui.show' || m?.type === 'ui.toggle' || m?.type === 'ui.newChat') {
-    pendingCommands.push({ type: m.type });
-  } else if (m?.type === 'task.locate' || m?.type === 'ui.openReview') {
-    // task.locate=通知点击定位笔记卡片；ui.openReview 为旧消息兼容（App 消费端两者同路）
-    pendingCommands.push({ type: m.type, taskId: m.taskId });
-  }
-});
+
+// 一个文档只能有一个活的界面实例（退回修复 3）：content.js 是 IIFE，重复注入（如浏览器
+// 启动时 recoverOrphanTabs 对界面脚本仍活着的标签页再注入）会在同一隔离世界里再执行一遍
+// 本模块——检查隔离世界的全局标记，已有活实例时直接退出：不挂载、不注册任何监听（消息、
+// 快捷键、划选等全部只属于已有实例）。标记存本上下文的实例 id，供「无第二实例」判据。
+// 扩展重载/更新后旧脚本的隔离世界整体失效，新世界没有该标记 → 照常挂载（现有恢复流程不变）。
+const ACTIVE_INSTANCE_KEY = '__pagesquireContentActive__';
+const existingInstance = (globalThis as Record<string, unknown>)[ACTIVE_INSTANCE_KEY];
 
 function mount() {
   // 已存在旧宿主（扩展重载后的孤儿上下文）→ 移除重建，由本上下文接管
@@ -117,8 +117,22 @@ function mount() {
   render(<App setHostPos={setHostPos} drainPending={drainPending} />, container);
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', mount, { once: true });
-} else {
-  mount();
+if (!existingInstance) {
+  // 模块级消息监听：脚本一执行即可收消息。
+  // 若放在组件 useEffect 里，动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态。
+  chrome.runtime.onMessage.addListener((msg) => {
+    const m = msg as { type?: string; taskId?: string };
+    if (m?.type === 'ui.show' || m?.type === 'ui.toggle' || m?.type === 'ui.newChat') {
+      pendingCommands.push({ type: m.type });
+    } else if (m?.type === 'task.locate' || m?.type === 'ui.openReview') {
+      // task.locate=通知点击定位笔记卡片；ui.openReview 为旧消息兼容（App 消费端两者同路）
+      pendingCommands.push({ type: m.type, taskId: m.taskId });
+    }
+  });
+  (globalThis as Record<string, unknown>)[ACTIVE_INSTANCE_KEY] = INSTANCE_ID;
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mount, { once: true });
+  } else {
+    mount();
+  }
 }
