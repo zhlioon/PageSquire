@@ -526,7 +526,7 @@ export function App({ setHostPos, drainPending }: Props) {
   // 面板展开并确认该条目已在草稿清单后进入编辑态（编辑态渲染在 .composer-box 内，无需定位计算）。
   // initial 供快捷提问小窗转移时恢复追问输入框的光标与选区。
   const [pendingPageQuote, setPendingPageQuote] = useState<{
-    id: string; initial?: { caret?: number; select?: { start: number; end: number } };
+    id: string; initial?: { caret?: number; select?: { start: number; end: number; direction?: 'forward' | 'backward' | 'none' } };
   } | null>(null);
   useLayoutEffect(() => {
     if (!visible || !pendingPageQuote) return;
@@ -550,8 +550,9 @@ export function App({ setHostPos, drainPending }: Props) {
     return { id, existed: false };
   }
 
-  /** 进入引用编辑态（面板须已展开）；编辑态挂载后聚焦追问输入框并按 initial 恢复光标/选区。 */
-  function openQuoteEdit(id: string, initial?: { caret?: number; select?: { start: number; end: number } }): void {
+  /** 进入引用编辑态（面板须已展开）；编辑态挂载后聚焦追问输入框并按 initial 恢复光标/选区
+   *  （select.direction 为活动端方向——小窗转移来的反向选区照原方向恢复）。 */
+  function openQuoteEdit(id: string, initial?: { caret?: number; select?: { start: number; end: number; direction?: 'forward' | 'backward' | 'none' } }): void {
     setPlusOpen(false);
     setCmdForm(false);
     setQuoteEditor(initial ? { id, initial } : { id });

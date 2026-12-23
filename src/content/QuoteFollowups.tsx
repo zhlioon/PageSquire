@@ -398,7 +398,7 @@ export function SentQuoteFollowups({ quotes }: { quotes?: QuoteFollowup[] }) {
  *  点击 .composer-box 以外（onDismiss）退出且不强行移动焦点；消息区滚动不再关闭（无锚点可漂移）。 */
 export function QuoteEditor({ quote, initial, onQuestion, onClose, onDismiss }: {
   quote: QuoteFollowup;
-  initial?: { caret?: number; select?: { start: number; end: number } };
+  initial?: { caret?: number; select?: { start: number; end: number; direction?: 'forward' | 'backward' | 'none' } };
   onQuestion: (question: string) => void;
   onClose: () => void;
   onDismiss: () => void;
@@ -422,7 +422,8 @@ export function QuoteEditor({ quote, initial, onQuestion, onClose, onDismiss }: 
     if (initial?.select) {
       const start = clamp(initial.select.start);
       const end = clamp(initial.select.end);
-      el.setSelectionRange(Math.min(start, end), Math.max(start, end));
+      // 第三个参数保留活动端方向（小窗转移来的反向选区，Shift+方向键仍从原活动端延伸）
+      el.setSelectionRange(Math.min(start, end), Math.max(start, end), initial.select.direction);
     } else if (typeof initial?.caret === 'number') {
       const caret = clamp(initial.caret);
       el.setSelectionRange(caret, caret);

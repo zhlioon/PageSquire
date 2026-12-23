@@ -35,8 +35,9 @@ export interface QuickAskTakeover {
   sourcePage: { url: string; title: string };
   /** 追问输入框光标位置（按 selectionDirection 的焦点端） */
   caret: number;
-  /** 追问输入框内选区（无选中时 start === end === caret） */
-  select: { start: number; end: number };
+  /** 追问输入框内选区（无选中时 start === end === caret）；direction=活动端方向，
+   *  转移后按原方向恢复（反向选区扩选仍从原活动端延伸） */
+  select: { start: number; end: number; direction?: 'forward' | 'backward' | 'none' };
 }
 
 /** 经 ref 暴露给 App 的句柄 */
@@ -255,13 +256,14 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
       if (!s || !input) return null;
       const start = input.selectionStart ?? input.value.length;
       const end = input.selectionEnd ?? input.value.length;
-      const caret = input.selectionDirection === 'backward' ? start : end;
+      const direction = input.selectionDirection;
+      const caret = direction === 'backward' ? start : end;
       const takeover: QuickAskTakeover = {
         text: s.text,
         question: input.value,
         sourcePage: s.sourcePage,
         caret,
-        select: { start, end },
+        select: { start, end, direction },
       };
       drafts.clear(s.text);
       close();
