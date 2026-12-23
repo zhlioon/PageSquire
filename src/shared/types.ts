@@ -311,8 +311,10 @@ export interface SessionSubtitleSource {
 
 // ===================== 消息排队引擎（queue.op，architecture §2.1） =====================
 
-/** 队列暂停原因（paused 非空时后台 dispatch 一律拒绝；见暂停与恢复总表） */
-export type QueuePauseReason = 'stopped' | 'failed' | 'page' | 'refresh' | 'model' | 'session' | 'uncertain';
+/** 队列暂停原因（paused 非空时后台 dispatch 一律拒绝；见暂停与恢复总表）。
+ *  'refresh' 已移除（2026-12-24 用户决定：取消单纯刷新网页导致的暂停——提交时已存页面
+ *  快照，刷新后照提交时的内容继续；读到旧数据残留的 refresh 时直接丢弃） */
+export type QueuePauseReason = 'stopped' | 'failed' | 'page' | 'model' | 'session' | 'uncertain';
 
 /** 待发送队列条目（忙时入队；内容在提交时冻结，I6） */
 export interface QueueItem {

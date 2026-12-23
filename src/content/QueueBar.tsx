@@ -6,19 +6,18 @@
 import { Icon } from '../shared/ui/Icon';
 import type { QueueItem, QueuePauseReason, QueueState } from '../shared/types';
 
-/** 暂停原因文案（§5 固定口径） */
+/** 暂停原因文案（§5 固定口径；refresh 已随暂停机制取消移除） */
 const REASON_TEXT: Record<QueuePauseReason, string> = {
   stopped: '已停止，待发送的问题已暂停',
   failed: '上一条回答失败，待发送的问题已暂停',
   page: '已切换到其他网页，待发送的问题已暂停',
-  refresh: '网页已刷新，待发送的问题已暂停',
   model: '模型配置不可用，待发送的问题已暂停',
   session: '已切换会话，待发送的问题已暂停',
   uncertain: '上一条的执行结果未确认，待发送的问题已暂停',
 };
 
 /** 多个原因时的展示优先级（§5）：取第一条命中的原因 */
-const REASON_PRIORITY: QueuePauseReason[] = ['failed', 'uncertain', 'model', 'page', 'refresh', 'session', 'stopped'];
+const REASON_PRIORITY: QueuePauseReason[] = ['failed', 'uncertain', 'model', 'page', 'session', 'stopped'];
 
 /** 行摘要：无主问题取首条引用的追问，都没有则显示「引用提问」 */
 function itemSummary(item: QueueItem): string {

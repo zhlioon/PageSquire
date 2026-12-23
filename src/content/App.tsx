@@ -145,17 +145,9 @@ import {
 } from '../shared/shortcuts';
 import { Icon, Logo } from '../shared/ui/Icon';
 
-// 本文档生命周期标记（模块求值期一次性捕获；本文件仅被 content/index.tsx 引用，ESM 依赖
-// 先于引用方求值——此时 mount() 尚未移除旧实例宿主，捕获先于重注入的「移除重建」）：
-// - BOOT_HAD_HOST：脚本启动时宿主已存在 = 扩展重载/更新后对同一活文档的重注入接管；
-// - BOOT_NAV_TYPE：本文档的导航类型。reload/back_forward＝本标签页的旧文档被本文档替换
-//   （F5 刷新、历史恢复；浏览器重启恢复的标签页实测同为 back_forward）。
-// 两者合起来界定「队列遗留物是本页刷新留下的」；全新文档（navigate）首次挂载时，
-// 队列里的待发送项属于别的、还活着的页面（多标签同会话），不算刷新遗留（R2 缺陷 4）
-const BOOT_HAD_HOST = typeof document !== 'undefined' && !!document.getElementById('__pagesquire_host__');
-const BOOT_NAV_TYPE = (typeof performance !== 'undefined'
-  ? (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type
-  : undefined);
+// 本文档生命周期标记已随「取消单纯刷新导致的暂停」移除（2026-12-24 用户决定：
+// 刷新／浏览器重启恢复／扩展重载后的新文档不再登记 refresh 暂停，由文档挂载后的
+// 初始接续自动继续——见下方队列装载 effect 的 schedulePump）
 
 /** 已读取原文分段浏览的每页记录数（路C）：只渲染当前页，防上万条原文整段拼装卡顿 */
 const PAGEFULL_FEEDBACK_PAGE_SIZE = 200;
@@ -679,8 +671,6 @@ export function App({ setHostPos, drainPending }: Props) {
   const [queueBusy, setQueueBusy] = useState(false);
   const queueBusyRef = useRef(queueBusy);
   queueBusyRef.current = queueBusy;
-  /** 启动暂停标记（R4）：每个文档生命周期只做一次 pause('refresh') */
-  const refreshPausedRef = useRef(false);
   /** model 暂停的引导 toast 已弹标志（同一轮暂停只弹一次；恢复可用后复位） */
   const modelHintShownRef = useRef(false);
   /** 待发送条列表展开态（受控提升到 App：展开/收起改变 composer-wrap 高度，
@@ -1775,7 +1765,13 @@ export function App({ setHostPos, drainPending }: Props) {
     const key = queueKey(sid);
     void chrome.storage.local.get(key)
       .then((raw) => {
-        if (!cancelled) setQueue(readQueueState(raw[key]));
+        if (cancelled) return;
+        const state = readQueueState(raw[key]);
+        setQueue(state);
+        // 取消刷新暂停后的初始接续（R2）：文档挂载/会话切换后首次读到非空队列 → 触发一轮
+        // 自动接续。刷新／浏览器重启恢复／扩展重载后的新文档没有存储变化，这里是其自动
+        // 继续的入口；队列为空（绝大多数新文档）不调度，避免空跑
+        if (state.items.length > 0 || state.inflight) schedulePump();
       })
       .catch(() => undefined);
     return () => {
@@ -1804,49 +1800,10 @@ export function App({ setHostPos, drainPending }: Props) {
     });
   }, [sessionsReady, active?.id]);
 
-  // R4：启动后第一次拿到活动会话（sessionsReady 后）时，其队列非空（有待发送项或 inflight）
-  // 且是「刷新遗留」→ pause('refresh')：刷新/整页导航后不自动接续，由用户手动「继续」。
-  // 刷新遗留的判定有两道（R2 缺陷 4 + Q1 修复）：第一道看本文档生命周期——本文档替换了同
-  // 标签页的旧文档（导航类型 reload/back_forward，含浏览器重启恢复的标签页——实测同为
-  // back_forward），或本文档是重注入接管（脚本启动时宿主已存在＝扩展重载/更新）；全新文档
-  // （navigate）首次挂载不登记。第二道看提交页归属（Q1：旁观页自己刷新/恢复/被重注入时，
-  // 导航类型同样是 reload/back_forward，不能替整个会话登记）——经后台 gate 按队列条目的
-  // 提交页标签身份（fromTabId）判定，见下方 gate 调用处的分支说明。
-  // 每个文档生命周期只做一次——一次性标记在首次运行即消耗：本页首个会话若由自身发送创建
-  // （挂载时 active 为空的新标签页），其队列是启动之后才产生的，不该被误登记 refresh
-  // （否则刚入队的新消息会被挡住）
-  useEffect(() => {
-    if (!sessionsReady || refreshPausedRef.current) return;
-    refreshPausedRef.current = true;
-    const sid = active?.id;
-    if (!sid) return;
-    // 导航条目缺失的未知环境保守按旧行为处理（暂停＝不丢用户输入的兜底方向）
-    const refreshLeftover = BOOT_HAD_HOST
-      || BOOT_NAV_TYPE === 'reload'
-      || BOOT_NAV_TYPE === 'back_forward'
-      || BOOT_NAV_TYPE === undefined;
-    if (!refreshLeftover) return;
-    void (async () => {
-      try {
-        const q = await readQueueOf(sid);
-        // 只看有待发送项：inflight 可能属于另一标签页仍在生成的活请求（多标签同会话，
-        // 条目 35）——那不是启动遗留物，误登记 refresh 会把新入队的消息挡住。inflight
-        // 的恢复由 dispatch 的续启核对与手动「继续」覆盖（含 SW 重启后的死 inflight）
-        if (q.items.length > 0) {
-          // Q1 修复（R2）：导航类型判定通过后还要过一道提交页归属 gate——本文档是提交页
-          // （同标签页刷新/恢复/重注入）→ 照旧登记；提交页在岗 → 旁观页的刷新/恢复/重注入
-          // 不替整个会话登记；提交页不在岗且本文档同址 → 照旧登记（回同址的兜底，不丢
-          // 用户输入）；其余（旁观页且提交页死了）→ 不登记。gate 无响应（结果未明）→
-          // 保守按改动前行为登记
-          const gate = await queueOp({ op: 'gate', mode: 'refresh', sessionId: sid, pageKey: pageKey() });
-          const verdict = (gate?.result as { verdict?: 'register' | 'skip' } | undefined)?.verdict;
-          if (verdict === 'skip') return;
-          await chrome.runtime.sendMessage({ type: 'queue.op', op: 'pause', sessionId: sid, reason: 'refresh' }).catch(() => undefined);
-          await refreshQueueState(sid);
-        }
-      } catch { /* ignore */ }
-    })();
-  }, [sessionsReady, active?.id]);
+  // 「取消单纯刷新导致的暂停」（2026-12-24 用户决定）：启动时的 refresh 暂停登记已删除。
+  // 刷新／浏览器重启恢复／扩展重载后的新文档从这里接上：装载到非空队列（有待发送项或
+  // inflight）→ schedulePump() 走现有自动接续（gate 的 dispatch 判定按 R4 ①②③④在
+  // pumpQueue 内完成，无需导航类型与提交页身份的启动判定）
 
   async function refreshSessions(followActive: boolean) {
     const list = await listSessions();

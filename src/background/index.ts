@@ -134,14 +134,18 @@ async function bootstrap(): Promise<void> {
   await sweepActionPopups();
 }
 
-/** 提交页在岗询问超时（R1/R2「冻结/休眠的提交页」兜底）。应答方（App.tsx 的
+/** 提交页在岗询问超时（「冻结/休眠的提交页」兜底）。应答方（App.tsx 的
  *  queue.pageProbe 监听）同步 sendResponse（只读 location.href），正常毫秒级；
  *  2s 只覆盖极端调度延迟，不把后台标签页里活着的提交页误判成不在岗 */
 const QUEUE_PROBE_TIMEOUT_MS = 2000;
 
-/** R1/R2 提交页在岗询问：向提交页标签页转发 queue.pageProbe，带回其应答。
+/** R4 gate 的②广播询问上限：应答方同步应答（毫秒级）；冻结标签页的 sendMessage 可能
+ *  挂起，整体由该上限兜底（gate 的③循环每轮重做②，预算计入其 5s 上限） */
+const QUEUE_BROADCAST_TIMEOUT_MS = 400;
+
+/** 在岗询问：向指定标签页转发 queue.pageProbe，带回其应答。
  *  标签页已关/无界面脚本在听 → sendMessage 立即失败（undefined＝不在岗）；
- *  冻结/休眠无应答 → 超时 undefined，调用方按「不在岗」处理（改动前兜底行为）。 */
+ *  冻结/休眠无应答 → 超时 undefined，调用方按「不在岗」处理。 */
 async function probeSubmitPageOnDuty(
   tabId: number,
   msg: { type: 'queue.pageProbe'; sessionId: string; itemId: string },
@@ -153,6 +157,48 @@ async function probeSubmitPageOnDuty(
     ]);
   } catch {
     return undefined;
+  }
+}
+
+/** R3 dispatch 接管的「原负责标签页是否还在」询问：对 inflight.tabId 发在岗询问。
+ *  语义同 probeSubmitPageOnDuty：不在/无应答/超时 → undefined，按接管处理。 */
+async function probeOwnerOnDuty(
+  sessionId: string,
+  inflight: { tabId?: number; itemId: string },
+): Promise<SubmitPageProbeResult> {
+  if (inflight.tabId === undefined) return undefined;
+  return probeSubmitPageOnDuty(inflight.tabId, { type: 'queue.pageProbe', sessionId, itemId: inflight.itemId });
+}
+
+/** R4 gate 的②广播：向所有标签页发在岗询问并收集应答。扩展页/浏览器内部页/僵尸面板
+ *  没有界面脚本在听 → sendMessage 立即失败按无应答（undefined）。 */
+async function broadcastPageProbe(
+  msg: { type: 'queue.pageProbe'; sessionId: string; itemId: string },
+): Promise<SubmitPageProbeResult[]> {
+  try {
+    const tabs = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
+    const ask = Promise.all(
+      tabs
+        .filter((t): t is chrome.tabs.Tab & { id: number } => typeof t.id === 'number')
+        .map((t) => chrome.tabs.sendMessage(t.id, msg).catch(() => undefined) as Promise<SubmitPageProbeResult>),
+    );
+    return await Promise.race([
+      ask,
+      new Promise<SubmitPageProbeResult[]>((resolve) => setTimeout(() => resolve([]), QUEUE_BROADCAST_TIMEOUT_MS)),
+    ]);
+  } catch {
+    return [];
+  }
+}
+
+/** R4 gate 的③标签页加载状态：无 tabs 权限拿不到普通网页 url，status 可读；
+ *  只要有任一标签页在加载就返回 true（gate 据此重做①②等它就绪）。 */
+async function anyTabLoading(): Promise<boolean> {
+  try {
+    const tabs = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
+    return tabs.some((t) => t.status === 'loading');
+  } catch {
+    return false;
   }
 }
 
@@ -655,15 +701,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       case 'queue.op': {
         // 消息排队引擎（queue.op submit/dispatch/cancel/pause/resume/resumeReason/gate）：
-        // 每个操作整体在会话锁内裁决（lib/chat-queue.ts；gate 只读，锁外）；运行登记从
-        // chat.ts 注入，tabId 取发起方标签页（提交页身份/续启归属判定；扩展页等无 tab
-        // 上下文为 undefined）
+        // 每个操作整体在会话锁内裁决（lib/chat-queue.ts；gate 只读、dispatch 的接管询问
+        // 在锁外）；运行登记从 chat.ts 注入，tabId 取发起方标签页（提交页身份/续启归属
+        // 判定；扩展页等无 tab 上下文为 undefined）
         try {
           const payload = msg as { sessionId?: string };
           if (!payload?.sessionId) throw new Error('缺少会话 ID');
           const result = await handleQueueOp(
             { ...(msg as Record<string, unknown>), tabId: _sender?.tab?.id } as Parameters<typeof handleQueueOp>[0],
-            { isRunning: (sid) => !!chatRunOf(sid), runningMid: (sid) => chatRunOf(sid)?.mid, probeTab: probeSubmitPageOnDuty },
+            {
+              isRunning: (sid) => !!chatRunOf(sid),
+              runningMid: (sid) => chatRunOf(sid)?.mid,
+              probeTab: probeSubmitPageOnDuty,
+              probeOwner: probeOwnerOnDuty,
+              probeAllTabs: broadcastPageProbe,
+              anyTabLoading,
+            },
           );
           sendResponse({ ok: true, result });
         } catch (e) {

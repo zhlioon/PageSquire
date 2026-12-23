@@ -27,7 +27,6 @@ export const QUEUE_PAUSE_REASONS: readonly QueuePauseReason[] = [
   'stopped',
   'failed',
   'page',
-  'refresh',
   'model',
   'session',
   'uncertain',
@@ -185,25 +184,34 @@ export function resumeReasonQueue(state: QueueState, reason: QueuePauseReason, n
 export type DispatchPrecheck =
   | { kind: 'paused' }
   | { kind: 'inflight'; running: boolean; foreign?: boolean }
+  | { kind: 'owner-probe'; inflight: QueueInflight }
   | { kind: 'busy' }
   | { kind: 'empty' }
   | { kind: 'resume-check'; inflight: QueueInflight }
   | { kind: 'submit' };
 
-/** 分发前置判定（纯）：paused 非空 → paused；有 inflight → 在跑（运行登记命中该 mid）/
- *  属于别的标签页且未带 resume → foreign；本标签页或带 resume → 续启核对（需锁内读会话末尾）；
+/** 分发前置判定（纯）：paused 非空 → paused；有 inflight → 在跑（运行登记命中该 mid）→
+ *  属于别的标签页且未带 resume → owner-probe（先向原负责标签页询问是否还在，R3；
+ *  上轮询问结果 probeOutcome 只对同一 mid 生效：alive → foreign 维持现状，dead → 续启核对）；
+ *  本标签页或带 resume → 续启核对（需锁内读会话末尾）；
  *  无 inflight → 运行登记在跑 → busy（如刷新前的接管生成）→ 空 → empty → 出队 items[0]。 */
 export function dispatchPrecheck(
   state: QueueState,
-  input: { runningMid?: string; tabId?: number; resume?: boolean },
+  input: { runningMid?: string; tabId?: number; resume?: boolean; probeOutcome?: { mid: string; alive: boolean } },
 ): DispatchPrecheck {
   if (state.paused.length > 0) return { kind: 'paused' };
   if (state.inflight) {
     const inflight = state.inflight;
     if (input.runningMid === inflight.mid) return { kind: 'inflight', running: true };
+    // R3：锁外询问的结果只对同一个 inflight.mid 生效——锁内按最新状态重新判定，
+    // inflight 已被别的操作推进（收尾/接管/换条目）时忽略该结果
+    if (input.probeOutcome && input.probeOutcome.mid === inflight.mid) {
+      if (input.probeOutcome.alive) return { kind: 'inflight', running: false, foreign: true };
+      return { kind: 'resume-check', inflight };
+    }
     const sameTab = inflight.tabId === undefined || inflight.tabId === input.tabId;
     if (sameTab || input.resume) return { kind: 'resume-check', inflight };
-    return { kind: 'inflight', running: false, foreign: true };
+    return { kind: 'owner-probe', inflight };
   }
   if (input.runningMid !== undefined) return { kind: 'busy' };
   if (state.items.length === 0) return { kind: 'empty' };
@@ -218,6 +226,15 @@ export function dispatchPrecheck(
 
 export type SubmitPageProbeResult = { ok?: boolean; pageKey?: string } | undefined;
 
+/** 等待注入的缺省实现（测试用 wait 参数覆盖以加速/计量） */
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** ③的单轮间隔与总上限（R7 延时） */
+const GATE_LOAD_POLL_MS = 400;
+const GATE_LOAD_WAIT_LIMIT_MS = 5000;
+
 export interface GateInput {
   /** 调用方（发起 gate 的文档所在标签页）；扩展页等无标签上下文为 undefined */
   callerTabId?: number;
@@ -225,48 +242,58 @@ export interface GateInput {
   callerPageKey?: string;
   /** 队首条目（调用方读到的最新状态；gate 只读，判定过期由下游 dispatch 的锁内裁决兜底） */
   first: QueueItem | undefined;
-  /** 提交页在岗询问（异步注入；缺省＝未知）。返回 true＝在岗（标签页存在且应答网址＝条目网址），
+  /** ①提交页在岗询问（异步注入；缺省＝未知）。返回 true＝在岗（标签页存在且应答网址＝条目网址），
    *  false＝不在岗，'unknown'＝询问不可用/超时 */
   submitterOnDuty: () => Promise<boolean | 'unknown'>;
+  /** ②广播询问（异步注入；缺省＝不可用）：向所有标签页发在岗询问后已按条目网址匹配，
+   *  true＝有活着的标签页报告在队首条目网址。无界面脚本在听的标签页（扩展页/内部页/
+   *  僵尸面板）立即失败按无应答处理 */
+  anyTabOnPage?: () => Promise<boolean>;
+  /** ③标签页加载状态（异步注入；缺省＝无加载）：chrome.tabs.query({}) 的 status 含 loading */
+  anyTabLoading?: () => Promise<boolean>;
+  /** ③的等待注入（测试用）：缺省 setTimeout */
+  wait?: (ms: number) => Promise<void>;
 }
 
-/** R1 自动接续前的网页比对（纯，异步仅因在岗询问注入）：
+/** R4 dispatch gate：自动接续前的在岗判定（纯，异步仅因询问/加载状态注入）。
+ *  ①按提交页标签身份询问 → 在岗 yield；②不在岗或问不到 → 广播所有标签页，有一个
+ *  活着的标签页报告「当前网址＝队首条目网址」→ yield；③仍没有且有标签页在加载 →
+ *  每 400ms 重做①②，最多 5 秒；④最终没有 → legacy（400ms 窗口后登记 page＋「继续」）。
  *  - 队首为空 → 'proceed'（调用方按空队列自行处理）；
- *  - 旧数据无提交页（R4）/调用方无标签上下文 → 'legacy'（改动前行为，不卡住）；
- *  - 调用方与队首同址（R5 分发权不变）→ 'proceed'；
- *  - 调用方是提交页（自己离页了）→ 'legacy'（照旧登记 page）；
- *  - 旁观页且提交页在岗 → 'yield'（静默让位，由提交页接着发）；
- *  - 旁观页且提交页不在岗/询问未知 → 'legacy'（兜底：复查后 page 暂停＋手动「继续」）。 */
+ *  - 调用方与队首同址（R5 分发权不变）→ 'proceed'（不询问）；
+ *  - 调用方无标签上下文（扩展页）→ 'legacy'（改动前行为，不卡住）；
+ *  - 旧数据（条目无提交页信息）同样走②③④（①跳过），不再一律 legacy。 */
 export async function pageGateVerdict(input: GateInput): Promise<'proceed' | 'yield' | 'legacy'> {
   const first = input.first;
   if (!first) return 'proceed';
-  if (first.fromTabId === undefined) return 'legacy'; // R4：旧数据按改动前行为
   if (input.callerTabId === undefined) return 'legacy'; // 无标签上下文：改动前行为
   if (input.callerPageKey !== undefined && input.callerPageKey === first.pageKey) return 'proceed'; // R5
-  if (first.fromTabId === input.callerTabId) return 'legacy'; // 提交页自己离页：照旧登记 page
-  const duty = await input.submitterOnDuty();
-  return duty === true ? 'yield' : 'legacy';
+  const broadcastOnPage = async (): Promise<boolean> => {
+    if (!input.anyTabOnPage) return false;
+    return await input.anyTabOnPage().catch(() => false);
+  };
+  const duty = async (): Promise<boolean> => (await input.submitterOnDuty()) === true;
+  // ①提交页标签身份（旧数据无 fromTabId：没有可问的身份，跳过①）
+  if (first.fromTabId !== undefined && (await duty())) return 'yield';
+  // ②广播
+  if (await broadcastOnPage()) return 'yield';
+  // ③有标签页在加载 → 每 400ms 重做①②，最多 5 秒（R7：只在「没停在队列网页上」
+  // 且「还有标签页在加载」时发生；加载结束立即退出）
+  let waited = 0;
+  while (input.anyTabLoading) {
+    if (!(await input.anyTabLoading().catch(() => false))) break;
+    if (waited >= GATE_LOAD_WAIT_LIMIT_MS) break;
+    await (input.wait ? input.wait(GATE_LOAD_POLL_MS) : sleepMs(GATE_LOAD_POLL_MS));
+    waited += GATE_LOAD_POLL_MS;
+    if (first.fromTabId !== undefined && (await duty())) return 'yield';
+    if (await broadcastOnPage()) return 'yield';
+  }
+  // ④最终没有：legacy（现有 400ms 窗口后登记 page＋手动「继续」兜底）
+  return 'legacy';
 }
 
-/** R2 启动时的刷新登记（纯，异步仅因在岗询问注入）。在现有「本文档是 reload/back_forward/
- *  重注入/导航类型未知」判定之外再加一道：
- *  - 队首为空 → 'skip'（启动效果本就只看有待发送项）；
- *  - 旧数据（R4）/无标签上下文 → 'register'（改动前行为）；
- *  - 本文档是提交页（提交页自己刷新/恢复/被重注入）→ 'register'（照旧）；
- *  - 提交页在岗 → 'skip'（旁观页刷新/恢复/被重注入，队列由提交页驱动）；
- *  - 提交页不在岗且本文档网址＝队首网址 → 'register'（回同址的兜底，不丢用户输入）；
- *  - 其余（旁观页且提交页死了）→ 'skip'。 */
-export async function refreshGateVerdict(input: GateInput): Promise<'register' | 'skip'> {
-  const first = input.first;
-  if (!first) return 'skip';
-  if (first.fromTabId === undefined) return 'register'; // R4
-  if (input.callerTabId === undefined) return 'register'; // 无标签上下文
-  if (first.fromTabId === input.callerTabId) return 'register'; // 提交页自己刷新
-  const duty = await input.submitterOnDuty();
-  if (duty === true) return 'skip'; // 提交页在岗
-  if (input.callerPageKey !== undefined && input.callerPageKey === first.pageKey) return 'register';
-  return 'skip';
-}
+// R2 启动时的刷新登记（refreshGateVerdict）已随「取消单纯刷新导致的暂停」删除
+//（2026-12-24 用户决定）；queue.op gate 的 mode 收窄为 'dispatch'。
 
 /** R3 提交页转移（纯）：某标签页成功分发一条（出队并发送）之后，其余同网址条目的提交页
  *  改记为该标签页（它已被证明停在该网页上并在驱动队列）；异址条目归属不动。
@@ -331,9 +358,18 @@ export interface QueueOpDeps {
   isRunning(sessionId: string): boolean;
   /** 运行登记里在跑请求的 mid（无在跑 → undefined） */
   runningMid(sessionId: string): string | undefined;
-  /** R1/R2 提交页在岗询问（background/index.ts 注入 chrome.tabs.sendMessage＋超时；
+  /** 提交页在岗询问（background/index.ts 注入 chrome.tabs.sendMessage＋超时；
    *  缺省＝询问不可用，判定按「未知」走保守分支）。应答 ok 且 pageKey＝条目网址才算在岗 */
   probeTab?(tabId: number, msg: { type: 'queue.pageProbe'; sessionId: string; itemId: string }): Promise<SubmitPageProbeResult>;
+  /** R3 原负责标签页询问（dispatch 接管判定）：向 inflight.tabId 发在岗询问（background
+   *  注入，沿用 2 秒超时）；缺省＝询问不可用（保守：不接管，维持现状等原负责页）。
+   *  应答 ok 且（在途项有邮戳网址时）pageKey＝邮戳去 hash → 原负责页还在 */
+  probeOwner?(sessionId: string, inflight: QueueInflight): Promise<SubmitPageProbeResult>;
+  /** R4 gate 的②广播询问：向所有标签页发在岗询问并收集应答（无界面脚本的标签页
+   *  立即失败按无应答）；缺省＝广播不可用（跳过②） */
+  probeAllTabs?(msg: { type: 'queue.pageProbe'; sessionId: string; itemId: string }): Promise<SubmitPageProbeResult[]>;
+  /** R4 gate 的③标签页加载状态：chrome.tabs.query({}) 的 status 含 loading；缺省＝无加载 */
+  anyTabLoading?(): Promise<boolean>;
   /** 时钟注入（测试用）；缺省 Date.now */
   now?: () => number;
 }
@@ -346,7 +382,7 @@ export type QueueOpPayload =
   | { op: 'resume'; sessionId: string }
   | { op: 'resumeReason'; sessionId: string; reason: unknown }
   | { op: 'requeue'; sessionId: string; item?: unknown }
-  | { op: 'gate'; sessionId: string; mode: 'dispatch' | 'refresh'; tabId?: number; pageKey?: string };
+  | { op: 'gate'; sessionId: string; mode: 'dispatch'; tabId?: number; pageKey?: string };
 
 export type SubmitQueueResult =
   | { mode: 'sent'; session: Session; mid: string; record?: PageSourceRecord }
@@ -358,7 +394,9 @@ export type DispatchQueueResult =
   | { mode: 'inflight'; state: QueueState; running: boolean; foreign?: boolean }
   | { mode: 'paused'; state: QueueState }
   | { mode: 'empty'; state: QueueState }
-  | { mode: 'busy'; state: QueueState };
+  | { mode: 'busy'; state: QueueState }
+  /** dispatch 内部中间态：锁外询问原负责标签页后再二次进锁，不会到达调用方 */
+  | { mode: 'owner-probe'; state: QueueState; inflight: QueueInflight };
 
 export type QueueOpResult =
   | SubmitQueueResult
@@ -366,7 +404,7 @@ export type QueueOpResult =
   | { ok: boolean; state: QueueState }
   | { state: QueueState }
   | { ok: true; state: QueueState; requeued: boolean }
-  | { verdict: 'proceed' | 'yield' | 'legacy' | 'register' | 'skip' };
+  | { verdict: 'proceed' | 'yield' | 'legacy' };
 
 /** 读取队列状态的小工具（路由/诊断用）：读队列键 → readQueueState 归一化 */
 export async function getQueueState(sessionId: string): Promise<QueueState> {
@@ -416,20 +454,20 @@ async function mergePagesWrite(
 }
 
 /** queue.op 统一入口：每个操作整体在 withSessionLock(sessionId) 内执行（§2.3）。
- *  例外：gate 只读且可能做最长 2s 的在岗询问，锁内执行会阻塞同会话 submit/dispatch——
- *  锁外直读；判定过期由下游 dispatch 在锁内按最新状态裁决兜底（I3 幂等）。
- *  会话不存在抛 Error('会话已不存在')；入参非法抛 Error，均由路由转 {ok:false, message}。 */
+ *  例外：gate 只读且可能做最长 5s 的在岗询问/等待；dispatch 自管锁——R3 的接管询问要在
+ *  锁外做（锁内执行会阻塞同会话 submit/dispatch，且同锁内不得再取锁），其每遍判定仍在
+ *  会话锁内、询问后二次进锁按最新状态裁决兜底（I3 幂等）。会话不存在抛
+ *  Error('会话已不存在')；入参非法抛 Error，均由路由转 {ok:false, message}。 */
 export async function handleQueueOp(payload: QueueOpPayload, deps: QueueOpDeps): Promise<QueueOpResult> {
   const sessionId = payload && isNonEmptyString(payload.sessionId) ? payload.sessionId : null;
   if (!sessionId) throw new Error('queue.op 缺少会话 ID');
   if (payload.op === 'gate') return gateOp(payload, deps);
+  if (payload.op === 'dispatch') return dispatchOp(sessionId, payload, deps, () => (deps.now ? deps.now() : Date.now()));
   const now = () => (deps.now ? deps.now() : Date.now());
   return withSessionLock(sessionId, async () => {
     switch (payload.op) {
       case 'submit':
         return submitOp(sessionId, payload, deps, now);
-      case 'dispatch':
-        return dispatchOp(sessionId, payload, deps, now);
       case 'cancel': {
         const itemId = payload.itemId;
         await requireSessionOrThrow(sessionId);
@@ -478,9 +516,8 @@ function requirePauseReason(raw: unknown): QueuePauseReason {
   return raw;
 }
 
-/** gate：R1/R2 的提交页归属判定（只读，锁外）。mode=dispatch → 'proceed'|'yield'|'legacy'；
- *  mode=refresh → 'register'|'skip'。会话/队列不存在按 proceed/skip（调用方后续 dispatch
- *  自然 empty，启动效果本就只看有待发送项）。 */
+/** gate：R4 的自动接续在岗判定（只读，锁外）→ 'proceed'|'yield'|'legacy'。
+ *  会话/队列不存在按 proceed（调用方后续 dispatch 自然 empty）。 */
 async function gateOp(
   payload: Extract<QueueOpPayload, { op: 'gate' }>,
   deps: QueueOpDeps,
@@ -501,9 +538,21 @@ async function gateOp(
       if (!res || res.ok !== true) return 'unknown';
       return res.pageKey === first.pageKey;
     },
+    ...(deps.probeAllTabs && first
+      ? {
+          anyTabOnPage: async () => {
+            const answers = await deps.probeAllTabs!({
+              type: 'queue.pageProbe',
+              sessionId: payload.sessionId,
+              itemId: first.id,
+            });
+            return answers.some((a) => !!a && a.ok === true && a.pageKey === first.pageKey);
+          },
+        }
+      : {}),
+    ...(deps.anyTabLoading ? { anyTabLoading: () => deps.anyTabLoading!() } : {}),
   };
-  const verdict = payload.mode === 'refresh' ? await refreshGateVerdict(input) : await pageGateVerdict(input);
-  return { verdict };
+  return { verdict: await pageGateVerdict(input) };
 }
 
 /** submit：忙 → 入队（顺序追加，上限 QUEUE_MAX_ITEMS）；空闲 → 立即发送（一次原子 set：
@@ -553,12 +602,43 @@ async function submitOp(
 }
 
 /** dispatch：paused → inflight/续启 → busy → empty → 出队 items[0]（FIFO）。
- *  出队与 submit 的发送路径同一原子写（I2）；续启核对见 sessionTailVerdict。 */
+ *  R3 接管：锁内 precheck 判出「在途项属于别的标签页、未在跑、未带 resume」→ 释放会话锁，
+ *  锁外向原负责标签页询问（沿用注入方 2s 上限），再二次进锁按最新状态裁决——询问结果只对
+ *  同一个 inflight.mid 生效（锁内可能已被收尾/接管推进）；最多询问一轮，第二轮再出现
+ *  owner-probe 保守返回 foreign（等下一个触发点重判）。接管走手动「继续」同一条路
+ *  （sessionTailVerdict）。出队与 submit 的发送路径同一原子写（I2）。 */
 async function dispatchOp(
   sessionId: string,
   payload: Extract<QueueOpPayload, { op: 'dispatch' }>,
   deps: QueueOpDeps,
   now: () => number,
+): Promise<DispatchQueueResult> {
+  let probe: { mid: string; alive: boolean } | undefined;
+  for (let round = 0; ; round++) {
+    const out = await withSessionLock(sessionId, () => dispatchOpOnce(sessionId, payload, deps, now, probe));
+    if (out.mode !== 'owner-probe') return out;
+    if (round > 0 || !deps.probeOwner) {
+      // 已问过一轮或无询问注入：保守维持现状（等原负责页或下一个触发点），不接管
+      return { mode: 'inflight', state: out.state, running: false, foreign: true };
+    }
+    const inflight = out.inflight;
+    const res = await deps.probeOwner(sessionId, inflight).catch(() => undefined);
+    // 应答 ok 且（在途项有邮戳网址时）pageKey＝邮戳去 hash → 原负责页还在；
+    // 标签页不存在/无应答/超时/网址对不上 → 不在（按手动「继续」的同一条路接管）
+    const stampUrl = inflight.stamp?.url;
+    const stampKey = stampUrl ? (stampUrl.split('#', 1)[0] ?? undefined) : undefined;
+    const alive = !!res && res.ok === true && (stampKey === undefined || res.pageKey === stampKey);
+    probe = { mid: inflight.mid, alive };
+  }
+}
+
+/** dispatch 的锁内单遍执行（外层 dispatchOp 负责 owner-probe 的锁外询问与二次进锁） */
+async function dispatchOpOnce(
+  sessionId: string,
+  payload: Extract<QueueOpPayload, { op: 'dispatch' }>,
+  deps: QueueOpDeps,
+  now: () => number,
+  probe: { mid: string; alive: boolean } | undefined,
 ): Promise<DispatchQueueResult> {
   const s = await requireSessionOrThrow(sessionId);
   let state = await getQueueState(sessionId);
@@ -568,10 +648,15 @@ async function dispatchOp(
     runningMid: deps.runningMid(sessionId),
     tabId: payload.tabId,
     resume: payload.resume,
+    probeOutcome: probe,
   });
   if (pre.kind === 'paused') return { mode: 'paused', state };
   if (pre.kind === 'inflight') {
     return { mode: 'inflight', state, running: pre.running, ...(pre.foreign ? { foreign: true } : {}) };
+  }
+  if (pre.kind === 'owner-probe') {
+    // R3：在途项属于别的标签页且未在跑——交外层在锁外询问原负责标签页后二次进锁
+    return { mode: 'owner-probe', state, inflight: pre.inflight };
   }
   if (pre.kind === 'resume-check') {
     const inflight = pre.inflight;
