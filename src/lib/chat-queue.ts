@@ -251,8 +251,10 @@ export function dispatchPrecheck(
     const sameTab = inflight.tabId === undefined || inflight.tabId === input.tabId;
     const selfClaim = isClaimedBy(input.instanceId, inflight.claim);
     // 认领宽限（退回修复 1/3）：认领方自己（按实例 id；sameTab 仅作非认领态的快路径）
-    // 与手动「继续」不受影响
-    if (!selfClaim && !input.resume && inflight.claim && input.nowTs - inflight.claim.at < CLAIM_GRACE_MS) {
+    // 与手动「继续」不受影响。差值为负（系统时钟被往回调）按「已过宽限」处理——
+    // 否则别的调度者会被一直当成「认领方正在起流」而拿不到续启（收尾要求）
+    const claimDt = inflight.claim ? input.nowTs - inflight.claim.at : 0;
+    if (!selfClaim && !input.resume && inflight.claim && claimDt >= 0 && claimDt < CLAIM_GRACE_MS) {
       return { kind: 'inflight', running: false, foreign: true };
     }
     // R3：锁外询问的结果只对同一个 inflight.mid 生效——锁内按最新状态重新判定，
