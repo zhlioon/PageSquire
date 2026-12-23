@@ -401,6 +401,370 @@ try {
   await item('item-36-tab2-same-url-no-refresh-pause', () => twoTabNoRefreshPause('item-36', '/', ['同址A', '同址B']));
   await item('item-37-tab2-diff-url-no-refresh-pause', () => twoTabNoRefreshPause('item-37', '/other', ['异址A', '异址B']));
 
+  // ==================== 条目 40–48：外部复验退回 Q1——共享会话被另一个标签页误暂停 ====================
+  // 规则（任务书 §二 R1–R5）：自动接续的网页比对与启动刷新登记按「提交页标签身份」判定，
+  // 不能只比网址——旁观页（非提交页且网址不同）在提交页在岗时不得替整个会话登记 page/refresh
+  // 暂停（静默让位，由提交页接着发）；提交页不在岗时保持改动前的兜底（400ms 后 page 暂停 +
+  // 手动「继续」出口）。提交页身份 = queue.op submit 时的 sender.tab.id（条目 fromTabId）；
+  // 在岗 = 后台向该标签页发 queue.pageProbe、界面脚本应答当前 pageKey 且等于队首条目网址。
+
+  // 清场：关闭全部网页标签页（前序用例失败时遗留的页面会以同址页身份参与分发/登记，
+  // 污染后续用例）、放行全部扣住的响应，清会话/草稿/队列键；perTabMode=false 共享会话
+  //（true＝独立会话）
+  const resetForQueueScenario = async (perTabMode) => {
+    for (const pg of ctx.pages()) {
+      if (pg !== ctrl && !pg.isClosed()) await pg.close().catch(() => undefined);
+    }
+    for (let n = 1; n <= mock.count(); n++) mock.release(n);
+    await ctrl.evaluate(async (perTab) => {
+      const all = await chrome.storage.local.get(null);
+      const rm = Object.keys(all).filter((k) => k.startsWith('ps.s.') || k.startsWith('ps.d.') || k.startsWith('ps.q.'));
+      rm.push('ps.sessions', 'ps.activeSessionId');
+      await chrome.storage.local.remove(rm);
+      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: perTab } });
+    }, perTabMode);
+  };
+  const sidOf = async () =>
+    ctrl.evaluate(async () => (await chrome.storage.local.get('ps.activeSessionId'))['ps.activeSessionId'] ?? '');
+  // 读指定会话的队列原始状态（含条目的 fromTabId 等新字段，不经归一化裁剪）
+  const rawQOf = async () =>
+    ctrl.evaluate(async (sid) => (await chrome.storage.local.get('ps.q.' + sid))['ps.q.' + sid], await sidOf());
+  // 队列收尾干净：无待发送、无在途、无生成中请求
+  const waitQueueSettled = async (timeout = 20000) =>
+    waitUntil(async () => {
+      const st = await rawQOf();
+      return (!st || (st.items.length === 0 && !st.inflight)) && mock.inFlight() === 0;
+    }, timeout);
+  // inflight 指向 itemId 且由提交页（条目 fromTabId）所在标签页分发
+  const assertDispatchedBySubmitter = async (itemId, fromTabId, label) => {
+    await waitUntil(async () => (await rawQOf())?.inflight?.itemId === itemId, 8000);
+    const f = (await rawQOf()).inflight;
+    assert.ok(f.tabId !== undefined, `${label}：inflight.tabId 已登记（分发标签页身份）`);
+    assert.equal(f.tabId, fromTabId, `${label}：由提交页所在标签页分发`);
+  };
+
+  // ---- 场景 A（外部复验顺序 1）：三问排队，A 回答中开异址标签页再回原页 → 全程不暂停 ----
+  await item('item-40-q1a-bystander-keeps-queue-flowing', async () => {
+    await resetForQueueScenario(false);
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '排队A');
+    await waitForRequests(mock, holdA);
+    await sendViaComposer(p1, '排队B');
+    await sendViaComposer(p1, '排队C');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 2, 8000);
+    const q0 = await rawQOf();
+    const idB = q0.items[0].id;
+    const idC = q0.items[1].id;
+    const fromB = q0.items[0].fromTabId;
+    const fromC = q0.items[1].fromTabId;
+    assert.equal(fromB, fromC, 'B/C 由同一标签页（原页）提交');
+    assert.ok(fromB !== undefined, '条目已登记提交页标签身份');
+    assert.deepEqual(q0.paused, [], 'B/C 入队后无暂停');
+    mock.hold(holdA + 1); // 扣住 B，制造「B 生成期间」的观察窗口
+    // A 回答中打开不同网址的标签页二，再回到原页
+    const p2 = await openQueuePage(ctx, mock.origin() + '/tab2');
+    await p1.bringToFront();
+    await p1.waitForTimeout(1500);
+    assert.deepEqual((await rawQOf()).paused, [], '旁观页挂载后不登记任何暂停');
+    // 放行 A → B 发出；B 生成期间队列保持未暂停（原页正在生成，本来就不能发下一条）
+    mock.release(holdA);
+    await waitForRequests(mock, holdA + 1);
+    await assertDispatchedBySubmitter(idB, fromB, 'B');
+    await p1.waitForTimeout(1800);
+    assert.deepEqual((await rawQOf()).paused, [], 'B 生成期间队列保持未暂停');
+    // 放行 B → C 自动发出，仍由原页分发；C 的请求带 A、B 的回答
+    mock.release(holdA + 1);
+    await waitForRequests(mock, holdA + 2);
+    await assertDispatchedBySubmitter(idC, fromC, 'C');
+    await waitQueueSettled();
+    assert.equal(mock.count(), holdA + 2, 'A→B→C 共 3 次请求');
+    assert.ok(mock.requests[holdA + 1].body.includes('排队C'), '顺序 A→B→C');
+    assert.ok(
+      mock.requests[holdA + 1].body.includes(`回答${holdA}：`) && mock.requests[holdA + 1].body.includes(`回答${holdA + 1}：`),
+      'C 的请求带 A、B 的回答',
+    );
+    const bar1 = await barTextOf(p1);
+    const bar2 = await barTextOf(p2);
+    assert.ok(!bar1.includes('已切换') && !bar1.includes('网页已刷新'), `原页无暂停文案 bar1=${JSON.stringify(bar1)}`);
+    assert.ok(!bar2.includes('已切换') && !bar2.includes('网页已刷新'), `旁观页无暂停文案 bar2=${JSON.stringify(bar2)}`);
+    await p1.close();
+    await p2.close();
+  });
+
+  // ---- 场景 B（外部复验顺序 2）：A 回答中先开异址标签页二，回原页再提交 B → 不暂停 ----
+  await item('item-41-q1b-submit-after-bystander-opened', async () => {
+    await resetForQueueScenario(false);
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '回页A');
+    await waitForRequests(mock, holdA);
+    const p2 = await openQueuePage(ctx, mock.origin() + '/tab2'); // A 回答中先开异址页
+    await p1.bringToFront();
+    await p1.waitForTimeout(800);
+    await sendViaComposer(p1, '回页B'); // 回原页再提交 B
+    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+    const q0 = await rawQOf();
+    const idB = q0.items[0].id;
+    await p1.waitForTimeout(1700); // A 仍在生成（外部复验等待约 1.7 秒后放行）
+    assert.deepEqual((await rawQOf()).paused, [], '旁观页在场时回原页提交不被登记暂停');
+    mock.release(holdA);
+    await waitForRequests(mock, holdA + 1);
+    await assertDispatchedBySubmitter(idB, q0.items[0].fromTabId, 'B');
+    await waitQueueSettled();
+    assert.equal(mock.count(), holdA + 1, 'A 完成后 B 自动发（共 2 次请求）');
+    const bar1 = await barTextOf(p1);
+    assert.ok(!bar1.includes('已切换') && !bar1.includes('网页已刷新'), `原页无暂停文案 bar1=${JSON.stringify(bar1)}`);
+    await p1.close();
+    await p2.close();
+  });
+
+  // ---- 场景 C（外部复验顺序 3）：只刷新异址旁观页 → 不登记 refresh、不暂停 ----
+  await item('item-42-q1c-bystander-reload-no-refresh-pause', async () => {
+    await resetForQueueScenario(false);
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '旁观刷A');
+    await waitForRequests(mock, holdA);
+    await sendViaComposer(p1, '旁观刷B');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+    const p2 = await openQueuePage(ctx, mock.origin() + '/tab2'); // 开异址标签页后只刷新它
+    await p2.waitForTimeout(600);
+    await p2.reload({ waitUntil: 'load' });
+    await p2.getByTestId('ps-panel').waitFor({ timeout: 15000 });
+    await p1.bringToFront();
+    await p1.waitForTimeout(2000);
+    assert.deepEqual((await rawQOf()).paused, [], '只刷新异址旁观页不登记任何暂停');
+    mock.release(holdA);
+    await waitForRequests(mock, holdA + 1);
+    await waitQueueSettled();
+    assert.equal(mock.count(), holdA + 1, 'A 完成后 B 自动发（共 2 次请求）');
+    const bar1 = await barTextOf(p1);
+    const bar2 = await barTextOf(p2);
+    assert.ok(!bar1.includes('网页已刷新') && !bar2.includes('网页已刷新'), `两个标签页都不显示「网页已刷新」 bar1=${JSON.stringify(bar1)} bar2=${JSON.stringify(bar2)}`);
+    await p1.close();
+    await p2.close();
+  });
+
+  // ---- 场景 D（主控补充）：只刷新同址第二页（孪生页）→ 不登记 refresh（不能只比网址） ----
+  await item('item-43-q1d-twin-reload-no-refresh-pause', async () => {
+    await resetForQueueScenario(false);
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '同址刷A');
+    await waitForRequests(mock, holdA);
+    await sendViaComposer(p1, '同址刷B');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+    const p2 = await openQueuePage(ctx, mock.origin() + '/'); // 同网址（同址第二页）
+    await p2.waitForTimeout(600);
+    await p2.reload({ waitUntil: 'load' });
+    await p2.getByTestId('ps-panel').waitFor({ timeout: 15000 });
+    await p1.bringToFront();
+    await p1.waitForTimeout(2000);
+    assert.deepEqual((await rawQOf()).paused, [], '只刷新同址第二页不登记任何暂停');
+    mock.release(holdA);
+    await waitForRequests(mock, holdA + 1);
+    await waitQueueSettled();
+    assert.equal(mock.count(), holdA + 1, 'A 完成后 B 自动发（共 2 次请求）');
+    const bar1 = await barTextOf(p1);
+    const bar2 = await barTextOf(p2);
+    assert.ok(!bar1.includes('网页已刷新') && !bar2.includes('网页已刷新'), `两个标签页都不显示「网页已刷新」 bar1=${JSON.stringify(bar1)} bar2=${JSON.stringify(bar2)}`);
+    await p1.close();
+    await p2.close();
+  });
+
+  // ---- 场景 E：提交页被关、只剩异址旁观页 → 与改动前一致：page 暂停 + 手动「继续」出口 ----
+  await item('item-44-q1e-submit-page-closed-fallback', async () => {
+    await resetForQueueScenario(false);
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '关页A');
+    await waitForRequests(mock, holdA);
+    await sendViaComposer(p1, '关页B');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+    const p2 = await openQueuePage(ctx, mock.origin() + '/tab2');
+    await p2.waitForTimeout(600);
+    await p1.close(); // 提交页被关
+    mock.release(holdA); // 放行 A → 后台接管收尾落盘（关页续答语义）
+    await p2.getByTestId('queue-reason').waitFor({ timeout: 20000 });
+    await waitUntil(async () => (await p2.getByTestId('queue-resume').count()) === 1, 10000);
+    const q = await rawQOf();
+    assert.ok(q.paused.includes('page'), '提交页不在岗 → 兜底登记 page');
+    assert.ok((await p2.getByTestId('queue-reason').textContent()).includes('已切换到其他网页'), '文案与改动前一致');
+    assert.equal(mock.count(), holdA, '暂停期间不自动发送');
+    await p2.getByTestId('queue-resume').click();
+    await waitForRequests(mock, holdA + 1);
+    await waitQueueSettled();
+    assert.ok(mock.requests[holdA].body.includes('关页B'), '点「继续」后 B 发出（兜底出口保留）');
+    await p2.close();
+  });
+
+  // ---- 场景 G：提交页同一标签页整页导航到别的网址 → 与改动前一致：page 暂停（非 refresh） ----
+  await item('item-45-q1g-submit-page-full-nav', async () => {
+    await resetForQueueScenario(false);
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '整页A');
+    await waitForRequests(mock, holdA);
+    await sendViaComposer(p1, '整页B');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+    await p1.goto(mock.origin() + '/y', { waitUntil: 'load' }); // 同一标签页整页导航
+    await p1.getByTestId('ps-panel').waitFor({ timeout: 8000 });
+    // 放行 A（后台接管落盘）：落盘的存储事件触发新文档（提交页自己，网址已不符）接续判定
+    // → page 暂停。A 扣住期间没有存储事件、无人触发接续，暂停条本就不会出现（基线一致）
+    mock.release(holdA);
+    await waitUntil(async () => ((await rawQOf())?.paused ?? []).includes('page'), 20000);
+    const q = await rawQOf();
+    assert.ok(q.paused.includes('page'), '提交页整页离页 → page 暂停');
+    assert.ok(!q.paused.includes('refresh'), '整页导航不登记 refresh');
+    assert.equal(mock.count(), holdA, '暂停期间不自动发送');
+    assert.ok((await p1.getByTestId('queue-reason').textContent()).includes('已切换到其他网页'), '文案与改动前一致');
+    await p1.getByTestId('queue-resume').click();
+    await waitForRequests(mock, holdA + 1);
+    await waitQueueSettled();
+    assert.ok(mock.requests[holdA].body.includes('整页B'), '继续后 B 发出');
+    assert.ok(
+      mock.requests[holdA].body.includes('页面X专属正文标记') && !mock.requests[holdA].body.includes('页面Y专属正文标记'),
+      '继续后使用 X 的冻结快照，不串用 Y 的正文',
+    );
+    await p1.close();
+  });
+
+  // ---- 场景 K：两个标签页各自提问进同一会话队列 → B 由原页分发、C 由异址页分发 ----
+  await item('item-46-q1k-two-tabs-same-session-queue', async () => {
+    await resetForQueueScenario(false);
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '双页主A');
+    await waitForRequests(mock, holdA);
+    await sendViaComposer(p1, '双页主B');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+    const p2 = await openQueuePage(ctx, mock.origin() + '/y'); // 异址页（同一共享会话）
+    await p2.waitForTimeout(600);
+    await sendViaComposer(p2, '双页异C');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 2, 8000);
+    const q0 = await rawQOf();
+    const idB = q0.items[0].id;
+    const idC = q0.items[1].id;
+    assert.ok(q0.items[0].fromTabId !== q0.items[1].fromTabId, 'B/C 来自不同标签页');
+    assert.deepEqual(q0.paused, [], 'C 入队后无暂停');
+    mock.hold(holdA + 1); // 扣住 B
+    mock.release(holdA);
+    await waitForRequests(mock, holdA + 1);
+    await assertDispatchedBySubmitter(idB, q0.items[0].fromTabId, 'B');
+    await p1.waitForTimeout(1500);
+    assert.deepEqual((await rawQOf()).paused, [], 'B 生成期间队列保持未暂停');
+    mock.release(holdA + 1);
+    await waitForRequests(mock, holdA + 2);
+    await assertDispatchedBySubmitter(idC, q0.items[1].fromTabId, 'C');
+    await waitQueueSettled();
+    assert.equal(mock.count(), holdA + 2, 'A→B→C 共 3 次请求');
+    assert.ok(mock.requests[holdA + 1].body.includes('双页异C'), '顺序 A→B→C');
+    assert.ok(
+      mock.requests[holdA + 1].body.includes(`回答${holdA}：`) && mock.requests[holdA + 1].body.includes(`回答${holdA + 1}：`),
+      'C 的请求带 A、B 的回答',
+    );
+    const bar1 = await barTextOf(p1);
+    const bar2 = await barTextOf(p2);
+    assert.ok(!bar1.includes('已切换') && !bar1.includes('网页已刷新'), `原页无暂停文案 bar1=${JSON.stringify(bar1)}`);
+    assert.ok(!bar2.includes('已切换') && !bar2.includes('网页已刷新'), `异址页无暂停文案 bar2=${JSON.stringify(bar2)}`);
+    await p1.close();
+    await p2.close();
+  });
+
+  // ---- 场景 L（R3 归属转移）：原页发 A、B、C；同址第二页与异址旁观页在场；关掉原页 ----
+  // 同址第二页自动接续 B、C（A 那次被关页中断、由后台接管落盘）；旁观页不登记暂停
+  await item('item-47-q1l-ownership-transfers-on-dispatch', async () => {
+    await resetForQueueScenario(false);
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '转移A');
+    await waitForRequests(mock, holdA);
+    await sendViaComposer(p1, '转移B');
+    await sendViaComposer(p1, '转移C');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 2, 8000);
+    const q0 = await rawQOf();
+    const idB = q0.items[0].id;
+    const idC = q0.items[1].id;
+    const submitterTab = q0.items[0].fromTabId; // 原页（提交 A/B/C 的标签页）
+    mock.hold(holdA + 1); // 扣住 B
+    const p2 = await openQueuePage(ctx, mock.origin() + '/'); // 同址第二页
+    const p3 = await openQueuePage(ctx, mock.origin() + '/tab2'); // 异址旁观页
+    await p1.close();
+    // 原页已关：放行 A → 后台接管落盘 → 同址第二页自动接续 B（R5 同址分发权）
+    mock.release(holdA);
+    await waitForRequests(mock, holdA + 1);
+    await waitUntil(async () => (await rawQOf())?.inflight?.itemId === idB, 8000);
+    const inflightB = (await rawQOf()).inflight;
+    assert.deepEqual((await rawQOf()).paused, [], '原页关闭后 B 由同址第二页接续，无暂停');
+    assert.ok(inflightB.tabId !== undefined && inflightB.tabId !== submitterTab, 'B 由同址第二页（非提交页）分发');
+    // R3：B 分发后，队列里同网址条目 C 的提交页改记为同址第二页
+    await waitUntil(async () => (await rawQOf())?.items?.[0]?.id === idC && (await rawQOf()).items[0].fromTabId === inflightB.tabId, 8000);
+    const qMid = await rawQOf();
+    assert.ok(qMid.items[0]?.fromTabId === inflightB.tabId, `C 的提交页已转移给同址第二页（R3）fromTabId=${qMid.items[0]?.fromTabId} dispatchTab=${inflightB.tabId}`);
+    await p2.waitForTimeout(1500);
+    assert.deepEqual((await rawQOf()).paused, [], 'B 生成期间队列保持未暂停（旁观页不登记）');
+    // 放行 B → C 由同址第二页继续分发
+    mock.release(holdA + 1);
+    await waitForRequests(mock, holdA + 2);
+    await waitUntil(async () => (await rawQOf())?.inflight?.itemId === idC, 8000);
+    const inflightC = (await rawQOf()).inflight;
+    assert.ok(inflightC.tabId !== undefined && inflightC.tabId === qMid.items[0].fromTabId, 'C 由同址第二页（转移后的提交页）分发');
+    await waitQueueSettled();
+    assert.equal(mock.count(), holdA + 2, 'A→B→C 共 3 次请求');
+    assert.ok(mock.requests[holdA + 1].body.includes('转移C'), '顺序 A→B→C');
+    const bar2 = await barTextOf(p2);
+    const bar3 = await barTextOf(p3);
+    assert.ok(!bar2.includes('已切换') && !bar2.includes('网页已刷新'), `同址第二页无暂停文案 bar2=${JSON.stringify(bar2)}`);
+    assert.ok(!bar3.includes('已切换') && !bar3.includes('网页已刷新'), `旁观页无暂停文案 bar3=${JSON.stringify(bar3)}`);
+    await p2.close();
+    await p3.close();
+  });
+
+  // ---- 场景 M（变体）：默认设置（独立会话）：异址新标签页与同址第二页刷新都不影响原会话 ----
+  await item('item-48-q1m-per-tab-reload-no-pause', async () => {
+    await resetForQueueScenario(true); // 「换页面后使用新会话」开启
+    const p1 = await openQueuePage(ctx, mock.origin() + '/');
+    const holdA = mock.count() + 1;
+    mock.hold(holdA);
+    await sendViaComposer(p1, '独立A');
+    await waitForRequests(mock, holdA);
+    await sendViaComposer(p1, '独立B');
+    await waitUntil(async () => (await rawQOf())?.items?.length === 1, 8000);
+    const p2 = await openQueuePage(ctx, mock.origin() + '/tab2'); // 异址新标签页（独立会话）
+    await p2.waitForTimeout(600);
+    const p3 = await openQueuePage(ctx, mock.origin() + '/'); // 同址第二页（perTab 镜像按标签页隔离）
+    await p3.waitForTimeout(600);
+    await p3.reload({ waitUntil: 'load' }); // 只刷新同址第二页
+    await p3.getByTestId('ps-panel').waitFor({ timeout: 15000 });
+    await p1.bringToFront();
+    await p1.waitForTimeout(2000);
+    assert.deepEqual((await rawQOf()).paused, [], '独立会话下同址第二页刷新不登记暂停');
+    mock.release(holdA);
+    await waitForRequests(mock, holdA + 1);
+    await waitQueueSettled();
+    assert.equal(mock.count(), holdA + 1, 'A 完成后 B 自动发（共 2 次请求）');
+    const bar1 = await barTextOf(p1);
+    const bar3 = await barTextOf(p3);
+    assert.ok(!bar1.includes('网页已刷新') && !bar3.includes('网页已刷新'), `两个标签页都不显示「网页已刷新」 bar1=${JSON.stringify(bar1)} bar3=${JSON.stringify(bar3)}`);
+    await p1.close();
+    await p2.close();
+    await p3.close();
+    await ctrl.evaluate(async () => {
+      const s = (await chrome.storage.local.get('ps.settings'))['ps.settings'] ?? {};
+      await chrome.storage.local.set({ 'ps.settings': { ...s, sessionPerTab: true } });
+    });
+  });
+
   console.log('\n模型请求总数: ' + mock.count());
 } catch (e) {
   console.log('套件异常中止: ' + String(e?.stack ?? e).slice(0, 500));

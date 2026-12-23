@@ -786,6 +786,176 @@ await record('T23-requeue-preserves-original-item', async () => {
   assert.equal(local[qkOf('s23')].items[0].pageKey, 'http://stamp-url/', '无 item 时按邮戳 URL 还原');
 });
 
+// ==================== 24–31 外部复验退回 Q1：提交页身份（R1–R4） ====================
+// 名词：提交页＝提交该条待发送问题的标签页（条目 fromTabId，按标签身份不按网址）；
+// 同址页＝当前网址等于队首条目网址的任一标签页；旁观页＝两者皆非。
+// R1 自动接续：调用方是提交页/旧数据/无标签上下文 → 旧行为（legacy）；旁观页且提交页在岗
+// → yield（静默让位）；旁观页且提交页不在岗/询问未知 → 旧行为（兜底 page 暂停）。
+// R2 启动登记：本文档是提交页/旧数据 → 登记 refresh；提交页在岗 → 不登记；
+// 提交页不在岗且本文档网址＝队首网址 → 登记；其余（旁观页刷新）→ 不登记。
+// R3 转移：某标签页成功分发后，其余同网址条目的提交页改记为该标签页。
+// R4 兼容：条目无提交页信息一律按改动前行为处理，不卡住。
+
+await record('T24-normalize-keeps-valid-fromTabId', async () => {
+  // 合法 fromTabId 经 readQueueState 归一保留；非法（非有限数字）剔除不丢条目；缺省 undefined
+  const stored = (id, content, fromTabId) => ({
+    ...mkItem('s24', id, content),
+    createdAt: 5,
+    ...(fromTabId === undefined ? {} : { fromTabId }),
+  });
+  local[qkOf('s24')] = {
+    items: [stored('q1', '带合法提交页', 7), stored('q2', '带非法提交页', 'tab-x'), stored('q3', '旧数据无提交页')],
+    paused: [],
+    updatedAt: 5,
+  };
+  const st = queue.readQueueState(local[qkOf('s24')]);
+  assert.equal(st.items.length, 3, '非法 fromTabId 不丢条目');
+  assert.equal(st.items[0].fromTabId, 7, '合法 fromTabId 保留');
+  assert.equal(st.items[1].fromTabId, undefined, '非法 fromTabId 剔除（按旧数据处理）');
+  assert.equal(st.items[2].fromTabId, undefined, '缺省即 undefined');
+  // submit 注入 tabId（后台 sender.tab.id）→ 入队条目带上提交页（忙态入队：isRunning 注入真）
+  const d = deps({ runMid: 'busy-1' });
+  seedSession('s24b');
+  const r = await op({ op: 'submit', sessionId: 's24b', item: mkItem('s24b', 'q1', '带标签提交'), tabId: 42 }, d);
+  assert.equal(r.mode, 'queued');
+  assert.equal(local[qkOf('s24b')].items[0].fromTabId, 42, 'submit 的 tabId 记入条目');
+  const r2 = await op({ op: 'submit', sessionId: 's24b', item: mkItem('s24b', 'q2', '无标签提交') }, d);
+  assert.equal(r2.mode, 'queued');
+  assert.equal(local[qkOf('s24b')].items[1].fromTabId, undefined, '无 tabId 上下文不登记');
+});
+
+await record('T25-page-gate-verdict-branches', async () => {
+  const first = { ...mkItem('s25', 'q1', '队首'), fromTabId: 11 };
+  const duty = (v) => async () => v;
+  // R4：条目无提交页信息 → legacy（旧行为：400ms 窗口后 page 暂停），不卡住
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first: { ...mkItem('s25', 'q1', '旧数据') }, submitterOnDuty: duty(true) }), 'legacy');
+  // 无标签上下文（扩展页发起）→ legacy
+  assert.equal(await queue.pageGateVerdict({ callerTabId: undefined, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(true) }), 'legacy');
+  // R5：同址页（当前网址＝队首网址）→ proceed，不管是不是提交页
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://site/page', first: { ...first, pageKey: 'http://site/page' }, submitterOnDuty: duty(false) }), 'proceed');
+  // 提交页自己离页（调用方＝提交页）→ legacy（照旧登记 page）
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 11, callerPageKey: 'http://o/elsewhere', first, submitterOnDuty: duty(true) }), 'legacy');
+  // 旁观页 + 提交页在岗（应答网址＝队首网址）→ yield
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(true) }), 'yield');
+  // 旁观页 + 提交页不在岗 → legacy（兜底）
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(false) }), 'legacy');
+  // 旁观页 + 询问未知（应答超时/缺 probeTab）→ legacy（保守）
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty('unknown') }), 'legacy');
+});
+
+await record('T26-refresh-gate-verdict-branches', async () => {
+  const first = { ...mkItem('s26', 'q1', '队首'), fromTabId: 11, pageKey: 'http://site/page' };
+  const duty = (v) => async () => v;
+  // R4：旧数据 → 登记（旧行为）
+  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first: { ...mkItem('s26', 'q1', '旧数据') }, submitterOnDuty: duty(true) }), 'register');
+  // 无标签上下文 → 登记（旧行为）
+  assert.equal(await queue.refreshGateVerdict({ callerTabId: undefined, callerPageKey: 'http://site/page', first, submitterOnDuty: duty(true) }), 'register');
+  // 本文档是提交页（同标签页刷新/恢复）→ 登记
+  assert.equal(await queue.refreshGateVerdict({ callerTabId: 11, callerPageKey: 'http://site/page', first, submitterOnDuty: duty(true) }), 'register');
+  // 旁观页 + 提交页在岗 → 不登记（修复点）
+  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(true) }), 'skip');
+  // 旁观页 + 提交页不在岗 + 本文档网址≠队首网址 → 不登记（Q1-c 修复点）
+  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(false) }), 'skip');
+  // 提交页不在岗 + 本文档网址＝队首网址 → 登记（回同址的兜底，不丢用户输入）
+  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://site/page', first, submitterOnDuty: duty(false) }), 'register');
+  // 询问未知 + 同址 → 保守登记
+  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://site/page', first, submitterOnDuty: duty('unknown') }), 'register');
+  // 询问未知 + 异址旁观 → 不登记（提交页大概率在岗，登记反而误伤）
+  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty('unknown') }), 'skip');
+});
+
+await record('T27-transfer-ownership-on-dispatch-r3', async () => {
+  const d = deps();
+  seedSession('s27');
+  // 原页 tab=1 提交同址 B、C 与异址 D；同址第二页 tab=2 分发 B → C 转移给 2，异址 D 不动
+  await op({ op: 'submit', sessionId: 's27', item: { ...mkItem('s27', 'qB', '同址B'), pageKey: 'http://site/page', fromTabId: 1 } }, { ...d, isRunning: () => true, runningMid: () => 'run' });
+  await op({ op: 'submit', sessionId: 's27', item: { ...mkItem('s27', 'qC', '同址C'), pageKey: 'http://site/page', fromTabId: 1 } }, d);
+  await op({ op: 'submit', sessionId: 's27', item: { ...mkItem('s27', 'qD', '异址D'), pageKey: 'http://site/else', fromTabId: 3 } }, d);
+  const disp = await op({ op: 'dispatch', sessionId: 's27', tabId: 2 }, d);
+  assert.equal(disp.mode, 'started');
+  assert.equal(disp.item.id, 'qB');
+  const items = local[qkOf('s27')].items;
+  assert.deepEqual(items.map((i) => i.id), ['qC', 'qD'], '顺序保持');
+  assert.equal(items[0].fromTabId, 2, '同址条目 C 的提交页转移给分发标签页（R3）');
+  assert.equal(items[1].fromTabId, 3, '异址条目 D 的提交页不动');
+  // 无标签上下文的分发不转移（无从证明在岗）；先模拟 B…此处 qB 的收尾（I7 由收尾链路清 inflight）
+  delete local[qkOf('s27')].inflight;
+  const disp2 = await op({ op: 'dispatch', sessionId: 's27' }, d);
+  assert.equal(disp2.mode, 'started');
+  assert.equal(local[qkOf('s27')].items[0].fromTabId, 3, '无 tabId 的分发不改归属');
+});
+
+await record('T28-queue-op-gate-dispatch-integration', async () => {
+  seedSession('s28');
+  const state = { items: [{ ...mkItem('s28', 'q1', '队首'), createdAt: 5, pageKey: 'http://site/page', fromTabId: 11 }], paused: [], updatedAt: 5 };
+  local[qkOf('s28')] = structuredClone(state);
+  // 旁观页 + 提交页在岗（应答网址匹配）→ yield
+  const onDuty = { async probeTab(tabId, msg) { assert.equal(tabId, 11); assert.equal(msg.type, 'queue.pageProbe'); return { ok: true, pageKey: 'http://site/page' }; } };
+  setLog = [];
+  const r1 = await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...onDuty });
+  assert.equal(r1.verdict, 'yield');
+  assert.equal(setLog.length, 0, 'gate 只读不写');
+  // 旁观页 + 提交页不在岗（应答网址不匹配）→ legacy
+  const offDuty = { async probeTab() { return { ok: true, pageKey: 'http://site/elsewhere' }; } };
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...offDuty })).verdict, 'legacy');
+  // 应答超时（undefined）→ legacy
+  const timeout = { async probeTab() { return undefined; } };
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...timeout })).verdict, 'legacy');
+  // 无 probeTab（注入缺失）→ legacy
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, deps())).verdict, 'legacy');
+  // 同址 → proceed（不询问）
+  let probed = 0;
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://site/page' }, { ...deps(), async probeTab() { probed++; return { ok: true, pageKey: 'http://site/page' }; } })).verdict, 'proceed');
+  assert.equal(probed, 0, '同址分发不询问提交页');
+  // 调用方＝提交页 → legacy（不询问）
+  let probed2 = 0;
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 11, pageKey: 'http://o/elsewhere' }, { ...deps(), async probeTab() { probed2++; return { ok: true, pageKey: 'http://site/page' }; } })).verdict, 'legacy');
+  assert.equal(probed2, 0, '提交页自己离页不询问');
+  // 队列空 → proceed
+  local[qkOf('s28')] = { items: [], paused: [], updatedAt: 5 };
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, deps())).verdict, 'proceed');
+  // R4：旧数据无 fromTabId → legacy，不卡住
+  local[qkOf('s28')] = { items: [{ ...mkItem('s28', 'q2', '旧数据'), createdAt: 5 }], paused: [], updatedAt: 5 };
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...onDuty })).verdict, 'legacy');
+});
+
+await record('T29-queue-op-gate-refresh-integration', async () => {
+  seedSession('s29');
+  local[qkOf('s29')] = { items: [{ ...mkItem('s29', 'q1', '队首'), createdAt: 5, pageKey: 'http://site/page', fromTabId: 11 }], paused: [], updatedAt: 5 };
+  const onDuty = { async probeTab() { return { ok: true, pageKey: 'http://site/page' }; } };
+  const offDuty = { async probeTab() { return { ok: false }; } };
+  // 本文档是提交页 → register
+  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 11, pageKey: 'http://site/page' }, { ...deps(), ...onDuty })).verdict, 'register');
+  // 旁观页 + 提交页在岗 → skip（不登记）
+  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...onDuty })).verdict, 'skip');
+  // 旁观页刷新（提交页不在岗、异址）→ skip（Q1-c 修复点）
+  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...offDuty })).verdict, 'skip');
+  // 提交页不在岗 + 本文档同址 → register（兜底）
+  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 22, pageKey: 'http://site/page' }, { ...deps(), ...offDuty })).verdict, 'register');
+  // 队列空 → skip
+  local[qkOf('s29')] = { items: [], paused: [], updatedAt: 5 };
+  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 22, pageKey: 'http://site/page' }, { ...deps(), ...offDuty })).verdict, 'skip');
+});
+
+await record('T30-requeue-preserves-fromTabId', async () => {
+  const d = deps();
+  seedSession('s30');
+  await op({ op: 'submit', sessionId: 's30', item: mkItem('s30', 'q1', '在途'), tabId: 9 }, d); // sent → inflight
+  const disp = await op({ op: 'dispatch', sessionId: 's30', tabId: 9 }, d);
+  assert.equal(disp.mode, 'started');
+  setLog = [];
+  const r = await op({ op: 'requeue', sessionId: 's30', item: disp.item }, d);
+  assert.equal(r.requeued, true);
+  assert.equal(local[qkOf('s30')].items[0].fromTabId, 9, 'requeue 原样保留提交页身份');
+});
+
+await record('T31-gate-unknown-session-safe', async () => {
+  // 会话不存在/队列键缺失：gate 只读不建键、不给调用方制造副作用
+  const r = await op({ op: 'gate', mode: 'dispatch', sessionId: 's-none', tabId: 1, pageKey: 'http://x/' }, deps());
+  assert.equal(r.verdict, 'proceed', '无队列键 → proceed（后续 dispatch 自然 empty）');
+  assert.equal(local[qkOf('s-none')], undefined, 'gate 不建键');
+});
+
 const failed = results.filter((r) => !r.pass);
 console.log(`\n=== chat-queue-unit: ${results.length - failed.length}/${results.length} passed ===`);
 if (failed.length) process.exit(1);
