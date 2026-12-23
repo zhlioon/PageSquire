@@ -102,7 +102,23 @@ function normalizeQueueInflight(raw: unknown): QueueInflight | undefined {
   if (!isNonEmptyString(f.itemId) || !isNonEmptyString(f.mid) || !isFiniteNumber(f.userTs)) return undefined;
   if (!isQueueSource(f.source) || !isFiniteNumber(f.at)) return undefined;
   if (f.tabId !== undefined && !isFiniteNumber(f.tabId)) return undefined;
-  return { ...f, ...(f.stamp && typeof f.stamp === 'object' ? { stamp: f.stamp } : {}) };
+  // 续启认领（退回修复 1）：字段齐全才保留；非法整体剔除（inflight 本身不丢）
+  let claim: QueueInflight['claim'];
+  const rawClaim = f.claim;
+  if (rawClaim && typeof rawClaim === 'object' && isFiniteNumber(rawClaim.at) && isNonEmptyString(rawClaim.id)) {
+    claim = {
+      at: rawClaim.at,
+      id: rawClaim.id,
+      ...(rawClaim.tabId !== undefined && isFiniteNumber(rawClaim.tabId) ? { tabId: rawClaim.tabId } : {}),
+    };
+  }
+  // spread 后显式剔除原 claim 字段：非法认领（含 null）不得以 null 形态残留
+  const { claim: _dropped, ...rest } = f;
+  return {
+    ...rest,
+    ...(f.stamp && typeof f.stamp === 'object' ? { stamp: f.stamp } : {}),
+    ...(claim ? { claim } : {}),
+  };
 }
 
 /** 队列状态归一化：缺失/损坏/字段非法一律安全归一（items 逐条校验，非法条目丢弃）。
@@ -181,6 +197,17 @@ export function resumeReasonQueue(state: QueueState, reason: QueuePauseReason, n
   return { changed: true, state: { ...state, paused: state.paused.filter((r) => r !== reason), updatedAt: now } };
 }
 
+/** 续启认领宽限（退回修复 1）：认领后这段时间内，别的标签页 dispatch 直接按 foreign
+ *  处理（不询问、不接管）——认领方正在起流；超宽限且运行登记没有在跑 → 恢复现有判定
+ *  （认领方若在启动前就没了，不能因此卡死） */
+export const CLAIM_GRACE_MS = 5000;
+
+/** 认领是否同一个：都有且 id 相同，或都没有（锁外询问前后认领未变的复核口径） */
+function sameClaim(a: QueueInflight['claim'], b: QueueInflight['claim']): boolean {
+  if (!a && !b) return true;
+  return !!a && !!b && a.id === b.id;
+}
+
 export type DispatchPrecheck =
   | { kind: 'paused' }
   | { kind: 'inflight'; running: boolean; foreign?: boolean }
@@ -191,25 +218,46 @@ export type DispatchPrecheck =
   | { kind: 'submit' };
 
 /** 分发前置判定（纯）：paused 非空 → paused；有 inflight → 在跑（运行登记命中该 mid）→
- *  属于别的标签页且未带 resume → owner-probe（先向原负责标签页询问是否还在，R3；
- *  上轮询问结果 probeOutcome 只对同一 mid 生效：alive → foreign 维持现状，dead → 续启核对）；
+ *  别的标签页、无 resume 且认领宽限未过 → foreign（退回修复 1：认领方在起流，不询问不接管）；
+ *  属于别的标签页且未带 resume → owner-probe（先向原负责标签页询问是否还在，R3）；
+ *  上轮询问结果 probeOutcome 只对同一 mid 生效，且须复核「认领标记与询问前相同（或两次都
+ *  没有）」——别人已抢先认领/换认领 → foreign；alive → foreign 维持现状，dead → 续启核对；
  *  本标签页或带 resume → 续启核对（需锁内读会话末尾）；
  *  无 inflight → 运行登记在跑 → busy（如刷新前的接管生成）→ 空 → empty → 出队 items[0]。 */
 export function dispatchPrecheck(
   state: QueueState,
-  input: { runningMid?: string; tabId?: number; resume?: boolean; probeOutcome?: { mid: string; alive: boolean } },
+  input: {
+    runningMid?: string;
+    tabId?: number;
+    resume?: boolean;
+    nowTs: number;
+    probeOutcome?: { mid: string; alive: boolean; claimAtFirstProbe?: QueueInflight['claim'] };
+  },
 ): DispatchPrecheck {
   if (state.paused.length > 0) return { kind: 'paused' };
   if (state.inflight) {
     const inflight = state.inflight;
     if (input.runningMid === inflight.mid) return { kind: 'inflight', running: true };
+    const sameTab = inflight.tabId === undefined || inflight.tabId === input.tabId;
+    // 认领宽限（退回修复 1）：认领方自己（sameTab）与手动「继续」不受影响
+    if (
+      !sameTab &&
+      !input.resume &&
+      inflight.claim &&
+      input.nowTs - inflight.claim.at < CLAIM_GRACE_MS
+    ) {
+      return { kind: 'inflight', running: false, foreign: true };
+    }
     // R3：锁外询问的结果只对同一个 inflight.mid 生效——锁内按最新状态重新判定，
     // inflight 已被别的操作推进（收尾/接管/换条目）时忽略该结果
     if (input.probeOutcome && input.probeOutcome.mid === inflight.mid) {
+      // 接管复核（退回修复 1）：询问前后认领标记变了（别人抢先认领/换认领）→ 等对方
+      if (!sameClaim(inflight.claim, input.probeOutcome.claimAtFirstProbe)) {
+        return { kind: 'inflight', running: false, foreign: true };
+      }
       if (input.probeOutcome.alive) return { kind: 'inflight', running: false, foreign: true };
       return { kind: 'resume-check', inflight };
     }
-    const sameTab = inflight.tabId === undefined || inflight.tabId === input.tabId;
     if (sameTab || input.resume) return { kind: 'resume-check', inflight };
     return { kind: 'owner-probe', inflight };
   }
@@ -253,6 +301,8 @@ export interface GateInput {
   anyTabLoading?: () => Promise<boolean>;
   /** ③的等待注入（测试用）：缺省 setTimeout */
   wait?: (ms: number) => Promise<void>;
+  /** 时钟注入（测试用；退回修复 2：③按实际经过时间计上限）；缺省 Date.now */
+  now?: () => number;
 }
 
 /** R4 dispatch gate：自动接续前的在岗判定（纯，异步仅因询问/加载状态注入）。
@@ -277,14 +327,15 @@ export async function pageGateVerdict(input: GateInput): Promise<'proceed' | 'yi
   if (first.fromTabId !== undefined && (await duty())) return 'yield';
   // ②广播
   if (await broadcastOnPage()) return 'yield';
-  // ③有标签页在加载 → 每 400ms 重做①②，最多 5 秒（R7：只在「没停在队列网页上」
-  // 且「还有标签页在加载」时发生；加载结束立即退出）
-  let waited = 0;
+  // ③有标签页在加载 → 每 400ms 重做①②，按实际经过时间最多 5 秒（R7；退回修复 2：
+  // 每轮里①询问最长 2s、②广播最长 0.4s 都计入预算——极端情况不再拖到 30 秒以上）。
+  // 加载结束立即退出
+  const clock = input.now ?? Date.now;
+  const startedAt = clock();
   while (input.anyTabLoading) {
     if (!(await input.anyTabLoading().catch(() => false))) break;
-    if (waited >= GATE_LOAD_WAIT_LIMIT_MS) break;
+    if (clock() - startedAt >= GATE_LOAD_WAIT_LIMIT_MS) break;
     await (input.wait ? input.wait(GATE_LOAD_POLL_MS) : sleepMs(GATE_LOAD_POLL_MS));
-    waited += GATE_LOAD_POLL_MS;
     if (first.fromTabId !== undefined && (await duty())) return 'yield';
     if (await broadcastOnPage()) return 'yield';
   }
@@ -390,13 +441,22 @@ export type SubmitQueueResult =
   | { mode: 'full'; state: QueueState };
 
 export type DispatchQueueResult =
-  | { mode: 'started'; item: QueueItem; session: Session; mid: string; state: QueueState }
+  | {
+      mode: 'started';
+      item: QueueItem;
+      session: Session;
+      mid: string;
+      state: QueueState;
+      /** true = 本轮是续启在途项（resume-check：原负责页自己续启/手动「继续」/R3 接管）。
+       *  内容脚本收到 busy:true 时据此不再退回（另一个端口正在生成的就是这一条） */
+      resumed?: boolean;
+    }
   | { mode: 'inflight'; state: QueueState; running: boolean; foreign?: boolean }
   | { mode: 'paused'; state: QueueState }
   | { mode: 'empty'; state: QueueState }
   | { mode: 'busy'; state: QueueState }
   /** dispatch 内部中间态：锁外询问原负责标签页后再二次进锁，不会到达调用方 */
-  | { mode: 'owner-probe'; state: QueueState; inflight: QueueInflight };
+  | { mode: 'owner-probe'; state: QueueState; inflight: QueueInflight; claimAtFirstProbe?: QueueInflight['claim'] };
 
 export type QueueOpResult =
   | SubmitQueueResult
@@ -604,16 +664,18 @@ async function submitOp(
 /** dispatch：paused → inflight/续启 → busy → empty → 出队 items[0]（FIFO）。
  *  R3 接管：锁内 precheck 判出「在途项属于别的标签页、未在跑、未带 resume」→ 释放会话锁，
  *  锁外向原负责标签页询问（沿用注入方 2s 上限），再二次进锁按最新状态裁决——询问结果只对
- *  同一个 inflight.mid 生效（锁内可能已被收尾/接管推进）；最多询问一轮，第二轮再出现
- *  owner-probe 保守返回 foreign（等下一个触发点重判）。接管走手动「继续」同一条路
- *  （sessionTailVerdict）。出队与 submit 的发送路径同一原子写（I2）。 */
+ *  同一个 inflight.mid 生效，且须复核「认领标记与询问前相同（或两次都没有）」（退回修复 1：
+ *  别人已抢先认领 → 等对方）；最多询问一轮，第二轮再出现 owner-probe 保守返回 foreign
+ *  （等下一个触发点重判）。接管走手动「继续」同一条路（sessionTailVerdict）。
+ *  续启认领（退回修复 1）：resume-check → started 在锁内写认领并落盘——同一在途项同一时间
+ *  只有一个标签页拿到 started。出队与 submit 的发送路径同一原子写（I2）。 */
 async function dispatchOp(
   sessionId: string,
   payload: Extract<QueueOpPayload, { op: 'dispatch' }>,
   deps: QueueOpDeps,
   now: () => number,
 ): Promise<DispatchQueueResult> {
-  let probe: { mid: string; alive: boolean } | undefined;
+  let probe: { mid: string; alive: boolean; claimAtFirstProbe?: QueueInflight['claim'] } | undefined;
   for (let round = 0; ; round++) {
     const out = await withSessionLock(sessionId, () => dispatchOpOnce(sessionId, payload, deps, now, probe));
     if (out.mode !== 'owner-probe') return out;
@@ -628,8 +690,39 @@ async function dispatchOp(
     const stampUrl = inflight.stamp?.url;
     const stampKey = stampUrl ? (stampUrl.split('#', 1)[0] ?? undefined) : undefined;
     const alive = !!res && res.ok === true && (stampKey === undefined || res.pageKey === stampKey);
-    probe = { mid: inflight.mid, alive };
+    probe = { mid: inflight.mid, alive, claimAtFirstProbe: out.claimAtFirstProbe };
   }
+}
+
+/** 续启认领落盘（退回修复 1）：在途项带上认领标记（谁、何时、随机 id），tabId 改记为
+ *  认领方（接管方刷新后按同标签页快路径直通；「按网址判在岗」不受影响——网址匹配用的是
+ *  邮戳 stamp 而非该字段的标签页）。收尾/退回清 inflight 时随整个对象消失 */
+function claimedInflight(
+  state: QueueState,
+  inflight: QueueInflight,
+  tabId: number | undefined,
+  t: number,
+): QueueState {
+  const claimed: QueueInflight = {
+    ...inflight,
+    ...(tabId !== undefined ? { tabId } : {}),
+    claim: { ...(tabId !== undefined ? { tabId } : {}), at: t, id: uid('c_') },
+  };
+  return { ...state, inflight: claimed, updatedAt: t };
+}
+
+/** 续启认领的队列键写入（占位仍在的续启路径：只写队列键，不新增消息） */
+async function writeResumeClaim(
+  sessionId: string,
+  state: QueueState,
+  inflight: QueueInflight,
+  tabId: number | undefined,
+  t: number,
+): Promise<{ state: QueueState; inflight: QueueInflight }> {
+  const nextQueueState = claimedInflight(state, inflight, tabId, t);
+  await writeQueueState(sessionId, nextQueueState);
+  const stored = nextQueueState.inflight;
+  return { state: nextQueueState, inflight: stored ?? inflight };
 }
 
 /** dispatch 的锁内单遍执行（外层 dispatchOp 负责 owner-probe 的锁外询问与二次进锁） */
@@ -638,7 +731,7 @@ async function dispatchOpOnce(
   payload: Extract<QueueOpPayload, { op: 'dispatch' }>,
   deps: QueueOpDeps,
   now: () => number,
-  probe: { mid: string; alive: boolean } | undefined,
+  probe: { mid: string; alive: boolean; claimAtFirstProbe?: QueueInflight['claim'] } | undefined,
 ): Promise<DispatchQueueResult> {
   const s = await requireSessionOrThrow(sessionId);
   let state = await getQueueState(sessionId);
@@ -648,6 +741,7 @@ async function dispatchOpOnce(
     runningMid: deps.runningMid(sessionId),
     tabId: payload.tabId,
     resume: payload.resume,
+    nowTs: now(),
     probeOutcome: probe,
   });
   if (pre.kind === 'paused') return { mode: 'paused', state };
@@ -655,8 +749,9 @@ async function dispatchOpOnce(
     return { mode: 'inflight', state, running: pre.running, ...(pre.foreign ? { foreign: true } : {}) };
   }
   if (pre.kind === 'owner-probe') {
-    // R3：在途项属于别的标签页且未在跑——交外层在锁外询问原负责标签页后二次进锁
-    return { mode: 'owner-probe', state, inflight: pre.inflight };
+    // R3：在途项属于别的标签页且未在跑——交外层在锁外询问原负责标签页后二次进锁；
+    // 带上第一次读到的认领标记，二次进锁复核认领未变（退回修复 1）
+    return { mode: 'owner-probe', state, inflight: pre.inflight, claimAtFirstProbe: pre.inflight.claim };
   }
   if (pre.kind === 'resume-check') {
     const inflight = pre.inflight;
@@ -664,33 +759,40 @@ async function dispatchOpOnce(
     if (verdict === 'placeholder') {
       const userMsg = findLastUserBeforeTail(s.messages, false);
       if (userMsg && userMsg.ts === inflight.userTs) {
-        // 占位仍在且其用户消息与在途项对得上：直接续跑，不新增消息、不写存储
+        // 占位仍在且其用户消息与在途项对得上：续跑（不新增消息）；认领落盘（退回修复 1：
+        // 同一在途项同一时间只有一个标签页拿到 started），单独一次 set 队列键
+        const claimed = await writeResumeClaim(sessionId, state, inflight, payload.tabId, now());
         return {
           mode: 'started',
-          item: itemFromInflight(inflight, userMsg, sessionId),
+          resumed: true,
+          item: itemFromInflight(claimed.inflight, userMsg, sessionId),
           session: s,
           mid: inflight.mid,
-          state,
+          state: claimed.state,
         };
       }
       // 找不到对得上的用户消息（ts 不符等）：该条已被别的操作改写 → 按 rewritten 落到下方判定
     } else if (verdict === 'user-message') {
       const userMsg = findLastUserBeforeTail(s.messages, true);
       if (userMsg) {
-        // 占位被清（如列表读取清理空占位）：补回同 mid 空占位（单独一次 set）后照常续跑
+        // 占位被清（如列表读取清理空占位）：补回同 mid 空占位＋续启认领（同一次 set）后照常续跑
         const t = now();
         const next: Session = {
           ...s,
           messages: [...s.messages, { role: 'assistant', content: '', ts: t, mid: inflight.mid }],
           updatedAt: t,
         };
-        await chrome.storage.local.set(await sessionRecordWrite(next));
+        const write = await sessionRecordWrite(next);
+        write[queueKey(sessionId)] = claimedInflight(state, inflight, payload.tabId, t);
+        await chrome.storage.local.set(write);
+        const nextQueueState = readQueueState(write[queueKey(sessionId)]);
         return {
           mode: 'started',
-          item: itemFromInflight(inflight, userMsg, sessionId),
+          resumed: true,
+          item: itemFromInflight(nextQueueState.inflight ?? inflight, userMsg, sessionId),
           session: next,
           mid: inflight.mid,
-          state,
+          state: nextQueueState,
         };
       }
     }
@@ -748,6 +850,10 @@ async function requeueOp(sessionId: string, rawItem: unknown, now: () => number)
   const state = await getQueueState(sessionId);
   const inflight = state.inflight;
   if (!inflight) return { ok: true, state, requeued: false };
+  // 退回修复 1：带认领标记的在途项只能来自「续启在途项」（resume-check）——它被 busy 拒绝
+  // 时另一个端口正在生成的就是这一条，摘消息/退回会把对方正在生成的轮次拆掉。原样不动作废
+  //（认领方完成一轮后 replaceMessageByMid 清 inflight，此处不留残留）
+  if (inflight.claim) return { ok: true, state, requeued: false };
   const messages = [...s.messages];
   const last = messages.at(-1);
   if (last && last.role === 'assistant' && last.mid === inflight.mid) {

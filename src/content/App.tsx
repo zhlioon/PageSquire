@@ -681,8 +681,9 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 被重试的失败消息是否带 modelIssue（R4：重试成功同时 resumeReason('model')） */
   const retryHadModelIssueRef = useRef(false);
   /** 本轮 beginStream 对应的队列条目（busy 拒绝时原样带回给 queue.op requeue，
-   *  引擎按其 pageKey/record 退回，不用邮戳反推页面键） */
-  const dispatchItemRef = useRef<{ sessionId: string; mid: string; item: QueueItem } | null>(null);
+   *  引擎按其 pageKey/record 退回，不用邮戳反推页面键；resumed＝本轮是续启在途项——
+   *  此时不得退回：另一个端口正在生成的就是这一条，退回修复 1） */
+  const dispatchItemRef = useRef<{ sessionId: string; mid: string; item: QueueItem; resumed?: boolean } | null>(null);
   /** 已流式输出的累计文本（停止/切换会话时保留部分内容用） */
   const accRef = useRef('');
   /** 仅供本轮收尾：停止或断线时仍保留已收到的来源。 */
@@ -2347,7 +2348,7 @@ export function App({ setHostPos, drainPending }: Props) {
           return { ...prev, [record.key]: record };
         });
       }
-      dispatchItemRef.current = { sessionId: sid, mid: result.mid, item: result.item };
+      dispatchItemRef.current = { sessionId: sid, mid: result.mid, item: result.item, resumed: result.resumed === true };
       await beginStream(sid, result.session, result.mid, result.item.msg.stamp);
       // streaming 已被 beginStream 同步置 true：同一拍卸下「队列接续中」标志（R6 不闪断）
       setQueueBusy(false);
@@ -2578,8 +2579,9 @@ export function App({ setHostPos, drainPending }: Props) {
       if (m.type === 'error' && m.busy) {
         // R5：后台运行登记拒绝（I1——同会话别的端口正在生成）。不得调用 finishAssistant
         //（不向会话写任何东西）：本地收场（占位与流式状态清掉、断开端口），从存储重读会话，
-        // toast 说明。该条经 queue.op requeue 原样退回队列头部（引擎锁内核对该轮的用户消息
-        // 与空占位后摘掉），等对方那一轮结束后由自动接续再发——问题不会因此丢失或卡死
+        // toast 说明。出队新条目/立即发送被拒 → 该条经 queue.op requeue 原样退回队列头部
+        //（引擎锁内核对该轮的用户消息与空占位后摘掉），等对方那一轮结束后由自动接续再发——
+        // 问题不会因此丢失或卡死；续启在途项被拒 → 不退回（退回修复 1，见下方 async 块）
         finishedRef.current = true;
         abortStream();
         pendingMidRef.current = null;
@@ -2591,11 +2593,20 @@ export function App({ setHostPos, drainPending }: Props) {
         setToolStatus(null);
         void refreshSessions(false);
         void (async () => {
-          // 原样退回：带上 dispatch/submit 交给本轮的原始条目（pageKey/record 不经邮戳反推）
+          // 原样退回：带上 dispatch/submit 交给本轮的原始条目（pageKey/record 不经邮戳反推）。
+          // 退回修复 1：本轮是「续启在途项」（dispatch 结果来自 resume-check）时不得退回——
+          // 拒绝我们的那个端口正在生成的就是这一条，摘消息/退回会把对方正在生成的轮次拆掉
+          //（引擎侧 requeue 对带认领标记的 inflight 亦拒退，双保险）；只本地收场、重读存储
           const reg = dispatchItemRef.current;
-          const requeueItem = reg && reg.sessionId === sessionId && reg.mid === mid ? reg.item : undefined;
-          const res = await queueOp({ op: 'requeue', sessionId, ...(requeueItem ? { item: requeueItem } : {}) }).catch(() => undefined);
-          if (res?.ok) await refreshQueueState(sessionId);
+          const isResume = !!reg && reg.sessionId === sessionId && reg.mid === mid && reg.resumed === true;
+          const requeueItem = !isResume && reg && reg.sessionId === sessionId && reg.mid === mid ? reg.item : undefined;
+          if (requeueItem) {
+            const res = await queueOp({ op: 'requeue', sessionId, item: requeueItem }).catch(() => undefined);
+            if (res?.ok) await refreshQueueState(sessionId);
+          } else {
+            // 续启被拒（或无条目可退回）：只重读存储，另一个端口正在生成的就是这一条
+            await refreshQueueState(sessionId);
+          }
         })();
         showToast('err', m.message ?? '同一对话正在生成回答，请等待完成');
         return;

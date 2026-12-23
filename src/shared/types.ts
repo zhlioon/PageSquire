@@ -347,8 +347,14 @@ export interface QueueInflight {
   /** 该条用户消息的 stamp（续启时给 pageCtx 用） */
   stamp?: PageStamp;
   source: 'panel' | 'quick';
-  /** 发起提交/分发的标签页（续启归属判定；无标签页上下文时缺省） */
+  /** 发起提交/分发的标签页（续启归属判定；无标签页上下文时缺省）。
+   *  R3 接管续启成功后改记为接管方标签页 */
   tabId?: number;
+  /** 续启认领（互斥，退回修复 1）：resume-check → started 的续启（原负责页自己续启、
+   *  手动「继续」、R3 接管）在会话锁内写入并落盘——同一在途项同一时间只有一个标签页
+   *  拿到 started；别的标签页在认领宽限内 dispatch 按 foreign 处理。收尾/退回清
+   *  inflight 时随整个对象消失，认领方完成一轮后不留残留 */
+  claim?: { tabId?: number; at: number; id: string };
   at: number;
 }
 
