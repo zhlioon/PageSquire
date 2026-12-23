@@ -13,6 +13,10 @@
 //     P8 极矮视口：合法坐标、渲染高度= min(高, maxHeight) 不越界、被迫重叠取重叠小侧
 //     P9 320/360/390 窄窗不越界           P10 repositionQuickAsk 回退与空值
 //     P11 clampBoxIntoViewport            P12 quickAskWidth
+//   r2 口径（验收问题 2）：maxHeight=所选一侧的可用高度（盒体可长高的上限），不是放置
+//     时刻的实测高度——
+//     P13 下方/上方放得下：maxHeight=该侧可用高度、与实测高度无关
+//     P15 repositionQuickAsk 长高换侧   P16 repositionQuickAsk 长高限高（留空间大的一侧）
 //   quick-ask-shortcut.ts（R8 判定）+ shortcuts.ts 元数据：
 //     K1 组合匹配/大小写  K2 不匹配（含多修饰）  K3 组合输入中  K4 浮窗内
 //     K5 可编辑元素目标   K6 无选区             K7 纯修饰键    K8 keyCode 229
@@ -136,7 +140,8 @@ record('P1-center-goes-below-aligned-to-last-row', () => {
   assert.equal(p.placement, 'below');
   assert.equal(p.left, 400); // 左缘对齐末行左缘
   assert.equal(p.top, 420 + G); // 末行下沿 + 间距
-  assert.equal(p.maxHeight, 200);
+  // r2 口径：maxHeight=下方可用高度（末行下沿到视口底边距），不再是传入的实测高度
+  assert.equal(p.maxHeight, VH - M - (420 + G));
   assert.ok(p.left >= M && p.left + 360 <= VW - M && p.top + 200 <= VH - M, '整窗在视口内');
   assert.equal(overlap(rows, { left: p.left, top: p.top, right: p.left + 360, bottom: p.top + 200 }), 0, '不与选区行重叠');
 });
@@ -147,6 +152,7 @@ record('P2-near-bottom-goes-above', () => {
   assert.equal(p.placement, 'above');
   assert.equal(p.top, 860 - G - 200);
   assert.ok(p.top >= M, '顶不越出');
+  assert.equal(p.maxHeight, 860 - G - M, 'r2 口径：maxHeight=上方可用高度');
   assert.equal(overlap(rows, { left: p.left, top: p.top, right: p.left + 360, bottom: p.top + 200 }), 0);
 });
 
@@ -181,7 +187,8 @@ record('P6-above-when-bigger-and-fits', () => {
   const p = place(rows);
   assert.equal(p.placement, 'above');
   assert.equal(p.top, 700 - G - 200);
-  assert.equal(p.maxHeight, 200);
+  // r2 口径：maxHeight=上方可用高度（700-8-8=684），不再是传入的实测高度
+  assert.equal(p.maxHeight, 700 - G - M);
   assert.equal(overlap(rows, { left: p.left, top: p.top, right: p.left + 360, bottom: p.top + 200 }), 0);
 });
 
@@ -275,6 +282,50 @@ record('P12-placeQuickAsk-single-row-viewport-tiny-width', () => {
   // 200px 视口：期望宽度 360 → 夹紧到 184；左对齐仍不越界
   const p = place([row(10, 40, 190, 60)], { vw: 200, vh: 600, width: 360 });
   assert.ok(p.left >= M && p.left + 184 <= 200 - M, `left=${p.left}`);
+});
+
+// ==================== r2 口径：maxHeight=所选一侧的可用高度（验收问题 2） ====================
+record('P13-maxheight-is-side-avail-not-measured-height', () => {
+  const rows = [row(400, 400, 700, 420)];
+  const belowAvail = VH - M - (420 + G); // 464
+  // 下方放得下：无论实测高度多小，maxHeight 都是下方可用高度（盒体可长高的上限）
+  const small = place(rows, { height: 50 });
+  assert.equal(small.placement, 'below');
+  assert.equal(small.top, 420 + G);
+  assert.equal(small.maxHeight, belowAvail, 'maxHeight ≠ 实测高度 50');
+  const exact = place(rows, { height: belowAvail });
+  assert.equal(exact.placement, 'below');
+  assert.equal(exact.maxHeight, belowAvail, '恰好放得下：maxHeight 仍=下方可用高度');
+  // 上方放得下（选区贴底）：maxHeight=上方可用高度，盒底仍贴选区上沿
+  const aboveRows = [row(300, 860, 700, 880)];
+  const above = place(aboveRows, { height: 120 });
+  assert.equal(above.placement, 'above');
+  assert.equal(above.maxHeight, 860 - G - M);
+  assert.equal(above.top, 860 - G - 120, '盒底贴选区上沿');
+});
+
+record('P15-reposition-grown-box-switches-side', () => {
+  // 选区行 700..720：下方剩 164。初始高 130 放下方；长高到 400 重新定位 → 换到上方
+  const rows = [row(400, 700, 700, 720)];
+  const r1 = m.repositionQuickAsk({ range: null, lastRects: rows, viewport: { width: VW, height: VH }, height: 130 });
+  assert.equal(r1.result.placement, 'below');
+  assert.equal(r1.result.maxHeight, VH - M - 728); // 164=下方可用高度
+  const r2 = m.repositionQuickAsk({ range: null, lastRects: rows, viewport: { width: VW, height: VH }, height: 400 });
+  assert.equal(r2.result.placement, 'above', '下方放不下长高后的小窗 → 换到放得下的上方');
+  assert.equal(r2.result.top, 700 - G - 400, '盒底仍贴选区上沿');
+  assert.equal(r2.result.maxHeight, 700 - G - M);
+});
+
+record('P16-reposition-grown-box-limited-to-larger-side', () => {
+  // P7 的几何（下方剩 150、上方剩 100）：长高后重新定位仍留在下方（空间大的一侧）、限高 150
+  const rows = [row(300, 116, 700, 734)];
+  const r1 = m.repositionQuickAsk({ range: null, lastRects: rows, viewport: { width: VW, height: VH }, height: 140 });
+  assert.equal(r1.result.placement, 'below');
+  assert.equal(r1.result.maxHeight, 150);
+  const r2 = m.repositionQuickAsk({ range: null, lastRects: rows, viewport: { width: VW, height: VH }, height: 260 });
+  assert.equal(r2.result.placement, 'below', '两侧都放不下 → 留在空间大的一侧');
+  assert.equal(r2.result.maxHeight, 150, 'maxHeight=较大一侧可用高度（限高，输入框内部滚动）');
+  assert.equal(r2.result.top, 734 + G);
 });
 
 // ==================== R8 判定 + shortcuts 元数据 ====================
