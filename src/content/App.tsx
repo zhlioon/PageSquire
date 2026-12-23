@@ -145,6 +145,18 @@ import {
 } from '../shared/shortcuts';
 import { Icon, Logo } from '../shared/ui/Icon';
 
+// 本文档生命周期标记（模块求值期一次性捕获；本文件仅被 content/index.tsx 引用，ESM 依赖
+// 先于引用方求值——此时 mount() 尚未移除旧实例宿主，捕获先于重注入的「移除重建」）：
+// - BOOT_HAD_HOST：脚本启动时宿主已存在 = 扩展重载/更新后对同一活文档的重注入接管；
+// - BOOT_NAV_TYPE：本文档的导航类型。reload/back_forward＝本标签页的旧文档被本文档替换
+//   （F5 刷新、历史恢复；浏览器重启恢复的标签页实测同为 back_forward）。
+// 两者合起来界定「队列遗留物是本页刷新留下的」；全新文档（navigate）首次挂载时，
+// 队列里的待发送项属于别的、还活着的页面（多标签同会话），不算刷新遗留（R2 缺陷 4）
+const BOOT_HAD_HOST = typeof document !== 'undefined' && !!document.getElementById('__pagesquire_host__');
+const BOOT_NAV_TYPE = (typeof performance !== 'undefined'
+  ? (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type
+  : undefined);
+
 /** 已读取原文分段浏览的每页记录数（路C）：只渲染当前页，防上万条原文整段拼装卡顿 */
 const PAGEFULL_FEEDBACK_PAGE_SIZE = 200;
 /** 渲染期 materials 不属于当前会话时的统一空值（稳定引用，避免每帧新对象） */
@@ -1781,14 +1793,26 @@ export function App({ setHostPos, drainPending }: Props) {
   }, [sessionsReady, active?.id]);
 
   // R4：启动后第一次拿到活动会话（sessionsReady 后）时，其队列非空（有待发送项或 inflight）
-  // → pause('refresh')：刷新/整页导航后不自动接续，由用户手动「继续」。每个文档生命周期只做
-  // 一次——一次性标记在首次运行即消耗：本页首个会话若由自身发送创建（挂载时 active 为空的
-  // 新标签页），其队列是启动之后才产生的，不该被误登记 refresh（否则刚入队的新消息会被挡住）
+  // 且是「刷新遗留」→ pause('refresh')：刷新/整页导航后不自动接续，由用户手动「继续」。
+  // 刷新遗留的判定（R2 缺陷 4）：本文档替换了同标签页的旧文档（导航类型 reload/back_forward，
+  // 含浏览器重启恢复的标签页——实测同为 back_forward），或本文档是重注入接管（脚本启动时宿主
+  // 已存在＝扩展重载/更新）。全新文档（navigate）首次挂载时，队列里的待发送项属于别的、还活着
+  // 的页面（多标签同会话，条目 35），不该登记 refresh——原实现把「文档首次挂载」一律当成
+  // 「本页刷新过」，共享会话下新开标签页会误暂停另一页正在驱动的队列。
+  // 每个文档生命周期只做一次——一次性标记在首次运行即消耗：本页首个会话若由自身发送创建
+  // （挂载时 active 为空的新标签页），其队列是启动之后才产生的，不该被误登记 refresh
+  // （否则刚入队的新消息会被挡住）
   useEffect(() => {
     if (!sessionsReady || refreshPausedRef.current) return;
     refreshPausedRef.current = true;
     const sid = active?.id;
     if (!sid) return;
+    // 导航条目缺失的未知环境保守按旧行为处理（暂停＝不丢用户输入的兜底方向）
+    const refreshLeftover = BOOT_HAD_HOST
+      || BOOT_NAV_TYPE === 'reload'
+      || BOOT_NAV_TYPE === 'back_forward'
+      || BOOT_NAV_TYPE === undefined;
+    if (!refreshLeftover) return;
     void (async () => {
       try {
         const q = await readQueueOf(sid);
