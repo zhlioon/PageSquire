@@ -22,9 +22,15 @@
 //  15  item.sessionId 与目标会话不符被拒
 //  16  续启时占位在但用户消息 ts 不符 → 按 rewritten 处理
 // 预审补充（R5 收尾）：
-//  17–22  queue.op requeue：busy 拒绝后原样退回队首（摘该轮消息与空占位、同一次 set）、
+//  17–22  queue.op requeue：busy 拒绝后的原样退回队首（摘该轮消息与空占位、同一次 set）、
 //         已被接管收尾只清 inflight、末尾被改写不退回、原待发送保持顺序、无 inflight 不写、
 //         占位被列表清理后仍可退回
+// R4 取消「单纯刷新导致的暂停」（2026-12-24 用户决定）：
+//  32  'refresh' 不再是暂停原因（isPauseReason 为假、readQueueState 丢弃、pause 传 refresh 被拒）
+//  33  dispatchPrecheck 的接管分支（运行登记命中/本标签页/resume 不询问；询问结果按 mid 生效）
+//  34  handleQueueOp('dispatch') 接管：原负责页不在 → started 同 mid；在岗 → foreign；无注入 → foreign
+//  35  gate 的③④：加载中每 400ms 重做①②、5 秒上限、无加载不等待
+//  （T26/T29 测的 refresh gate 已随该机制删除：T25/T28 改写为①②③④口径）
 // 用法：node qa/harness/chat-queue-unit.mjs
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -825,43 +831,37 @@ await record('T24-normalize-keeps-valid-fromTabId', async () => {
 });
 
 await record('T25-page-gate-verdict-branches', async () => {
-  const first = { ...mkItem('s25', 'q1', '队首'), fromTabId: 11 };
+  const first = { ...mkItem('s25', 'q1', '队首'), fromTabId: 11, pageKey: 'http://site/page' };
   const duty = (v) => async () => v;
-  // R4：条目无提交页信息 → legacy（旧行为：400ms 窗口后 page 暂停），不卡住
-  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first: { ...mkItem('s25', 'q1', '旧数据') }, submitterOnDuty: duty(true) }), 'legacy');
+  // R5：同址页（当前网址＝队首网址）→ proceed，不管是不是提交页（快路径在前，不询问）
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://site/page', first, submitterOnDuty: duty(false) }), 'proceed');
+  // 提交页在岗（①应答网址＝队首网址）→ yield
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(true) }), 'yield');
   // 无标签上下文（扩展页发起）→ legacy
   assert.equal(await queue.pageGateVerdict({ callerTabId: undefined, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(true) }), 'legacy');
-  // R5：同址页（当前网址＝队首网址）→ proceed，不管是不是提交页
-  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://site/page', first: { ...first, pageKey: 'http://site/page' }, submitterOnDuty: duty(false) }), 'proceed');
-  // 提交页自己离页（调用方＝提交页）→ legacy（照旧登记 page）
-  assert.equal(await queue.pageGateVerdict({ callerTabId: 11, callerPageKey: 'http://o/elsewhere', first, submitterOnDuty: duty(true) }), 'legacy');
-  // 旁观页 + 提交页在岗（应答网址＝队首网址）→ yield
-  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(true) }), 'yield');
-  // 旁观页 + 提交页不在岗 → legacy（兜底）
+  // 提交页自己离页（调用方＝提交页，①应答异址＝不在岗）→ legacy（F/G 照旧登记 page）
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 11, callerPageKey: 'http://o/elsewhere', first, submitterOnDuty: duty(false) }), 'legacy');
+  // 旁观页 + 提交页不在岗 + 无②③注入 → legacy（兜底：400ms 窗口后 page 暂停）
   assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(false) }), 'legacy');
   // 旁观页 + 询问未知（应答超时/缺 probeTab）→ legacy（保守）
   assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty('unknown') }), 'legacy');
-});
-
-await record('T26-refresh-gate-verdict-branches', async () => {
-  const first = { ...mkItem('s26', 'q1', '队首'), fromTabId: 11, pageKey: 'http://site/page' };
-  const duty = (v) => async () => v;
-  // R4：旧数据 → 登记（旧行为）
-  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first: { ...mkItem('s26', 'q1', '旧数据') }, submitterOnDuty: duty(true) }), 'register');
-  // 无标签上下文 → 登记（旧行为）
-  assert.equal(await queue.refreshGateVerdict({ callerTabId: undefined, callerPageKey: 'http://site/page', first, submitterOnDuty: duty(true) }), 'register');
-  // 本文档是提交页（同标签页刷新/恢复）→ 登记
-  assert.equal(await queue.refreshGateVerdict({ callerTabId: 11, callerPageKey: 'http://site/page', first, submitterOnDuty: duty(true) }), 'register');
-  // 旁观页 + 提交页在岗 → 不登记（修复点）
-  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(true) }), 'skip');
-  // 旁观页 + 提交页不在岗 + 本文档网址≠队首网址 → 不登记（Q1-c 修复点）
-  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(false) }), 'skip');
-  // 提交页不在岗 + 本文档网址＝队首网址 → 登记（回同址的兜底，不丢用户输入）
-  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://site/page', first, submitterOnDuty: duty(false) }), 'register');
-  // 询问未知 + 同址 → 保守登记
-  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://site/page', first, submitterOnDuty: duty('unknown') }), 'register');
-  // 询问未知 + 异址旁观 → 不登记（提交页大概率在岗，登记反而误伤）
-  assert.equal(await queue.refreshGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty('unknown') }), 'skip');
+  // ②广播：有活着的标签页报告在队首网址 → yield
+  assert.equal(await queue.pageGateVerdict({
+    callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: duty(false),
+    anyTabOnPage: async () => true, tabsLoading: async () => false,
+  }), 'yield');
+  // 旧数据（条目无提交页信息）：①跳过 → ②广播有同址活页 → yield（不再一律 legacy）
+  assert.equal(await queue.pageGateVerdict({
+    callerTabId: 22, callerPageKey: 'http://o/other', first: { ...mkItem('s25', 'q1', '旧数据'), pageKey: 'http://site/page' }, submitterOnDuty: duty(true),
+    anyTabOnPage: async () => true, tabsLoading: async () => false,
+  }), 'yield');
+  // 旧数据 + 广播无应答 + 无标签页在加载 → legacy
+  assert.equal(await queue.pageGateVerdict({
+    callerTabId: 22, callerPageKey: 'http://o/other', first: { ...mkItem('s25', 'q1', '旧数据'), pageKey: 'http://site/page' }, submitterOnDuty: duty(false),
+    anyTabOnPage: async () => false, tabsLoading: async () => false,
+  }), 'legacy');
+  // 队首为空 → proceed
+  assert.equal(await queue.pageGateVerdict({ callerTabId: 22, callerPageKey: 'http://o/other', first: undefined, submitterOnDuty: duty(true) }), 'proceed');
 });
 
 await record('T27-transfer-ownership-on-dispatch-r3', async () => {
@@ -889,52 +889,47 @@ await record('T28-queue-op-gate-dispatch-integration', async () => {
   seedSession('s28');
   const state = { items: [{ ...mkItem('s28', 'q1', '队首'), createdAt: 5, pageKey: 'http://site/page', fromTabId: 11 }], paused: [], updatedAt: 5 };
   local[qkOf('s28')] = structuredClone(state);
-  // 旁观页 + 提交页在岗（应答网址匹配）→ yield
+  const gateDispatch = (payloadDeps) => op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...payloadDeps });
+  // 旁观页 + 提交页在岗（应答网址匹配）→ yield（①）
   const onDuty = { async probeTab(tabId, msg) { assert.equal(tabId, 11); assert.equal(msg.type, 'queue.pageProbe'); return { ok: true, pageKey: 'http://site/page' }; } };
   setLog = [];
-  const r1 = await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...onDuty });
-  assert.equal(r1.verdict, 'yield');
+  assert.equal((await gateDispatch(onDuty)).verdict, 'yield');
   assert.equal(setLog.length, 0, 'gate 只读不写');
-  // 旁观页 + 提交页不在岗（应答网址不匹配）→ legacy
+  // 旁观页 + 提交页不在岗（应答网址不匹配）+ 无②③注入 → legacy
   const offDuty = { async probeTab() { return { ok: true, pageKey: 'http://site/elsewhere' }; } };
-  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...offDuty })).verdict, 'legacy');
+  assert.equal((await gateDispatch(offDuty)).verdict, 'legacy');
+  // 提交页不在岗 + ②广播有活着的同址页 → yield
+  assert.equal((await gateDispatch({ ...offDuty, probeAllTabs: async () => [{ ok: true, pageKey: 'http://site/page' }] })).verdict, 'yield');
+  // ②广播全部无应答 → legacy
+  assert.equal((await gateDispatch({ ...offDuty, probeAllTabs: async () => [] })).verdict, 'legacy');
+  // ②广播应答里没有匹配网址的（都在别处）→ legacy
+  assert.equal((await gateDispatch({ ...offDuty, probeAllTabs: async () => [{ ok: true, pageKey: 'http://o/z' }, undefined] })).verdict, 'legacy');
   // 应答超时（undefined）→ legacy
   const timeout = { async probeTab() { return undefined; } };
-  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...timeout })).verdict, 'legacy');
+  assert.equal((await gateDispatch(timeout)).verdict, 'legacy');
   // 无 probeTab（注入缺失）→ legacy
-  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, deps())).verdict, 'legacy');
-  // 同址 → proceed（不询问）
+  assert.equal((await gateDispatch({})).verdict, 'legacy');
+  // 同址 → proceed（不询问、不广播）
   let probed = 0;
-  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://site/page' }, { ...deps(), async probeTab() { probed++; return { ok: true, pageKey: 'http://site/page' }; } })).verdict, 'proceed');
+  let broadcast = 0;
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://site/page' }, { ...deps(), async probeTab() { probed++; return { ok: true, pageKey: 'http://site/page' }; }, async probeAllTabs() { broadcast++; return []; } })).verdict, 'proceed');
   assert.equal(probed, 0, '同址分发不询问提交页');
-  // 调用方＝提交页 → legacy（不询问）
+  assert.equal(broadcast, 0, '同址分发不广播');
+  // 提交页自己离页（G：调用方＝提交页，应答异址＝不在岗）→ 无②③注入 → legacy（F/G 不变）
   let probed2 = 0;
-  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 11, pageKey: 'http://o/elsewhere' }, { ...deps(), async probeTab() { probed2++; return { ok: true, pageKey: 'http://site/page' }; } })).verdict, 'legacy');
-  assert.equal(probed2, 0, '提交页自己离页不询问');
+  const selfOffPage = { async probeTab() { probed2++; return { ok: true, pageKey: 'http://o/elsewhere' }; } };
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 11, pageKey: 'http://o/elsewhere' }, { ...deps(), ...selfOffPage })).verdict, 'legacy');
+  assert.equal(probed2, 1, '提交页自己离页按①询问');
+  // 提交页自己（应答仍在条目网址）→ ①在岗 → yield
+  const selfOnPage = { async probeTab() { return { ok: true, pageKey: 'http://site/page' }; } };
+  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 11, pageKey: 'http://o/elsewhere' }, { ...deps(), ...selfOnPage })).verdict, 'yield');
   // 队列空 → proceed
   local[qkOf('s28')] = { items: [], paused: [], updatedAt: 5 };
-  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, deps())).verdict, 'proceed');
-  // R4：旧数据无 fromTabId → legacy，不卡住
-  local[qkOf('s28')] = { items: [{ ...mkItem('s28', 'q2', '旧数据'), createdAt: 5 }], paused: [], updatedAt: 5 };
-  assert.equal((await op({ op: 'gate', mode: 'dispatch', sessionId: 's28', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...onDuty })).verdict, 'legacy');
-});
-
-await record('T29-queue-op-gate-refresh-integration', async () => {
-  seedSession('s29');
-  local[qkOf('s29')] = { items: [{ ...mkItem('s29', 'q1', '队首'), createdAt: 5, pageKey: 'http://site/page', fromTabId: 11 }], paused: [], updatedAt: 5 };
-  const onDuty = { async probeTab() { return { ok: true, pageKey: 'http://site/page' }; } };
-  const offDuty = { async probeTab() { return { ok: false }; } };
-  // 本文档是提交页 → register
-  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 11, pageKey: 'http://site/page' }, { ...deps(), ...onDuty })).verdict, 'register');
-  // 旁观页 + 提交页在岗 → skip（不登记）
-  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...onDuty })).verdict, 'skip');
-  // 旁观页刷新（提交页不在岗、异址）→ skip（Q1-c 修复点）
-  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 22, pageKey: 'http://o/other' }, { ...deps(), ...offDuty })).verdict, 'skip');
-  // 提交页不在岗 + 本文档同址 → register（兜底）
-  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 22, pageKey: 'http://site/page' }, { ...deps(), ...offDuty })).verdict, 'register');
-  // 队列空 → skip
-  local[qkOf('s29')] = { items: [], paused: [], updatedAt: 5 };
-  assert.equal((await op({ op: 'gate', mode: 'refresh', sessionId: 's29', tabId: 22, pageKey: 'http://site/page' }, { ...deps(), ...offDuty })).verdict, 'skip');
+  assert.equal((await gateDispatch({})).verdict, 'proceed');
+  // 旧数据无 fromTabId：不再一律 legacy——②广播有活同址页 → yield；无广播注入 → legacy
+  local[qkOf('s28')] = { items: [{ ...mkItem('s28', 'q2', '旧数据'), createdAt: 5, pageKey: 'http://site/page' }], paused: [], updatedAt: 5 };
+  assert.equal((await gateDispatch({ ...onDuty, probeAllTabs: async () => [{ ok: true, pageKey: 'http://site/page' }] })).verdict, 'yield');
+  assert.equal((await gateDispatch(onDuty)).verdict, 'legacy');
 });
 
 await record('T30-requeue-preserves-fromTabId', async () => {
@@ -954,6 +949,127 @@ await record('T31-gate-unknown-session-safe', async () => {
   const r = await op({ op: 'gate', mode: 'dispatch', sessionId: 's-none', tabId: 1, pageKey: 'http://x/' }, deps());
   assert.equal(r.verdict, 'proceed', '无队列键 → proceed（后续 dispatch 自然 empty）');
   assert.equal(local[qkOf('s-none')], undefined, 'gate 不建键');
+});
+
+// ==================== 32–35 取消刷新暂停（R4，2026-12-24 用户决定） ====================
+
+await record('T32-refresh-reason-removed-and-rejected', async () => {
+  // 'refresh' 不再是暂停原因：isPauseReason 为假、readQueueState 丢弃——
+  // 只有这一个原因的队列自动继续（paused 清空），与别的原因并存时保留其余
+  assert.equal(queue.isPauseReason('refresh'), false);
+  const item = mkItem('s32', 'q1', '排队', { createdAt: 5 });
+  assert.deepEqual(queue.readQueueState({ items: [item], paused: ['refresh'], updatedAt: 5 }).paused, [], 'refresh 被丢弃 → 自动继续');
+  assert.deepEqual(queue.readQueueState({ items: [item], paused: ['refresh', 'stopped'], updatedAt: 5 }).paused, ['stopped'], 'refresh 丢弃、stopped 保留');
+  assert.deepEqual(queue.readQueueState({ items: [item], paused: ['stopped', 'refresh', 'page'], updatedAt: 5 }).paused, ['stopped', 'page'], '多原因混排时只丢 refresh');
+  // pause 传 refresh 被拒
+  seedSession('s32');
+  local[qkOf('s32')] = { items: [structuredClone(item)], paused: [], updatedAt: 5 };
+  setLog = [];
+  await assert.rejects(
+    op({ op: 'pause', sessionId: 's32', reason: 'refresh' }, deps()),
+    (e) => e instanceof Error && e.message.includes('无效的暂停原因'),
+  );
+  assert.equal(setLog.length, 0, '被拒后不写存储');
+});
+
+await record('T33-dispatch-precheck-owner-probe-branch', async () => {
+  // inflight 属于别的标签页（tabId=7）、调用方 tabId=8、无 resume → 待询问（不再直接 foreign）
+  const state = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'panel', tabId: 7, at: 5 }, updatedAt: 5 };
+  const pre = queue.dispatchPrecheck(state, { runningMid: undefined, tabId: 8 });
+  assert.equal(pre.kind, 'owner-probe');
+  assert.deepEqual(pre.inflight, state.inflight);
+  // 运行登记命中 → inflight/running（不询问）
+  assert.deepEqual(queue.dispatchPrecheck(state, { runningMid: 'm_ph', tabId: 8 }), { kind: 'inflight', running: true });
+  // 属于本标签页 → resume-check（不询问）
+  assert.equal(queue.dispatchPrecheck(state, { runningMid: undefined, tabId: 7 }).kind, 'resume-check');
+  // inflight 无 tabId → resume-check（不询问）
+  const noTab = { ...state, inflight: { ...state.inflight, tabId: undefined } };
+  assert.equal(queue.dispatchPrecheck(noTab, { runningMid: undefined, tabId: 8 }).kind, 'resume-check');
+  // 带 resume → resume-check（手动「继续」不询问）
+  assert.equal(queue.dispatchPrecheck(state, { runningMid: undefined, tabId: 8, resume: true }).kind, 'resume-check');
+  // 询问结果生效：alive → foreign；dead → resume-check；mid 已变 → 忽略询问结果按最新判定
+  assert.deepEqual(queue.dispatchPrecheck(state, { tabId: 8, probeOutcome: { mid: 'm_ph', alive: true } }), { kind: 'inflight', running: false, foreign: true });
+  assert.equal(queue.dispatchPrecheck(state, { tabId: 8, probeOutcome: { mid: 'm_ph', alive: false } }).kind, 'resume-check');
+  assert.equal(queue.dispatchPrecheck(state, { tabId: 8, probeOutcome: { mid: 'm_other', alive: false } }).kind, 'owner-probe', '询问结果只对同一 mid 生效');
+});
+
+await record('T34-dispatch-takeover-when-owner-gone', async () => {
+  const d = deps();
+  // 原负责标签页已不在（询问无应答）→ 接管：续启核对（占位仍在 → started、同 mid、不写存储）
+  seedSession('s34', [userMsg('接管问题'), { role: 'assistant', content: '', ts: 2000, mid: 'm_ph' }]);
+  local[qkOf('s34')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'panel', tabId: 7, at: 5 }, updatedAt: 5 };
+  let asked = 0;
+  setLog = [];
+  const r = await op({ op: 'dispatch', sessionId: 's34', tabId: 8 }, { ...d, async probeOwner(inflight) { asked++; assert.equal(inflight.mid, 'm_ph'); return undefined; } });
+  assert.equal(r.mode, 'started', '原负责页不在 → 接管续启');
+  assert.equal(r.mid, 'm_ph', '接管后返回同一 mid');
+  assert.equal(asked, 1, '只询问一次');
+  assert.equal(setLog.length, 0, '占位仍在时不写存储');
+  // 原负责页还在（应答 ok 且 pageKey＝邮戳去 hash）→ 维持现状 foreign、不接管、不写
+  seedSession('s34b', [userMsg('别页在途'), { role: 'assistant', content: '', ts: 2000, mid: 'm_ph' }]);
+  local[qkOf('s34b')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'panel', tabId: 7, at: 5, stamp: { title: 't', url: 'http://site/page#x', text: '' } }, updatedAt: 5 };
+  setLog = [];
+  const alive = await op({ op: 'dispatch', sessionId: 's34b', tabId: 8 }, { ...d, async probeOwner() { return { ok: true, pageKey: 'http://site/page' }; } });
+  assert.deepEqual(alive, { mode: 'inflight', state: alive.state, running: false, foreign: true }, '原负责页在岗 → foreign');
+  assert.equal(setLog.length, 0, 'foreign 不写任何东西');
+  // 邮戳对不上（应答 ok 但异址）→ 接管
+  const mismatch = await op({ op: 'dispatch', sessionId: 's34b', tabId: 8 }, { ...d, async probeOwner() { return { ok: true, pageKey: 'http://site/elsewhere' }; } });
+  assert.equal(mismatch.mode, 'started', '应答网址不符 → 接管');
+  // 无邮戳网址（inflight 无 stamp）→ 应答 ok 即算在
+  seedSession('s34c', [userMsg('别页在途'), { role: 'assistant', content: '', ts: 2000, mid: 'm_ph' }]);
+  local[qkOf('s34c')] = { items: [], paused: [], inflight: { itemId: 'q1', mid: 'm_ph', userTs: 1000, source: 'panel', tabId: 7, at: 5 }, updatedAt: 5 };
+  const aliveNoStamp = await op({ op: 'dispatch', sessionId: 's34c', tabId: 8 }, { ...d, async probeOwner() { return { ok: true, pageKey: 'whatever' }; } });
+  assert.deepEqual(aliveNoStamp, { mode: 'inflight', state: aliveNoStamp.state, running: false, foreign: true }, '无邮戳时 ok 应答即在岗');
+  // 运行登记命中时不询问（先于 owner-probe）
+  let asked2 = 0;
+  const runningFirst = await op({ op: 'dispatch', sessionId: 's34c', tabId: 8 }, { ...deps({ runMid: 'm_ph' }), async probeOwner() { asked2++; return undefined; } });
+  assert.equal(runningFirst.mode, 'inflight');
+  assert.equal(runningFirst.running, true);
+  assert.equal(asked2, 0, '运行登记命中不询问');
+  // 属于本标签页时不询问（sameTab → 直接续启接管）
+  let asked3 = 0;
+  const selfTab = await op({ op: 'dispatch', sessionId: 's34c', tabId: 7 }, { ...d, async probeOwner() { asked3++; return undefined; } });
+  assert.equal(selfTab.mode, 'started');
+  assert.equal(asked3, 0, '属于本标签页不询问');
+  // 无 probeOwner 注入 → 保守维持现状（等原负责页，不接管）
+  const noProbe = await op({ op: 'dispatch', sessionId: 's34c', tabId: 8 }, d);
+  assert.equal(noProbe.mode, 'inflight');
+  assert.equal(noProbe.foreign, true);
+});
+
+await record('T35-gate-dispatch-wait-loop', async () => {
+  const first = { ...mkItem('s35', 'q1', '队首'), fromTabId: 11, pageKey: 'http://site/page' };
+  const base = { callerTabId: 22, callerPageKey: 'http://o/other', first, submitterOnDuty: async () => false };
+  // ③：无同址页但有标签页在加载 → 每 400ms 重做①②；第二轮②命中 → yield
+  let broadcasts = 0;
+  let waits = 0;
+  assert.equal(await queue.pageGateVerdict({
+    ...base,
+    anyTabOnPage: async () => { broadcasts += 1; return broadcasts >= 2; },
+    tabsLoading: async () => true,
+    wait: async (ms) => { waits += ms; },
+  }), 'yield');
+  assert.equal(broadcasts, 2, '③里重做了②');
+  assert.ok(waits >= 400 && waits < 5000, '每轮等待 400ms（累计 ' + waits + 'ms）');
+  // ④：加载中但始终无人应答 → 5 秒上限后 legacy
+  let waitedTotal = 0;
+  assert.equal(await queue.pageGateVerdict({
+    ...base,
+    anyTabOnPage: async () => false,
+    tabsLoading: async () => true,
+    wait: async (ms) => { waitedTotal += ms; },
+  }), 'legacy', '加载中但始终无应答 → 上限后 legacy');
+  assert.ok(waitedTotal >= 5000, '等待达到 5 秒上限（累计 ' + waitedTotal + 'ms）');
+  assert.ok(waitedTotal < 5600, '不超过上限太多（累计 ' + waitedTotal + 'ms）');
+  // 无标签页在加载 → 不进③（一次②后即 legacy，零等待）
+  let waitCalls = 0;
+  assert.equal(await queue.pageGateVerdict({
+    ...base,
+    anyTabOnPage: async () => false,
+    tabsLoading: async () => false,
+    wait: async () => { waitCalls += 1; },
+  }), 'legacy');
+  assert.equal(waitCalls, 0, '无加载时不等待');
 });
 
 const failed = results.filter((r) => !r.pass);

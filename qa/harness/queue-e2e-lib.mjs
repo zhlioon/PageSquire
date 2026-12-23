@@ -10,8 +10,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  *  - chunks/chunkMs：非扣住请求按段吐字（控制流式时长，观察「处理中」窗口）；
  *  - setFailure(n, status)：接下来 n 个到达的请求直接返回 JSON 错误（401/500…）；
  *  - requests：完整记录 body/到达时刻/收尾时刻/是否被客户端中止；count()/inFlight()；
- *  - destroyOpen()：毁掉全部在途响应（模拟连接断开）。
- * GET 返回 pageHtml（测试页）。
+ *  - destroyOpen()：毁掉全部在途响应（模拟连接断开）；
+ *  - armNextHtml(html)：下一次 GET 的响应体替换为 html（一次性，S1「刷新后内容变化」）；
+ *  - armRedirect(to)：下一次 GET 返回 302 到 to（一次性，S3「刷新后跳转」）；
+ *  - setDelay(pathPrefix, ms)：匹配路径前缀的 GET 延迟响应（S7「各标签页加载快慢不一」）。
+ * GET 默认返回 pageHtml（测试页）。
  */
 export function createQueueMock({
   pageHtml = '<title>队列e2e</title><article><p>队列e2e正文标记</p></article>',
@@ -25,6 +28,9 @@ export function createQueueMock({
   const open = new Set();
   let failNext = 0;
   let failStatus = 500;
+  let nextHtmlOverride = null; // armNextHtml：一次性 GET 响应体替换
+  let nextRedirect = null; // armRedirect：一次性 302
+  const delays = []; // setDelay：[{ prefix, ms }]
   const markDone = (info, res) => {
     if (info.finishedAt === null) info.finishedAt = Date.now();
     if (!res.writableEnded) info.aborted = true;
@@ -32,8 +38,24 @@ export function createQueueMock({
   };
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(pageHtml);
+      if (nextRedirect) {
+        const to = nextRedirect;
+        nextRedirect = null;
+        res.writeHead(302, { Location: to });
+        return res.end();
+      }
+      const html = nextHtmlOverride ?? pageHtml;
+      nextHtmlOverride = null;
+      const d = delays.find((x) => req.url.startsWith(x.prefix));
+      const send = () => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+      };
+      if (d) {
+        setTimeout(send, d.ms);
+        return;
+      }
+      return send();
     }
     let body = '';
     req.on('data', (c) => (body += c));
@@ -88,6 +110,19 @@ export function createQueueMock({
     setFailure: (n, status = 500) => {
       failNext = n;
       failStatus = status;
+    },
+    armNextHtml: (html) => {
+      nextHtmlOverride = html;
+    },
+    armRedirect: (to) => {
+      nextRedirect = to;
+    },
+    setDelay: (prefix, ms) => {
+      delays.push({ prefix, ms });
+    },
+    clearDelay: (prefix) => {
+      const i = delays.findIndex((x) => x.prefix === prefix);
+      if (i >= 0) delays.splice(i, 1);
     },
     count: () => requests.length,
     inFlight: () => requests.filter((r) => r.finishedAt === null).length,
@@ -165,6 +200,30 @@ export async function sampleInPage(p, shadowSelector, attr, holdMs, intervalMs =
         }, hold);
       }),
     { selector: shadowSelector, attr, holdMs, intervalMs },
+  );
+}
+
+/**
+ * 高频采样 shadowRoot 内元素的 textContent（S1/S7 全程采样「待发送」条文案）：
+ * 元素不存在时记 'hidden'。页面侧执行，返回字符串数组。
+ */
+export async function sampleShadowText(p, shadowSelector, holdMs, intervalMs = 30) {
+  return p.evaluate(
+    ({ selector, holdMs: hold, intervalMs: iv }) =>
+      new Promise((resolve) => {
+        const vals = [];
+        const timer = setInterval(() => {
+          const root = document.getElementById('__pagesquire_host__')?.shadowRoot;
+          const el = root ? root.querySelector(selector) : null;
+          if (!el) vals.push('hidden');
+          else vals.push(el.textContent ?? '');
+        }, iv);
+        setTimeout(() => {
+          clearInterval(timer);
+          resolve(vals);
+        }, hold);
+      }),
+    { selector: shadowSelector, holdMs, intervalMs },
   );
 }
 
