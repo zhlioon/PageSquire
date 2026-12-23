@@ -559,7 +559,8 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** 快捷提问小窗的提交：把小窗内容组装成单条网页选段引用，走统一提交入口
-   *  （source:'quick'——不读写主输入框草稿与引用清单、不弹 toast、不展开面板）。 */
+   *  （source:'quick'——不消费主输入框草稿与引用清单、不弹 toast、不展开面板；
+   *  仅空白首建时把空白态草稿原样转交新会话）。 */
   async function quickAskSubmit(input: {
     text: string;
     question: string;
@@ -2363,7 +2364,9 @@ export function App({ setHostPos, drainPending }: Props) {
 
   /** 统一提交入口（R1，architecture §2.6）：主面板发送/快捷指令与（第三波）快捷提问小窗共用。
    *  忙（回答生成中、已有待发送项或在途）时由后台 queue.op submit 仲裁入队，空闲立即发送。
-   *  source='quick'（快捷提问小窗）：绝不读写主输入框草稿与引用清单、不弹 toast、不展开面板。
+   *  source='quick'（快捷提问小窗）：不消费主输入框草稿与引用清单（它们不是这次发送的内容）、
+   *  不弹 toast、不展开面板；仅空白首建（wasBlank）时把空白态草稿原样转交新会话——读输入区
+   *  当前的文字与引用写入新会话草稿键、清空空白草稿键（含 perTab 的 __blank__:<pageKey>）。
    *  发送锁在此统一持有（入口同步置位、finally 清零，覆盖 quick 路径——R12 的
    *  waitSendSettled 与切换在途防护都看 sendingRef）。 */
   async function submitQuestion(input: {
