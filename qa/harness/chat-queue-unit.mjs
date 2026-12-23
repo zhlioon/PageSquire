@@ -1184,6 +1184,18 @@ await record('T36-claim-exclusive-and-grace', async () => {
   const runningMid = local[qkOf('s36')].inflight.mid;
   const r9c = await op({ op: 'dispatch', sessionId: 's36', tabId: 9, instanceId: 'inst-b' }, deps({ runMid: runningMid }));
   assert.deepEqual(r9c, { mode: 'inflight', state: r9c.state, running: true });
+  // 时钟回拨：认领时间被「未来时间」标记后（nowTs < claim.at，差值为负）按「已过宽限」
+  // 处理——别的调度者仍可走询问接管，不会被「认领方正在起流」永远挡住（收尾要求）
+  seedResumed('s36z');
+  const claimFuture = { tabId: 5, at: Date.now() + 60_000, id: 'c_future' };
+  local[qkOf('s36z')].inflight = { ...local[qkOf('s36z')].inflight, claim: claimFuture };
+  let askedZ = 0;
+  const rZ = await op({ op: 'dispatch', sessionId: 's36z', tabId: 9, instanceId: 'inst-z' }, {
+    ...d,
+    async probeOwner() { askedZ += 1; return undefined; },
+  });
+  assert.equal(rZ.mode, 'started', '时钟回拨（差值为负）按已过宽限处理 → 可接管');
+  assert.equal(askedZ, 1, '回拨场景走询问');
 });
 
 await record('T42-same-tab-two-instances-mutex', async () => {
