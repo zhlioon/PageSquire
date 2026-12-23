@@ -1299,7 +1299,7 @@ export function buildLlmMessages(
   const currentDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   const state = biliStateBlock(session);
   const catalogue: string[] = [];
-  if (stamp?.url) catalogue.push(`提问时页面：${(stamp.title ?? '').slice(0, 180)}｜${stamp.url}`);
+  if (stamp?.url) catalogue.push(`提问时页面：${stamp.title.slice(0, 180)}｜${stamp.url}`);
   if (state || (stamp?.url && /bilibili\.com\/(?:video|list|bangumi|festival|medialist)\//i.test(stamp.url))) catalogue.push('当前 B 站页面可按需尝试读取字幕、弹幕和评论。');
   const subtitle = session.subtitleSource;
   const feedback = session.videoFeedback ?? [];
@@ -1312,9 +1312,9 @@ export function buildLlmMessages(
       // R4：长文条目在目录里标出规模与按章读取入口；短文/旧快照维持原行
       if (page.pageSource && page.long) {
         const chapters = page.pageSource.outline?.length ?? 0;
-        return `页面 ${index + 1}｜${(page.title ?? '').slice(0, 180)}｜${page.url}｜长文 ${page.chars} 字${chapters ? `，共 ${chapters} 章（chapter= 按章读取）` : '，无章节结构（keyword=/游标读取）'}`;
+        return `页面 ${index + 1}｜${page.title.slice(0, 180)}｜${page.url}｜长文 ${page.chars} 字${chapters ? `，共 ${chapters} 章（chapter= 按章读取）` : '，无章节结构（keyword=/游标读取）'}`;
       }
-      return `页面 ${index + 1}｜${(page.title ?? '').slice(0, 180)}｜${page.url}｜${page.text ? '可读取已保存的快照' : '正文缺失'}`;
+      return `页面 ${index + 1}｜${page.title.slice(0, 180)}｜${page.url}｜${page.text ? '可读取已保存的快照' : '正文缺失'}`;
     }),
     ...(groups.length > 1 ? [`会话已有 ${groups.length - 1} 条旧提问。需要时可按发问编号读取旧问答。`] : []),
   ];
