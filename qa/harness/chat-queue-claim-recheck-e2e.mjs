@@ -110,7 +110,10 @@ async function stageDoubleReload(ctrl, p1, { gapMs = 600 } = {}) {
   const t2 = mock.requests[base + 1].at;
   ctrl = await reopenCtrl(ctrl);
   const st1 = await dumpState(ctrl);
-  assert.equal(st1.queues.length, 1, '现场只有一个队列键');
+  assert.equal(st1.queues.length, 1, '现场只有一个队列键: ' + JSON.stringify({
+    q: st1.queues,
+    requests: mock.requests.slice(-3).map((r) => ({ i: r.index, open: r.finishedAt === null, aborted: r.aborted, q: isB(r.body) ? 'B' : 'A' })),
+  }));
   assert.ok(st1.queues[0].inflight?.claim, '续启认领已落盘');
   // gap（<5 秒宽限）后重载 2：认领方在宽限内消失
   while (Date.now() - t2 < gapMs) await sleep(20);
@@ -165,33 +168,38 @@ async function case2(perTab, id, pagePath) {
     const st0 = await stageDoubleReload(fresh.ctrl, fresh.p1);
     const { ctrl, p1, t2, base } = st0;
     // 第二次重载后：下一个到达的请求（＝到点复查续启出的第 3 个请求）返回 503
+    //（finally 解除失败注入：用例失败时不得把 503 泄漏给后面的用例）
     mock.setFailure(1, 503);
-    const budget = t2 + 9000 - Date.now();
-    await waitForRequests(mock, base + 3, budget);
-    assert.ok(!isB(mock.requests[base + 2].body), '失败的是到点复查续启出的 A，不是 B');
-    // 失败收尾（error → failed 暂停）落定
-    await waitUntil(async () => {
+    try {
+      const budget = t2 + 9000 - Date.now();
+      await waitForRequests(mock, base + 3, budget);
+      assert.ok(!isB(mock.requests[base + 2].body), '失败的是到点复查续启出的 A，不是 B');
+      // 失败收尾（error → failed 暂停）落定
+      await waitUntil(async () => {
+        const st = await dumpState(ctrl);
+        return st.queues[0]?.paused?.includes('failed') === true;
+      }, 10000);
+      // 此后 6 秒内没有新请求（复查没有反复重试）
+      const before = mock.count();
+      await sleep(6000);
+      assert.equal(mock.count(), before, '失败后 6 秒内没有新请求（不循环重试）');
       const st = await dumpState(ctrl);
-      return st.queues[0]?.paused?.includes('failed') === true;
-    }, 10000);
-    // 此后 6 秒内没有新请求（复查没有反复重试）
-    const before = mock.count();
-    await sleep(6000);
-    assert.equal(mock.count(), before, '失败后 6 秒内没有新请求（不循环重试）');
-    const st = await dumpState(ctrl);
-    assert.ok(st.queues[0]?.paused?.includes('failed'), '队列保持暂停（failed）');
-    assert.deepEqual((st.queues[0]?.items ?? []).map((i) => i.msg.content), ['第二问B'], 'B 仍在待发送队列');
-    // 「继续」按钮出现；点「继续」后 B 只发一次
-    await ensurePanel(p1);
-    await p1.getByTestId('queue-resume').waitFor({ timeout: 8000 });
-    mock.hold(base + 4);
-    await p1.getByTestId('queue-resume').click();
-    await waitForRequests(mock, base + 4, 12000);
-    assert.ok(isB(mock.requests[base + 3].body), '点「继续」后发送的是 B');
-    await sleep(1500);
-    assert.equal(mock.count(), base + 4, 'B 只发一次');
-    mock.release(base + 4);
-    await waitUntil(async () => mock.inFlight() === 0, 15000);
+      assert.ok(st.queues[0]?.paused?.includes('failed'), '队列保持暂停（failed）');
+      assert.deepEqual((st.queues[0]?.items ?? []).map((i) => i.msg.content), ['第二问B'], 'B 仍在待发送队列');
+      // 「继续」按钮出现；点「继续」后 B 只发一次
+      await ensurePanel(p1);
+      await p1.getByTestId('queue-resume').waitFor({ timeout: 8000 });
+      mock.hold(base + 4);
+      await p1.getByTestId('queue-resume').click();
+      await waitForRequests(mock, base + 4, 12000);
+      assert.ok(isB(mock.requests[base + 3].body), '点「继续」后发送的是 B');
+      await sleep(1500);
+      assert.equal(mock.count(), base + 4, 'B 只发一次');
+      mock.release(base + 4);
+      await waitUntil(async () => mock.inFlight() === 0, 15000);
+    } finally {
+      mock.setFailure(0);
+    }
   });
 }
 
