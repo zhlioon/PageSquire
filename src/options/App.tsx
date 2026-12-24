@@ -40,12 +40,16 @@ import { keyFingerprint } from '../lib/fingerprint';
 import { llmOrigin } from '../lib/origin';
 import {
   PANEL_SHORTCUT_META,
+  DEFAULT_PANEL_SHORTCUTS,
   resolvePanelShortcuts,
   formatKeyCombo,
   validateCombo,
   panelConflict,
   browserCommandConflict,
   comboRiskHint,
+  restoreConflictReason,
+  findPanelConflicts,
+  savedComboWarning,
   type PanelShortcutAction,
 } from '../shared/shortcuts';
 import { Logo, Icon } from '../shared/ui/Icon';
@@ -1949,8 +1953,9 @@ function effectiveCombo(s: Settings, id: PanelShortcutAction): string | null {
   return resolvePanelShortcuts(s.panelShortcuts)[id];
 }
 
-/** 快捷键分类：浮窗内键位录制（校验 + 冲突检测）、恢复/禁用与浏览器级命令展示 */
-function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>) => void }) {
+/** 快捷键分类：浮窗内键位录制（校验 + 冲突检测）、恢复/禁用与浏览器级命令展示。
+ *  导出供界面级单测（qa/harness/shortcut-settings-ui-unit.mjs）直接渲染真实组件。 */
+export function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>) => void }) {
   const [recording, setRecording] = useState<PanelShortcutAction | null>(null);
   const [err, setErr] = useState<{ id: PanelShortcutAction; msg: string } | null>(null);
   const [browserCommands, setBrowserCommands] = useState<chrome.commands.Command[]>([]);
@@ -1986,6 +1991,9 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      // 输入法组合中的按键（Windows 常见 keyCode 229 兼容态 / Process 键名）：不录入、
+      // 保持录制态（浮窗运行时监听同有此保护）
+      if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return;
       if (e.key === 'Escape') {
         setRecording(null);
         return;
@@ -2036,6 +2044,12 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
     }
   }
 
+  // 常驻冲突提示（每次渲染都按生效键位计算，不只在录制那一刻）：浮窗内两启用动作同键、
+  // 与浏览器级命令实际绑定同键、已保存但现在不允许的键位——覆盖旧配置本来就冲突、
+  // 保存后重新打开、「全部恢复默认」等一切来源（冲突不阻断保存，见各按钮说明）
+  const resolved = resolvePanelShortcuts(s.panelShortcuts);
+  const conflictOther = new Map(findPanelConflicts(resolved).map((c) => [c.id, c.other]));
+
   return (
     <>
       <p class="shortcuts-info">
@@ -2046,6 +2060,13 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
           const cur = effectiveCombo(s, meta.id);
           const rec = recording === meta.id;
           const risk = cur ? comboRiskHint(cur) : null; // 生效键位命中已知冲突来源时的就近提醒（不拦截）
+          const conflictWith = conflictOther.get(meta.id);
+          const browserHit = cur ? browserCommandConflict(cur, browserCommands) : null;
+          // 旧版本保存、但现在不能通过录制校验的键位（输入／编辑键、文本编辑基础键、
+          // 保留键等）：就近提示更换或禁用，不自动清除（运行时兜底已在可编辑元素放行）；
+          // 分类复用同一套校验规则（savedComboWarning）：保留键／系统键页面收不到走通用
+          // 文案，输入／编辑键说影响输入，其余说已不允许绑定
+          const legacyWarn = cur ? savedComboWarning(cur) : null;
           return (
             <div class="shortcut-row" key={meta.id} data-testid={`hk-row-${meta.id}`}>
               <div class="shortcut-info">
@@ -2054,6 +2075,21 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
                 {risk && (
                   <span class="shortcut-hint" data-testid="hk-risk">
                     {risk}
+                  </span>
+                )}
+                {conflictWith && (
+                  <span class="shortcut-error" data-testid="hk-conflict">
+                    与「{PANEL_SHORTCUT_META.find((m) => m.id === conflictWith)?.label}」冲突（同键只有一个动作会生效）
+                  </span>
+                )}
+                {browserHit && (
+                  <span class="shortcut-error" data-testid="hk-browser-conflict">
+                    {browserHit}
+                  </span>
+                )}
+                {legacyWarn && (
+                  <span class="shortcut-error" data-testid="hk-edit-warn">
+                    {legacyWarn}
                   </span>
                 )}
                 {err?.id === meta.id && (
@@ -2084,6 +2120,23 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
                 aria-label={`恢复${meta.label}默认快捷键`}
                 onClick={() => {
                   setErr(null);
+                  // 「恢复」直接改配置、绕过录制校验：恢复后的默认键与其他启用中动作的
+                  // 生效键位相同时不应用，就地提示怎么办；无冲突时行为不变
+                  const def = DEFAULT_PANEL_SHORTCUTS[meta.id];
+                  const conflict = def
+                    ? restoreConflictReason(
+                        def,
+                        PANEL_SHORTCUT_META.filter((m) => m.id !== meta.id).map((m) => ({
+                          id: m.id,
+                          label: m.label,
+                          combo: effectiveCombo(s, m.id),
+                        })),
+                      )
+                    : null;
+                  if (conflict) {
+                    setErr({ id: meta.id, msg: conflict });
+                    return;
+                  }
                   const next = { ...s.panelShortcuts };
                   delete next[meta.id];
                   patch({ panelShortcuts: next });
@@ -2113,6 +2166,7 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
           class="secondary"
           onClick={() => {
             setErr(null);
+            // 默认键之间互不冲突；若与浏览器级绑定等仍有冲突，由上方常驻提示显示（不静默）
             patch({ panelShortcuts: {} });
           }}
         >
@@ -2123,7 +2177,7 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
       <div class="browser-shortcuts">
         <h2>浏览器级快捷键</h2>
         <p class="shortcuts-info">
-          任何页面均可使用，由浏览器统一管理；显示「未设置」的为默认未绑定，可在浏览器快捷键页自行指定。从旧版本升级后，浏览器可能保留原有绑定；这里显示的是实际绑定，可在浏览器快捷键页修改或清除。
+          任何页面均可使用，由浏览器统一管理；显示「未设置」表示当前没有绑定快捷键，可在浏览器快捷键页自行设置。从旧版本升级后，浏览器可能保留原有绑定；这里显示的是实际绑定，可在浏览器快捷键页修改或清除。
         </p>
         {(() => {
           // 绑定信息以浏览器返回为准（可能为空：冲突、主动取消等原因都有可能，不预设）

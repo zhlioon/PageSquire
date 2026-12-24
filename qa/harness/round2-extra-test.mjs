@@ -108,8 +108,9 @@ try {
   await hkRow.locator('[data-testid^="hk-key-"]').click();
   await opt.waitForTimeout(300);
   const recording = await opt.getByText('按下新组合键').isVisible().catch(() => false);
-  // 录入新组合（Ctrl+Alt+PageDown——非保留键、带 Ctrl/Alt）
-  await opt.keyboard.press('Control+Alt+PageDown');
+  // 录入新组合（Ctrl+Alt+K——非保留键、带 Ctrl/Alt。原用 Control+Alt+PageDown，
+  // 但 PageDown 属输入／焦点导航键，本轮起整体禁绑（P1-02），故改用仍合法的 K 键）
+  await opt.keyboard.press('Control+Alt+K');
   await opt.waitForTimeout(400);
   const keyText = (await hkRow.locator('[data-testid^="hk-key-"]').innerText()).trim();
   // 冲突检测：录入已被浏览器命令（toggle-squire）占用的 Alt+Shift+Q
@@ -127,7 +128,7 @@ try {
   const exited = !(await opt.getByText('按下新组合键').isVisible().catch(() => false));
   rec.record(
     'V8-5-shortcut-record-conflict-esc',
-    recording && /PageDown|PgDn|向下翻页/i.test(keyText) && conflict && exited,
+    recording && /Ctrl\+Alt\+K/i.test(keyText) && conflict && exited,
     `recording=${recording} key="${keyText}" conflict=${conflict} escExit=${exited}`,
   );
   await L.shot(opt, 'round2-02-shortcuts.png');

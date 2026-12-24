@@ -95,7 +95,7 @@ import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups
 import { PageQuoteButton } from './PageQuoteButton';
 import { QuickAsk, type QuickAskHandle } from './QuickAsk';
 import type { SubmitResult } from './submit-types';
-import { useQuickAskShortcut } from './quick-ask-shortcut';
+import { useQuickAskShortcut, isEditableTarget } from './quick-ask-shortcut';
 import { ChatProgress } from './ChatProgress';
 import { finalActivity } from '../shared/chat-activity';
 import type { ChatActivity } from '../shared/types';
@@ -142,6 +142,7 @@ import {
   PANEL_SHORTCUT_META,
   resolvePanelShortcuts,
   formatKeyCombo,
+  shouldBypassInEditableTarget,
   type PanelShortcutAction,
   type PanelShortcutMap,
 } from '../shared/shortcuts';
@@ -3599,6 +3600,8 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // 浮窗内快捷键：仅在面板展开、且按键发生在浮窗内（含输入框/layer）时拦截——不劫持
   // 页面与 B 站播放器按键；焦点在页面上时页面快捷键照常工作。
+  // 可编辑元素上的输入／编辑键与文本编辑基础键不劫持（旧版本可能已把这类键绑成动作，
+  // 判定见 shared/shortcuts.ts 的 shouldBypassInEditableTarget）。
   // Escape 链：stopOrCollapse 默认键即 Escape；被用户改键后裸 Esc 走 A3 逐层关闭（兜底）。
   useEffect(() => {
     if (!visible) return;
@@ -3609,13 +3612,20 @@ export function App({ setHostPos, drainPending }: Props) {
       if (typeof e.composedPath === 'function' && !e.composedPath().includes(host)) return;
       const combo = formatKeyCombo(e);
       if (combo) {
-        for (const { id } of PANEL_SHORTCUT_META) {
-          if (id === 'quickAsk') continue; // 不在浮窗内拦截这个键（网页聚焦时由 quick-ask-shortcut.ts 处理）
-          if (shortcutsRef.current[id] === combo) {
-            e.preventDefault();
-            e.stopPropagation();
-            runPanelAction(id);
-            return;
+        // 旧版本可能已把输入／编辑键或文本编辑基础键（Ctrl+V 等）保存为动作键位：
+        // 焦点在浮窗内可编辑元素上时不劫持，让换行/删除/粘贴等按浏览器默认行为工作。
+        // 真实目标取 composedPath()[0]——浮窗在 open Shadow DOM 里，e.target 会被
+        // 重定向成宿主元素；焦点不在可编辑元素上时旧键位照常生效（不删已保存配置）。
+        const target = typeof e.composedPath === 'function' ? e.composedPath()[0] : e.target;
+        if (!shouldBypassInEditableTarget(combo) || !isEditableTarget(target)) {
+          for (const { id } of PANEL_SHORTCUT_META) {
+            if (id === 'quickAsk') continue; // 不在浮窗内拦截这个键（网页聚焦时由 quick-ask-shortcut.ts 处理）
+            if (shortcutsRef.current[id] === combo) {
+              e.preventDefault();
+              e.stopPropagation();
+              runPanelAction(id);
+              return;
+            }
           }
         }
       }

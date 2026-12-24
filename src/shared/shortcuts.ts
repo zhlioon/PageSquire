@@ -73,6 +73,7 @@ const MODIFIER_ORDER = ['Ctrl', 'Alt', 'Shift', 'Meta'] as const;
 const MAIN_KEY_ALIASES: Record<string, string> = {
   esc: 'Escape',
   del: 'Delete',
+  spacebar: 'Space', // 旧版 KeyboardEvent.key 对空格的命名
 };
 
 /** 常见多字符键名的规范拼写（大小写不敏感归一：'tab'→'Tab'、'f5'→'F5'）。
@@ -92,23 +93,23 @@ const CANONICAL_MAIN_KEYS: Record<string, string> = (() => {
 })();
 
 /** 组合键规范化（无损、幂等）：修饰键别名与大小写归一、按规范顺序排列、去重，
- *  主键单字符转大写；Escape 等非修饰键保持原样。末段为主键「+」的组合（Ctrl++，
+ *  主键单字符转大写；Escape 等非修饰键保持原样；空格键统一归一为 Space（旧写法
+ *  'Ctrl+ ' 的空白主键段、旧命名 'Ctrl+Spacebar' 同归一）。主键「+」的组合（Ctrl++，
  *  formatKeyCombo 对 Ctrl+加号键的产出；"Ctrl + +" 带空格写法同归一）保真不丢段。
  *  空串/无有效段返回空串。 */
 export function normalizeCombo(combo: string): string {
-  const trimmed = combo.trim();
-  if (trimmed === '') return '';
-  // 以 + 结尾：末段是主键「+」键本身（split 的空尾段），主体只取 + 之前的部分
-  const endsWithPlus = trimmed.endsWith('+');
-  const body = endsWithPlus ? trimmed.slice(0, -1) : trimmed;
-  const parts = body
-    .split('+')
+  if (combo.trim() === '') return '';
+  // 先按 + 切段再逐段 trim（不能对整串先 trim，否则 'Ctrl+ ' 的空格键会被误判成
+  // 「+」键）：末段是空白字符 = 空格键；末段是空串 = 以 + 结尾、主键是「+」键本身。
+  const rawSegs = combo.split('+');
+  const endsWithPlus = rawSegs.length > 1 && rawSegs[rawSegs.length - 1] === '';
+  const segs = rawSegs
+    .slice(0, -1)
     .map((p) => p.trim())
     .filter((p) => p !== '');
   const seen = new Set<string>();
   const mods: string[] = [];
-  const modParts = endsWithPlus ? parts : parts.slice(0, -1);
-  for (const raw of modParts) {
+  for (const raw of segs) {
     const canon = MODIFIER_ALIASES[raw.toLowerCase()] ?? raw; // 未知前置段原样保留（无损）
     if (!seen.has(canon)) {
       seen.add(canon);
@@ -120,8 +121,11 @@ export function normalizeCombo(combo: string): string {
   let main: string;
   if (endsWithPlus) {
     main = '+';
+  } else if (rawSegs[rawSegs.length - 1].trim() === '') {
+    main = 'Space'; // 末段是空白字符：主键是空格键（'Ctrl+ ' / 'Ctrl + '）
   } else {
-    const mainRaw = parts[parts.length - 1] ?? '';
+    // 主键取 rawSegs 末段（segs 已切掉末段，只剩修饰键）
+    const mainRaw = rawSegs[rawSegs.length - 1].trim();
     const lower = mainRaw.toLowerCase();
     main = MAIN_KEY_ALIASES[lower] ?? CANONICAL_MAIN_KEYS[lower] ?? (mainRaw.length === 1 ? mainRaw.toUpperCase() : mainRaw);
   }
@@ -145,7 +149,8 @@ const MODIFIER_KEY_NAMES = new Set(['Control', 'Alt', 'Shift', 'Meta']);
 
 /** 键盘事件 → 规范组合键串（"Ctrl"、"Alt"、"Shift"、"Meta" 依序 + 主键，主键单字符转大写）。
  *  与 chrome.commands 的快捷键串同风格（Alt+Shift+Q），便于跨层冲突比对。
- *  纯修饰键（主键未按下）与死键返回 null。 */
+ *  空格键统一产出 Space（e.key === ' '；旧命名 Spacebar 同归一），与 normalizeCombo 同口径。
+ *  纯修饰键（主键未按下）、死键与输入法组合态键名（Process / Unidentified）返回 null。 */
 export function formatKeyCombo(e: {
   key: string;
   ctrlKey: boolean;
@@ -154,8 +159,8 @@ export function formatKeyCombo(e: {
   metaKey: boolean;
 }): string | null {
   const k = e.key;
-  if (!k || MODIFIER_KEY_NAMES.has(k) || k === 'Dead') return null;
-  const main = k.length === 1 ? k.toUpperCase() : k;
+  if (!k || MODIFIER_KEY_NAMES.has(k) || k === 'Dead' || k === 'Process' || k === 'Unidentified') return null;
+  const main = k === ' ' || k === 'Spacebar' ? 'Space' : k.length === 1 ? k.toUpperCase() : k;
   const parts: string[] = [];
   if (e.ctrlKey) parts.push('Ctrl');
   if (e.altKey) parts.push('Alt');
@@ -165,14 +170,10 @@ export function formatKeyCombo(e: {
   return parts.join('+');
 }
 
-/** 无修饰键也可单独使用的键：非打印控制键（Esc/F 功能键/方向键等） */
+/** 无修饰键也可单独使用的键：只剩 Esc 与 F 功能键（输入／编辑／焦点导航键已整体禁绑，
+ *  见 INPUT_EDIT_KEYS） */
 function allowedPlainKey(main: string): boolean {
-  return (
-    main === 'Escape' ||
-    /^F([1-9]|1[0-2])$/.test(main) ||
-    main.startsWith('Arrow') ||
-    ['Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Insert'].includes(main)
-  );
+  return main === 'Escape' || /^F([1-9]|1[0-2])$/.test(main);
 }
 
 /** 浏览器保留、content script 永远收不到的组合键（窗口/标签页管理等，浏览器在
@@ -209,6 +210,22 @@ const TEXT_EDIT_KEYS = new Set([
   'Ctrl+Shift+Z', // 重做（另一形式）
 ]);
 
+/** 输入／编辑／焦点导航键：换行、删除、光标移动、切换焦点等按键，无论带什么修饰键
+ *  都不允许绑定（旧校验曾放行裸键与带修饰组合，绑走后在浮窗输入框里会被动作劫持，
+ *  破坏正常编辑）。校验层与运行时兜底共用本清单。 */
+const INPUT_EDIT_KEYS = new Set([
+  'Enter', 'Tab', 'Backspace', 'Delete', 'Space', 'Insert',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Home', 'End', 'PageUp', 'PageDown',
+]);
+
+/** 取规范化组合键的主键段（末段；Ctrl++ 的主键是「+」） */
+function comboMainKey(c: string): string {
+  return c === '+' || (c.endsWith('+') && c.length > 1)
+    ? '+'
+    : c.slice(c.lastIndexOf('+') + 1);
+}
+
 /** 浏览器保留组合判定（规范化比较）：返回拦截文案；null = 非保留键 */
 export function browserReservedReason(combo: string): string | null {
   const c = normalizeCombo(combo);
@@ -236,13 +253,37 @@ export function textEditBlockReason(combo: string): string | null {
   return null;
 }
 
+/** 输入／编辑／焦点导航键判定（规范化比较，不分修饰键）：绑定后会被浮窗动作劫持，
+ *  破坏正常输入编辑；返回拦截文案，null = 不在清单。 */
+export function inputEditBlockReason(combo: string): string | null {
+  const c = normalizeCombo(combo);
+  if (!INPUT_EDIT_KEYS.has(comboMainKey(c))) return null;
+  // 两个空格系组合额外点明系统级占用（Windows 输入法切换 / 窗口菜单）
+  if (c === 'Ctrl+Space') {
+    return 'Ctrl+Space 是输入／编辑按键（空格），且常被系统占用（Windows 输入法切换），请换一个组合键';
+  }
+  if (c === 'Alt+Space') {
+    return 'Alt+Space 是输入／编辑按键（空格），且常被系统占用（打开窗口菜单），请换一个组合键';
+  }
+  return `${c} 是输入／编辑按键（换行、删除、光标移动、切换焦点等），绑定后会影响浮窗内输入，请换一个组合键`;
+}
+
+/** 运行时兜底判定（content 浮窗 keydown 用）：按下的组合键属于输入／编辑／焦点导航键
+ *  或文本编辑基础键时，在可编辑元素上必须放行给浏览器默认行为——旧版本可能已把这类
+ *  键保存为动作键位；校验与运行时共用 INPUT_EDIT_KEYS / TEXT_EDIT_KEYS 一份清单。 */
+export function shouldBypassInEditableTarget(combo: string): boolean {
+  const c = normalizeCombo(combo);
+  if (c === '') return false;
+  return INPUT_EDIT_KEYS.has(comboMainKey(c)) || TEXT_EDIT_KEYS.has(c);
+}
+
 /** 风险提醒表：可能与常见桌面程序或浏览器功能冲突的组合（不拦截，允许保存，
- *  只做就近提示）。扩展无法探测本机其他程序的占用，文案只说「可能与…冲突」。 */
+ *  只做就近提示）。扩展无法探测本机其他程序的占用，文案只说「可能与…冲突」。
+ *  Ctrl+Space 不在表内：空格键已被输入／编辑键规则整体禁绑（见 INPUT_EDIT_KEYS）。 */
 const COMBO_RISKS: ReadonlyArray<{ combo: string; hint: string }> = [
   { combo: 'Alt+Shift+S', hint: '可能与部分版本 Edge 的视觉搜索快捷键冲突' },
   { combo: 'Alt+Shift+N', hint: '可能与 Chrome 拆分视图（分屏）快捷键冲突' },
   { combo: 'Alt+Shift+T', hint: '可能与 Chrome、Edge 的工具栏聚焦快捷键冲突' },
-  { combo: 'Ctrl+Space', hint: '可能与 Windows 输入法切换冲突' },
   { combo: 'Alt+R', hint: '可能与 AMD Radeon / NVIDIA 显卡面板的快捷键冲突' },
   { combo: 'Alt+A', hint: '可能与微信截图快捷键冲突' },
   { combo: 'Ctrl+Alt+W', hint: '可能与微信「显示 / 隐藏」快捷键冲突' },
@@ -268,37 +309,87 @@ export function panelConflict(
   return hit ? `与「${hit.label}」冲突` : null;
 }
 
-/** 与浏览器级命令实际绑定的冲突判定（浏览器先消费该键，浮窗收不到）：返回冲突文案 */
+/** 与浏览器级命令实际绑定的冲突判定（浏览器先消费该键，浮窗内收不到）：返回冲突文案 */
 export function browserCommandConflict(
   combo: string,
   bound: ReadonlyArray<{ shortcut?: string; description?: string; name?: string }>,
 ): string | null {
   const c = normalizeCombo(combo);
   const hit = bound.find((b) => b.shortcut && normalizeCombo(b.shortcut) === c);
-  return hit ? `与浏览器级命令「${hit.description ?? hit.name ?? hit.shortcut}」冲突（浏览器先消费该键，浮窗收不到）` : null;
+  return hit ? `与浏览器级命令「${hit.description ?? hit.name ?? hit.shortcut}」冲突（浏览器先消费该键，浮窗内收不到）` : null;
+}
+
+/** 「恢复默认」冲突判定：恢复后的默认键与任一启用中动作的生效键位相同时返回拦截
+ *  文案（「恢复」直接改配置、绕过录制校验，须先检查避免两动作同键）；
+ *  taken 传入除本动作外的全部动作（含禁用项，禁用项不参与冲突）。 */
+export function restoreConflictReason(
+  defaultCombo: string,
+  taken: ReadonlyArray<{ id: PanelShortcutAction; label: string; combo: string | null }>,
+): string | null {
+  const c = normalizeCombo(defaultCombo);
+  if (c === '') return null;
+  const hit = taken.find((t) => t.combo != null && normalizeCombo(t.combo) === c);
+  return hit ? `恢复后与「${hit.label}」冲突（${c}），请先更改或禁用该动作的键位` : null;
+}
+
+/** 生效键位相同的启用中动作检测（设置页常驻提示用，覆盖旧配置冲突、恢复默认、
+ *  「全部恢复默认」等一切来源；map 传 resolvePanelShortcuts 的结果，键位已规范化）：
+ *  返回冲突清单，每项为动作及其同键的另一动作（另一动作按展示顺序取首个）。 */
+export function findPanelConflicts(
+  map: PanelShortcutMap,
+): ReadonlyArray<{ id: PanelShortcutAction; other: PanelShortcutAction }> {
+  const out: Array<{ id: PanelShortcutAction; other: PanelShortcutAction }> = [];
+  for (const a of PANEL_SHORTCUT_META) {
+    const ca = map[a.id];
+    if (!ca) continue;
+    const other = PANEL_SHORTCUT_META.find((b) => b.id !== a.id && map[b.id] != null && map[b.id] === ca);
+    if (other) out.push({ id: a.id, other: other.id });
+  }
+  return out;
 }
 
 /** 录制校验：返回错误文案；null = 合法。拦住"永远不生效"或"会破坏输入"的组合
- *  （浏览器保留、Windows 系统键、文本编辑基础键）。内部先规范化组合键，
- *  避免因大小写、修饰键顺序差异绕过检测。 */
+ *  （浏览器保留、Windows 系统键、输入／编辑／焦点导航键、文本编辑基础键）。
+ *  内部先规范化组合键，避免因大小写、修饰键顺序差异绕过检测。 */
 export function validateCombo(combo: string): string | null {
   const c = normalizeCombo(combo);
   if (c === '') return '请按下一个组合键';
-  // 规范化输出的主键可能本身是「+」（Ctrl++），末段按「以 + 结尾」判定，不能直接 split
-  const parts =
+  // 保留键／系统键最先报：主键恰为 Tab／Delete 的组合（Ctrl+Tab、Ctrl+Alt+Delete 等）
+  // 页面根本收不到，与浮窗内输入无关，不能让输入／编辑键文案盖掉原因。
+  // 顺序：浏览器保留键 → Windows 系统键 → 输入／编辑键 → 裸字符／仅 Shift → 文本编辑基础键
+  const reserved = browserReservedReason(c) ?? windowsReservedReason(c);
+  if (reserved) return reserved;
+  const editMsg = inputEditBlockReason(c);
+  if (editMsg) return editMsg;
+  const main = comboMainKey(c);
+  const mods =
     c === '+' || (c.endsWith('+') && c.length > 1)
-      ? [...(c.slice(0, -1).split('+').filter((p) => p !== '')), '+']
-      : c.split('+');
-  const main = parts[parts.length - 1];
-  const mods = parts.slice(0, -1);
+      ? c.slice(0, -1).split('+').filter((p) => p !== '')
+      : c.split('+').slice(0, -1);
   const printable = main.length === 1; // 单字符 = 可打印键，会与输入框打字冲突
   if (mods.length === 0) {
     if (!allowedPlainKey(main)) {
-      return '字符键必须搭配 Ctrl / Alt 修饰键（否则会拦截浮窗内打字）；Esc、F1-F12、方向键等可单独使用';
+      return '字符键必须搭配 Ctrl / Alt 修饰键（否则会拦截浮窗内打字）；仅 Esc、F1-F12 可单独使用';
     }
   } else if (mods.length === 1 && mods[0] === 'Shift' && printable) {
     return '仅 Shift 修饰的字符键会拦截大写输入，请再加 Ctrl 或 Alt';
   }
   if (mods.includes('Meta')) return 'Meta（Win/⌘）组合被系统消费，页面收不到';
-  return browserReservedReason(c) ?? windowsReservedReason(c) ?? textEditBlockReason(c);
+  return textEditBlockReason(c);
+}
+
+/** 设置页「已保存但现在不允许」的就近提示文案（复用校验规则，不另立清单；null = 现仍
+ *  允许，无提示）。分类与 validateCombo 同口径：浏览器保留键／Windows 系统键页面根本
+ *  收不到，走通用文案；输入／编辑／焦点导航键说明影响浮窗内输入；其余已不允许的组合
+ *  （文本编辑基础键等）走通用文案。 */
+export function savedComboWarning(combo: string): string | null {
+  const c = normalizeCombo(combo);
+  if (c === '') return null;
+  if (browserReservedReason(c) || windowsReservedReason(c)) {
+    return '该键位现在已不允许绑定，请更换或禁用';
+  }
+  if (inputEditBlockReason(c)) {
+    return '该键位会影响浮窗内输入，已不能再新绑定，请更换或禁用';
+  }
+  return validateCombo(c) ? '该键位现在已不允许绑定，请更换或禁用' : null;
 }

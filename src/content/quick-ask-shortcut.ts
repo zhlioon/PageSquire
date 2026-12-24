@@ -42,8 +42,9 @@ export function shouldTriggerQuickAsk(e: QuickAskKeyEvent, combo: string, ctx: Q
 }
 
 /** 事件目标是否为宿主网页的可编辑元素。contenteditable 的 isContentEditable 已含
- *  祖先可编辑的继承；表单控件单独判定（其 isContentEditable 恒为 false）。 */
-function isEditableTarget(target: EventTarget | null): boolean {
+ *  祖先可编辑的继承；表单控件单独判定（其 isContentEditable 恒为 false）。
+ *  导出供浮窗内 keydown 监听的「可编辑目标不劫持」兜底共用同一口径（App 接线）。 */
+export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return true;
   return target.isContentEditable;
