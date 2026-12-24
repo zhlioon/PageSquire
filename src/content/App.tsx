@@ -72,6 +72,7 @@ import { claimRecheckDelayMs, readQueueState, type QueueOpResult } from '../lib/
 import { queueKey, sessionKey, QUEUE_MAX_ITEMS } from '../shared/constants';
 import type { PageSourceRecord, QueueItem, QueuePauseReason, QueueState } from '../shared/types';
 import { QueueBar } from './QueueBar';
+import { AnswerError } from './AnswerError';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
 import {
@@ -689,6 +690,10 @@ export function App({ setHostPos, drainPending }: Props) {
   const retryTurnRef = useRef(false);
   /** 被重试的失败消息是否带 modelIssue（R4：重试成功同时 resumeReason('model')） */
   const retryHadModelIssueRef = useRef(false);
+  /** 正在重试的失败消息（sid+mid 绑定）：点击即置位（与 sendingRef 同步防重入配合，连点只发一次），
+   *  按钮显示「重试中…」并禁用；retryReply 的 finally 必清（成功、失败、modelReady 提前返回、
+   *  抛异常均复位）——成功时错误块已随消息摘除，绑定 sid+mid 保证切换会话不影响其他消息 */
+  const [retryingMsg, setRetryingMsg] = useState<{ sid: string; mid: string } | null>(null);
   /** 本轮 beginStream 对应的队列条目（busy 拒绝时原样带回给 queue.op requeue，
    *  引擎按其 pageKey/record 退回，不用邮戳反推页面键；resumed＝本轮是续启在途项——
    *  此时不得退回：另一个端口正在生成的就是这一条，退回修复 1） */
@@ -2553,6 +2558,8 @@ export function App({ setHostPos, drainPending }: Props) {
     const s = activeRef.current;
     if (!s || !failed.mid || streaming || sendingRef.current || editingMsg) return;
     sendingRef.current = true;
+    // 「重试中…」与消息绑定（sid+mid），同步置位不等待网络；finally 必清，不产生人为等待
+    setRetryingMsg({ sid: s.id, mid: failed.mid });
     try {
       if (!await modelReady()) return;
       const result = await retryFailedReply(s.id, failed.mid);
@@ -2570,6 +2577,7 @@ export function App({ setHostPos, drainPending }: Props) {
       showToast('err', error instanceof Error ? error.message : '重试失败，请稍后再试。');
     } finally {
       sendingRef.current = false;
+      setRetryingMsg(null);
     }
   }
 
@@ -4204,6 +4212,8 @@ export function App({ setHostPos, drainPending }: Props) {
       );
     }
     if (!m.content && !m.error && !m.incomplete && !safeSearchSources(m.search).length) return null;
+    // 到达此分支的消息只来自当前会话渲染（msgs 非空 ⇒ active 非空）；显式收窄供错误区 props 使用
+    if (!active) return null;
     const cite = replyCitations[i];
     return (
       <article class="answer">
@@ -4223,23 +4233,25 @@ export function App({ setHostPos, drainPending }: Props) {
             <span style="color:var(--ps-text-secondary)">（未生成内容）</span>
           </div>
         ) : null}
-        {m.error && <div class="answer-error" data-testid="answer-error">
-          {m.error}
-          <div class="model-help-actions">
-            {m.checkTaskBeforeRetry ? <span>操作可能已执行，请先核对笔记或后台任务。</span>
-              : m.mid && active?.messages[i - 1]?.role === 'user' && !m.archived &&
-                (i === active.messages.length - 1 ?
-                  <button class="text-button" data-testid="btn-retry-reply" disabled={streaming || !!editingMsg || !!modelInfo?.blocked}
-                    onClick={() => void retryReply(m)}>重试</button>
-                  : <button class="text-button" disabled={streaming || !!editingMsg}
-                      onClick={() => {
-                        setEditingMsg({index: i - 1, draft: active.messages[i - 1].content});
-                        requestAnimationFrame(() => panelRef.current?.querySelector<HTMLTextAreaElement>(`#message-edit-${i - 1}`)?.focus());
-                      }}>编辑原问题</button>)}
-            {m.modelIssue && <button class="text-button" data-testid="btn-error-model-settings"
-              onClick={() => openModelSettings(m.modelIssue?.profileId)}>去设置</button>}
-          </div>
-        </div>}
+        {m.error && <AnswerError
+          error={m.error}
+          mid={m.mid}
+          modelIssue={m.modelIssue}
+          checkTaskBeforeRetry={m.checkTaskBeforeRetry}
+          archived={!!m.archived}
+          isLast={i === active.messages.length - 1}
+          prevIsUser={active?.messages[i - 1]?.role === 'user'}
+          streaming={streaming}
+          editing={!!editingMsg}
+          modelBlocked={!!modelInfo?.blocked}
+          retrying={!!retryingMsg && retryingMsg.sid === active.id && retryingMsg.mid === m.mid}
+          onRetry={() => void retryReply(m)}
+          onEdit={() => {
+            setEditingMsg({index: i - 1, draft: active.messages[i - 1].content});
+            requestAnimationFrame(() => panelRef.current?.querySelector<HTMLTextAreaElement>(`#message-edit-${i - 1}`)?.focus());
+          }}
+          onOpenSettings={() => openModelSettings(m.modelIssue?.profileId)}
+        />}
         {renderReplySources(m, cite)}
         {m.incomplete && !m.error && (
           <div class={`incomplete-badge ${m.incomplete}`} data-testid={`badge-incomplete-${m.incomplete}`}>

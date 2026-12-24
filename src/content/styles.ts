@@ -318,12 +318,38 @@ const SHELL_CSS = `
   flex-wrap: wrap;
   gap: var(--ps-space-2);
 }
+/* 操作区位于错误正文下方 8px（--ps-space-2），内容左对齐（flex 默认，不居中） */
+.model-help-actions { margin-top: var(--ps-space-2); }
 .model-help {
   color: var(--ps-text-secondary);
   font-size: var(--ps-font-label);
   padding-bottom: var(--ps-space-2);
 }
 .model-help-actions .text-button, .model-help .text-button { min-height: var(--ps-control-compact); }
+/* 错误区描边操作按钮（重试／必须先改配置时的「去设置」）：
+   次按钮的紧凑局部变体（浮窗错误区专用，不改全局 .secondary/.text-button 基础样式）。
+   规格：白底（--ps-surface-panel）、1px 暖边界（--ps-border-warm）、主文字色、13px/500、
+   高 32px（--ps-control-compact）、9px 圆角（--ps-radius-control）、16px 图标、图文间距 6px、
+   左右内边距 12px；min-width 104px 使「重试」与「重试中…」两态等宽（后者实宽约 100px，
+   留 4px 余量保证任何字体下两态都落到同一 min-width，无布局抖动）。 */
+.answer-error .error-cta {
+  background: var(--ps-surface-panel);
+  border: 1px solid var(--ps-border-warm);
+  border-radius: var(--ps-radius-control);
+  color: var(--ps-text-primary);
+  font-size: var(--ps-font-label);
+  font-weight: var(--ps-weight-medium);
+  height: var(--ps-control-compact);
+  padding: 0 var(--ps-space-3);
+  min-width: 104px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+}
+.answer-error .error-cta:hover:not(:disabled) { background: var(--ps-surface-inset); }
+.answer-error .error-cta svg { width: 16px; height: 16px; }
 .chat-progress {
   font-size: var(--ps-font-label);
   color: var(--ps-text-secondary);
