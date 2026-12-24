@@ -31,6 +31,9 @@
 //  34  handleQueueOp('dispatch') 接管：原负责页不在 → started 同 mid；在岗 → foreign；无注入 → foreign
 //  35  gate 的③④：加载中每 400ms 重做①②、5 秒上限、无加载不等待
 //  （T26/T29 测的 refresh gate 已随该机制删除：T25/T28 改写为①②③④口径）
+// 外部复验 Q3 补充：
+//  43  claimRecheckDelayMs——让位后到点复查的延时（宽限内＝剩余宽限+余量；无认领/已过宽限/
+//      未来时间 → null）
 // 用法：node qa/harness/chat-queue-unit.mjs
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -1330,6 +1333,25 @@ await record('T41-manual-resume-bypasses-grace', async () => {
   assert.equal(r.resumed, true);
   assert.equal(r.mid, local[qkOf('s41')].inflight.mid);
   assert.equal(sessionOf('s41').messages.length, 2, '不新增消息');
+});
+
+await record('T43-claim-recheck-delay', async () => {
+  // 外部复验 Q3：让位后到点复查的延时（纯函数，口径与 dispatchPrecheck 的宽限判定一致）
+  const claim = { tabId: 7, at: 1000, id: 'c_t43' };
+  // 认领刚写下（now = at）→ 全宽限 + 余量
+  assert.equal(queue.claimRecheckDelayMs(claim, 1000), queue.CLAIM_GRACE_MS + queue.CLAIM_RECHECK_MARGIN_MS);
+  // 认领 3 秒前 → 剩余宽限 + 余量
+  assert.equal(
+    queue.claimRecheckDelayMs(claim, 1000 + 3000),
+    queue.CLAIM_GRACE_MS - 3000 + queue.CLAIM_RECHECK_MARGIN_MS,
+  );
+  // 恰好到宽限期满 / 已超过 → null（dispatchPrecheck 已按「已过宽限」放行，不需要定时复查）
+  assert.equal(queue.claimRecheckDelayMs(claim, 1000 + queue.CLAIM_GRACE_MS), null);
+  assert.equal(queue.claimRecheckDelayMs(claim, 1000 + queue.CLAIM_GRACE_MS + 5000), null);
+  // 没有认领 → null
+  assert.equal(queue.claimRecheckDelayMs(undefined, 1000), null);
+  // 认领时间是未来（系统时钟回拨，与 dispatchPrecheck 同口径按「已过宽限」）→ null
+  assert.equal(queue.claimRecheckDelayMs({ tabId: 7, at: 1000 + 60_000, id: 'c_future' }, 1000), null);
 });
 
 const failed = results.filter((r) => !r.pass);
