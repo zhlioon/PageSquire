@@ -8,7 +8,7 @@
 //       设置入口 = 更多菜单 btn-settings（A3 形态）
 //  TS5. history layer 切换会话生效（复用 scroll-memory 的多会话种子法）
 //  TS6. note layer（画布）全屏覆盖 workspace；Esc/返回关闭（A3：无 Tab，origin 决定返回去向）
-//  TS7. 浏览器级快捷键 Alt+Shift+S（toggle-squire）链路
+//  TS7. 浏览器级快捷键 Alt+Shift+Q（toggle-squire）链路
 //  TS8. tasks layer 卡片删除（R3+A3 确认弹层）：终态任务直接删——记录/索引出清、对话流卡片随之消失
 //  TS9. D5 全状态整卡可点：running 卡 → 任务详情视图（阶段说明+停止+轨迹）；done 卡 → 结果视图；
 //       球红点在仅有运行中任务时也亮（D6）
@@ -669,11 +669,11 @@ try {
     llmMode = 'single';
   }
 
-  // ---------- TS7. 快捷键 Alt+Shift+S（toggle-squire）链路 ----------
+  // ---------- TS7. 快捷键 Alt+Shift+Q（toggle-squire）链路 ----------
   const cmdInfo = await ctrl.evaluate(
     () => chrome.commands.getAll().then((all) => all.find((c) => c.name === 'toggle-squire')),
   );
-  const cmdBound = cmdInfo?.shortcut === 'Alt+Shift+S' && !!cmdInfo?.description;
+  const cmdBound = cmdInfo?.shortcut === 'Alt+Shift+Q' && !!cmdInfo?.description;
   let sw = ctx.serviceWorkers().find((w) => w.url().includes('background.js'));
   if (!sw) {
     await ctrl.evaluate(() => chrome.runtime.sendMessage({ type: 'sw.wake' }).catch(() => undefined));

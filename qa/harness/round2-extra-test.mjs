@@ -112,11 +112,11 @@ try {
   await opt.keyboard.press('Control+Alt+PageDown');
   await opt.waitForTimeout(400);
   const keyText = (await hkRow.locator('[data-testid^="hk-key-"]').innerText()).trim();
-  // 冲突检测：录入已被浏览器命令占用的 Alt+Shift+S
+  // 冲突检测：录入已被浏览器命令（toggle-squire）占用的 Alt+Shift+Q
   const row2 = opt.locator('[data-testid="shortcut-list"] [data-testid^="hk-row-"]').nth(1);
   await row2.locator('[data-testid^="hk-key-"]').click();
   await opt.waitForTimeout(200);
-  await opt.keyboard.press('Alt+Shift+S');
+  await opt.keyboard.press('Alt+Shift+Q');
   await opt.waitForTimeout(400);
   const conflict = await opt.getByText(/冲突/).isVisible().catch(() => false);
   // Esc 取消录制（先进入录制态再按 Esc）

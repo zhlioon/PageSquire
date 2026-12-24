@@ -85,7 +85,7 @@ const openMenuAnd = async (page, testid) => {
   await page.getByTestId('ps-panel').waitFor({ timeout: 3000 });
   rec.record('collapse-expand', hidden, `hidden=${hidden}`);
 
-  // 键盘快捷键：CDP 无法合成浏览器级快捷键，改为验证命令已注册且绑定 Alt+Shift+S
+  // 键盘快捷键：CDP 无法合成浏览器级快捷键，改为验证命令已注册且绑定 Alt+Shift+Q
   const cmdInfo = await ctrl.evaluate(
     () =>
       new Promise((resolve) => {

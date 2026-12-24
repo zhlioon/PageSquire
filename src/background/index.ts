@@ -324,17 +324,6 @@ chrome.commands.onCommand.addListener(async (command) => {
     if (!r.ok) await notify('书童', r.message ?? '当前页面不支持浮窗');
     return;
   }
-  if (command === 'summon-new-chat') {
-    if (!tab?.id) return;
-    const r = await summonFloating(tab.id, 'ui.show');
-    if (!r.ok) {
-      await notify('书童', r.message ?? '当前页面不支持浮窗');
-      return;
-    }
-    // 新对话命令：App 已挂载则直达；刚动态注入则由模块级 pending 队列兜底
-    await chrome.tabs.sendMessage(tab.id, { type: 'ui.newChat' }).catch(() => undefined);
-    return;
-  }
   if (command === 'bili-convert') {
     // 一键转笔记：不依赖浮窗，直接按当前页 URL 入队（与任务台「字幕转笔记」按钮同链路）
     if (!tab?.id || !tab.url) return;

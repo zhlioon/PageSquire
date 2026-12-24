@@ -347,6 +347,13 @@
   font-size: var(--ps-font-caption);
   margin-top: 4px;
 }
+/* 就近冲突提醒（不拦截、允许保存）：提醒语气，用状态提醒色，不用错误红 */
+.shortcut-hint {
+  display: block;
+  color: var(--ps-status-warning-text);
+  font-size: var(--ps-font-caption);
+  margin: 2px 0 6px;
+}
 .key-button.off {
   color: var(--ps-text-disabled);
 }

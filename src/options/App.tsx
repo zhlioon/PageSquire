@@ -40,9 +40,12 @@ import { keyFingerprint } from '../lib/fingerprint';
 import { llmOrigin } from '../lib/origin';
 import {
   PANEL_SHORTCUT_META,
-  DEFAULT_PANEL_SHORTCUTS,
+  resolvePanelShortcuts,
   formatKeyCombo,
   validateCombo,
+  panelConflict,
+  browserCommandConflict,
+  comboRiskHint,
   type PanelShortcutAction,
 } from '../shared/shortcuts';
 import { Logo, Icon } from '../shared/ui/Icon';
@@ -1940,10 +1943,10 @@ function ToggleRow({
   );
 }
 
-/** 浮窗内快捷键：动作 id → 生效键位。未配置用默认；'' = 已禁用 */
+/** 浮窗内快捷键：动作 id → 生效键位（经 resolvePanelShortcuts 规范化）。
+ *  未配置用默认；'' = 已禁用；默认不绑定的动作同样返回 null */
 function effectiveCombo(s: Settings, id: PanelShortcutAction): string | null {
-  const v = s.panelShortcuts?.[id];
-  return v === undefined ? DEFAULT_PANEL_SHORTCUTS[id] : v || null;
+  return resolvePanelShortcuts(s.panelShortcuts)[id];
 }
 
 /** 快捷键分类：浮窗内键位录制（校验 + 冲突检测）、恢复/禁用与浏览器级命令展示 */
@@ -1956,11 +1959,25 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    // 展示浏览器级命令的实际绑定（用户可能在浏览器快捷键页改过）
-    void chrome.commands
-      .getAll()
-      .then((cmds) => setBrowserCommands(cmds.filter((c) => !!c.name)))
-      .catch(() => setBrowserCommands([]));
+    // 展示浏览器级命令的实际绑定（用户可能在浏览器快捷键页改过）。
+    // 页面重新可见 / 窗口重新获得焦点时重读一次，从浏览器快捷键页返回即见最新绑定；
+    // 不做高频轮询、不新增权限。
+    const refresh = () => {
+      void chrome.commands
+        .getAll()
+        .then((cmds) => setBrowserCommands(cmds.filter((c) => !!c.name)))
+        .catch(() => setBrowserCommands([]));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    refresh();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', refresh);
+    };
   }, []);
 
   // 录制：Esc 取消（Esc 本身用「恢复」默认即可绑回），其余组合校验后写入待保存设置
@@ -1975,15 +1992,19 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
       }
       const combo = formatKeyCombo(e);
       if (!combo) return; // 纯修饰键：继续等待主键
+      // 校验与冲突判定都经规范化比较（大小写、修饰键顺序差异视为同一个键）
       let msg = validateCombo(combo);
       if (!msg) {
-        const other = PANEL_SHORTCUT_META.find((m) => m.id !== recording && effectiveCombo(s, m.id) === combo);
-        if (other) msg = `与「${other.label}」冲突`;
+        msg = panelConflict(
+          combo,
+          PANEL_SHORTCUT_META.filter((m) => m.id !== recording).map((m) => ({
+            id: m.id,
+            label: m.label,
+            combo: effectiveCombo(s, m.id),
+          })),
+        );
       }
-      if (!msg) {
-        const bc = browserCommands.find((c) => c.shortcut && c.shortcut === combo);
-        if (bc) msg = `与浏览器级命令「${bc.description}」冲突（浏览器先消费该键，浮窗收不到）`;
-      }
+      if (!msg) msg = browserCommandConflict(combo, browserCommands);
       if (msg) {
         setErr({ id: recording, msg });
         return; // 保持录制态，可继续尝试其他组合
@@ -2024,11 +2045,17 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
         {PANEL_SHORTCUT_META.map((meta) => {
           const cur = effectiveCombo(s, meta.id);
           const rec = recording === meta.id;
+          const risk = cur ? comboRiskHint(cur) : null; // 生效键位命中已知冲突来源时的就近提醒（不拦截）
           return (
             <div class="shortcut-row" key={meta.id} data-testid={`hk-row-${meta.id}`}>
               <div class="shortcut-info">
                 <b>{meta.label}</b>
                 <p>{meta.desc}</p>
+                {risk && (
+                  <span class="shortcut-hint" data-testid="hk-risk">
+                    {risk}
+                  </span>
+                )}
                 {err?.id === meta.id && (
                   <span class="shortcut-error" role="alert" data-testid="hk-err">
                     {err.msg}
@@ -2095,16 +2122,40 @@ function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Settings>
       </div>
       <div class="browser-shortcuts">
         <h2>浏览器级快捷键</h2>
-        <p class="shortcuts-info">任何页面均可使用，由浏览器统一管理。</p>
-        <div class="browser-command" data-testid="browser-commands">
-          {browserCommands.map((c) => (
-            <div class="browser-command-row" key={c.name}>
-              <span>{c.description ?? c.name}</span>
-              <kbd>{c.shortcut || '未设置'}</kbd>
+        <p class="shortcuts-info">
+          任何页面均可使用，由浏览器统一管理；显示「未设置」的为默认未绑定，可在浏览器快捷键页自行指定。从旧版本升级后，浏览器可能保留原有绑定；这里显示的是实际绑定，可在浏览器快捷键页修改或清除。
+        </p>
+        {(() => {
+          // 绑定信息以浏览器返回为准（可能为空：冲突、主动取消等原因都有可能，不预设）
+          const toggleCmd = browserCommands.find((c) => c.name === 'toggle-squire');
+          const toggleUnbound = browserCommands.length > 0 && !toggleCmd?.shortcut;
+          return (
+            <div class="browser-command" data-testid="browser-commands">
+              {browserCommands.map((c) => {
+                const risk = c.shortcut ? comboRiskHint(c.shortcut) : null;
+                return (
+                  <div key={c.name}>
+                    <div class="browser-command-row">
+                      <span>{c.description ?? c.name}</span>
+                      <kbd>{c.shortcut || '未设置'}</kbd>
+                    </div>
+                    {risk && (
+                      <p class="shortcut-hint" data-testid="browser-risk">
+                        {risk}
+                      </p>
+                    )}
+                    {c.name === 'toggle-squire' && toggleUnbound && (
+                      <p class="shortcut-hint" data-testid="toggle-unbound-hint">
+                        「呼出/收起书童浮窗」当前没有绑定按键，可点击下方按钮到浏览器快捷键页设置。
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              {browserCommands.length === 0 && <p>读取命令列表失败，请到浏览器快捷键页查看</p>}
             </div>
-          ))}
-          {browserCommands.length === 0 && <p>读取命令列表失败，请到浏览器快捷键页查看</p>}
-        </div>
+          );
+        })()}
         <button type="button" class="secondary" data-testid="btn-open-browser-shortcuts" onClick={openBrowserShortcuts}>
           浏览器快捷键设置入口
         </button>

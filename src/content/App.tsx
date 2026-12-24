@@ -226,7 +226,7 @@ const modelHints = {
 interface Props {
   setHostPos: (x: number, y: number) => void;
   drainPending: () => Array<
-    | { type: 'ui.show' | 'ui.toggle' | 'ui.newChat' }
+    | { type: 'ui.show' | 'ui.toggle' }
     | { type: 'ui.openReview'; taskId?: string }
     | { type: 'task.locate'; taskId?: string }
   >;
@@ -808,7 +808,6 @@ export function App({ setHostPos, drainPending }: Props) {
         // 消化模块级监听器在挂载前收到的命令（动态注入竞态窗口）
         for (const c of drainPending()) {
           if (c.type === 'ui.show') show();
-          else if (c.type === 'ui.newChat') void onSummonNewChat();
           else if (c.type === 'task.locate' || c.type === 'ui.openReview') void locateTaskCard(c.taskId);
           else toggle();
         }
@@ -1052,7 +1051,6 @@ export function App({ setHostPos, drainPending }: Props) {
       if (m?.type === 'ui.collapse') collapsePanelRef.current(true);
       if (m?.type === 'ui.show') show();
       if (m?.type === 'ui.modelProfilesChanged' && visibleRef.current) void refreshModelInfo();
-      if (m?.type === 'ui.newChat') void onSummonNewChat();
       if (m?.type === 'task.locate' || m?.type === 'ui.openReview') void locateTaskCard(m.taskId);
       if (m?.type === 'page.recapture') {
         // refresh_page：现场重抓当前页快照（captureStamp 同步执行、自带 STAMP_TEXT_LIMIT
@@ -2953,14 +2951,6 @@ export function App({ setHostPos, drainPending }: Props) {
     bindSidToPage(pageKey(), s.id);
     await loadDraftForSession(s, { resetBeforeLoad: true });
     setTimeout(() => inputRef.current?.focus(), 50);
-  }
-
-  /** 浏览器级命令「呼出并开新对话」：当前已是空会话时只聚焦输入框，不另建会话 */
-  async function onSummonNewChat() {
-    show();
-    const cur = activeRef.current;
-    if (cur && cur.messages.length === 0) return;
-    await onNewChat();
   }
 
   async function onSwitch(id: string) {
