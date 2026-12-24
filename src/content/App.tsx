@@ -68,7 +68,7 @@ import {
 } from '../lib/sessions';
 // 消息排队引擎（第二波接线，architecture §2.6）：队列状态归一化与 queue.op 回执类型；
 // import 锚点独立于既有块（多人同文件改动约定）
-import { readQueueState, type QueueOpResult } from '../lib/chat-queue';
+import { claimRecheckDelayMs, readQueueState, type QueueOpResult } from '../lib/chat-queue';
 import { queueKey, sessionKey, QUEUE_MAX_ITEMS } from '../shared/constants';
 import type { PageSourceRecord, QueueItem, QueuePauseReason, QueueState } from '../shared/types';
 import { QueueBar } from './QueueBar';
@@ -667,6 +667,14 @@ export function App({ setHostPos, drainPending }: Props) {
   const pumpDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** page 比对的接续窗口定时器（多标签同会话：页面不符的标签页给匹配页一个接手机会） */
   const pageGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 续启认领让位后的到点复查定时器（外部复验 Q3）：宽限内让位后，认领方若在宽限内消失
+   *  （如扩展再次重载），存储不再变化而接续只由「存储变化」「文档挂载」触发——没有复查就
+   *  永远卡住。让位时安排一次宽限期满的复查；同一时刻最多挂一个 */
+  const claimRecheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 卸载时清掉复查定时器
+  useEffect(() => () => {
+    if (claimRecheckRef.current) clearTimeout(claimRecheckRef.current);
+  }, []);
   /** 队列连续执行中（R6 悬浮球呼吸不闪断）：成功收尾且有后续项时在 setStreaming(false)
    *  之前同步置位，dispatch 接续完成（started→流已起）或确认无法接续时复位 */
   const [queueBusy, setQueueBusy] = useState(false);
@@ -2343,6 +2351,20 @@ export function App({ setHostPos, drainPending }: Props) {
       const result = res.result;
       await refreshQueueState(sid);
       if (!result || !('mode' in result) || result.mode !== 'started') {
+        // 认领宽限内的让位（外部复验 Q3）：结果是 inflight/foreign 且带认领 → 设一个一次性
+        // 定时器，宽限期满到点复查。复查就是普通 pumpQueue()：重新读存储、重新过「是否暂停/
+        // 网页是否一致/模型是否可用」再走加锁的分发判定；到点按最新状态重新决定要不要再等
+        //（每个定时器的时长 ≥ 剩余宽限 + 余量，不会空转）。已在等的定时器不重复设。
+        if (result && 'mode' in result && result.mode === 'inflight' && result.running === false && result.foreign === true) {
+          const claim = result.state.inflight?.claim;
+          const delay = claim ? claimRecheckDelayMs(claim, Date.now()) : null;
+          if (delay !== null && !claimRecheckRef.current) {
+            claimRecheckRef.current = setTimeout(() => {
+              claimRecheckRef.current = null;
+              void pumpQueue();
+            }, delay);
+          }
+        }
         setQueueBusy(false); // inflight/paused/empty/busy：不动
         return;
       }

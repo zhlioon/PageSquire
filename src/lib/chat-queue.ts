@@ -205,6 +205,18 @@ export function resumeReasonQueue(state: QueueState, reason: QueuePauseReason, n
  *  （认领方若在启动前就没了，不能因此卡死） */
 export const CLAIM_GRACE_MS = 5000;
 
+/** 宽限期满后的复查余量：到点那次的判定要用 nowTs - claim.at >= CLAIM_GRACE_MS，留一点余量防贴边 */
+export const CLAIM_RECHECK_MARGIN_MS = 250;
+
+/** 让位后多久复查一次：认领还在宽限内 → 距宽限期满的毫秒数 + 余量；
+ *  没有认领、宽限已过、或认领时间是未来（系统时钟回拨，与 dispatchPrecheck 同口径按「已过宽限」）→ null（不需要定时复查） */
+export function claimRecheckDelayMs(claim: QueueInflight['claim'] | undefined, nowTs: number): number | null {
+  if (!claim) return null;
+  const dt = nowTs - claim.at;
+  if (dt < 0 || dt >= CLAIM_GRACE_MS) return null;
+  return CLAIM_GRACE_MS - dt + CLAIM_RECHECK_MARGIN_MS;
+}
+
 /** 认领是否同一个：都有且 id 相同，或都没有（锁外询问前后认领未变的复核口径） */
 function sameClaim(a: QueueInflight['claim'], b: QueueInflight['claim']): boolean {
   if (!a && !b) return true;
