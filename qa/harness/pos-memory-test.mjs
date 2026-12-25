@@ -4,7 +4,7 @@
 //  S2. 全局 panelPos 记忆 + 新标签页（无镜像）→ 直接在记忆位置展开
 //  S3. 主链路：拖 header 到左上 → 收起 → 重开，回到拖后位置（主诉修复）
 //  S4. 收起状态下挪球 → 重开面板仍在记忆位置（不再被球重新锚定）
-//  S5. 调宽：记忆位置左上角不动；收起重开不漂移
+//  S5. 调宽：左右球锚、记忆位置均固定右缘，左缘跟随指针，收起重开不漂移
 //  S6. 展开态 F5：首帧即在记忆位置（无右下角占位→跳转）
 import { launchEdge, getExtId, openExtPage, makeRecorder, shot } from './lib.mjs';
 
@@ -13,6 +13,9 @@ const ctx = await launchEdge(); // 视口 1280×900
 const near = (a, b, tol = 2) => Math.abs(a - b) <= tol;
 
 try {
+  await ctx.route('https://example.com/', (route) => route.fulfill({
+    contentType: 'text/html', body: '<!DOCTYPE html><title>位置记忆测试</title>',
+  }));
   const extId = await getExtId(ctx);
   const ctrl = await openExtPage(ctx, extId, 'options.html');
   const setUi = async (ui) => {
@@ -39,15 +42,35 @@ try {
     await page.getByTestId('ps-panel').waitFor({ timeout: 5000 });
     await page.waitForTimeout(300); // 等异步读回与落盘稳定
   };
-  const dragBy = async (page, from, dx, dy) => {
+  const dragBy = async (page, from, dx, dy, during) => {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     for (let i = 1; i <= 12; i++) {
       await page.mouse.move(from.x + (dx * i) / 12, from.y + (dy * i) / 12);
       await page.waitForTimeout(20);
     }
+    await during?.();
     await page.mouse.up();
     await page.waitForTimeout(400); // setUiState + 镜像落盘
+  };
+  // 同时检查拖动中的实际边界和松手后的状态，防止只改宽度、松手回跳等问题。
+  const resize = async (page, id, dx, expectedShift = dx) => {
+    const panel = page.getByTestId('ps-panel');
+    const before = await panel.boundingBox();
+    const handle = await page.getByTestId('btn-resize').boundingBox();
+    let during;
+    await dragBy(page, { x: handle.x + 3, y: handle.y + 200 }, dx, 0, async () => {
+      during = await panel.boundingBox();
+    });
+    const after = await panel.boundingBox();
+    const ui = await readUi();
+    const mirror = await page.evaluate(() => JSON.parse(sessionStorage.getItem('__pagesquire_ui__')));
+    rec.record(id,
+      [during, after].every(r => near(r.x, before.x + expectedShift) && near(r.y, before.y)
+        && near(r.x + r.width, before.x + before.width, 1))
+      && near(after.width, ui.panelWidth) && near(after.width, mirror.w)
+      && (ui.panelPos ? near(after.x, ui.panelPos.x) && near(after.x, mirror.panel?.x) : !mirror.panel),
+      JSON.stringify({ before, dx, during, after, storageX: ui.panelPos?.x, mirrorX: mirror.panel?.x }));
   };
   const newPage = async (url = 'https://example.com/') => {
     const page = await ctx.newPage();
@@ -62,10 +85,24 @@ try {
   const q1 = await newPage();
   await openPanel(q1);
   const s1 = await hostPos(q1);
-  // A3：面板默认 430 宽 + 更高形态 → 锚点 x≈1000-430+46=616；y 被钳进视口（顶 8）
-  rec.record('S1-legacy-ball-anchor', s1.x >= 580 && s1.x <= 680 && s1.y >= 8 && s1.y <= 220,
-    `expect(~616, 顶部钳制) got(${s1.x},${s1.y})`);
+  // 球左缘 1000 + 36 宽 - 面板宽 400 = 636；y 被钳进视口（顶 8）
+  rec.record('S1-legacy-ball-anchor', near(s1.x, 636) && near(s1.y, 8),
+    `expect(636,8) got(${s1.x},${s1.y})`);
+  await resize(q1, 'S1b-right-ball-widen', -50);
+  rec.record('S1c-right-ball-still-anchored', !(await readUi()).panelPos);
+  await q1.setViewportSize({ width: 390, height: 844 });
+  await q1.locator('[data-testid="ps-panel"][data-width="374"]').waitFor({ timeout: 5000 });
+  rec.record('S1c-narrow-keeps-preference', (await readUi()).panelWidth === 450);
+  await resize(q1, 'S1c-narrow-from-displayed-width', 10);
   await q1.close();
+
+  await setUi({ floatingVisible: false, ballPos: { x: 120, y: 700 }, panelWidth: 400 });
+  const left = await newPage();
+  await openPanel(left);
+  await resize(left, 'S1d-left-ball-widen', -50);
+  await resize(left, 'S1e-left-edge-clamp', -68, -62);
+  await resize(left, 'S1f-min-width', 200, 152);
+  await left.close();
 
   // ---------- S2. 全局 panelPos + 新标签页（无镜像）→ 记忆位置展开 ----------
   await setUi({ floatingVisible: false, panelPos: { x: 60, y: 40 }, panelWidth: 400 });
@@ -121,17 +158,10 @@ try {
   rec.record('S4b-panel-not-reattached-to-ball', near(p3.x, p1.x) && near(p3.y, p1.y),
     `p1(${p1.x},${p1.y}) reopen(${p3.x},${p3.y})`);
 
-  // ---------- S5. 调宽：记忆位置左上角不动；收起重开不漂移 ----------
-  const before = await hostPos(p);
-  // 左缘调宽手柄（宽 7px，垂直全高），向左拖 80px → 宽 400→480
-  await dragBy(p, { x: before.x + 3, y: before.y + 300 }, -80, 0);
+  // ---------- S5. 调宽：有记忆位置时也只移动左边；收起重开不漂移 ----------
+  await resize(p, 'S5a-widen-fixed-right', -80);
+  await resize(p, 'S5a-narrow-fixed-right', 30);
   const afterR = await hostPos(p);
-  const widthNow = await p.getByTestId('ps-panel').getAttribute('data-width');
-  const uiW = await readUi();
-  rec.record('S5a-resize-keeps-pos',
-    near(afterR.x, before.x) && near(afterR.y, before.y) && Number(widthNow) >= 470
-      && (uiW?.panelWidth ?? 0) >= 470,
-    `pos(${before.x},${before.y})→(${afterR.x},${afterR.y}) w=${widthNow} storageW=${uiW?.panelWidth}`);
   await p.getByTestId('btn-collapse').click();
   await p.waitForTimeout(300);
   await openPanel(p);

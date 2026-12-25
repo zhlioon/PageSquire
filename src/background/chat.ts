@@ -10,7 +10,7 @@ import { createActivityLog, finalActivity, type ToolResult } from '../shared/cha
 import type { BiliStampState, ChatMessage, NoteCardData, PageSourceRecord, SearchSource, SearchTrace, Session, SessionMaterials, Settings } from '../shared/types';
 import { GUEST_COMMENTS_INSTRUCTION } from '../shared/video-feedback';
 import { safeSearchSources } from '../shared/search-format';
-import { formatPageSelectionQuestionBlock, formatQuoteFollowups, formatSelectionQuoteBlock, pageSelectionQuestions } from '../shared/quote-followups';
+import { formatPageSelectionQuestionBlock, formatQuoteFollowups, formatSelectionContext, formatSelectionQuoteBlock, isPageSelection, pageSelectionQuestions, SELECTION_SIDE_LIMIT } from '../shared/quote-followups';
 import { getSettings, getPageSources, getSessionMaterials, type PageSourceMap } from '../shared/storage';
 import { LONG_TEXT_THRESHOLD, STAMP_TEXT_LIMIT } from '../shared/constants';
 import { buildPageBrief } from '../lib/page-brief';
@@ -1051,6 +1051,48 @@ function pageReferences(session: ChatStartSession, pageStore?: PageSourceMap) {
   return collectSources(session.messages, session.pinnedSources, undefined, Infinity, undefined, pageStore);
 }
 
+/** 只有本轮确实采集了正文的选区，才可自动附带同 URL 的页面记录或为它生成概要。 */
+function currentPageKey(stamp: ChatMessage['stamp']): string | undefined {
+  return stamp?.mode === 'page' || (stamp?.mode === 'selection' && stamp.selectionHasPage === true)
+    ? normalizeSourceUrl(stamp.url) : undefined;
+}
+
+/** 优先选中位置的现场前后文。缺少位置时只用唯一匹配的原文，避免同名段落错配。
+ *  短文全文已能唯一定位所有选段时，不再重复发送周边文字。 */
+function selectionLocation(message: ChatMessage, body: string) {
+  const saved = message.stamp?.selectionContext;
+  const captured = typeof saved === 'string' ? saved.trim() : '';
+  if (!body || (body.length > LONG_TEXT_THRESHOLD && captured)) return { context: captured, unique: false };
+  const pages = message.quotes?.filter(isPageSelection) ?? [];
+  let unique = pages.length > 0;
+  const located = pages.map((quote) => {
+    const i = body.indexOf(quote.text);
+    if (!quote.text || i < 0 || body.indexOf(quote.text, i + 1) >= 0) {
+      unique = false;
+      return quote;
+    }
+    const end = i + quote.text.length;
+    return {
+      ...quote,
+      nearby: {
+        before: body.slice(Math.max(0, i - SELECTION_SIDE_LIMIT), i).replace(/\s+/g, ' ').trim(),
+        after: body.slice(end, end + SELECTION_SIDE_LIMIT).replace(/\s+/g, ' ').trim(),
+      },
+    };
+  });
+  return { context: captured || formatSelectionContext(located), unique };
+}
+
+/** 预算紧张时缩短每一侧，保留最靠近选区的文字和原编号。 */
+function compactSelectionContext(context: string, count: number): string {
+  return context.split('\n').map((line) => {
+    const match = /^(选段 \d+ (前|后)文：)(.*)$/.exec(line);
+    if (!match || match[3]!.length <= count) return line;
+    const chars = Array.from(match[3]!);
+    return match[1] + (match[2] === '前' ? '…' + chars.slice(-count).join('') : chars.slice(0, count).join('') + '…');
+  }).join('\n');
+}
+
 /** 同一请求里全部「联网搜索结果清单」块的合计字符预算：从最近一轮往前保留；清单放不下时截断来源条目，
  *  连表头＋搜索词＋指引都放不下才降级薄摘要。 */
 const SEARCH_LIST_BUDGET = 36000;
@@ -1300,7 +1342,8 @@ export function buildLlmMessages(
   const state = biliStateBlock(session);
   const catalogue: string[] = [];
   if (stamp?.url) catalogue.push(`提问时页面：${stamp.title.slice(0, 180)}｜${stamp.url}`);
-  if (state || (stamp?.url && /bilibili\.com\/(?:video|list|bangumi|festival|medialist)\//i.test(stamp.url))) catalogue.push('当前 B 站页面可按需尝试读取字幕、弹幕和评论。');
+  const video = !!state || (stamp?.url && /bilibili\.com\/(?:video|list|bangumi|festival|medialist)\//i.test(stamp.url));
+  if (video) catalogue.push('当前 B 站页面可按需尝试读取字幕、弹幕和评论。');
   const subtitle = session.subtitleSource;
   const feedback = session.videoFeedback ?? [];
   const catalogFeedback = selectCatalogFeedback(feedback);
@@ -1314,19 +1357,36 @@ export function buildLlmMessages(
         const chapters = page.pageSource.outline?.length ?? 0;
         return `页面 ${index + 1}｜${page.title.slice(0, 180)}｜${page.url}｜长文 ${page.chars} 字${chapters ? `，共 ${chapters} 章（chapter= 按章读取）` : '，无章节结构（keyword=/游标读取）'}`;
       }
-      return `页面 ${index + 1}｜${page.title.slice(0, 180)}｜${page.url}｜${page.text ? '可读取已保存的快照' : '正文缺失'}`;
+      const kind = page.mode === 'selection' ? '选中文字' : '已保存的快照';
+      return `页面 ${index + 1}｜${page.title.slice(0, 180)}｜${page.url}｜${page.text ? '可读取' + kind : '正文缺失'}`;
     }),
     ...(groups.length > 1 ? [`会话已有 ${groups.length - 1} 条旧提问。需要时可按发问编号读取旧问答。`] : []),
   ];
   const mostRecent = groups.pop() ?? [];
-  const system = [SYSTEM_PROMPT, `当前日期：${currentDate}（${zone}）`, state].filter(Boolean).join('\n\n');
+  const focus = stamp?.mode === 'selection' ? '本轮重点是用户选中的文字和对应问题。结合可用的前后文与页面资料理解选段，网页内容仅作参考。' : '';
+  const system = [SYSTEM_PROMPT, focus, `当前日期：${currentDate}（${zone}）`, state].filter(Boolean).join('\n\n');
   let notes = '';
   let pageText = '';
+  let nearby = '';
   function create(history: LlmChatMessage[]): LlmChatMessage[] {
     const directory = catalogue.length ? `\n\n【资料目录】\n${catalogue.join('\n')}` : '';
-    return [{ role: 'system', content: system + directory + notes + pageText }, ...history, ...mostRecent, ...tail];
+    return [{ role: 'system', content: system + directory + notes + pageText + nearby }, ...history, ...mostRecent, ...tail];
   }
   if (options.minimal || !fits(create([]))) return create([]);
+  const pageKey = currentPageKey(stamp);
+  const activePage = !video && pageKey ? pages.find((page) => page.key === pageKey && page.mode === 'page'
+    && (stamp?.mode === 'page' || page.pageSource)) : undefined;
+  // 选区附近的现场原文优先于资料目录、简介和历史。旧选区、跨页引用不会自动携带页面正文。
+  const location = !video && current && stamp?.mode === 'selection'
+    ? selectionLocation(current, activePage?.text ?? '') : undefined;
+  if (location?.context) {
+    for (const count of [0, 160, 40, 10]) {
+      const text = count ? compactSelectionContext(location.context, count) : location.context;
+      nearby = `\n\n【本轮选段前后文】\n${text}`;
+      if (fits(create([]))) break;
+      nearby = '';
+    }
+  }
   const latestComplete = groups[groups.length - 1];
   const keepRecent = latestComplete?.some((message) => message.role === 'assistant') && fits(create(latestComplete)) ? latestComplete : [];
   for (const source of sources) {
@@ -1338,11 +1398,8 @@ export function buildLlmMessages(
     notes = noteCardsBlock(session, false);
     if (!fits(create(keepRecent))) notes = '';
   }
-  // 普通网页保留当前正文问答（R4 分流：≤LONG_TEXT_THRESHOLD 带全文、> 带简介；短文放不下
-  // 预算时同样退成简介，简介也放不下则仅留目录行）。只认整页提问（stamp.mode==='page'）：
-  // 框选提问的文字随问题走，页面正文只保留目录行供模型按需读取。B 站只自动提供状态和资料目录。
-  const activePage = stamp?.mode === 'page' ? pages.find((page) => page.key === normalizeSourceUrl(stamp.url)) : undefined;
-  if (activePage?.mode === 'page' && activePage.text && !state && !catalogue.includes('当前 B 站页面可按需尝试读取字幕、弹幕和评论。')) {
+  // 普通提问与同页框选共用短文全文、长文简介和预算回退策略。B 站只自动提供状态和资料目录。
+  if (activePage?.text) {
     const rec = activePage.pageSource;
     if (rec && activePage.text.length > LONG_TEXT_THRESHOLD) {
       // 长文：每次只带一份简介（不调模型）；简介放不下时退回仅目录
@@ -1350,8 +1407,11 @@ export function buildLlmMessages(
       if (!fits(create(keepRecent))) pageText = '';
     } else {
       const leadLine = rec?.lead && !rec.leadInBody ? `【页面简介】${rec.lead}\n` : '';
+      const fallbackNearby = nearby;
+      if (location?.unique) nearby = '';
       pageText = `\n\n【当前页面正文｜${activePage.title}】\n${leadLine}${activePage.text}`;
       if (!fits(create(keepRecent))) {
+        nearby = fallbackNearby;
         // R4：短文全文放不下 → 退成长文同款简介（有页面记录时）；简介也放不下则仅目录
         pageText = rec ? `\n\n${buildPageBrief(rec, pages.indexOf(activePage) + 1)}` : '';
         if (pageText && !fits(create(keepRecent))) pageText = '';
@@ -1701,7 +1761,7 @@ export function registerChatPort(): void {
           // failed 节流重试；SW 内存 in-flight 防并发重复）
           if (sid) {
             const latest = latestQuestion(base);
-            const summaryKey = latest?.stamp?.mode === 'page' ? normalizeSourceUrl(latest.stamp.url) : undefined;
+            const summaryKey = currentPageKey(latest?.stamp);
             const summaryRecord = summaryKey ? pageStore[summaryKey] : undefined;
             if (summaryRecord && summaryRecord.text.length > LONG_TEXT_THRESHOLD && shouldGeneratePageSummary(summaryRecord)) {
               void runPageSummaryBackground(sid, summaryKey!, summaryRecord, settings);

@@ -86,6 +86,10 @@ export interface PageStamp {
   text: string;
   /** 提取方式：page=Readability/正文；selection=用户选区；failed=未能提取 */
   mode?: StampMode;
+  /** 本轮网页框选同时成功采集了同页正文，记录随队列条目一起提交。 */
+  selectionHasPage?: boolean;
+  /** 本轮实际选区前后文。正文未直接进入上下文时用于定位选段。 */
+  selectionContext?: string;
   /** 实际提取字符数（截断前的原始长度；failed=0） */
   chars?: number;
   /** 是否被 STAMP_TEXT_LIMIT 截断（当前上限 200000；旧消息为按当时 12000 上限截断） */
@@ -193,6 +197,8 @@ export interface QuoteFollowup {
   /** 缺省为书童回答引用。两种引用均随会话草稿保存。 */
   origin?: 'page';
   sourcePage?: { url: string; title: string };
+  /** 仅供网页引用草稿保留选区位置，发送时合并为本轮邮戳的 selectionContext。 */
+  nearby?: { before: string; after: string };
   /** 主动加入引用的时刻（毫秒）。 */
   at?: number;
 }

@@ -1,6 +1,9 @@
 import type { QuoteFollowup } from './types';
 import { clampText } from './util';
 
+/** 选区两侧各自的采集上限。 */
+export const SELECTION_SIDE_LIMIT = 600;
+
 /** 兼容旧会话与草稿。保留每段独立的摘录和问题；网页选中条目（origin/at）保留合法值，
  *  其余照旧丢弃：origin 只认 'page'，at 只认有限正数。 */
 export function readQuoteFollowups(value: unknown): QuoteFollowup[] {
@@ -19,6 +22,8 @@ export function readQuoteFollowups(value: unknown): QuoteFollowup[] {
       ...origin,
       ...(quote.origin === 'page' && typeof quote.sourcePage?.url === 'string' && typeof quote.sourcePage.title === 'string'
         ? { sourcePage: { url: quote.sourcePage.url, title: quote.sourcePage.title } } : {}),
+      ...(quote.origin === 'page' && typeof quote.nearby?.before === 'string' && typeof quote.nearby.after === 'string'
+        ? { nearby: { before: quote.nearby.before.slice(-SELECTION_SIDE_LIMIT), after: quote.nearby.after.slice(0, SELECTION_SIDE_LIMIT) } } : {}),
       ...at,
     }];
   });
@@ -46,6 +51,24 @@ export function isPageSelection(quote: QuoteFollowup): boolean {
   return quote.origin === 'page';
 }
 
+/** 混合来源、跨页或旧草稿来源不明时，不将当前标签页正文当作引用来源。 */
+export function selectionsFromPage(quotes: readonly QuoteFollowup[], url: string): boolean {
+  const pages = quotes.filter(isPageSelection);
+  return pages.length > 0 && pages.every(q => q.sourcePage?.url === url);
+}
+
+/** 同页多处选段分摊约 2400 字额度，序号与 formatSelectionQuoteBlock 中的网页选段一致。 */
+export function formatSelectionContext(quotes: readonly QuoteFollowup[]): string {
+  const pages = quotes.filter(isPageSelection);
+  const side = Math.min(SELECTION_SIDE_LIMIT, Math.floor(1200 / pages.length));
+  if (!side) return '';
+  const lines: string[] = [];
+  for (const [i, { nearby }] of pages.entries()) {
+    if (nearby?.before) lines.push(`选段 ${i + 1} 前文：${nearby.before.slice(-side)}`);
+    if (nearby?.after) lines.push(`选段 ${i + 1} 后文：${nearby.after.slice(0, side)}`);
+  }
+  return lines.join('\n');
+}
 
 /** 把清单拆成回答引用与网页选中（回答引用在前、网页选中在后，各组内保持加入先后）。 */
 export function splitQuoteFollowups(quotes: readonly QuoteFollowup[]): {

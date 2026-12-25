@@ -4,10 +4,12 @@
 //     （composeSelectionStampText：多条按加入先后空行连接、超限截断）；
 // B 站观看页正文取焦点视频内容（标题/UP/简介），播放清单不进正文（见 biliFocusBodyText）。
 import { Readability } from '@mozilla/readability';
-import type { BiliStampState, PageSourceRecord, PageStamp, PageStampStructure } from '../shared/types';
+import type { BiliStampState, PageSourceRecord, PageStamp, PageStampStructure, QuoteFollowup } from '../shared/types';
 import { STAMP_TEXT_LIMIT } from '../shared/constants';
 import { clampText } from '../shared/util';
-import type { SelectionStampBody } from '../shared/quote-followups';
+import {
+  formatSelectionContext, quoteSelectionBody, selectionsFromPage, SELECTION_SIDE_LIMIT, type SelectionStampBody,
+} from '../shared/quote-followups';
 import { isBiliWatchUrl, parseBiliUrl } from '../lib/bili-url';
 import { normalizeSourceUrl } from '../lib/context';
 import { extractPageStructure } from './page-structure';
@@ -15,6 +17,7 @@ import type { QuickAskCandidate } from './quick-ask-position';
 
 /** 浮窗宿主 id（选区跟踪时用于排除面板内文本选择） */
 const HOST_ID = '__pagesquire_host__';
+const EDITABLE = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
 
 /** 书童自身动作（复制兜底的临时 textarea 选区等）之后忽略 selectionchange 的窗口（毫秒） */
 const SUPPRESS_TRACK_MS = 1000;
@@ -147,6 +150,42 @@ export function pageQuoteCandidate(): (QuickAskCandidate & { x: number; y: numbe
   return fallback;
 }
 
+/** 仅在主动打开提问小窗时，按选区的真实首尾节点短距离向外读，避免同词多次出现时定位到首处。
+ *  不修改宿主选区，不读取输入控件的值，也不为普通划选扫描网页。 */
+export function captureSelectionNearby(range?: Range): QuoteFollowup['nearby'] {
+  const root = document.body;
+  if (!range || range.collapsed || !root?.contains(range.commonAncestorContainer)) return;
+  const skip = `${EDITABLE},#${HOST_ID},script,style,noscript,template,[hidden],[aria-hidden="true"]`;
+  function read(boundary: Node, offset: number, before: boolean): string {
+    const parent = boundary instanceof Element ? boundary : boundary.parentElement;
+    if (!parent || parent.closest(skip)) return '';
+    const walker = document.createTreeWalker(root);
+    let node: Node | null = boundary;
+    // 元素边界的 offset 指向两个子节点之间；往前读从前一棵子树末尾开始。
+    if (boundary.nodeType !== Node.TEXT_NODE) {
+      node = boundary.childNodes[offset - 1] ?? boundary;
+      if (offset) while (node.lastChild) node = node.lastChild;
+    }
+    walker.currentNode = node;
+    const next = () => before ? walker.previousNode() : walker.nextNode();
+    if (boundary.nodeType !== Node.TEXT_NODE && (!before || !offset)) node = next();
+    let text = '';
+    // 限制遍历量，避免遇到大量非正文节点时卡住打开动作。
+    for (let n = 0; node && text.length < SELECTION_SIDE_LIMIT && n < 512; n++, node = next()) {
+      if (node.nodeType !== Node.TEXT_NODE || !node.parentElement || node.parentElement.closest(skip)) continue;
+      const value = node.nodeValue ?? '';
+      const part = node === boundary ? (before ? value.slice(0, offset) : value.slice(offset)) : value;
+      const piece = (before ? part.slice(-SELECTION_SIDE_LIMIT) : part.slice(0, SELECTION_SIDE_LIMIT)).replace(/\s+/g, ' ').trim();
+      if (!piece || !node.parentElement.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      text = before ? `${piece} ${text}` : `${text} ${piece}`;
+    }
+    return (before ? text.trim().slice(-SELECTION_SIDE_LIMIT) : text.trim().slice(0, SELECTION_SIDE_LIMIT));
+  }
+  const before = read(range.startContainer, range.startOffset, true);
+  const after = read(range.endContainer, range.endOffset, false);
+  return before || after ? { before, after } : undefined;
+}
+
 /** B 站观看页的焦点视频正文：标题 + UP 主名 + 完整简介。
  *  背景：稍后再看等列表内嵌播放页（/list/watchlater?bvid=…）上 Readability 会把左侧
  *  播放清单（24 条标题+播放量）当正文，当前视频的标题/UP/完整简介整丢，AI 把播放页
@@ -243,9 +282,12 @@ export function pageBodyFromDocClone(
  *  Readability 连带清掉）。正文口径不变（Readability textContent）；结构信息（章节大纲/
  *  页面简介）从原始活动文档只读提取（克隆剔除 script 后 JSON-LD 会丢失，见
  *  page-structure.ts），提取失败不影响正文。 */
-function pageBodyCapture(): { text: string; structure?: PageStampStructure } | null {
+function pageBodyCapture(forSelection: boolean): { text: string; structure?: PageStampStructure } | null {
   try {
-    return pageBodyFromDocClone(document.cloneNode(true) as Document, document);
+    const clone = document.cloneNode(true) as Document;
+    // 框选附带页面背景时，不把表单初始值或其他编辑区的未提交内容带入正文兜底。
+    if (forSelection) clone.querySelectorAll(EDITABLE).forEach(el => el.remove());
+    return pageBodyFromDocClone(clone, document);
   } catch {
     return null;
   }
@@ -318,7 +360,7 @@ export function pageRecordFromStamp(stamp: PageStamp): PageSourceRecord | null {
   };
 }
 
-export function captureStamp(selection?: SelectionStampBody | null): PageStamp {
+export function captureStamp(selection?: SelectionStampBody | null, forSelection = false): PageStamp {
   const url = location.href;
   const title = (document.title || location.hostname || '未知页面').trim();
   // B 站观看页播放状态（WP2）：非观看页/取不到播放器为 null，字段整体不填
@@ -341,7 +383,7 @@ export function captureStamp(selection?: SelectionStampBody | null): PageStamp {
 
   // B 站观看页：正文取焦点视频内容（播放清单不进正文）；选择器全缺失回退 Readability
   const focus = isBiliWatchUrl(url) ? biliFocusBodyText() : null;
-  const capture = focus ? { text: focus } : pageBodyCapture();
+  const capture = focus ? { text: focus } : pageBodyCapture(forSelection);
   const text = capture?.text ?? '';
   // C3：两种途径都拿不到正文 → 如实标记 failed，不再伪装成有正文
   if (!capture || !text) {
@@ -357,4 +399,25 @@ export function captureStamp(selection?: SelectionStampBody | null): PageStamp {
     ...(capture.structure ? { structure: capture.structure } : {}),
     ...(biliState ? { biliState } : {}),
   };
+}
+
+/** 在提交时一次组装消息邮戳和同轮正文记录。排队和立即发送使用同一份快照。 */
+export function captureQuestion(quotes: QuoteFollowup[]): { stamp: PageStamp; record: PageSourceRecord | null } {
+  const selection = quoteSelectionBody(quotes, STAMP_TEXT_LIMIT);
+  const stamp = captureStamp(selection);
+  if (selection) {
+    if (!selectionsFromPage(quotes, location.href)) return { stamp, record: null };
+    const record = pageRecordFromStamp(captureStamp(null, true));
+    if (record) stamp.selectionHasPage = true;
+    const context = formatSelectionContext(quotes);
+    if (context) stamp.selectionContext = context;
+    return { stamp, record };
+  }
+  const record = pageRecordFromStamp(stamp);
+  // 普通提问仅在页面记录保存正文与结构，消息不重复保存。
+  if (record) {
+    stamp.text = '';
+    delete stamp.structure;
+  }
+  return { stamp, record };
 }

@@ -66,6 +66,8 @@ interface StampInfo {
 interface UrlStamps {
   page?: StampInfo;
   selection?: StampInfo;
+  /** 同页框选也会采集正文。复用相同内容的记录时，capturedAt 仍是首次采集时间。 */
+  pageUsedAt?: number;
 }
 
 /** 从会话消息收集邮戳：整页/失败邮戳与框选邮戳各自只保留最新一份（同页多轮追问只留最新） */
@@ -87,6 +89,7 @@ function collectStampMap(messages: ChatMessage[]): Map<string, UrlStamps> {
     const entry = map.get(key) ?? {};
     if (info.mode === 'selection') entry.selection = info;
     else entry.page = info;
+    if (info.mode !== 'selection' || s.selectionHasPage === true) entry.pageUsedAt = m.ts;
     map.set(key, entry);
   }
   return map;
@@ -110,7 +113,7 @@ interface Collected {
  *    回退消息上的 stamp.text（≤12k，读取路径完全兼容）；
  *  - 该页已有页面正文条目时，最近一次框选文字单列为「选中文字」条目（key 加 #selection 后缀，
  *    对照字幕源的 #subtitle 做法），模型可按目录回读；
- *  - 只有框选、从无整页提问的 URL：行为与旧版一致——条目即选区（key 不加后缀）。 */
+ *  - 只有框选、没有正文记录的 URL：行为与旧版一致——条目即选区（key 不加后缀）。 */
 function collectPageEntries(messages: ChatMessage[], pageStore?: PageSourceMap): Collected[] {
   const stamps = collectStampMap(messages);
   const out: Collected[] = [];
@@ -127,7 +130,7 @@ function collectPageEntries(messages: ChatMessage[], pageStore?: PageSourceMap):
         mode: record ? 'page' : page!.mode === 'failed' ? 'failed' : 'page',
         chars: base.chars,
         truncated: base.truncated,
-        lastUsedAt: page?.ts ?? record?.capturedAt ?? 0,
+        lastUsedAt: entry.pageUsedAt ?? record?.capturedAt ?? 0,
         long: (record?.text ?? page!.text).length > LONG_TEXT_THRESHOLD && (record ? true : page!.mode !== 'failed'),
         ...(record ? { pageSource: record } : {}),
       });

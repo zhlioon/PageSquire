@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import type { QuoteFollowup } from '../shared/types';
-import { isPageSelection } from '../shared/quote-followups';
+import { isPageSelection, selectionsFromPage } from '../shared/quote-followups';
 import { STAMP_TEXT_LIMIT } from '../shared/constants';
 import { Icon } from '../shared/ui/Icon';
 
@@ -357,7 +357,9 @@ function QuotePopover({ quotes, onRemove, onEdit, sent = false }: {
           <div class="quote-popover-label">{sent ? '引用内容' : `本次将携带 ${quotes.length} 处引用`}</div>
           {!sent && hasPageEntry && (
             <p class="quote-popover-note" data-testid="quote-page-note">
-              本次提问只带所选文字，不带整页正文。发送后清空引用。
+              {selectionsFromPage(quotes, location.href)
+                ? '以所选文字为重点，结合可用的网页内容回答。'
+                : '引用来自其他页面或来源不明，本次不附当前页正文。'}发送后清空引用。
             </p>
           )}
           <ol class="quote-popover-list">

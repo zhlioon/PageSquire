@@ -189,6 +189,8 @@ try {
     await page.getByTestId('quick-ask-input').fill('混B追问');
     await page.getByTestId('quick-ask-input').press('Enter');
     await page.getByTestId('quick-ask').waitFor({ state: 'hidden', timeout: 6000 }); // queued 收起
+    // 在 B 入队后再改变页面，确保 B 不会取到 C 的正文。
+    await page.locator('article p').first().evaluate((p) => { p.textContent = '混C专属正文'; });
     // 主面板提交第三条
     await page.getByTestId('ps-composer').fill('混C');
     await page.getByTestId('btn-send').click();
@@ -202,19 +204,19 @@ try {
     assert.equal(items[1].source, 'panel', '主面板条目 source=panel');
     assert.equal(await page.getByTestId('queue-count').textContent(), '2');
     assert.equal(mock.count(), holdIdx, '排队期间不调模型');
-    // 放行：执行顺序与提交顺序一致（A → B → C），B 只带所选文字与追问、不带整页正文
+    // 放行前恢复现场，B 和 C 都应使用各自提交时的正文。
+    await page.locator('article p').first().evaluate((p) => { p.textContent = '队列e2e正文标记'; });
     mock.release(holdIdx);
     await waitForRequests(mock, holdIdx + 2);
     await waitQueueEmpty(30000);
     const bodies = mock.requests.slice(holdIdx - 1).map((r) => r.body);
     assert.ok(bodies[0].includes('混A'), 'A 先执行');
     assert.ok(bodies[1].includes('补充段落文本') && bodies[1].includes('混B追问'), 'B 携带所选文字与追问');
-    assert.ok(!bodies[1].includes('队列e2e正文标记'), 'B 不带整页正文');
+    assert.ok(bodies[1].includes('队列e2e正文标记') && !bodies[1].includes('混C专属正文'), 'B 带本轮冻结正文');
+    assert.ok(bodies[1].includes('【用户在页面选中的文字】'), 'B 另列选区');
     assert.ok(bodies[2].includes('混C'), 'C 最后执行');
-    // C（整页条目）接续后请求携带它自己提交时冻结的页面正文：整页条目的页面记录在提交时
-    // 已写入 ps.pages（同文本复用），请求组装按最新整页问题的键取自己的记录（此前该断言
-    // 一度失败，根因是 item-07 的页面污染残留未恢复，见 report-c-fix-item08.md）。
-    assert.ok(bodies[2].includes('队列e2e正文标记'), 'C 最后执行且带整页正文');
+    assert.ok(bodies[2].includes('混C专属正文') && !bodies[2].includes('队列e2e正文标记'), 'C 带本轮冻结正文');
+    assert.ok(!bodies[2].includes('【用户在页面选中的文字】'), 'C 不会自动沿用 B 的重点');
     const st = await activeState();
     const quickMsg = st.s.messages.find((m) => m.source !== undefined || (m.quotes ?? []).some((q) => q.question === '混B追问'));
     assert.ok(quickMsg, '小窗消息已落盘');
@@ -285,7 +287,7 @@ try {
     await waitQueueEmpty(30000);
     const bodies = mock.requests.slice(holdIdx - 1).map((r) => r.body);
     assert.ok(bodies[0].includes('补充段落文本') && bodies[0].includes('反向选段追问'), '选段条目带所选文字与追问');
-    assert.ok(!bodies[0].includes('队列e2e正文标记'), '选段条目不带整页正文');
+    assert.ok(bodies[0].includes('队列e2e正文标记'), '选段首问同时带上页面正文');
     assert.ok(bodies[1].includes('反向整页') && bodies[1].includes('队列e2e正文标记'), '整页条目接续后带页面正文');
     // F3（修订）既有设计：选段轮变为历史后，请求带网页选中的追问、不带选中文字原文块——
     // 整页条目不串用选段条目的「选中文字块」（追问按 F3 有意保留）

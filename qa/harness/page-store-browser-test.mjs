@@ -3,6 +3,7 @@
 // 覆盖：整页提问写 ps.pages 记录（正文不落消息）、同文本零改写、参考资料行长文标签、
 //       选中文字条目分列、请求带简介不带深处正文、章节工具端到端读回原文标记、空态文案。
 import http from 'node:http';
+import path from 'node:path';
 import * as L from './lib.mjs';
 
 const rec = L.makeRecorder('page-store-browser');
@@ -30,9 +31,10 @@ const LONG_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"
 </head><body><article>
 <h1>长文验收页</h1>
 <h2>章甲 方法</h2>
-<p>章甲开头即含 CH1-MARKER 供按章读取核对。${sectionBody(1, 100000)}</p>
+<p>章甲开头即含 CH1-MARKER 供按章读取核对。${sectionBody(1, 100000)} WRONG-NEAR 同名选段。</p>
 <h2>章乙 结论</h2>
-<p>${sectionBody(2, 100000)} 章乙深处含 DEEP-DEEP-MARK 不得整页进请求。</p>
+<p>${sectionBody(2, 50000)} DEEP-DEEP-MARK 不得整页进请求。</p>
+<p>${sectionBody(2, 10000)} RIGHT-BEFORE <span id="focus">同名选段</span> RIGHT-AFTER ${sectionBody(2, 40000)}</p>
 </article></body></html>`;
 
 const NOHEAD_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无章节长文页</title></head><body><article>
@@ -119,7 +121,9 @@ try {
   };
   const ask = async (q) => {
     await openPanel();
-    await page.getByTestId('ps-composer').fill(q);
+    const composer = page.getByTestId('ps-composer');
+    await composer.click();
+    await composer.fill(q);
     await page.getByTestId('btn-send').click();
   };
   const readAll = () => ctrl.evaluate(async () => chrome.storage.local.get(null));
@@ -161,8 +165,8 @@ try {
   };
 
   // ---------- 用例 1：整页提问 → 记录写入、消息正文置空、请求带简介不带深处正文 ----------
-  await ask('第一问 MRK1');
   const prev1 = await latestAssistant();
+  await ask('第一问 MRK1');
   await waitReply(prev1);
   const st1 = await readAll();
   const s1 = sessionsIn(st1)[0];
@@ -187,8 +191,8 @@ try {
     JSON.stringify({ hasBrief: sys1.includes('【当前页面简介'), deep: sys1.includes('DEEP-DEEP-MARK'), sysLen: sys1.length }));
 
   // ---------- 用例 2：章节工具端到端（MRK-CHAPTER → read_chat_reference chapter=1 → 回执带回章甲标记） ----------
-  await ask('请读这一页的第一章并告诉我章甲的标记 MRK-CHAPTER');
   const prev2 = await latestAssistant();
+  await ask('请读这一页的第一章并告诉我章甲的标记 MRK-CHAPTER');
   const reply2 = await waitReply(prev2, 45000);
   rec.record('chapter-tool-end-to-end',
     !!reply2 && /CH1-MARKER/.test(reply2.content ?? ''),
@@ -230,31 +234,20 @@ try {
   await sleep(500);
 
   // ---------- 用例 5：框选提问 → 选中文字条目分列、页面正文条目仍在 ----------
-  const selectChapterA = () => page.evaluate(() => {
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const idx = (n.textContent ?? '').indexOf('章甲 方法');
-      if (idx >= 0) {
-        const r = document.createRange();
-        r.setStart(n, Math.max(0, idx - 2));
-        r.setEnd(n, Math.min(n.textContent.length, idx + 10));
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(r);
-        return;
-      }
-    }
-  });
-  await selectChapterA();
-  // 本轮：点图标＝打开快捷提问小窗；转移入口是收起态主图标——面板展开时先收起
-  // （收起按「点外部」关小窗、草稿保留），再重设同一选区（removeAllRanges+addRange
-  // 触发 selectionchange 让划选图标重现）后走「点图标 → 小窗 → 点球转移」
+  // 选中第二个同名短语并转移至主面板，检验定位不依赖全文首次匹配。
   if (await page.getByTestId('ps-panel').isVisible().catch(() => false)) {
     await page.getByTestId('btn-collapse').click();
     await page.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
     await sleep(300);
-    await selectChapterA();
   }
+  await page.locator('#focus').scrollIntoViewIfNeeded();
+  await page.locator('#focus').evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el.firstChild);
+    const sel = document.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
   await page.getByTestId('btn-page-quote').click();
   await page.getByTestId('quick-ask').waitFor({ state: 'visible', timeout: 5000 });
   await page.getByTestId('ps-ball').click();
@@ -269,15 +262,23 @@ try {
   rec.record('drawer-selection-entry-separated',
     drawerText5.includes('选中文字') && drawerText5.includes('选中 ') && drawerText5.includes('页面正文 · 长文'),
     JSON.stringify({ hasSel: drawerText5.includes('选中文字'), hasPage: drawerText5.includes('页面正文 · 长文') }));
-  await L.shot(page, 'page-store-drawer.png');
+  // 资料抽屉固定在视口，截取当前窗口即可，避免渲染整篇 20 万字测试页。
+  await page.screenshot({ path: path.join(L.SHOTS, 'page-store-drawer.png') });
 
-  // 选区提问的请求不带正文块（简介/正文都不进），目录仍有页面行
+  // 选段远离正文开头，验证长文简介、选中位置的前后文及本轮重点同时到达。
   const reqSel = captured.filter((c) => (c.body.messages ?? []).some((m) => m.role === 'user' && String(m.content).includes('MRKSEL')));
   const sysSel = String(reqSel.at(-1)?.body.messages.find((m) => m.role === 'system')?.content ?? '');
-  rec.record('selection-request-no-body-block',
-    !sysSel.includes('【当前页面正文') && !sysSel.includes('【当前页面简介') && sysSel.includes('页面导语（网站结构化描述）') === false
-      && /页面 \d+｜长文验收页/.test(sysSel),
-    JSON.stringify({ bodyBlock: sysSel.includes('【当前页面正文'), catalog: /页面 \d+｜长文验收页/.test(sysSel) }));
+  const messages = reqSel.at(-1)?.body.messages ?? [];
+  const content = JSON.stringify(messages);
+  const selected = messages.filter(m => m.role === 'user').at(-1)?.content ?? '';
+  rec.record('selection-request-brief-and-local-context',
+    sysSel.includes('【当前页面简介｜长文验收页】') && sysSel.includes('页面导语（网站结构化描述）')
+      && /页面 \d+｜长文验收页/.test(sysSel) && !sysSel.includes('【当前页面正文')
+      && selected.includes('【用户在页面选中的文字】') && selected.includes('同名选段')
+      && content.includes('RIGHT-BEFORE') && content.includes('RIGHT-AFTER')
+      && !content.includes('WRONG-NEAR') && !content.includes('DEEP-DEEP-MARK'),
+    JSON.stringify({ brief: sysSel.includes('【当前页面简介'), before: content.includes('RIGHT-BEFORE'),
+      after: content.includes('RIGHT-AFTER'), wrong: content.includes('WRONG-NEAR') }));
 
   // ---------- 用例 5b（B6）：后台把概要写进存储 → 打开着的抽屉实时刷新（事件驱动，不轮询） ----------
   {

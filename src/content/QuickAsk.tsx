@@ -8,6 +8,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { forwardRef } from 'preact/compat';
 import { Icon } from '../shared/ui/Icon';
 import { STAMP_TEXT_LIMIT } from '../shared/constants';
+import type { QuoteFollowup } from '../shared/types';
+import { captureSelectionNearby } from './stamp';
 import { createQuickAskDrafts } from './quick-ask-draft';
 import {
   type QuickAskCandidate,
@@ -28,11 +30,15 @@ const QA_INPUT_MAX_H = 120;
 /** 草稿仓：按选中文字原文为键，文档生命周期内共享（QuickAsk 因设置切换卸载重装不丢草稿） */
 const drafts = createQuickAskDrafts();
 
-/** 用户在小窗编辑时点了主图标 → 转移到主面板（第三波接线 openPanelFromLauncher 消费） */
-export interface QuickAskTakeover {
+export interface QuickAskInput {
   text: string;
   question: string;
   sourcePage: { url: string; title: string };
+  nearby?: QuoteFollowup['nearby'];
+}
+
+/** 用户在小窗编辑时点了主图标 → 转移到主面板（第三波接线 openPanelFromLauncher 消费） */
+export interface QuickAskTakeover extends QuickAskInput {
   /** 追问输入框光标位置（按 selectionDirection 的焦点端） */
   caret: number;
   /** 追问输入框内选区（无选中时 start === end === caret）；direction=活动端方向，
@@ -54,7 +60,7 @@ export interface QuickAskHandle {
 }
 
 export interface QuickAskProps {
-  submit: (input: { text: string; question: string; sourcePage: { url: string; title: string } }) => Promise<SubmitResult>;
+  submit: (input: QuickAskInput) => Promise<SubmitResult>;
   /** 当前会话正在生成或已有待发送项 → 发送按钮旁低强调文字「发送后排队」 */
   busy: boolean;
   /** 有值：发送禁用，显示提示与入口 */
@@ -67,9 +73,7 @@ export interface QuickAskProps {
   pageUrl: string;
 }
 
-interface QuickAskSel {
-  text: string;
-  sourcePage: { url: string; title: string };
+interface QuickAskSel extends Omit<QuickAskInput, 'question'> {
   rects: QuickAskRect[];
   range?: Range;
 }
@@ -146,6 +150,7 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     setSel({
       text: candidate.text,
       sourcePage: { url: location.href, title: document.title || location.hostname },
+      nearby: captureSelectionNearby(candidate.range),
       rects: candidate.rects,
       range: candidate.range,
     });
@@ -247,7 +252,7 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
     setSticky(null);
     setBlockedLocal(null);
     try {
-      const r = await propsRef.current.submit({ text: s.text, question, sourcePage: s.sourcePage });
+      const r = await propsRef.current.submit({ text: s.text, question, sourcePage: s.sourcePage, nearby: s.nearby });
       if (r.mode === 'sent' || r.mode === 'queued') {
         drafts.clear(s.text);
         if (selRef.current === s) closeWithSuccess();
@@ -288,6 +293,7 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
         text: s.text,
         question: input.value,
         sourcePage: s.sourcePage,
+        nearby: s.nearby,
         caret,
         select: { start, end, direction },
       };
@@ -475,7 +481,7 @@ export const QuickAsk = forwardRef<QuickAskHandle, QuickAskProps>(function Quick
               data-testid="quick-ask-input"
               ref={inputRef}
               aria-label="针对所选文字提问"
-              placeholder="问问这段文字"
+              placeholder="结合网页内容，问问这段文字"
               value={value}
               rows={1}
               onKeyDown={(e: KeyboardEvent) => {

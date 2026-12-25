@@ -4,7 +4,7 @@
 // 命令（在仓库任意根目录）：
 //   PS_DIST=.scratch/dist-a PS_QA_PROFILE=<全新目录> node qa/harness/quick-ask-e2e.mjs
 // 覆盖（任务书 A-final R5.1–R5.8 与第一波保留矩阵）：
-//   R5.1 空闲提交：1 次请求、body=所选文字＋追问、不含整页正文、收起动画、面板仍收起、
+//   R5.1 空闲提交：1 次请求、选段＋追问与页面正文分列、收起动画、面板仍收起、
 //        主输入框草稿原样、红点、连按 Enter 只有 1 次请求
 //   R5.2 回答中提交 → 入队（待发送 1 可见、小窗「发送后排队」）、前条完成后恰再发 1 次且带前答
 //   R5.3 队列满：小窗保留、输入在、「待发送队列已满」、无收起动画、不入队
@@ -28,7 +28,7 @@ import http from 'node:http';
 const rec = makeRecorder('quick-ask-e2e');
 const ctx = await launchEdge();
 
-const PAGE_MAINBODY = 'MAINBODYMARK 页尾段落用于验证整页正文不会被选区提问带出。';
+const PAGE_MAINBODY = 'MAINBODYMARK 页尾段落用于验证选区提问同时附带正文。';
 const pageHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>快捷提问测试页</title><style>
 body { margin: 24px; font: 16px/1.9 sans-serif; }
 #host-ta { width: 360px; font: 16px/1.6 sans-serif; }
@@ -327,15 +327,16 @@ const openPanel = async () => {
 const composerValue = () =>
   p.evaluate(() => document.querySelector('#__pagesquire_host__').shadowRoot.querySelector('[data-testid=ps-composer]')?.value ?? null);
 const ballDotVisible = () => p.getByTestId('ball-dot').isVisible().catch(() => false);
-/** 等最后一轮回答落库非空（存储口径，面板收起态也可用） */
+/** needle 是问题或选段追问；模拟回答固定，不能用问题文字去匹配回答。 */
 const waitReplyStored = (needle, timeoutMs = 15000) =>
   waitUntil(async () => ctrl.evaluate(async (needle) => {
     const ids = (await chrome.storage.local.get('ps.sessions'))['ps.sessions'] ?? [];
     for (const sid of ids) {
       const s = (await chrome.storage.local.get('ps.s.' + sid))['ps.s.' + sid];
       if (!s) continue;
-      const a = [...s.messages].reverse().find((m) => m.role === 'assistant');
-      if (a && String(a.content ?? '').trim() && (!needle || String(a.content).includes(needle))) return true;
+      const [q, a] = s.messages.slice(-2);
+      if (q?.role !== 'user' || a?.role !== 'assistant' || !a.content?.trim() || a.error) continue;
+      if (!needle || q.content.includes(needle) || q.quotes?.some((quote) => quote.question.includes(needle))) return true;
     }
     return false;
   }, needle), timeoutMs);
@@ -387,7 +388,7 @@ try {
   const lastUser = String(users.at(-1)?.content ?? '');
   const bodyOk = lastUser.includes('【用户在页面选中的文字】') && lastUser.includes('金色麦田')
     && lastUser.includes('所选追问一') && !lastUser.includes('MAINBODYMARK')
-    && !(JSON.stringify(lastBody?.messages ?? [])).includes('MAINBODYMARK');
+    && lastBody.messages.some((m) => m.role === 'system' && m.content.includes('【当前页面正文') && m.content.includes('MAINBODYMARK'));
   const ghost = await ghostP;
   const qaGone = await qaHidden(4000).then(() => true).catch(() => false);
   await sleep(300);
@@ -468,6 +469,10 @@ try {
   const carriesPrev = (JSON.stringify(secondBody?.messages ?? [])).includes('第一答')
     && String(secondUsers.at(-1)?.content ?? '').includes('排队第二问');
   rec.record('S3c-resume-dispatch-next', s3ReqOk && carriesPrev, `reqOk=${s3ReqOk} carries=${carriesPrev}`);
+  rec.record('S3d-focus-only-this-turn', secondUsers.at(-1)?.content.includes('紫色葡萄园')
+    && !secondUsers.at(-1)?.content.includes('金色麦田')
+    && secondUsers.slice(0, -1).every((m) => !m.content.includes('【用户在页面选中的文字】'))
+    && secondBody.messages.some((m) => m.role === 'system' && m.content.includes('MAINBODYMARK')));
   await waitReplyStored('排队第二问', 15000);
 
   // ==================== S4 队列满（R5.3） ====================
@@ -777,7 +782,16 @@ try {
   void s7ErrText;
   rec.record('S7-request-failure-retry-dot', s7Req && s7Dot && s7Retry, `req=${requestCount - s7Before} dot=${s7Dot} retry=${s7Retry}`);
   failStatus = 0;
-  await p.keyboard.press('Escape');
+  await p.locator('#p-tail').evaluate((el) => { el.textContent = 'CHANGED_AFTER_FAILURE'; });
+  await p.getByTestId('btn-retry-reply').click();
+  const retried = await waitUntil(() => requestCount > s7Before + 1);
+  const retryBody = JSON.stringify(bodies.at(-1)?.messages ?? []);
+  rec.record('S7b-retry-keeps-selection-and-page', retried && retryBody.includes('MAINBODYMARK')
+    && !retryBody.includes('CHANGED_AFTER_FAILURE') && retryBody.includes('金色麦田') && retryBody.includes('失败注入提问'));
+  await p.locator('#p-tail').evaluate((el, text) => { el.textContent = text; }, PAGE_MAINBODY);
+  await waitPanelSettled();
+  // 重试成功后重试按钮被移除，键盘焦点可能已经回到宿主页。
+  await p.getByTestId('btn-collapse').click();
   await p.getByTestId('ps-panel').waitFor({ state: 'hidden', timeout: 4000 });
   await sleep(300);
 
@@ -1624,6 +1638,8 @@ try {
       && (!withQuote || setupBlank[0][1].quotes.length === 1),
       `blank=${JSON.stringify(setupBlank)}`);
     // ② 本页首次提问来自小窗（由它新建会话）；主草稿/引用不是这次发送的内容
+    // 先从正文移除主草稿里的摘录，避免把当前网页中合法出现的同一句话当成草稿泄漏。
+    if (withQuote) await p.locator('#p-a').evaluate((el) => { el.textContent = '更新后的正文标记'; });
     await openQuickAsk(withQuote ? 'p-c' : 'p-a', 3, 4);
     await p.getByTestId('quick-ask-input').fill('新会话首问');
     const beforeReq = requestCount;
@@ -1633,7 +1649,8 @@ try {
     const reqBodies = bodies.slice(beforeReq);
     const leakOk = reqBodies.length === 1
       && !(JSON.stringify(reqBodies[0]?.messages ?? [])).includes('保留我的主问题草稿')
-      && !(withQuote && (JSON.stringify(reqBodies[0]?.messages ?? [])).includes('金色麦田'));
+      && (!withQuote || (reqBodies[0].messages.some(m => m.role === 'system' && m.content.includes('更新后的正文标记'))
+        && !JSON.stringify(reqBodies[0].messages).includes('金色麦田')));
     // ③ 展开主面板：主草稿与引用还在
     await openPanel();
     const composer1 = await composerValue();
@@ -1688,6 +1705,10 @@ try {
     const t1dComposer = await composerValue();
     const t1dQuotes = await countQuoteSummaries();
     const t1dBodyHasMain = (JSON.stringify(bodies.at(-1)?.messages ?? [])).includes('面板首条主问题');
+    const sent = bodies.at(-1)?.messages ?? [];
+    rec.record('S16d-transferred-selection-with-page', t1dReq
+      && sent.some(m => m.role === 'system' && m.content.includes('MAINBODYMARK'))
+      && sent.some(m => m.role === 'user' && m.content.includes('金色麦田') && m.content.includes('【用户在页面选中的文字】')));
     rec.record('S16d-panel-first-send-cleared', t1dReq && t1dBodyHasMain && t1dComposer === '' && t1dQuotes === 0,
       `req=${requestCount - t1dBefore} composer=${JSON.stringify(t1dComposer)} quotes=${t1dQuotes} bodyHasMain=${t1dBodyHasMain}`);
     const t1dBlank = blankDraftsWithContent(await draftsBrief());

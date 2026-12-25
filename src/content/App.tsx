@@ -23,7 +23,6 @@ import {
   feedbackKey,
   pagesKey,
   QUICK_COMMANDS,
-  STAMP_TEXT_LIMIT,
   subtitleKey,
   taskKey,
   TOOL_STATUS_LABELS,
@@ -76,7 +75,6 @@ import { AnswerError } from './AnswerError';
 import { collectSources, type SourceEntry } from '../lib/context';
 import { formatFeedbackRecord, formatFeedbackRecords, type VideoFeedbackRecord } from '../shared/video-feedback';
 import {
-  quoteSelectionBody,
   formatQuoteQuestionBody,
   hasQuoteQuestion,
   isPageSelection,
@@ -85,15 +83,15 @@ import { normalizeNoteTags } from '../shared/note-tags';
 import { trackVideoPreload } from './video-preload';
 import { videoPreloadKey } from '../lib/bili-url';
 import {
+  captureQuestion,
   captureStamp,
   inspectPlaylist,
   inspectVideoStats,
-  pageRecordFromStamp,
   suppressSelectionTracking,
 } from './stamp';
 import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups, useQuoteSelection } from './QuoteFollowups';
 import { PageQuoteButton } from './PageQuoteButton';
-import { QuickAsk, type QuickAskHandle } from './QuickAsk';
+import { QuickAsk, type QuickAskHandle, type QuickAskInput } from './QuickAsk';
 import type { SubmitResult } from './submit-types';
 import { useQuickAskShortcut } from './quick-ask-shortcut';
 import { ChatProgress } from './ChatProgress';
@@ -383,7 +381,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const effW = panelDisplayWidth(panelW, viewportW);
   const effWRef = useRef(effW);
   effWRef.current = effW;
-  /** 面板位置（U5：拖拽顶栏后记忆，收起重开回到此处；null = 从未拖过，按球锚点展开） */
+  /** 面板位置（拖动顶栏或调宽后偏离球锚点时记忆；null = 按球锚点展开） */
   const [panelPos, setPanelPosState] = useState<Pos | null>(() => {
     const p = readUiMirror()?.panel;
     return p ? clampPanelPos(p, effW) : null;
@@ -531,19 +529,6 @@ export function App({ setHostPos, drainPending }: Props) {
     setPendingPageQuote(null);
   }, [visible, pendingPageQuote, quoteDrafts]);
 
-  /** 把网页选段加入当前草稿引用清单（同页同文去重）。只改草稿状态：不动界面、不清网页选区、
-   *  不切换层——快捷提问小窗转移与 askFromPage 共用（B 提供给 A/C 的对外函数）。 */
-  function addPageQuote(text: string, sourcePage: { url: string; title: string }): { id: string; existed: boolean } {
-    const prev = quoteDraftRef.current;
-    const existing = prev.find(q => isPageSelection(q) && q.text === text && q.sourcePage?.url === sourcePage.url);
-    if (existing) return { id: existing.id, existed: true };
-    const id = uid('quote_');
-    onComposerInput(inputRefValue.current, [...prev, {
-      id, text, question: '', origin: 'page', at: Date.now(), sourcePage,
-    }]);
-    return { id, existed: false };
-  }
-
   /** 进入引用编辑态（面板须已展开）；编辑态挂载后聚焦追问输入框并按 initial 恢复光标/选区
    *  （select.direction 为活动端方向——小窗转移来的反向选区照原方向恢复）。 */
   function openQuoteEdit(id: string, initial?: { caret?: number; select?: { start: number; end: number; direction?: 'forward' | 'backward' | 'none' } }): void {
@@ -555,11 +540,7 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 快捷提问小窗的提交：把小窗内容组装成单条网页选段引用，走统一提交入口
    *  （source:'quick'——不消费主输入框草稿与引用清单、不弹 toast、不展开面板；
    *  仅空白首建时把空白态草稿原样转交新会话）。 */
-  async function quickAskSubmit(input: {
-    text: string;
-    question: string;
-    sourcePage: { url: string; title: string };
-  }): Promise<SubmitResult> {
+  async function quickAskSubmit(input: QuickAskInput): Promise<SubmitResult> {
     const quotes: QuoteFollowup[] = [{
       id: uid('quote_'),
       text: input.text,
@@ -567,6 +548,7 @@ export function App({ setHostPos, drainPending }: Props) {
       origin: 'page',
       at: Date.now(),
       sourcePage: input.sourcePage,
+      nearby: input.nearby,
     }];
     return submitQuestion({ question: '', quotes, source: 'quick' });
   }
@@ -596,27 +578,22 @@ export function App({ setHostPos, drainPending }: Props) {
     setModelMenuOpen(false);
     setPlusOpen(false);
     setCmdForm(false);
-    // ④ 确定承载条目（保护规则，§3.5；同文字条目可能有多条——先找「追问相同」的）：
-    //    b) 已有同页同文条目的追问与 t.question trim 后完全相同（含双方皆空）→ 不改，直接进该条目；
-    //    d) t.question 为空（纯引用转移）→ 不改任何已有追问，直接进首条编辑态；
-    //    a) 否则：新加入的条目（addPageQuote 同页同文去重），或首条追问为空 → 把 t.question 写入首条；
-    //    c) 否则：首条已有不同非空追问 → 不覆盖，另建一条同文字、同来源的引用承载（并存）。
-    const { id } = addPageQuote(t.text, t.sourcePage);
-    let carrierId = id;
-    const sameText = quoteDraftRef.current.filter((q) => q.origin === 'page'
+    // ④ 同页同文优先复用相同追问，其次复用空追问或纯引用；不同的非空追问各自保留。
+    //    复用条目时以此处实际选中的位置更新前后文。
+    const prev = quoteDraftRef.current;
+    const sameText = prev.filter((q) => isPageSelection(q)
       && q.text === t.text && q.sourcePage?.url === t.sourcePage.url);
-    const first = sameText[0]!;
-    const sameQ = sameText.find((q) => q.question.trim() === t.question.trim());
-    if (sameQ) {
-      carrierId = sameQ.id;
-    } else if (!t.question.trim()) {
-      carrierId = first.id;
-    } else if (!first.question.trim()) {
-      onComposerInput(inputRefValue.current, quoteDraftRef.current.map((quote) => quote.id === first.id ? { ...quote, question: t.question } : quote));
+    const first = sameText[0];
+    const existing = sameText.find(q => q.question.trim() === t.question.trim())
+      ?? (!t.question.trim() || !first?.question.trim() ? first : undefined);
+    const carrierId = existing?.id ?? uid('quote_');
+    if (existing) {
+      onComposerInput(inputRefValue.current, prev.map(q => q.id === carrierId
+        ? { ...q, nearby: t.nearby, question: q.question.trim() ? q.question : t.question } : q));
     } else {
-      carrierId = uid('quote_');
-      onComposerInput(inputRefValue.current, [...quoteDraftRef.current, {
+      onComposerInput(inputRefValue.current, [...prev, {
         id: carrierId, text: t.text, question: t.question, origin: 'page', at: Date.now(), sourcePage: t.sourcePage,
+        nearby: t.nearby,
       }]);
     }
     // ⑤ 进入该条目的编辑态并恢复光标/选区（面板刚由收起变展开时经 pendingPageQuote
@@ -888,15 +865,15 @@ export function App({ setHostPos, drainPending }: Props) {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  /** U1：左缘拖拽调宽（宽度持久化 ps.ui.panelWidth，重开恢复并夹紧视口）。
-   *  拖拽起点用当前显示宽度（effW）而非偏好宽度：窄视口收拢后从实际宽度起算，
-   *  无死区；拖拽结果按用户显式选择落盘（即使等于原偏好） */
+  /** 左缘调宽以按下时的实际右缘为定点。窄窗口从显示宽度起算，不从偏好宽度起算。 */
   function onResizePointerDown(e: preact.JSX.TargetedEvent<HTMLElement, PointerEvent>) {
     if (window.innerWidth - 16 <= PANEL_MIN_W) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const rect = panelRef.current?.getBoundingClientRect();
+    if (!rect) return;
     const el = e.currentTarget;
     const startX = e.clientX;
-    const orig = effWRef.current;
+    const anchored = !panelPosRef.current;
     let moved = false;
     posBusyRef.current = true;
     try {
@@ -905,22 +882,19 @@ export function App({ setHostPos, drainPending }: Props) {
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       if (!moved && Math.abs(dx) < 3) return;
+      if (window.innerWidth - 16 <= PANEL_MIN_W) return;
+      const right = Math.min(Math.round(rect.right), window.innerWidth - 8);
+      const w = clamp(Math.round(rect.width - dx), PANEL_MIN_W, right - 8);
+      if (!moved && w === Math.round(rect.width)) return;
       moved = true;
-      const w = clamp(orig - dx, PANEL_MIN_W, window.innerWidth - 16);
+      const p = clampPanelPos({ x: right - w, y: Math.round(rect.top) }, w);
+      // 右侧球通常仍能自然对齐；左侧球或受视口夹紧时，记住新的面板位置。
+      const anchor = anchored ? anchorForPanel(ballPosRef.current, w) : null;
+      panelPosRef.current = anchor && Math.round(anchor.x) === p.x && Math.round(anchor.y) === p.y ? null : p;
+      setPanelPosState(panelPosRef.current);
       panelWRef.current = w;
       setPanelW(w);
-      if (visible) {
-        if (panelPosRef.current) {
-          // U5：有记忆位置 → 左上角不动，仅右溢出时夹紧
-          const p = clampPanelPos(panelPosRef.current, w);
-          panelPosRef.current = p;
-          setPanelPosState(p);
-          setHostPos(p.x, p.y);
-        } else {
-          const { x, y } = anchorForPanel(ballPosRef.current, w);
-          setHostPos(x, y);
-        }
-      }
+      setHostPos(p.x, p.y);
     };
     const onUp = () => {
       el.removeEventListener('pointermove', onMove);
@@ -931,10 +905,11 @@ export function App({ setHostPos, drainPending }: Props) {
       } catch { /* ignore */ }
       posBusyRef.current = false;
       if (moved) {
-        // B：拖拽结果是用户显式选择的新偏好宽度，即便发生在窄窗口也如实记忆（与 resize 的
-        // 被动收拢不同——主动选择可落盘）
-        void setUiState({ panelWidth: Math.round(panelWRef.current) }); // 宽度记忆
-        updateUiMirror({ w: Math.round(panelWRef.current) }); // 本页刷新首帧直达
+        // 宽度与位置一起保存，避免存储回读、重开及刷新时套用旧的左缘。
+        const panel = panelPosRef.current ?? undefined;
+        const w = panelWRef.current;
+        void setUiState({ panelWidth: w, ...(panel ? { panelPos: panel } : {}) });
+        updateUiMirror({ w, panel });
       }
     };
     el.addEventListener('pointermove', onMove);
@@ -2443,26 +2418,11 @@ export function App({ setHostPos, drainPending }: Props) {
     const clearDraft = input.source === 'panel' && (fromComposer || !quoteDraftRef.current.length);
     const wasBlank = activeRef.current == null;
     try {
-      const selBody = quoteSelectionBody(quotes, STAMP_TEXT_LIMIT);
-      const stamp = captureStamp(selBody);
+      const { stamp, record } = captureQuestion(quotes);
       const session = await ensureSession(stamp);
-      // R1：整页提问的正文搬入页面记录（ps.pages.<sessionId>，同文本复用旧记录），
-      // 消息上的 stamp.text 置空、chars/truncated/biliState 保留；框选/失败邮戳照旧随消息走
-      const record = pageRecordFromStamp(stamp);
-      const msgStamp: PageStamp = record
-        ? {
-            title: stamp.title,
-            url: stamp.url,
-            mode: 'page',
-            chars: stamp.chars,
-            truncated: stamp.truncated,
-            text: '',
-            ...(stamp.biliState ? { biliState: stamp.biliState } : {}),
-          }
-        : stamp;
       const userMsg: ChatMessage = {
-        role: 'user', content: q, ts: Date.now(), stamp: msgStamp,
-        ...(quotes.length ? { quotes: quotes.map((quote) => ({ ...quote, question: quote.question.trim() })) } : {}),
+        role: 'user', content: q, ts: Date.now(), stamp,
+        ...(quotes.length ? { quotes: quotes.map(({ nearby: _nearby, ...quote }) => ({ ...quote, question: quote.question.trim() })) } : {}),
       };
       // 后台仲裁（会话锁内）：忙 → 入队（上限 QUEUE_MAX_ITEMS，超出 full 不写入）；
       // 空闲 → 一次原子写「用户消息＋空占位＋页面记录＋队列置 inflight」并返回 sent。

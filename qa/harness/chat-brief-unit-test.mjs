@@ -1,5 +1,4 @@
-// 长文分流单测（R4/R5/G）：buildLlmMessages 的三种形态——短文带全文（含页面简介前缀）、
-// 长文只带简介、选区提问不带正文块、目录行长文标记、预算回退。纯 Node + 真实模块打包。
+// 页面上下文分流单测：短文、长文、选区及其历史兼容和预算回退。纯 Node + 真实模块打包。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,12 +31,13 @@ globalThis.chrome = {
       },
     },
   },
-  runtime: { sendMessage: async () => ({ ok: true, result: null }) },
 };
 
 const bundle = await build({
   stdin: {
-    contents: `export { buildLlmMessages } from './src/background/chat';`,
+    contents: `export { buildLlmMessages } from './src/background/chat';
+      export { handleQueueOp } from './src/lib/chat-queue';
+      export { replaceMessageByMid, retryFailedReply } from './src/lib/sessions';`,
     resolveDir: root,
     loader: 'ts',
   },
@@ -47,7 +47,7 @@ const bundle = await build({
   format: 'esm',
   target: 'es2022',
 });
-const { buildLlmMessages } = await import(
+const { buildLlmMessages, handleQueueOp, replaceMessageByMid, retryFailedReply } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -138,13 +138,13 @@ const sys = (messages) => messages.find((m) => m.role === 'system')?.content ?? 
     JSON.stringify({ ok: s.includes('chapter= 按章读取') }));
 }
 
-// ---------- 5. 选区提问：不带正文块，目录保留页面行（选区条目与页面条目分列）；选区文字随问题走 ----------
+// ---------- 5. 旧选区没有本轮正文标志，不可把历史同 URL 的记录当成本轮正文 ----------
 {
   const session = { messages: [question('针对选区提问', 200, selectionStamp)] };
   const msgs = buildLlmMessages(session, { fits: fitsByLimit(Number.MAX_SAFE_INTEGER), pageStore: { [KEY_A]: recordLong } });
   const s = sys(msgs);
   const lastUser = msgs[msgs.length - 1];
-  rec('selection-question-no-body-block',
+  rec('legacy-selection-does-not-reuse-stale-page',
     !s.includes('【当前页面正文') && !s.includes('【当前页面简介') && s.includes('页面 1｜文章') && s.includes('页面 2｜长文文章')
       && lastUser.role === 'user' && lastUser.content.includes('【用户在页面选中的文字】'),
     JSON.stringify({ bodyBlock: s.includes('【当前页面正文'), catalogSel: s.includes('页面 1｜文章'), catalogPage: s.includes('页面 2｜长文文章'), selectionInUser: lastUser.content.includes('【用户在页面选中的文字】') }));
@@ -175,6 +175,95 @@ const sys = (messages) => messages.find((m) => m.role === 'system')?.content ?? 
   const msgs = buildLlmMessages(session, { fits: fitsByLimit(Number.MAX_SAFE_INTEGER) });
   const s = sys(msgs);
   rec('legacy-stamp-text-still-carried', s.includes('START-MARK') && s.includes('END-MARK'), JSON.stringify({ hasBody: s.includes('START-MARK') }));
+}
+
+// ---------- 8. 新选区由本轮携带正文记录；重点仍是选区和追问 ----------
+const atSelection = (text, selectionContext, options = {}) => ({
+  ...question('', 200, { ...selectionStamp, text, selectionContext, selectionHasPage: true, ...options }),
+  quotes: [{ id: 'q', origin: 'page', text, question: '这句话指什么？' }],
+});
+const nearby = '选段 1 前文：前文标记\n选段 1 后文：后文标记';
+const selectedShort = atSelection('START-MARK', nearby);
+const selectedLong = atSelection('DEEP-SENTINEL', nearby);
+{
+  const session = { messages: [selectedShort] };
+  const msgs = buildLlmMessages(session, { pageStore: { [KEY_A]: recordShort } });
+  rec('selection-short-body-with-focus',
+    sys(msgs).includes(SHORT_BODY) && sys(msgs).includes('本轮重点') && !sys(msgs).includes('前文标记')
+      && msgs.at(-1).content.includes('START-MARK') && msgs.at(-1).content.includes('这句话指什么？'));
+  const repeated = buildLlmMessages({ messages: [atSelection('乙', nearby)] }, { pageStore: { [KEY_A]: recordShort } });
+  rec('selection-repeated-text-keeps-location', sys(repeated).includes(SHORT_BODY) && sys(repeated).includes(nearby));
+}
+{
+  const session = { messages: [question('读过这篇文章', 80, pageStamp(LONG_BODY.length)), assistant('已读', 90), selectedLong] };
+  const opts = { pageStore: { [KEY_A]: recordLong } };
+  const msgs = buildLlmMessages(session, opts);
+  const s = sys(msgs);
+  const source = s.match(/页面 (\d+)｜长文文章｜/)?.[1];
+  rec('selection-long-brief-and-neighbors',
+    s.includes('【当前页面简介｜长文文章】') && s.includes(nearby) && !s.includes('DEEP-SENTINEL')
+      && source === '1' && s.includes('source=' + source + '，chapter=章号') && msgs.at(-1).content.includes('DEEP-SENTINEL'));
+  const missingRange = buildLlmMessages({ messages: [atSelection('DEEP-SENTINEL', undefined)] }, opts);
+  rec('selection-long-unique-text-location-fallback',
+    sys(missingRange).includes('第3章第11段') && sys(missingRange).includes('第3章第12段'));
+  const withTool = buildLlmMessages(session, { ...opts, tail: [{ role: 'tool', content: '读取结果', tool_call_id: 'a' }] });
+  rec('selection-tool-continuation', sys(withTool).includes(nearby) && withTool.at(-1).content === '读取结果');
+  const next = buildLlmMessages({ messages: [selectedLong, assistant('上次回答', 201), question('继续', 202, pageStamp(SHORT_BODY.length))] },
+    { pageStore: { [KEY_A]: recordShort } });
+  rec('selection-history-questions-only', !JSON.stringify(next).includes('DEEP-SENTINEL')
+    && !sys(next).includes(nearby) && !sys(next).includes('本轮重点') && next[1].content.includes('这句话指什么？'));
+}
+{
+  const noRecord = atSelection('不在页面里的选段', nearby, { selectionHasPage: undefined });
+  const stale = buildLlmMessages({ messages: [noRecord] }, { pageStore: { [KEY_A]: recordShort } });
+  rec('selection-missing-page-keeps-neighbors-only', sys(stale).includes(nearby) && !sys(stale).includes('END-MARK'));
+  const oldBody = question('之前', 1, { ...pageStamp(SHORT_BODY.length), text: SHORT_BODY });
+  const lost = buildLlmMessages({ messages: [oldBody, assistant('答', 2), selectedLong] });
+  rec('selection-lost-record-no-legacy-body', !sys(lost).includes('END-MARK') && sys(lost).includes(nearby));
+  const url = 'https://www.bilibili.com/video/BV111';
+  const video = buildLlmMessages({ messages: [atSelection('视频', nearby, { url })] },
+    { pageStore: { [url]: { ...recordShort, url, key: url } } });
+  rec('selection-video-preserves-existing-policy', sys(video).includes('当前 B 站页面')
+    && !sys(video).includes('END-MARK') && !sys(video).includes(nearby));
+}
+{
+  for (const [item, record] of [[selectedLong, recordLong], [selectedShort, recordShort]]) {
+    const session = { messages: [question('上轮', 1), assistant('长回答'.repeat(4000), 2), item] };
+    const minimal = buildLlmMessages(session, { minimal: true });
+    const fits = fitsByLimit(JSON.stringify(minimal).length + 130);
+    const msgs = buildLlmMessages(session, { fits, pageStore: { [KEY_A]: record } });
+    rec('selection-neighbors-first-' + record.title, fits(msgs) && sys(msgs).includes(nearby)
+      && !sys(msgs).includes('【当前页面简介') && !sys(msgs).includes('END-MARK')
+      && msgs.at(-1).content.includes(item.stamp.text) && msgs.at(-1).content.includes('这句话指什么？'));
+  }
+  const large = '选段 1 前文：' + '前'.repeat(900) + '紧邻左\n选段 1 后文：紧邻右' + '后'.repeat(900);
+  const session = { messages: [atSelection('DEEP-SENTINEL', large)] };
+  const fits = fitsByLimit(JSON.stringify(buildLlmMessages(session, { minimal: true })).length + 240);
+  const msgs = buildLlmMessages(session, { fits, pageStore: { [KEY_A]: recordLong } });
+  rec('selection-tight-budget-preserves-nearest-text', fits(msgs) && sys(msgs).includes('紧邻左') && sys(msgs).includes('紧邻右'));
+}
+
+// ---------- 9. 排队、出队、失败重试沿用提交时的正文与前后文 ----------
+{
+  const sessionId = 'selection-queue';
+  const storeKey = 'ps.pages.' + sessionId;
+  saved.set('ps.s.' + sessionId, { id: sessionId, title: '隔离测试', messages: [], createdAt: 1, updatedAt: 1 });
+  saved.set('ps.sessions', [sessionId]);
+  saved.set(storeKey, { [KEY_A]: recordShort });
+  const item = { id: 'q', sessionId, pageKey: KEY_A, source: 'quick', msg: selectedLong, record: recordLong };
+  const deps = { isRunning: () => true, runningMid: () => 'previous' };
+  const queued = await handleQueueOp({ op: 'submit', sessionId, item }, deps);
+  assert.equal(queued.mode, 'queued');
+  assert.equal(saved.get(storeKey)[KEY_A].text, SHORT_BODY);
+  const started = await handleQueueOp({ op: 'dispatch', sessionId }, { isRunning: () => false, runningMid: () => undefined });
+  assert.equal(started.mode, 'started');
+  const sent = buildLlmMessages(started.session, { pageStore: saved.get(storeKey) });
+  await replaceMessageByMid(sessionId, started.mid, { ...assistant('', 310), mid: started.mid, error: '模拟失败' });
+  const retry = await retryFailedReply(sessionId, started.mid);
+  const retried = buildLlmMessages(retry.session, { pageStore: saved.get(storeKey) });
+  rec('selection-queued-and-retried', [sent, retried].every(messages =>
+    sys(messages).includes('【当前页面简介｜长文文章】') && sys(messages).includes(nearby)
+      && !sys(messages).includes('END-MARK') && messages.at(-1).content.includes('DEEP-SENTINEL')));
 }
 
 const failedCount = results.filter((r) => !r.pass).length;
