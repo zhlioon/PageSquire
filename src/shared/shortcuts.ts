@@ -205,6 +205,7 @@ const TEXT_EDIT_KEYS = new Set([
   'Ctrl+C', // 复制
   'Ctrl+X', // 剪切
   'Ctrl+V', // 粘贴
+  'Ctrl+Shift+V', // 粘贴为纯文本
   'Ctrl+Z', // 撤销
   'Ctrl+Y', // 重做
   'Ctrl+Shift+Z', // 重做（另一形式）
@@ -268,13 +269,14 @@ export function inputEditBlockReason(combo: string): string | null {
   return `${c} 是输入／编辑按键（换行、删除、光标移动、切换焦点等），绑定后会影响浮窗内输入，请换一个组合键`;
 }
 
-/** 运行时兜底判定（content 浮窗 keydown 用）：按下的组合键属于输入／编辑／焦点导航键
- *  或文本编辑基础键时，在可编辑元素上必须放行给浏览器默认行为——旧版本可能已把这类
- *  键保存为动作键位；校验与运行时共用 INPUT_EDIT_KEYS / TEXT_EDIT_KEYS 一份清单。 */
-export function shouldBypassInEditableTarget(combo: string): boolean {
-  const c = normalizeCombo(combo);
-  if (c === '') return false;
-  return INPUT_EDIT_KEYS.has(comboMainKey(c)) || TEXT_EDIT_KEYS.has(c);
+/** 旧配置仍原样展示。加载和热更新时排除编辑及导航键，保护按钮、菜单和网页选区。 */
+export function runtimeShortcuts(cfg?: Partial<Record<PanelShortcutAction, string>>): PanelShortcutMap {
+  const map = resolvePanelShortcuts(cfg);
+  for (const { id } of PANEL_SHORTCUT_META) {
+    const key = map[id];
+    if (key && (INPUT_EDIT_KEYS.has(comboMainKey(key)) || TEXT_EDIT_KEYS.has(key))) map[id] = null;
+  }
+  return map;
 }
 
 /** 风险提醒表：可能与常见桌面程序或浏览器功能冲突的组合（不拦截，允许保存，
@@ -317,6 +319,22 @@ export function browserCommandConflict(
   const c = normalizeCombo(combo);
   const hit = bound.find((b) => b.shortcut && normalizeCombo(b.shortcut) === c);
   return hit ? `与浏览器级命令「${hit.description ?? hit.name ?? hit.shortcut}」冲突（浏览器先消费该键，浮窗内收不到）` : null;
+}
+
+/** 只检查本次新增或改绑的键。已有冲突不阻止用户修改其他设置或禁用键位。 */
+export function changedShortcutConflict(
+  before: PanelShortcutMap,
+  after: PanelShortcutMap,
+  commands: ReadonlyArray<chrome.commands.Command>,
+) {
+  for (const { id, label } of PANEL_SHORTCUT_META) {
+    const key = after[id];
+    if (!key || key === before[id]) continue;
+    const other = PANEL_SHORTCUT_META.find((m) => m.id !== id && after[m.id] === key);
+    const reason = other ? `与「${other.label}」冲突` : browserCommandConflict(key, commands);
+    if (reason) return { id, msg: `「${label}」${key} ${reason}` };
+  }
+  return null;
 }
 
 /** 「恢复默认」冲突判定：恢复后的默认键与任一启用中动作的生效键位相同时返回拦截

@@ -54,7 +54,7 @@ const bundle = await build({
 import { render } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { h } from 'preact';
-import { ShortcutsCard } from './src/options/App';
+import { App, ShortcutsCard } from './src/options/App';
 
 // ---- chrome 最小 mock：ShortcutsCard 只用到 commands.getAll（异步）；storage/tabs 兜底 ----
 const W = window;
@@ -77,6 +77,17 @@ function Harness({ initial }) {
 const rootEl = document.createElement('div');
 rootEl.id = '__hk_test_root__';
 document.body.appendChild(rootEl);
+
+// 完整设置页走真实保存函数，所有读写都在测试内存中。
+W.__settings = () => {
+  const db = W.db = { 'ps.wizardDone': true, 'ps.settings': { panelShortcuts: { newChat: 'Alt+J' } } };
+  W.chrome.runtime = { getManifest: () => ({ version: 'test' }) };
+  W.chrome.storage.onChanged = { addListener() {}, removeListener() {} };
+  W.chrome.storage.local.get = async () => structuredClone(db);
+  W.chrome.storage.local.set = async p => Object.assign(db, structuredClone(p));
+  W.__mockCommands = [{ name: 'toggle-squire', description: '呼出书童', shortcut: 'Alt+N' }];
+  render(h(App, {}), rootEl);
+};
 
 // 渲染一个场景（覆盖上一场景：先卸载清 effect 监听，再挂新 wrapper）
 W.__renderScenario = (name, initial, commands) => {
@@ -148,6 +159,7 @@ try {
     ['Shift+Enter', /输入／编辑按键/],
     ['Backspace', /输入／编辑按键/],
     ['Shift+Tab', /输入／编辑按键/],
+    ['Control+Shift+v', /文本编辑按键/],
     ['Delete', /输入／编辑按键/],
     ['ArrowDown', /输入／编辑按键/],
     ['Control+Space', /输入／编辑按键.*常被系统占用/],
@@ -302,6 +314,41 @@ try {
   await render('r7', {}, []);
   const info = await qText('r7', '.browser-shortcuts .shortcuts-info');
   record('R7-browser-desc-copy', !!info && info.includes('表示当前没有绑定快捷键'), `info=${JSON.stringify(info?.slice(0, 80))}`);
+
+  // 新页面隔离前面的组件夹具。安全上下文用于空密钥指纹，不访问网络。
+  await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<body></body>' }));
+  await page.goto('https://pagesquire.invalid/');
+  await page.evaluate(bundle.outputFiles[0].text);
+  await page.evaluate(() => window.__settings());
+  const byId = id => page.getByTestId(id);
+  await byId('settings-nav-shortcuts').click();
+  await byId('browser-commands').getByText('Alt+N').waitFor();
+  await byId('hk-row-newChat').locator('.small-action').first().click();
+  record('R11-single-restore-blocked', await byId('hk-key-newChat').innerText() === 'Alt+J' && await byId('hk-err').count() === 1);
+  await page.getByText('全部恢复默认', { exact: true }).click();
+  record('R12-all-restore-blocked', await byId('hk-key-newChat').innerText() === 'Alt+J' && await byId('hk-err').count() === 1);
+
+  await byId('settings-nav-notes').click();
+  await byId('transcribe-prompt').locator('..').locator('summary').click();
+  await byId('transcribe-prompt').fill('qa-settings');
+  await byId('settings-nav-shortcuts').click();
+  await byId('hk-key-sourcesPanel').click();
+  await sleep(120);
+  await page.keyboard.press('Alt+k');
+  await byId('hk-key-sourcesPanel').filter({ hasText: 'Alt+K' }).waitFor({ timeout: 3000 });
+  // 不发 focus 事件，模拟浏览器绑定在录制和落盘之间发生变化。
+  await page.evaluate(() => { window.__mockCommands[0].shortcut = 'Alt+K'; });
+  await byId('btn-save').click();
+  await page.locator('.status.err').filter({ hasText: '快捷键未保存' }).waitFor({ timeout: 3000 });
+  const saved = () => page.evaluate(() => window.db['ps.settings']);
+  const partial = await saved();
+  record('R13-save-rechecks-browser', partial.panelShortcuts.newChat === 'Alt+J' && !partial.panelShortcuts.sourcesPanel);
+  record('R14-unrelated-settings-saved', partial.transcribePromptOverride === 'qa-settings');
+  record('R15-preserve-pending', await byId('hk-key-sourcesPanel').innerText() === 'Alt+K' && await byId('opt-save-state').innerText() === '待保存');
+  await page.evaluate(() => { window.__mockCommands[0].shortcut = 'Alt+Shift+Q'; });
+  await byId('btn-save').click();
+  await page.waitForFunction(() => window.db['ps.settings'].panelShortcuts.sourcesPanel === 'Alt+K', null, { timeout: 3000 });
+  record('R16-resave-after-release', (await saved()).panelShortcuts.sourcesPanel === 'Alt+K');
 } finally {
   await browser.close();
 }

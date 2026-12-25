@@ -46,6 +46,7 @@ import {
   validateCombo,
   panelConflict,
   browserCommandConflict,
+  changedShortcutConflict,
   comboRiskHint,
   restoreConflictReason,
   findPanelConflicts,
@@ -793,7 +794,8 @@ export function App() {
   /** 回到「新建」空表单态（显式编辑）：AI 字段清空、协议回默认，其余字段保持当前值；
    *  快照同帧对齐（新态即干净态）。打开页面/向导落地/「添加模型配置」共用 */
   function resetFormToNew() {
-    const base = s ?? (JSON.parse(snapshot) as Settings);
+    // 常规页已通过丢弃确认，不能把闭包里的未保存键位带进新快照。
+    const base = wizardStep !== 0 && s ? s : (JSON.parse(snapshot) as Settings);
     const form: Settings = { ...base, llmApiKey: '', llmBaseUrl: '', llmModel: '', llmProtocol: 'chat-completions', llmLimits: undefined };
     setS(form); setSnapshot(JSON.stringify(form));
     setProfileId(''); setProfileName(''); setProfileProvider('自定义'); setProfileOriginal(undefined);
@@ -1144,10 +1146,41 @@ export function App() {
       await refreshProfiles();
       // AI 字段不落 ps.settings（setSettings 在模型配置初始化后自动剥离 llm 字段，
       // llm 值由 getSettings 从当前使用档案派生）——空表单保存其他分类不会清掉当前配置
-      await setSettings(s);
+      // 用户可能在录制后改了浏览器命令。写入前重读，只阻止有冲突的键位变更。
+      const previous = (JSON.parse(snapshot) as Settings).panelShortcuts;
+      const { panelShortcuts, ...otherSettings } = s;
+      const before = resolvePanelShortcuts(previous);
+      const after = resolvePanelShortcuts(panelShortcuts);
+      let shortcutError = '';
+      if (PANEL_SHORTCUT_META.some(({ id }) => after[id] && after[id] !== before[id])) {
+        try {
+          const commands = await chrome.commands.getAll();
+          if (!commands.length) throw new Error('未读取到扩展命令');
+          const conflict = changedShortcutConflict(before, after, commands);
+          if (conflict) {
+            shortcutError = conflict.msg;
+            setActive('shortcuts');
+            requestAnimationFrame(() => document.getElementById(`hk-key-${conflict.id}`)?.focus());
+          }
+        } catch {
+          shortcutError = '无法核对浏览器快捷键，请稍后重试';
+        }
+      }
+      const saveKeys = !shortcutError && JSON.stringify(previous) !== JSON.stringify(panelShortcuts);
+      const saved = shortcutError ? { ...s, panelShortcuts: previous } : s;
+      const changed = JSON.stringify(saved) !== snapshot;
+      if (!shortcutError || changed) await setSettings(saveKeys ? s : otherSettings);
       // 快照跟随表单（空表单态仍是干净态）；被保存/修改的配置清除其卡片上的旧测试结果
-      setSnapshot(JSON.stringify(s));
+      setSnapshot(JSON.stringify(saved));
       if (profileId) clearCardTest(profileId);
+      if (shortcutError) {
+        const st: SaveState = {
+          phase: 'fail',
+          message: `快捷键未保存，${shortcutError}。${changed ? '其他设置已保存。' : ''}${warn ?? ''}`,
+        };
+        setSave(st);
+        return st;
+      }
       const st: SaveState = warn
         ? { phase: 'fail', message: newActiveName ? `已保存，并已切换为使用中「${newActiveName}」；注意：${warn}` : `已保存，但注意：${warn}` }
         : { phase: 'ok', message: newActiveName ? `已保存，并已切换为使用中「${newActiveName}」` : '设置已保存' };
@@ -2046,7 +2079,7 @@ export function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Se
 
   // 常驻冲突提示（每次渲染都按生效键位计算，不只在录制那一刻）：浮窗内两启用动作同键、
   // 与浏览器级命令实际绑定同键、已保存但现在不允许的键位——覆盖旧配置本来就冲突、
-  // 保存后重新打开、「全部恢复默认」等一切来源（冲突不阻断保存，见各按钮说明）
+  // 保存后重新打开等来源。已有冲突持续提醒，新引入的冲突还会在保存前拦截。
   const resolved = resolvePanelShortcuts(s.panelShortcuts);
   const conflictOther = new Map(findPanelConflicts(resolved).map((c) => [c.id, c.other]));
 
@@ -2063,7 +2096,7 @@ export function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Se
           const conflictWith = conflictOther.get(meta.id);
           const browserHit = cur ? browserCommandConflict(cur, browserCommands) : null;
           // 旧版本保存、但现在不能通过录制校验的键位（输入／编辑键、文本编辑基础键、
-          // 保留键等）：就近提示更换或禁用，不自动清除（运行时兜底已在可编辑元素放行）；
+          // 保留键等）：就近提示更换或禁用，不自动清除（运行时放行编辑和导航键）；
           // 分类复用同一套校验规则（savedComboWarning）：保留键／系统键页面收不到走通用
           // 文案，输入／编辑键说影响输入，其余说已不允许绑定
           const legacyWarn = cur ? savedComboWarning(cur) : null;
@@ -2101,6 +2134,7 @@ export function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Se
               <button
                 type="button"
                 class={`key-button${rec ? ' recording' : ''}${cur ? '' : ' off'}`}
+                id={`hk-key-${meta.id}`}
                 data-testid={`hk-key-${meta.id}`}
                 title="点击后按下新组合键（Esc 取消；Blur 也会取消）"
                 onClick={() => {
@@ -2124,7 +2158,7 @@ export function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Se
                   // 生效键位相同时不应用，就地提示怎么办；无冲突时行为不变
                   const def = DEFAULT_PANEL_SHORTCUTS[meta.id];
                   const conflict = def
-                    ? restoreConflictReason(
+                    ? browserCommandConflict(def, browserCommands) ?? restoreConflictReason(
                         def,
                         PANEL_SHORTCUT_META.filter((m) => m.id !== meta.id).map((m) => ({
                           id: m.id,
@@ -2165,8 +2199,13 @@ export function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Se
           type="button"
           class="secondary"
           onClick={() => {
+            const conflict = changedShortcutConflict(resolved, resolvePanelShortcuts(), browserCommands);
+            if (conflict) {
+              setErr(conflict);
+              document.getElementById(`hk-key-${conflict.id}`)?.focus();
+              return;
+            }
             setErr(null);
-            // 默认键之间互不冲突；若与浏览器级绑定等仍有冲突，由上方常驻提示显示（不静默）
             patch({ panelShortcuts: {} });
           }}
         >

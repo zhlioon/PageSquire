@@ -26,9 +26,7 @@
 //   M1-M5 升级兼容（resolvePanelShortcuts）：旧配置缺键→新默认、''→保留禁用、
 //      显式自定义值保留（含大小写差异归一）、sourcesPanel 未配置→不绑定、恢复默认→新默认状态
 //   S1-S2 源码文本断言：S1 summon-new-chat / ui.newChat / onSummonNewChat 全链路移除；
-//      S2 浮窗运行时兜底接线（shouldBypassInEditableTarget(combo) ＋ isEditableTarget(target)
-//      同一条件、真实目标取 composedPath()[0]、isEditableTarget 已导出）——整套浮窗无
-//      扩展构建挂不起来，接线用文本断言兜住
+//      S2 浮窗首次加载、设置热更新均过滤已保存的编辑和导航键
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,7 +41,7 @@ const bundle = await build({
 export {
   PANEL_SHORTCUT_META, DEFAULT_PANEL_SHORTCUTS, resolvePanelShortcuts, normalizeCombo,
   formatKeyCombo, validateCombo, browserReservedReason, windowsReservedReason,
-  textEditBlockReason, inputEditBlockReason, shouldBypassInEditableTarget,
+  textEditBlockReason, inputEditBlockReason, runtimeShortcuts, changedShortcutConflict,
   comboRiskHint, panelConflict, browserCommandConflict, restoreConflictReason,
   findPanelConflicts, savedComboWarning,
 } from './src/shared/shortcuts';
@@ -245,7 +243,7 @@ record('V2-windows-system-keys-blocked', () => {
 
 // ---------- V3 文本编辑按键拦截 ----------
 record('V3-text-edit-keys-blocked', () => {
-  for (const c of ['Ctrl+A', 'Ctrl+C', 'Ctrl+X', 'Ctrl+V', 'Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z']) {
+  for (const c of ['Ctrl+A', 'Ctrl+C', 'Ctrl+X', 'Ctrl+V', 'Ctrl+Shift+V', 'Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z']) {
     assert.ok(m.validateCombo(c), `拦截文本编辑键 ${c}`);
     const reason = m.textEditBlockReason(c);
     assert.ok(reason && /文本编辑按键/.test(reason), `textEditBlockReason 文案 ${c}`);
@@ -309,7 +307,8 @@ record('V6-space-system-occupied-copy', () => {
   const altSpace = m.validateCombo('Alt+Space');
   assert.ok(/常被系统占用/.test(ctrlSpace), `Ctrl+Space 文案：${ctrlSpace}`);
   assert.ok(/常被系统占用/.test(altSpace), `Alt+Space 文案：${altSpace}`);
-  assert.ok(m.shouldBypassInEditableTarget('Ctrl+Space') && m.shouldBypassInEditableTarget('Alt+Space'), '空格系组合在可编辑目标上放行');
+  assert.equal(m.runtimeShortcuts({ newChat: 'Ctrl+ ', quickAsk: 'Alt+Space' }).newChat, null);
+  assert.equal(m.runtimeShortcuts({ quickAsk: 'Alt+Space' }).quickAsk, null);
 });
 record('V6-bare-key-priority-over-plain-key-rule', () => {
   // 拦截顺序：裸 Backspace 报编辑键原因，不是「字符键必须搭配修饰键」
@@ -466,16 +465,28 @@ record('C6-restore-conflict-reason', () => {
   // 默认不绑定的动作（''）恢复永不冲突
   assert.equal(m.restoreConflictReason(m.DEFAULT_PANEL_SHORTCUTS.sourcesPanel, taken), null);
 });
-record('C7-should-bypass-in-editable-target', () => {
-  // P1-02-c 运行时兜底：输入／编辑键与文本编辑基础键在可编辑目标上放行
-  for (const c of ['Backspace', 'Shift+Enter', 'Shift+Tab', 'Delete', 'ArrowDown', 'Home', 'PageUp', 'Ctrl+Space', 'Ctrl+V', 'Ctrl+A', 'Ctrl+Shift+Z']) {
-    assert.ok(m.shouldBypassInEditableTarget(c), `可编辑目标放行 ${c}`);
+record('C7-runtime-keeps-navigation-and-editing', () => {
+  for (const key of ['Backspace', 'Shift+Enter', 'Shift+Tab', 'Tab', 'Delete', 'ArrowDown', 'Home',
+    'PageUp', 'Ctrl+Space', 'Ctrl+V', 'Ctrl+Shift+V', 'Ctrl+A', 'Ctrl+Shift+Z']) {
+    const cfg = Object.freeze({ sourcesPanel: key, quickAsk: key });
+    assert.equal(m.runtimeShortcuts(cfg).sourcesPanel, null, key);
+    assert.equal(m.runtimeShortcuts(cfg).quickAsk, null, key);
+    assert.equal(m.resolvePanelShortcuts(cfg).sourcesPanel, key, '设置页保留旧键位');
   }
-  // 非编辑键照常拦截动作
-  for (const c of ['Alt+N', 'Escape', 'Alt+Shift+Q', 'Ctrl+Alt+K']) {
-    assert.equal(m.shouldBypassInEditableTarget(c), false, `非编辑键不放行 ${c}`);
+  for (const key of ['Alt+N', 'Escape', 'Alt+Shift+Q', 'Ctrl+Alt+K', '']) {
+    assert.equal(m.runtimeShortcuts({ newChat: key }).newChat, key || null);
   }
-  assert.equal(m.shouldBypassInEditableTarget(''), false, '空串不放行');
+});
+
+record('C8-save-or-reset-only-blocks-new-conflicts', () => {
+  const original = m.resolvePanelShortcuts({ newChat: 'Alt+J' });
+  const defaults = m.resolvePanelShortcuts();
+  const commands = [{ name: 'toggle-squire', shortcut: 'alt+n' }];
+  assert.equal(m.changedShortcutConflict(original, defaults, commands).id, 'newChat');
+  assert.equal(m.changedShortcutConflict(original, defaults, []), null);
+  assert.equal(m.changedShortcutConflict(defaults, { ...defaults, newChat: null }, commands), null);
+  assert.equal(m.changedShortcutConflict(defaults, { ...defaults, sourcesPanel: 'Alt+J' }, commands), null);
+  assert.equal(m.changedShortcutConflict(defaults, { ...defaults, sourcesPanel: 'Alt+H' }, []).id, 'sourcesPanel');
 });
 
 // ---------- M1-M5 升级兼容 ----------
@@ -546,22 +557,11 @@ record('S1-summon-new-chat-removed-from-source', () => {
   assert.ok(app.includes('btn-new-chat'), '浮窗内新建对话按钮保留');
 });
 
-// ---------- S2 源码文本断言：浮窗运行时兜底接线 ----------
-record('S2-runtime-editable-bypass-wiring', () => {
-  // 浮窗内 keydown 监听必须真的接上运行时兜底：真实目标取自事件路径
-  // （composedPath()[0]——open Shadow DOM 里 e.target 会被重定向成宿主），
-  // shouldBypassInEditableTarget(combo) 与 isEditableTarget(target) 共同构成「不拦」条件；
-  // 纯函数单测（C7）只保证判定本身，接线被删（如改成 if (true)）只有这里能抓到
+// 首次加载和设置热更新均走保护逻辑，不依赖焦点落点。
+record('S2-runtime-protection-wiring', () => {
   const app = fs.readFileSync(path.join(srcRoot, 'src/content/App.tsx'), 'utf8');
-  assert.ok(app.includes('e.composedPath()[0]'), '真实目标取自事件路径（composedPath()[0]）');
-  const wiringLines = app.split('\n').filter((line) => line.includes('shouldBypassInEditableTarget(combo)'));
-  assert.ok(wiringLines.length >= 1, '浮窗快捷键监听存在 shouldBypassInEditableTarget(combo) 调用');
-  assert.ok(
-    wiringLines.some((line) => line.includes('isEditableTarget(target)')),
-    'shouldBypassInEditableTarget(combo) 与 isEditableTarget(target) 同一条件（同一行）',
-  );
-  const qa = fs.readFileSync(path.join(srcRoot, 'src/content/quick-ask-shortcut.ts'), 'utf8');
-  assert.ok(qa.includes('export function isEditableTarget'), 'isEditableTarget 已导出（兜底与快捷提问共用同一口径）');
+  assert.equal((app.match(/setShortcuts\(runtimeShortcuts\(/g) ?? []).length, 2);
+  assert.ok(!app.includes('setShortcuts(resolvePanelShortcuts('));
 });
 
 const failed = results.filter((r) => !r.pass);

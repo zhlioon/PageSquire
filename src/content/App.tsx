@@ -95,7 +95,7 @@ import { ComposerQuoteFollowups, findQuoteRange, QuoteEditor, SentQuoteFollowups
 import { PageQuoteButton } from './PageQuoteButton';
 import { QuickAsk, type QuickAskHandle } from './QuickAsk';
 import type { SubmitResult } from './submit-types';
-import { useQuickAskShortcut, isEditableTarget } from './quick-ask-shortcut';
+import { useQuickAskShortcut } from './quick-ask-shortcut';
 import { ChatProgress } from './ChatProgress';
 import { finalActivity } from '../shared/chat-activity';
 import type { ChatActivity } from '../shared/types';
@@ -140,9 +140,8 @@ import {
 import { BLUR_COLLAPSE_DEBOUNCE_MS, shouldCollapseOnBlur } from './collapse-rule';
 import {
   PANEL_SHORTCUT_META,
-  resolvePanelShortcuts,
+  runtimeShortcuts,
   formatKeyCombo,
-  shouldBypassInEditableTarget,
   type PanelShortcutAction,
   type PanelShortcutMap,
 } from '../shared/shortcuts';
@@ -395,7 +394,7 @@ export function App({ setHostPos, drainPending }: Props) {
   const posBusyRef = useRef(false);
   /** 浮窗内快捷键（设置页可自定义；随 ps.settings 变更热更新） */
   const [shortcuts, setShortcuts] = useState<PanelShortcutMap>(() =>
-    resolvePanelShortcuts(null),
+    runtimeShortcuts(),
   );
   const shortcutsRef = useRef<PanelShortcutMap>(shortcuts);
   shortcutsRef.current = shortcuts;
@@ -725,7 +724,7 @@ export function App({ setHostPos, drainPending }: Props) {
       try {
         void sweepOrphans().catch(() => undefined); // R5：启动孤儿调和（记录在而索引缺失时并入）
         const settings = await getLocalUiSettings();
-        setShortcuts(resolvePanelShortcuts(settings.panelShortcuts));
+        setShortcuts(runtimeShortcuts(settings.panelShortcuts));
         setPageQuoteEnabled(settings.pageQuoteButton !== false);
         // perTab 须在 refreshSessions 前就位（ref 直写绕过 setState 异步，挂载解析即按正确模式走）
         perTabRef.current = settings.sessionPerTab;
@@ -993,7 +992,7 @@ export function App({ setHostPos, drainPending }: Props) {
       if (key === KEYS.settings)
         getLocalUiSettings()
           .then((s) => {
-            setShortcuts(resolvePanelShortcuts(s.panelShortcuts));
+            setShortcuts(runtimeShortcuts(s.panelShortcuts));
             setPageQuoteEnabled(s.pageQuoteButton !== false);
             perTabRef.current = s.sessionPerTab;
             setPerTab(s.sessionPerTab);
@@ -3600,8 +3599,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
   // 浮窗内快捷键：仅在面板展开、且按键发生在浮窗内（含输入框/layer）时拦截——不劫持
   // 页面与 B 站播放器按键；焦点在页面上时页面快捷键照常工作。
-  // 可编辑元素上的输入／编辑键与文本编辑基础键不劫持（旧版本可能已把这类键绑成动作，
-  // 判定见 shared/shortcuts.ts 的 shouldBypassInEditableTarget）。
+  // runtimeShortcuts 已过滤旧配置中的输入、编辑与导航键，所有控件均可正常操作。
   // Escape 链：stopOrCollapse 默认键即 Escape；被用户改键后裸 Esc 走 A3 逐层关闭（兜底）。
   useEffect(() => {
     if (!visible) return;
@@ -3612,20 +3610,13 @@ export function App({ setHostPos, drainPending }: Props) {
       if (typeof e.composedPath === 'function' && !e.composedPath().includes(host)) return;
       const combo = formatKeyCombo(e);
       if (combo) {
-        // 旧版本可能已把输入／编辑键或文本编辑基础键（Ctrl+V 等）保存为动作键位：
-        // 焦点在浮窗内可编辑元素上时不劫持，让换行/删除/粘贴等按浏览器默认行为工作。
-        // 真实目标取 composedPath()[0]——浮窗在 open Shadow DOM 里，e.target 会被
-        // 重定向成宿主元素；焦点不在可编辑元素上时旧键位照常生效（不删已保存配置）。
-        const target = typeof e.composedPath === 'function' ? e.composedPath()[0] : e.target;
-        if (!shouldBypassInEditableTarget(combo) || !isEditableTarget(target)) {
-          for (const { id } of PANEL_SHORTCUT_META) {
-            if (id === 'quickAsk') continue; // 不在浮窗内拦截这个键（网页聚焦时由 quick-ask-shortcut.ts 处理）
-            if (shortcutsRef.current[id] === combo) {
-              e.preventDefault();
-              e.stopPropagation();
-              runPanelAction(id);
-              return;
-            }
+        for (const { id } of PANEL_SHORTCUT_META) {
+          if (id === 'quickAsk') continue; // 网页选区由 quick-ask-shortcut.ts 处理
+          if (shortcutsRef.current[id] === combo) {
+            e.preventDefault();
+            e.stopPropagation();
+            runPanelAction(id);
+            return;
           }
         }
       }
