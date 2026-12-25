@@ -28,7 +28,7 @@
 | 配置 | 说明 | 默认 |
 |---|---|---|
 | LLM Base URL | OpenAI 兼容接口 | `https://open.bigmodel.cn/api/paas/v4` |
-| LLM API Key | 你的 API Key（仅存本机扩展存储） | 空 |
+| LLM API Key | 模型密钥，启用模型配置同步时会随配置同步 | 空 |
 | 模型名 | 支持思考型模型 | `glm-5.3-flash` |
 | Local REST 端口 / API Key | 对应 Obsidian 插件里的配置 | 27123 / 空 |
 | 笔记目标目录 | vault 相对路径 | `11_Generate/` |
@@ -152,6 +152,7 @@ npm run icons       # 重新生成扩展图标（零依赖脚本）
 
 - `*://*.bilibili.com/*`、`*://*.hdslb.com/*`：B 站视频信息与字幕文件
 - `http://127.0.0.1/*`：本机 Obsidian Local REST API
-- LLM 服务域名：可选权限，保存设置时按实际地址申请
+- 预设模型服务域名随扩展声明，自定义接口按需申请对应地址的访问权限
 - `scripting` + `activeTab`：仅在**你点击图标/快捷键**时向当前页注入书童浮窗（扩展安装前已打开的页面也能呼出）
-- 所有 API Key 仅保存在本机 `chrome.storage.local`，不进入任何代码、日志或网络上传
+- `unlimitedStorage` 用于在本机保存长文快照、字幕、评论和对话记录
+- API Key 用于向对应服务验证身份。启用模型配置同步后，浏览器也会同步模型密钥，关闭同步不会删除已有云端副本。详见[隐私政策](PRIVACY.md)。

@@ -80,10 +80,9 @@ await test('gen-data-complete', '生成数据：每个预设内模型都有正�
     assert(!preset.models.includes('stepaudio-2.5-chat'), `${preset.id} 不应包含 stepaudio-2.5-chat`);
   }
   // 名单基线计数（随 presets:update 的真实名单更新同步维护）：
-  // 2026-12-15 运行后端点不变（88）、组合 826 → 838（MiniMax 新增 DeepSeek-Flash、
-  // MiniMax-M4-Highspeed，腾讯 TokenHub 新增 minimax-m4-highspeed、移除 mimo-v2.5-pro）。
+  // 2026-12-25 更新后端点不变（88），组合 838 → 898（新增 75、移除 15）。
   assert.equal(MODEL_PRESETS.length, 88, '预设端点数应与当前名单基线一致');
-  assert.equal(combos, 838, `「预设×模型」组合数应为 838，实际 ${combos}`);
+  assert.equal(combos, 898, `「预设×模型」组合数应为 898，实际 ${combos}`);
   assert.ok(sources.has('zhipuai') && sources.has('openai'), '来源前缀应在生成上限表中');
 });
 

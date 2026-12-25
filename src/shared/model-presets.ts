@@ -39,8 +39,10 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.1",
       "glm-5.2",
+      "glm-5.2-fast-preview",
       "glm-5.3",
       "glm-5.3-prime",
       "glm-5.4",
@@ -84,6 +86,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "vanchin/deepseek-v4-pro",
       "vanchin/deepseek-v4-pro-0813",
       "vanchin/deepseek-v4.1-flash",
+      "vanchin/deepseek-v4.1-flash-1214",
       "xiaomi/mimo-v2.6-pro-ultraspeed"
     ]
   },
@@ -100,8 +103,10 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.1",
       "glm-5.2",
+      "glm-5.2-fast-preview",
       "glm-5.3",
       "glm-5.3-prime",
       "glm-5.4",
@@ -140,7 +145,9 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.2",
+      "glm-5.2-fast-preview",
       "glm-5.3",
       "glm-5.3-prime",
       "glm-5.4",
@@ -224,6 +231,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
@@ -237,6 +245,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -253,6 +262,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
@@ -266,6 +276,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -282,6 +293,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.2",
       "glm-5.3",
       "glm-5.4",
@@ -292,6 +304,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -308,6 +321,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
@@ -321,6 +335,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -337,6 +352,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.1",
       "glm-5.2",
       "glm-5.3",
@@ -350,6 +366,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -366,6 +383,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.2",
       "glm-5.3",
       "glm-5.4",
@@ -376,6 +394,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "qwen3.7-plus",
       "qwen3.8-flash",
       "qwen3.8-max",
+      "qwen4-35b-a3b",
       "qwen4-max"
     ]
   },
@@ -394,8 +413,10 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.1",
       "glm-5.2",
+      "glm-5.2-fast-preview",
       "glm-5.3",
       "glm-5.3-prime",
       "glm-5.4",
@@ -447,8 +468,10 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.1",
       "glm-5.2",
+      "glm-5.2-fast-preview",
       "glm-5.3",
       "glm-5.3-prime",
       "glm-5.4",
@@ -490,7 +513,9 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "glm-5.2",
+      "glm-5.2-fast-preview",
       "glm-5.3",
       "glm-5.3-prime",
       "glm-5.4",
@@ -532,9 +557,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "claude-opus-4-8",
       "claude-opus-5",
       "claude-opus-5-5",
+      "claude-opus-5-6",
       "claude-sonnet-4-6",
       "claude-sonnet-5",
-      "claude-sonnet-5-5"
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-6"
     ]
   },
   {
@@ -556,9 +583,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "claude-opus-4-8",
       "claude-opus-5",
       "claude-opus-5-5",
+      "claude-opus-5-6",
       "claude-sonnet-4-6",
       "claude-sonnet-5",
-      "claude-sonnet-5-5"
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-6"
     ]
   },
   {
@@ -607,6 +636,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "gemini-2.5-flash-lite",
       "gemini-3-flash-preview",
+      "gemini-3.1-flash-lite",
       "gemini-3.1-pro-preview",
       "gemini-3.1-pro-preview-customtools",
       "gemini-3.5-flash-lite",
@@ -617,6 +647,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "gemini-4-neon",
       "gemini-flash-latest",
       "gemini-flash-lite-latest",
+      "gemini-helium",
       "gemini-pro-latest",
       "gemini-robotics-er-2-preview",
       "gemma-4-26b-a4b-it",
@@ -633,6 +664,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "k3.1-pro",
       "k3.1-pro-highspeed",
+      "k3.2-flash",
       "kimi-for-coding",
       "kimi-for-coding-highspeed"
     ]
@@ -647,6 +679,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "k3.1-pro",
       "k3.1-pro-highspeed",
+      "k3.2-flash",
       "kimi-for-coding",
       "kimi-for-coding-highspeed"
     ]
@@ -661,6 +694,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "k3.1-pro",
       "k3.1-pro-highspeed",
+      "k3.2-flash",
       "kimi-for-coding",
       "kimi-for-coding-highspeed"
     ]
@@ -675,6 +709,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "k3.1-pro",
       "k3.1-pro-highspeed",
+      "k3.2-flash",
       "kimi-for-coding",
       "kimi-for-coding-highspeed"
     ]
@@ -689,6 +724,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "k3.1-pro",
       "k3.1-pro-highspeed",
+      "k3.2-flash",
       "kimi-for-coding",
       "kimi-for-coding-highspeed"
     ]
@@ -703,6 +739,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "k3.1-pro",
       "k3.1-pro-highspeed",
+      "k3.2-flash",
       "kimi-for-coding",
       "kimi-for-coding-highspeed"
     ]
@@ -715,6 +752,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3.1-Flash",
       "MiniMax-M4"
     ]
@@ -727,6 +765,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.minimax.cn/anthropic/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3.1-Flash",
       "MiniMax-M4"
     ]
@@ -739,6 +778,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.minimax.cn/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3.1-Flash",
       "MiniMax-M4"
     ]
@@ -796,6 +836,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3.1-Flash",
       "MiniMax-M4"
     ]
@@ -808,6 +849,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.minimax.io/anthropic/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3.1-Flash",
       "MiniMax-M4"
     ]
@@ -820,6 +862,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.minimax.io/v1",
     "models": [
+      "DeepSeek-Flash",
       "MiniMax-M3.1-Flash",
       "MiniMax-M4"
     ]
@@ -1023,11 +1066,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.stepfun.ai/step_plan/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
-      "step-5",
-      "step-5-preview"
+      "step-5"
     ]
   },
   {
@@ -1038,11 +1081,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.stepfun.ai/step_plan/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
-      "step-5",
-      "step-5-preview"
+      "step-5"
     ]
   },
   {
@@ -1053,6 +1096,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.stepfun.ai/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-1o-turbo-vision",
       "step-3.5-flash",
       "step-3.5-flash-2603",
@@ -1069,6 +1113,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.stepfun.ai/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
@@ -1084,6 +1129,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.stepfun.ai/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-3.7-flash",
       "step-5",
       "step-5-preview"
@@ -1097,12 +1143,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.stepfun.com/step_plan/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
-      "step-5",
-      "step-5-preview",
-      "step-router-v1"
+      "step-5"
     ]
   },
   {
@@ -1113,12 +1158,11 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.stepfun.com/step_plan/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
-      "step-5",
-      "step-5-preview",
-      "step-router-v1"
+      "step-5"
     ]
   },
   {
@@ -1129,6 +1173,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://api.stepfun.com/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-1o-turbo-vision",
       "step-3.5-flash",
       "step-3.5-flash-2603",
@@ -1145,6 +1190,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://api.stepfun.com/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-3.5-flash",
       "step-3.5-flash-2603",
       "step-3.7-flash",
@@ -1160,6 +1206,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://api.stepfun.com/v1",
     "models": [
+      "deepseek-v4.1-flash",
       "step-3.7-flash",
       "step-5",
       "step-5-preview"
@@ -1186,15 +1233,21 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "models": [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "deepseek/deepseek-flash",
+      "deepseek/deepseek-v4-pro",
       "glm-5-2",
       "glm-5-3",
       "glm-5.2",
       "glm-5.3",
       "glm-5.3-flash",
       "glm-5.4",
+      "hy3",
+      "hy3-202608",
       "hy4",
       "hy4-flash",
+      "kimi-k2.7-code",
+      "kimi-k2.8-preview",
       "kimi-k3",
       "kimi-k3.1-pro",
       "mimo-v2.6-flash",
@@ -1202,6 +1255,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "minimax-m3",
       "minimax-m3.1-flash",
       "minimax-m4",
+      "minimax-m4-highspeed",
       "step-5"
     ]
   },
@@ -1217,6 +1271,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "deepseek-v4-pro-0813",
       "deepseek-v4.1-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
       "deepseek-v4.1-flash-economy",
       "deepseek/deepseek-flash",
       "deepseek/deepseek-v4-pro",
@@ -1228,8 +1283,12 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "hy-mt3-lite",
       "hy-mt3-plus",
       "hy-mt3-pro",
+      "hy3",
       "hy4",
       "hy4-flash",
+      "kimi-k2.6",
+      "kimi-k2.7-code",
+      "kimi-k2.7-code-highspeed",
       "kimi-k2.8-preview",
       "kimi-k3",
       "kimi-k3.1-pro",
@@ -1240,7 +1299,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "minimax-m3.1-flash",
       "minimax-m4",
       "minimax-m4-highspeed",
-      "step-5"
+      "step-5",
+      "step-5-preview"
     ]
   },
   {
@@ -1251,19 +1311,20 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://ark.cn-beijing.volces.com/api/coding/v3",
     "models": [
-      "deepseek-v4-flash",
+      "coze-2.2-turbo",
       "deepseek-v4-pro",
       "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash-1214",
       "deepseek-v4.1-flash-economy",
       "doubao-seed-2.0-mini",
       "doubao-seed-2.1-lite",
       "doubao-seed-2.1-pro",
+      "doubao-seed-2.2-turbo",
       "doubao-seed-evolving",
-      "glm-5.3",
       "glm-5.3-flash",
       "glm-5.4",
-      "kimi-k2.8-preview",
-      "kimi-k3.1-pro"
+      "kimi-k3.1-pro",
+      "kimi-k3.2-flash"
     ]
   },
   {
@@ -1274,9 +1335,12 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
     "models": [
+      "coze-2-2-turbo-261215",
       "deepseek-v4-1-flash-260910",
       "deepseek-v4-1-flash-261017",
+      "deepseek-v4-1-flash-261214",
       "deepseek-v4-1-flash-economy-261017",
+      "deepseek-v4-1-flash-economy-261214",
       "deepseek-v4-flash-ga-260731",
       "deepseek-v4-pro-ga-260813",
       "doubao-seed-2-0-lite-260428",
@@ -1285,6 +1349,8 @@ export const MODEL_PRESETS: ModelPreset[] = [
       "doubao-seed-2-1-pro-260628",
       "doubao-seed-2-1-pro-260915",
       "doubao-seed-2-1-turbo-260628",
+      "doubao-seed-2-2-turbo-261215",
+      "doubao-seed-character-251128",
       "doubao-seed-character-260628",
       "doubao-seed-evolving",
       "glm-5-2-260617",
@@ -1648,9 +1714,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "chat-completions",
     "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
     "models": [
-      "glm-4.5",
       "glm-4.5-air",
-      "glm-4.5-flash",
       "glm-4.5v",
       "glm-4.6",
       "glm-4.6v",
@@ -1679,9 +1743,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "messages",
     "baseUrl": "https://open.bigmodel.cn/api/anthropic/v1",
     "models": [
-      "glm-4.5",
       "glm-4.5-air",
-      "glm-4.5-flash",
       "glm-4.5v",
       "glm-4.6",
       "glm-4.6v",
@@ -1710,9 +1772,7 @@ export const MODEL_PRESETS: ModelPreset[] = [
     "protocol": "responses",
     "baseUrl": "https://open.bigmodel.cn/api/v1",
     "models": [
-      "glm-4.5",
       "glm-4.5-air",
-      "glm-4.5-flash",
       "glm-4.5v",
       "glm-4.6",
       "glm-4.6v",
@@ -1759,11 +1819,19 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1000000,
       "maxOutputTokens": 393216
     },
+    "deepseek-v4.1-flash-1214": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
     "glm-5.1": {
       "contextWindow": 202745,
       "maxOutputTokens": 131072
     },
     "glm-5.2": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
+    },
+    "glm-5.2-fast-preview": {
       "contextWindow": 1000000,
       "maxOutputTokens": 131072
     },
@@ -1943,11 +2011,15 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     },
     "deepseek-v4.1-flash": {
       "contextWindow": 1000000,
-      "maxOutputTokens": 384000
+      "maxOutputTokens": 393216
     },
     "deepseek-v4.1-flash-1017": {
       "contextWindow": 1000000,
-      "maxOutputTokens": 384000
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4.1-flash-1214": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
     },
     "glm-5.1": {
       "contextWindow": 202745,
@@ -1955,7 +2027,11 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     },
     "glm-5.2": {
       "contextWindow": 1000000,
-      "maxOutputTokens": 128000
+      "maxOutputTokens": 131072
+    },
+    "glm-5.2-fast-preview": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 131072
     },
     "glm-5.3": {
       "contextWindow": 1000000,
@@ -2035,7 +2111,7 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     },
     "qwen-plus-character": {
       "contextWindow": 32768,
-      "maxOutputTokens": 4096
+      "maxOutputTokens": 32768
     },
     "qwen-vl-ocr": {
       "contextWindow": 34096,
@@ -2149,6 +2225,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1048576,
       "maxOutputTokens": 393216
     },
+    "vanchin/deepseek-v4.1-flash-1214": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
     "xiaomi/mimo-v2.6-pro-ultraspeed": {
       "contextWindow": 1048576,
       "maxOutputTokens": 131072
@@ -2211,6 +2291,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1000000,
       "maxOutputTokens": 384000
     },
+    "deepseek-v4.1-flash-1214": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
     "glm-5.1": {
       "contextWindow": 202752,
       "maxOutputTokens": 128000
@@ -2262,6 +2346,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     "qwen3.8-max": {
       "contextWindow": 1000000,
       "maxOutputTokens": 131072
+    },
+    "qwen4-35b-a3b": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
     },
     "qwen4-max": {
       "contextWindow": 1000000,
@@ -2289,6 +2377,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1000000,
       "maxOutputTokens": 384000
     },
+    "deepseek-v4.1-flash-1214": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
     "glm-5.1": {
       "contextWindow": 202752,
       "maxOutputTokens": 128000
@@ -2340,6 +2432,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     "qwen3.8-max": {
       "contextWindow": 1000000,
       "maxOutputTokens": 131072
+    },
+    "qwen4-35b-a3b": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
     },
     "qwen4-max": {
       "contextWindow": 1000000,
@@ -2391,6 +2487,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1000000,
       "maxOutputTokens": 128000
     },
+    "claude-opus-5-6": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
     "claude-sonnet-4-6": {
       "contextWindow": 1000000,
       "maxOutputTokens": 128000
@@ -2400,6 +2500,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 128000
     },
     "claude-sonnet-5-5": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    "claude-sonnet-5-6": {
       "contextWindow": 1000000,
       "maxOutputTokens": 128000
     }
@@ -2420,6 +2524,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 65536
     },
     "gemini-3-flash-preview": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-3.1-flash-lite": {
       "contextWindow": 1048576,
       "maxOutputTokens": 65536
     },
@@ -2445,7 +2553,7 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     },
     "gemini-4-carbon": {
       "contextWindow": 1048576,
-      "maxOutputTokens": 32768
+      "maxOutputTokens": 65536
     },
     "gemini-4-hydrogen": {
       "contextWindow": 1048576,
@@ -2460,6 +2568,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 65536
     },
     "gemini-flash-lite-latest": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536
+    },
+    "gemini-helium": {
       "contextWindow": 1048576,
       "maxOutputTokens": 65536
     },
@@ -2489,6 +2601,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576
     },
+    "k3.2-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
     "kimi-for-coding": {
       "contextWindow": 1048576,
       "maxOutputTokens": 32768
@@ -2504,6 +2620,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 1048576
     },
     "k3.1-pro-highspeed": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "k3.2-flash": {
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576
     },
@@ -2561,6 +2681,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     }
   },
   "minimax-cn-coding-plan": {
+    "DeepSeek-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
     "MiniMax-M3.1-Flash": {
       "contextWindow": 1000000,
       "maxOutputTokens": 524288
@@ -2571,6 +2695,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     }
   },
   "minimax-coding-plan": {
+    "DeepSeek-Flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 393216
+    },
     "MiniMax-M3.1-Flash": {
       "contextWindow": 1000000,
       "maxOutputTokens": 524288
@@ -2735,6 +2863,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     }
   },
   "stepfun": {
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
     "step-1o-turbo-vision": {
       "contextWindow": 32768,
       "maxOutputTokens": 32768
@@ -2761,6 +2893,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     }
   },
   "stepfun-ai": {
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
     "step-1o-turbo-vision": {
       "contextWindow": 32768,
       "maxOutputTokens": 32768
@@ -2787,6 +2923,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     }
   },
   "stepfun-ai-step-plan": {
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
     "step-3.5-flash": {
       "contextWindow": 256000,
       "maxOutputTokens": 256000
@@ -2800,15 +2940,15 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 256000
     },
     "step-5": {
-      "contextWindow": 1000000,
-      "maxOutputTokens": 65536
-    },
-    "step-5-preview": {
       "contextWindow": 1000000,
       "maxOutputTokens": 65536
     }
   },
   "stepfun-step-plan": {
+    "deepseek-v4.1-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
     "step-3.5-flash": {
       "contextWindow": 256000,
       "maxOutputTokens": 256000
@@ -2823,14 +2963,6 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     },
     "step-5": {
       "contextWindow": 1000000,
-      "maxOutputTokens": 65536
-    },
-    "step-5-preview": {
-      "contextWindow": 1000000,
-      "maxOutputTokens": 65536
-    },
-    "step-router-v1": {
-      "contextWindow": 256000,
       "maxOutputTokens": 65536
     }
   },
@@ -2849,7 +2981,15 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1000000,
       "maxOutputTokens": 384000
     },
+    "deepseek-v4.1-flash-1214": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
     "deepseek/deepseek-flash": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek/deepseek-v4-pro": {
       "contextWindow": 1000000,
       "maxOutputTokens": 384000
     },
@@ -2877,6 +3017,14 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1000000,
       "maxOutputTokens": 131072
     },
+    "hy3": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 128000
+    },
+    "hy3-202608": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 128000
+    },
     "hy4": {
       "contextWindow": 1048576,
       "maxOutputTokens": 65536
@@ -2884,6 +3032,14 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     "hy4-flash": {
       "contextWindow": 1048576,
       "maxOutputTokens": 65536
+    },
+    "kimi-k2.7-code": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
+    },
+    "kimi-k2.8-preview": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
     },
     "kimi-k3": {
       "contextWindow": 1048576,
@@ -2913,6 +3069,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1000000,
       "maxOutputTokens": 262144
     },
+    "minimax-m4-highspeed": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 262144
+    },
     "step-5": {
       "contextWindow": 1000000,
       "maxOutputTokens": 65536
@@ -2932,6 +3092,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 384000
     },
     "deepseek-v4.1-flash-1017": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 384000
+    },
+    "deepseek-v4.1-flash-1214": {
       "contextWindow": 1000000,
       "maxOutputTokens": 384000
     },
@@ -2979,6 +3143,10 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 8192,
       "maxOutputTokens": 4096
     },
+    "hy3": {
+      "contextWindow": 256000,
+      "maxOutputTokens": 128000
+    },
     "hy4": {
       "contextWindow": 1048576,
       "maxOutputTokens": 65536
@@ -2986,6 +3154,18 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     "hy4-flash": {
       "contextWindow": 1048576,
       "maxOutputTokens": 65536
+    },
+    "kimi-k2.6": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
+    },
+    "kimi-k2.7-code": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
+    },
+    "kimi-k2.7-code-highspeed": {
+      "contextWindow": 262144,
+      "maxOutputTokens": 262144
     },
     "kimi-k2.8-preview": {
       "contextWindow": 1048576,
@@ -3030,9 +3210,17 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     "step-5": {
       "contextWindow": 1000000,
       "maxOutputTokens": 65536
+    },
+    "step-5-preview": {
+      "contextWindow": 1000000,
+      "maxOutputTokens": 65536
     }
   },
   "volcengine": {
+    "coze-2-2-turbo-261215": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
     "deepseek-v4-1-flash-260910": {
       "contextWindow": 1048576,
       "maxOutputTokens": 393216
@@ -3041,7 +3229,15 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1048576,
       "maxOutputTokens": 393216
     },
+    "deepseek-v4-1-flash-261214": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
     "deepseek-v4-1-flash-economy-261017": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4-1-flash-economy-261214": {
       "contextWindow": 1048576,
       "maxOutputTokens": 393216
     },
@@ -3077,6 +3273,14 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 262144,
       "maxOutputTokens": 262144
     },
+    "doubao-seed-2-2-turbo-261215": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
+    },
+    "doubao-seed-character-251128": {
+      "contextWindow": 131072,
+      "maxOutputTokens": 32768
+    },
     "doubao-seed-character-260628": {
       "contextWindow": 131072,
       "maxOutputTokens": 32768
@@ -3107,15 +3311,19 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     }
   },
   "volcengine-coding-plan": {
-    "deepseek-v4-flash": {
+    "coze-2.2-turbo": {
       "contextWindow": 1048576,
-      "maxOutputTokens": 393216
+      "maxOutputTokens": 262144
     },
     "deepseek-v4-pro": {
       "contextWindow": 1048576,
       "maxOutputTokens": 393216
     },
     "deepseek-v4.1-flash": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216
+    },
+    "deepseek-v4.1-flash-1214": {
       "contextWindow": 1048576,
       "maxOutputTokens": 393216
     },
@@ -3135,13 +3343,13 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1048576,
       "maxOutputTokens": 262144
     },
-    "doubao-seed-evolving": {
+    "doubao-seed-2.2-turbo": {
       "contextWindow": 1048576,
       "maxOutputTokens": 262144
     },
-    "glm-5.3": {
-      "contextWindow": 1000000,
-      "maxOutputTokens": 131072
+    "doubao-seed-evolving": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144
     },
     "glm-5.3-flash": {
       "contextWindow": 1048576,
@@ -3151,11 +3359,11 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "contextWindow": 1048576,
       "maxOutputTokens": 131072
     },
-    "kimi-k2.8-preview": {
-      "contextWindow": 1048576,
-      "maxOutputTokens": 131072
-    },
     "kimi-k3.1-pro": {
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576
+    },
+    "kimi-k3.2-flash": {
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576
     }
@@ -3242,7 +3450,7 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
       "maxOutputTokens": 98304
     },
     "glm-4.5v": {
-      "contextWindow": 64000,
+      "contextWindow": 65536,
       "maxOutputTokens": 16384
     },
     "glm-4.6": {
@@ -3329,20 +3537,12 @@ export const MODEL_PRESET_LIMITS: Readonly<Record<string, Readonly<Record<string
     }
   },
   "zhipuai": {
-    "glm-4.5": {
-      "contextWindow": 131072,
-      "maxOutputTokens": 98304
-    },
     "glm-4.5-air": {
       "contextWindow": 131072,
       "maxOutputTokens": 98304
     },
-    "glm-4.5-flash": {
-      "contextWindow": 131072,
-      "maxOutputTokens": 98304
-    },
     "glm-4.5v": {
-      "contextWindow": 64000,
+      "contextWindow": 65536,
       "maxOutputTokens": 16384
     },
     "glm-4.6": {
