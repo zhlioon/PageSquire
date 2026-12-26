@@ -56,6 +56,9 @@ import {
   updateNoteCard,
 } from '../lib/sessions';
 import { testLlm } from '../lib/llm';
+import { ensureVision, getVisionState } from '../lib/vision-capability';
+import { pruneVisuals, releaseUnused } from './visual-cache';
+import { visualMessage } from './visual-bridge';
 import { llmOrigin } from '../lib/origin';
 import { withKeepalive } from '../lib/keepalive';
 import {
@@ -74,6 +77,9 @@ import { cleanBiliTitle, sanitizeFileName, localDateTime, normalizeDir } from '.
 
 setPipelineOwner('sw');
 registerPreloadLifecycle();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local') void releaseUnused(changes).catch(() => {});
+});
 
 chrome.runtime.onInstalled.addListener(() => {
   void bootstrap();
@@ -112,6 +118,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 async function cleanupSessions(): Promise<void> {
+  await pruneVisuals().catch(() => {});
   const s = await getSettings();
   await pruneExpiredSessions(s.sessionRetentionDays);
 }
@@ -318,9 +325,9 @@ async function locateTaskFromConsole(taskId: string): Promise<boolean> {
 /** 浏览器级快捷键（manifest commands；改键只能去浏览器"扩展快捷键"页，扩展无法代改） */
 chrome.commands.onCommand.addListener(async (command) => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (command === 'toggle-squire') {
+  if (command === 'toggle-squire' || command === 'region-annotation') {
     if (!tab?.id) return;
-    const r = await summonFloating(tab.id, 'ui.toggle');
+    const r = await summonFloating(tab.id, command === 'region-annotation' ? 'visual.annotate' : 'ui.toggle');
     if (!r.ok) await notify('书童', r.message ?? '当前页面不支持浮窗');
     return;
   }
@@ -371,7 +378,7 @@ chrome.action.onClicked.addListener(async (tab) => {
  */
 async function summonFloating(
   tabId: number,
-  command: 'ui.show' | 'ui.toggle',
+  command: 'ui.show' | 'ui.toggle' | 'visual.annotate',
   source?: 'action',
 ): Promise<{ ok: boolean; message?: string }> {
   const payload = source ? { type: command, source } : { type: command };
@@ -549,6 +556,10 @@ function toPublicProfile(p: ModelProfile): { id: string; name: string; provider:
 
 // ---- 消息路由 ----
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (typeof msg?.type === 'string' && msg.type.startsWith('visual.')) {
+    void visualMessage(msg, _sender).then(sendResponse, error => sendResponse({ ok: false, error: String(error?.message ?? error) }));
+    return true;
+  }
   (async () => {
     switch (msg?.type) {
       case 'feedback.preload': {
@@ -767,11 +778,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: true });
         return;
       }
+      case 'vision.status': {
+        const state = await getSettings().then(getVisionState).catch(() => 'unknown');
+        sendResponse({ ok: true, state });
+        return;
+      }
       case 'llm.test': {
         // 支持测试"当前表单值"（未保存）：settings 由设置页直接传入
         const { settings } = msg as { settings?: Partial<import('../shared/types').Settings> };
         const s = settings ? { ...(await getSettings()), ...settings } : await getSettings();
-        sendResponse(await testLlm(s));
+        const result = await testLlm(s);
+        if (result.ok) void ensureVision(s, true);
+        sendResponse(result);
         return;
       }
       case 'modelProfiles.list': {

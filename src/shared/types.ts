@@ -210,6 +210,9 @@ export interface ChatActivity {
 }
 
 export interface ChatMessage {
+  images?: import('./visual').VisualRef[];
+  /** 仅作临时帧的索引，页面卸载后不可用。 */
+  frameKey?: string;
   /** 供用户回看，独立于正文，不参与后续提示词。 */
   activity?: ChatActivity[];
   role: 'user' | 'assistant';

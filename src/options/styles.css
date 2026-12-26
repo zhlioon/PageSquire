@@ -218,6 +218,16 @@
 }
 
 /* 测试连接行与结果 */
+.visual-note {
+  display: block;
+  margin: var(--ps-space-1) 0 var(--ps-space-2);
+  color: var(--ps-text-secondary);
+  font-size: var(--ps-font-caption);
+  overflow-wrap: anywhere;
+}
+dialog.confirm-box::backdrop {
+  background: rgba(48, 36, 26, 0.19);
+}
 .test-line {
   display: flex;
   align-items: center;

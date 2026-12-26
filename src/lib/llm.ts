@@ -6,6 +6,8 @@ import { fusedSearchOutput } from './chat-sources';
 export interface LlmChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  /** 仅在发给模型时为 user 消息附加本地图片，不进入文本历史。 */
+  images?: string[];
   /** role='tool'：对应的工具调用 id（E5 工具结果回喂） */
   tool_call_id?: string;
   /** Anthropic 思考块原样回传，仅存在于单次工具循环内。 */
@@ -188,6 +190,26 @@ function buildUsage(input?: number, output?: number, total?: number): StreamUsag
   return Object.keys(usage).length ? usage : undefined;
 }
 
+function imageBlocks(message: LlmChatMessage, protocol: LlmProtocol) {
+  if (message.role !== 'user') return [];
+  return (message.images ?? []).map(url => {
+    const prefix = /^data:(image\/(?:png|jpeg|webp|gif));base64,/.exec(url);
+    if (!prefix || prefix[0].length === url.length) throw new LlmConfigError('图片格式无效，请重新添加图片');
+    if (protocol === 'messages') return {
+      type: 'image', source: { type: 'base64', media_type: prefix[1], data: url.slice(prefix[0].length) },
+    };
+    if (protocol === 'responses') return { type: 'input_image', image_url: url };
+    return { type: 'image_url', image_url: { url } };
+  });
+}
+
+function openAiContent(message: LlmChatMessage, protocol: 'responses' | 'chat-completions') {
+  const blocks = imageBlocks(message, protocol);
+  if (!blocks.length) return message.content;
+  const type = protocol === 'responses' ? 'input_text' : 'text';
+  return [...(message.content ? [{ type, text: message.content }] : []), ...blocks];
+}
+
 /** 将内部消息格式转换为不同协议，回传工具调用与结果。 */
 function protocolPayload(settings: Settings, messages: LlmChatMessage[], protocol: Exclude<LlmProtocol, 'chat-completions'>, tools?: LlmToolDef[], maxTokens = 32768, webSearch = false): Record<string, unknown> {
   if (protocol === 'responses') {
@@ -199,7 +221,7 @@ function protocolPayload(settings: Settings, messages: LlmChatMessage[], protoco
         input.push(...message.responsesOutput);
       } else {
         input.push(...(message.responsesReasoning ?? []));
-        if (message.content || !message.tool_calls?.length) input.push({ role: message.role, content: message.content });
+        if (message.content || !message.tool_calls?.length) input.push({ role: message.role, content: openAiContent(message, protocol) });
         for (const call of message.tool_calls ?? []) input.push({ type: 'function_call', call_id: call.id, name: call.function.name, arguments: call.function.arguments });
       }
     }
@@ -221,6 +243,7 @@ function protocolPayload(settings: Settings, messages: LlmChatMessage[], protoco
     const blocks: Array<Record<string, unknown>> = m.role === 'tool'
       ? [{ type: 'tool_result', tool_use_id: m.tool_call_id, content: m.content }]
       : [ ...(m.anthropicThinking ?? []), ...(m.content ? [{ type: 'text', text: m.content }] : []), ...(m.tool_calls ?? []).map(t => ({ type: 'tool_use', id: t.id, name: t.function.name, input: jsonArgs(t.function.arguments) })) ];
+    blocks.push(...imageBlocks(m, protocol));
     if (!blocks.length) blocks.push({ type: 'text', text: '' });
     const last = converted[converted.length - 1];
     if (last?.role === role) last.content.push(...blocks); else converted.push({ role, content: blocks });
@@ -245,12 +268,35 @@ type CapField = 'max_tokens' | 'max_completion_tokens';
 function chatCompletionsPayload(settings: Settings, messages: LlmChatMessage[], tools?: LlmToolDef[], cap?: number, capField: CapField = 'max_tokens'): Record<string, unknown> {
   return {
     model: settings.llmModel,
-    messages,
+    messages: messages.map(message => {
+      if (!message.images) return message;
+      const { images: _images, ...rest } = message;
+      return { ...rest, content: openAiContent(message, 'chat-completions') };
+    }),
     stream: true,
     reasoning_effort: 'low',
     ...(cap === undefined ? {} : { [capField]: cap }),
     ...(tools?.length ? { tools } : {}),
   };
+}
+
+// 图片用量随供应商与尺寸变化，按每张 1536 token 预留。只替换协议图片块，
+// 正文和工具结果中的任何字符串仍按原文计入。预检和实际请求共用此路径。
+function fitsPayload(budget: ChatBudget, body: Record<string, unknown>): boolean {
+  const field = 'input' in body ? 'input' : 'messages';
+  const rows = body[field] as { role?: string; content?: unknown }[];
+  let imageTokens = 0;
+  const projected = rows.map(row => {
+    if (row.role !== 'user' || !Array.isArray(row.content)) return row;
+    const content = row.content.map(block => {
+      if (!['image', 'image_url', 'input_image'].includes(block.type)) return block;
+      imageTokens += 1536;
+      return { type: block.type };
+    });
+    return { ...row, content };
+  });
+  if (!imageTokens) return fitsChatBudget(budget, body);
+  return fitsChatBudget({ ...budget, inputTokens: budget.inputTokens - imageTokens }, { ...body, [field]: projected });
 }
 
 export function fitsLlmRequest(settings: Settings, messages: LlmChatMessage[], tools: LlmToolDef[] | undefined, options: StreamOptions & { budget: ChatBudget }): boolean {
@@ -259,16 +305,16 @@ export function fitsLlmRequest(settings: Settings, messages: LlmChatMessage[], t
   if (protocol === 'chat-completions') {
     // 两种 cap 字段名都须通过：服务端要求降级到 max_completion_tokens 时字段名更长，
     // 若只按 max_tokens 放行，重试请求会在边界处被 serializeRequest 拒绝。
-    return fitsChatBudget(options.budget, chatCompletionsPayload(settings, messages, tools, cap, 'max_tokens'))
-      && fitsChatBudget(options.budget, chatCompletionsPayload(settings, messages, tools, cap, 'max_completion_tokens'));
+    return fitsPayload(options.budget, chatCompletionsPayload(settings, messages, tools, cap, 'max_tokens'))
+      && fitsPayload(options.budget, chatCompletionsPayload(settings, messages, tools, cap, 'max_completion_tokens'));
   }
   const search = protocol === 'responses' && !!options.webSearch;
-  return fitsChatBudget(options.budget, protocolPayload(settings, messages, protocol, tools, cap, search))
-    && (!search || fitsChatBudget(options.budget, protocolPayload(settings, [NO_SEARCH_MESSAGE, ...messages], protocol, tools, cap)));
+  return fitsPayload(options.budget, protocolPayload(settings, messages, protocol, tools, cap, search))
+    && (!search || fitsPayload(options.budget, protocolPayload(settings, [NO_SEARCH_MESSAGE, ...messages], protocol, tools, cap)));
 }
 
 function serializeRequest(body: Record<string, unknown>, budget?: ChatBudget): string {
-  if (budget && !fitsChatBudget(budget, body)) {
+  if (budget && !fitsPayload(budget, body)) {
     throw new LlmInputBudgetError('本次请求超过模型的输入预算。请缩小提问范围，或在模型设置中核对 Token 上限。');
   }
   return JSON.stringify(body);

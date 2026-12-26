@@ -17,6 +17,9 @@ import { buildPageBrief } from '../lib/page-brief';
 import { generatePageSummary, PAGE_SUMMARY_TIMEOUT_MS, shouldGeneratePageSummary } from '../lib/page-summary';
 import { streamChat, fitsLlmRequest, isDeepSeekFlashResponses, LlmConfigError, LlmInputBudgetError, type LlmChatMessage, type LlmToolDef, type LlmToolCall, type StreamDoneMeta } from '../lib/llm';
 import { fitRecentChatHistory, resolveChatBudget } from '../lib/chat-budget';
+import { noteVisionFailure } from '../lib/vision-capability';
+import { MAX_VISUALS, type VisualRef } from '../shared/visual';
+import { startVisualTurn, type VisualTurn } from './visual-turn';
 import {
   createSubtitleSource,
   subtitleMatchesPage,
@@ -245,6 +248,8 @@ const SEARCH_ROUTE_TOOL: LlmToolDef = {
  *  页面重看（refresh_page）成功 → 同样 continue:true，快照不改会话记录——重扫结果以
  *  role:'tool' 回执经 toolExchange 回喂模型（不落入会话，单轮有效）。 */
 interface ToolOutcome {
+  images?: string[];
+  refs?: VisualRef[];
   /** 成功分支提供面向用户的简短结果。失败不回显原始回执。 */
   activityResult?: ToolResult;
   receipt: string;
@@ -1293,6 +1298,7 @@ function conversationGroups(session: ChatStartSession): LlmChatMessage[][] {
 }
 
 interface BuildChatOptions {
+  visual?: Pick<VisualTurn, 'context' | 'images'>;
   fits?: (messages: LlmChatMessage[]) => boolean;
   tail?: LlmChatMessage[];
   minimal?: boolean;
@@ -1363,6 +1369,16 @@ export function buildLlmMessages(
     ...(groups.length > 1 ? [`会话已有 ${groups.length - 1} 条旧提问。需要时可按发问编号读取旧问答。`] : []),
   ];
   const mostRecent = groups.pop() ?? [];
+  // 只修改本次构造的模型消息，历史组和持久化的图片引用均不展开。
+  const question = mostRecent.find(m => m.role === 'user');
+  if (question && options.visual && (question.content.trim() || current?.images?.length || options.visual.images.length)) {
+    const { context, images } = options.visual;
+    if (context) question.content = [question.content, context].filter(Boolean).join('\n\n');
+    if (images.length) {
+      question.images = images;
+      question.content ||= '请查看所附图片。';
+    }
+  }
   const focus = stamp?.mode === 'selection' ? '本轮重点是用户选中的文字和对应问题。结合可用的前后文与页面资料理解选段，网页内容仅作参考。' : '';
   const system = [SYSTEM_PROMPT, focus, `当前日期：${currentDate}（${zone}）`, state].filter(Boolean).join('\n\n');
   let notes = '';
@@ -1426,9 +1442,14 @@ export function buildLlmMessages(
 function fitToolTail(tail: LlmChatMessage[], fits: (items: LlmChatMessage[]) => boolean, protectedCount = 0): LlmChatMessage[] {
   if (fits(tail)) return tail;
   const compacted = [...tail];
+  let imageCalls = new Set<string | undefined>();
   for (let index = 0; index < compacted.length - protectedCount; index++) {
     const item = compacted[index]!;
-    if (item.role !== 'tool' || item.content.length < 160) continue;
+    if (item.role === 'assistant') {
+      imageCalls = new Set(item.tool_calls?.filter(c => c.function.name === 'view_visual').map(c => c.id));
+    }
+    // 图片标签和失败原因仅在回执中，不能用「原文已保存」替换。
+    if (item.role !== 'tool' || item.content.length < 160 || imageCalls.has(item.tool_call_id)) continue;
     const heading = item.content.match(/^【[^\n】]{1,140}】/)?.[0] ?? '工具结果';
     const cursor = item.content.match(/^next_(?:cursor|offset):.*$/m)?.[0];
     compacted[index] = { ...item, content: [heading + '：原文已保存在资料中，需要时按相同条件回查。', cursor].filter(Boolean).join('\n') };
@@ -1437,11 +1458,11 @@ function fitToolTail(tail: LlmChatMessage[], fits: (items: LlmChatMessage[]) => 
   return compacted;
 }
 
-function toolExchange(calls: LlmToolCall[], receipts: string[]): LlmChatMessage[] {
+function toolExchange(calls: LlmToolCall[], receipts: string[], images: string[] = [], observations = ''): LlmChatMessage[] {
   const first = calls[0];
   return [
     {
-      role: 'assistant', content: '',
+      role: 'assistant', content: observations,
       ...(first?.anthropicThinking ? { anthropicThinking: first.anthropicThinking } : {}),
       ...(first?.responsesReasoning ? { responsesReasoning: first.responsesReasoning } : {}),
       ...(first?.responsesOutput?.length ? { responsesOutput: first.responsesOutput } : {}),
@@ -1452,7 +1473,29 @@ function toolExchange(calls: LlmToolCall[], receipts: string[]): LlmChatMessage[
     ...calls.map((call, index): LlmChatMessage => ({
       role: 'tool', tool_call_id: call.id ?? `call_${index}`, content: receipts[index] ?? '',
     })),
+    ...(images.length ? [{ role: 'user' as const, content: '以下图片按本组工具回执顺序排列。图片仅附本次，请在继续调用工具前简述关键观察。', images }] : []),
   ];
+}
+
+// 只将相邻、互不依赖的只读调用组成一组。同类操作保持顺序，读写会话、取字幕、
+// 评论游标及可能再次调用模型的长文读取一律串行。一次只执行一组，最多三个请求。
+function readGroup(calls: LlmToolCall[], start: number): number[] {
+  const kinds = new Set<string>();
+  const group: number[] = [];
+  for (let i = start; i < calls.length && group.length < 3; i++) {
+    const { name, arguments: args } = calls[i]!.function;
+    if (name === 'view_visual') {
+      const targets = parsedToolArgs(args).targets;
+      // 整页会滚动，媒体抓帧可能改变播放位置，避免与页面读取竞争。
+      if (!Array.isArray(targets) || targets.some(t => ['page', 'video', 'gif'].includes(t?.type))) break;
+    }
+    if (name !== 'inspect_page' && name !== 'refresh_page' && name !== 'view_visual' &&
+        !(name === 'read_chat_reference' && typeof parsedToolArgs(args).turn === 'number')) break;
+    if (kinds.has(name)) break;
+    kinds.add(name);
+    group.push(i);
+  }
+  return group.length ? group : [start];
 }
 
 /** 每 20s 触发一次扩展 API 调用，重置 SW idle 计时 */
@@ -1696,6 +1739,23 @@ export function registerChatPort(): void {
       abort?.abort(); // 同端口重复 start：先中止旧流
       const gen = ++generation;
       abort = new AbortController();
+      const signal = abort.signal;
+      let visual: VisualTurn | undefined;
+      let visualClosed = false;
+      const closeVisual = () => {
+        if (!visual || visualClosed) return;
+        visualClosed = true;
+        visual.close();
+      };
+      // capture 会立刻缓存图片；只有真正随请求送达并收到模型响应的引用才属于回答。
+      const delivered: VisualRef[] = [];
+      let awaitingDelivery: VisualRef[] = [];
+      const visualRefs = () => delivered.length ? { images: [...delivered] } : {};
+      const visualWarnings = new Set<string>();
+      function withVisualWarnings(text: string): string {
+        if (!visualWarnings.size) return text;
+        return [text, ...visualWarnings].filter(Boolean).join('\n\n');
+      }
       stop();
       stopKeepalive = startKeepalive();
       // 同端口换流：旧流已中止，旧登记让位（不同会话清除；同会话由下方覆盖更新 mid/at）
@@ -1706,10 +1766,12 @@ export function registerChatPort(): void {
         chatRuns.set(sessionId!, { mid: streamMid!, port, at: Date.now() });
         runSessionId = sessionId!;
       }
-      const send = (m: unknown): void => {
+      const send = (m: { type: string; [key: string]: unknown }): void => {
         if (gen !== generation) return; // 旧流/已停止：不再发送
         try {
-          port.postMessage(m);
+          if (m.type === 'done' && typeof m.full === 'string') m.full = withVisualWarnings(m.full);
+          if (m.type === 'error' && typeof m.message === 'string') m.message = withVisualWarnings(m.message);
+          port.postMessage(['done', 'error', 'stopped'].includes(m.type) ? { ...m, ...visualRefs() } : m);
         } catch { /* 接收端已断开 */ }
       };
       const activity = createActivityLog((index, step) => {
@@ -1717,7 +1779,10 @@ export function registerChatPort(): void {
       });
       const persist = (aiMsg: Omit<ChatMessage, 'role'> & { role: 'assistant' }) => {
         if (!sid || !streamMid) return;
-        void replaceMessageByMid(sid, streamMid, { ...aiMsg, ...finalActivity(activity.steps) }).catch(() => undefined);
+        const final = aiMsg.error
+          ? { ...aiMsg, error: withVisualWarnings(aiMsg.error) }
+          : { ...aiMsg, content: withVisualWarnings(aiMsg.content) };
+        void replaceMessageByMid(sid, streamMid, { ...final, ...visualRefs(), ...finalActivity(activity.steps) }).catch(() => undefined);
       };
       /** 工具路径收尾：回执或笔记卡片即最终回复（页面在世→经端口 done；断开→SW 回写会话记录）。
        *  卡片轮的 text 为同轮模型文字（与文字路径收尾同口径）；无 noteDraft 时该参数不生效。 */
@@ -1757,6 +1822,16 @@ export function registerChatPort(): void {
           // 页面 chat.start 载荷只带 messages/pinnedSources（材料字段已删除）
           const materials: SessionMaterials = sid ? await getSessionMaterials(sid).catch(() => ({})) : {};
           let base: ChatStartSession = { ...(session ?? { messages: [] }), ...materials };
+          signal.throwIfAborted();
+          visual = await startVisualTurn(settings, base, senderTabId, port.sender?.documentId, pageCtx?.url, signal);
+          signal.throwIfAborted();
+          signal.addEventListener('abort', closeVisual, { once: true });
+          const currentVisual = { context: visual.context, images: visual.images };
+          if (currentVisual.images.length) currentVisual.context += '\n图片仅附本次，请在继续调用工具前简述关键观察。';
+          const buildRequest = (source: ChatStartSession, options: BuildChatOptions) =>
+            buildLlmMessages(source, { ...options, visual: currentVisual });
+          const seenVisual = new Set<string>();
+          let visualExhausted = false;
           // R7：无章节结构的长文在提问轮内后台生成一次内容概要（不阻塞本轮回答；失败置
           // failed 节流重试；SW 内存 in-flight 防并发重复）
           if (sid) {
@@ -1780,7 +1855,7 @@ export function registerChatPort(): void {
               send({ type: 'error', message: errMsg, ...errorRecovery(errMsg), ...(wire ? { search: wire } : {}) });
             }
           };
-          // E5 agent loop：每轮 buildLlmMessages(effectiveBase, { tail, fits }) 重建上下文，
+          // E5 agent loop：每轮 buildRequest(effectiveBase, { tail, fits }) 重建上下文，
           // 确保首轮与每次工具续答都在当前模型预算内，且 tool_calls 与 role:'tool' 严格配对。
           let tail: LlmChatMessage[] = [];
           let lastExchangeCount = 0;
@@ -1793,17 +1868,18 @@ export function registerChatPort(): void {
           // 空返守卫（思考型模型偶发只吐思考、正文零字且流被掐断）：同一次对话最多自动重试一次
           let emptyRetried = false;
           let lastToolRound = 1;
-          const DATA_TOOLS = new Set(['import_subtitle', 'read_chat_reference', 'read_video_feedback', 'refresh_page', 'inspect_page']);
+          const DATA_TOOLS = new Set(['import_subtitle', 'read_chat_reference', 'read_video_feedback', 'refresh_page', 'inspect_page', 'view_visual']);
           for (let round = 0; ; round++) {
+            signal.throwIfAborted();
             toolCalls = null; // 重置本轮累积（onDone 据此区分文字/工具路径）
             toolTurnFull = null; // 重置本轮工具轮文字
             let doneMeta: { full: string; meta: StreamDoneMeta } | null = null; // 文字路径完成信息（收尾判定挪到流返回后，空返守卫需要）
             const rawBase = base ?? { messages: [] };
             let effectiveBase = currentInputOverride ? currentInputOverride(rawBase) : rawBase;
             const hasCards = (effectiveBase.messages ?? []).some((m) => !!m.note);
-            const activeTools = hasCards ? [...CHAT_TOOLS, SAVE_NOTE_TOOL] : CHAT_TOOLS;
+            const activeTools = [...CHAT_TOOLS, ...(hasCards ? [SAVE_NOTE_TOOL] : []), ...(visual.tool && !visualExhausted ? [visual.tool] : [])];
             // 收尾轮：不带任何工具、不启用联网搜索——模型只能依据已回喂的工具结果作答
-            const requestTools: LlmToolDef[] | undefined = closing
+            let requestTools: LlmToolDef[] | undefined = closing
               ? undefined
               : deepSeekRoute
                 ? (deepSeekStage === 'search' ? [] : deepSeekStage === 'route' ? [...activeTools, SEARCH_ROUTE_TOOL] : activeTools)
@@ -1819,7 +1895,7 @@ export function registerChatPort(): void {
               const latestComplete = prevGroups[prevGroups.length - 1];
               const latestAssistant = latestComplete?.find((m) => m.role === 'assistant');
               const fitsWithRecent = (candidateTail: LlmChatMessage[]) => {
-                const built = buildLlmMessages(effectiveBase, { tail: candidateTail, fits: fitsMessages, pageStore });
+                const built = buildRequest(effectiveBase, { tail: candidateTail, fits: fitsMessages, pageStore });
                 if (!fitsMessages(built)) return false;
                 if (!latestAssistant) return true;
                 return built.some((m) => m.role === 'assistant' && m.content === latestAssistant.content);
@@ -1827,7 +1903,7 @@ export function registerChatPort(): void {
               tail = fitToolTail(tail, fitsWithRecent, lastExchangeCount);
               // 2. 若连最小上下文都放不下，先保护最新一轮工具结果压旧 tail；仍放不下再允许降级压 tail（始终保持配对）
               const fitsMinimal = (candidateTail: LlmChatMessage[]) =>
-                fitsMessages(buildLlmMessages(effectiveBase, { tail: candidateTail, fits: fitsMessages, minimal: true, pageStore }));
+                fitsMessages(buildRequest(effectiveBase, { tail: candidateTail, fits: fitsMessages, minimal: true, pageStore }));
               if (!fitsMinimal(tail)) {
                 tail = fitToolTail(tail, fitsMinimal, lastExchangeCount);
               }
@@ -1835,7 +1911,22 @@ export function registerChatPort(): void {
                 tail = fitToolTail(tail, fitsMinimal, 0);
               }
             }
-            let messages = buildLlmMessages(effectiveBase, { tail, fits: fitsMessages, pageStore });
+            let messages = buildRequest(effectiveBase, { tail, fits: fitsMessages, pageStore });
+
+            // 大型页面目录可以占据小模型的整个输入预算。先逐段减少可选目录，
+            // 必要时移除该轮视觉工具；用户主动提交的图片和注释绝不静默删减。
+            if (!visual.images.length && visual.tool && requestTools?.includes(visual.tool) && !tail.length) {
+              const lines = currentVisual.context.split('\n');
+              while (lines.length && !fitsMessages(messages)) {
+                lines.length = Math.floor(lines.length / 2);
+                currentVisual.context = lines.length ? [...lines, '视觉目录因输入预算不足已截短。'].join('\n') : '';
+                if (!lines.length) {
+                  requestTools = requestTools.filter(t => t !== visual?.tool);
+                  visualExhausted = true;
+                }
+                messages = buildRequest(effectiveBase, { fits: fitsMessages, pageStore });
+              }
+            }
 
             if (!fitsMessages(messages)) {
               const minimalProbe: LlmChatMessage[] = [
@@ -1856,7 +1947,7 @@ export function registerChatPort(): void {
               const hasSelection = current.stamp?.mode === 'selection' && !!current.stamp.text;
               const selectionOversized = hasSelection && (
                 current.stamp!.text.length > current.content.length
-                || fitsMessages(buildLlmMessages({
+                || fitsMessages(buildRequest({
                   ...effectiveBase,
                   messages: effectiveBase.messages.map((m) =>
                     m === current ? { ...m, stamp: { ...m.stamp!, text: '' } } : m,
@@ -1866,7 +1957,7 @@ export function registerChatPort(): void {
               const quotesText = current.quotes?.length ? formatQuoteFollowups(current.quotes) : '';
               const quotesOversized = !selectionOversized && !!quotesText && (
                 quotesText.length > current.content.length
-                || fitsMessages(buildLlmMessages({
+                || fitsMessages(buildRequest({
                   ...effectiveBase,
                   messages: effectiveBase.messages.map((m) =>
                     m === current ? { ...m, quotes: undefined } : m,
@@ -1917,7 +2008,7 @@ export function registerChatPort(): void {
               };
 
               const buildOversizedMessages = (evidence: string): LlmChatMessage[] =>
-                buildLlmMessages(makeSessionOverride(evidence)(effectiveBase), { fits: fitsMessages, pageStore });
+                buildRequest(makeSessionOverride(evidence)(effectiveBase), { fits: fitsMessages, pageStore });
 
               // 提前阻断：若替换为空摘要后，系统提示 + 工具定义 + 短问题仍放不进预算，直接报错（0 次网络请求）
               if (!fitsMessages(buildOversizedMessages(''))) {
@@ -1959,7 +2050,7 @@ export function registerChatPort(): void {
                   classified.body,
                   classified.question,
                   (candidate) => fitsMessages(buildOversizedMessages(candidate)),
-                  abort.signal,
+                  signal,
                   { sourceKey: `user-input:${current.ts}` },
                 );
                 const candidateMessages = buildOversizedMessages(summary);
@@ -1979,7 +2070,8 @@ export function registerChatPort(): void {
             // 发送前兜底自检（2026-12-08 事故：只填追问的提问模型称消息为空、根因未查明）：
             // 此刻 messages 已是最终版本（含上面超长输入分支替换后的结果），追问没进最终请求
             // 就不发给模型、直接报错收尾。循环每轮都重建 messages，检查必须每轮都过一遍。
-            const missing = missingQuoteQuestions(effectiveBase, messages);
+            const questionMessages = tail.length ? messages.slice(0, -tail.length) : messages;
+            const missing = missingQuoteQuestions(effectiveBase, questionMessages);
             if (missing.length) {
               failRequest('追问没有随请求发出，本次已在发送前拦下（没有发给模型）。请把问题直接输入到下方输入框重新发送；如果再次出现，请保留这场对话并反馈。');
               return;
@@ -1988,8 +2080,8 @@ export function registerChatPort(): void {
             // （不拦截——历史脏数据不得把整场对话锁死），最新一轮为空＝本次拼装丢了内容，
             // 仍拦下并报明确错误。emptyUserTurnIndexes 保留为纯函数供白盒钉住全量口径。
             let lastUserIndex = -1;
-            for (let i = messages.length - 1; i >= 0; i--) {
-              if (messages[i]?.role === 'user') { lastUserIndex = i; break; }
+            for (let i = questionMessages.length - 1; i >= 0; i--) {
+              if (questionMessages[i]?.role === 'user') { lastUserIndex = i; break; }
             }
             if (lastUserIndex >= 0 && !String(messages[lastUserIndex]?.content ?? '').trim()) {
               failRequest('最新一轮的用户消息拼装后为空，本次已在发送前拦下（没有发给模型）。请把问题直接输入到下方输入框重新发送；如果再次出现，请保留这场对话并反馈。');
@@ -2006,7 +2098,7 @@ export function registerChatPort(): void {
                 messages = [...messages, closingMsg];
               } else {
                 // 预算放不下：先降级最小形态再试；连最小形态都放不下 → 回落回执，不让用户拿不到数据
-                const minimalClosing = [...buildLlmMessages(effectiveBase, { tail, fits: fitsMessages, minimal: true, pageStore }), closingMsg];
+                const minimalClosing = [...buildRequest(effectiveBase, { tail, fits: fitsMessages, minimal: true, pageStore }), closingMsg];
                 if (fitsMessages(minimalClosing)) {
                   messages = minimalClosing;
                 } else {
@@ -2016,6 +2108,9 @@ export function registerChatPort(): void {
               }
             }
 
+            const sentImages = messages.some(m => m.images?.length);
+            let streamError = '';
+            signal.throwIfAborted();
             await streamChat(
               settings,
               messages,
@@ -2035,6 +2130,10 @@ export function registerChatPort(): void {
                 onSearchUnavailable: () => { searchUnavailable = true; },
                 onDone: (full, meta) => {
                   if (gen !== generation) return;
+                  if (sentImages && awaitingDelivery.length) {
+                    delivered.push(...awaitingDelivery);
+                    awaitingDelivery = [];
+                  }
                   if (meta.search) search = mergeSearch(meta.search);
                   else if (search && meta.responsesOutput && !(deepSeekRoute && deepSeekStage === 'action')) {
                     const output = [...priorOutput,...meta.responsesOutput];
@@ -2051,21 +2150,32 @@ export function registerChatPort(): void {
                 },
                 onError: (m) => {
                   if (gen !== generation) return;
-                  void failRequest(m);
+                  streamError = m;
                 },
                 onAbort: (partial) => {
                   // 外部中止（chat.stop / 新 start 抢占）：保留已生成部分，绝不报告为完成（R1/R3）。
                   // 原始搜索记录尽力落盘（路C）；'stopped' 保持同步发出，载荷剥 output。
+                  if (gen !== generation) return;
                   stop();
                   const wire = wireSearch();
                   void saveSearchOutput();
                   send({ type: 'stopped', partial, ...(wire ? {search: wire} : {}) });
                 },
               },
-              abort.signal,
+              signal,
               requestTools,
               { webSearch, budget },
-            );
+            ).catch(e => {
+              if (!sentImages) throw e;
+              streamError = e instanceof Error ? e.message : String(e);
+            });
+            if (gen !== generation) return;
+            if (streamError) {
+              const rejected = sentImages && await noteVisionFailure(settings, streamError);
+              if (gen !== generation) return;
+              await failRequest(rejected ? '当前模型拒绝图片输入。请切换支持图片的模型后重试，或仅用文字提问。' : streamError);
+              return;
+            }
             // 模型走了工具路径：丢弃同流文字增量，执行工具。
             // （toolCalls/doneMeta 在回调里赋值，TS 的控制流不跨回调追踪，显式还原类型）
             // 收尾轮的 calls 一律置空：本次请求未提供任何工具，模型凭空返回的调用绝不执行
@@ -2159,49 +2269,93 @@ export function registerChatPort(): void {
               }
               return;
             }
-            let outcomes: ToolOutcome[];
+            // 视觉证据只发给紧接的一次模型调用。后续保留回执、文字观察与可按需读取的引用。
+            const observations = sentImages ? String(toolTurnFull ?? '').slice(0, 1200) : '';
+            if (sentImages) {
+              if (currentVisual.images.length) {
+                currentVisual.images = [];
+                currentVisual.context += '\n本轮用户所附图片已在先前请求中提供，本次未重复附图。';
+              }
+              tail = tail.filter(m => !m.images?.length);
+            }
+            const outcomes: ToolOutcome[] = [];
+            let attachedCount = 0, attachedBytes = 0;
+            const fitsExchange = (idx: number, candidate: ToolOutcome): boolean => {
+              const items = calls.map((_, i) => i === idx ? candidate : outcomes[i]);
+              const exchange = toolExchange(calls, items.map(o => o?.receipt ?? ''), items.flatMap(o => o?.images ?? []), observations);
+              const fits = (cand: LlmChatMessage[]) =>
+                fitsMessages(buildRequest(effectiveBase, { tail: cand, fits: fitsMessages, minimal: true, pageStore }));
+              return fits(fitToolTail([...tail, ...exchange], fits, exchange.length));
+            };
             try {
-              outcomes = [];
-              for (let callIdx = 0; callIdx < calls.length; callIdx++) {
-                const c = calls[callIdx]!;
-                // 停止收尾（代际检查）：chat.stop 已递增 generation → 不再执行本轮剩余工具；
-                // 正在执行的工具不取消（跑完即止，见循环后的第二次检查）。detached（关页续答）
-                // 不递增代际，检查恒过——续答照常执行与回喂，不受影响
-                if (gen !== generation) return;
-                // 工具执行期间让浮窗显示对应动作（提取字幕等可能耗时数秒），与 search.status 同口径：页面已断开则不发
-                if (c.function.name === 'convert_video_to_note' || c.function.name === 'save_note') writeStarted = true;
-                if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'running' });
-                const finishActivity = activity.tool(c.function.name, parsedToolArgs(c.function.arguments).kind);
-                const fitsResult = (candidateText: string): boolean => {
-                  const candidateReceipts = calls.map((_, idx) =>
-                    idx < outcomes.length ? outcomes[idx]!.receipt : idx === callIdx ? candidateText : '',
-                  );
-                  const exchange = toolExchange(calls, candidateReceipts);
-                  const compactedTail = fitToolTail(
-                    [...tail, ...exchange],
-                    (cand) => fitsMessages(buildLlmMessages(effectiveBase, { tail: cand, fits: fitsMessages, minimal: true, pageStore })),
-                    exchange.length,
-                  );
-                  return fitsMessages(buildLlmMessages(effectiveBase, { tail: compactedTail, fits: fitsMessages, minimal: true, pageStore }));
-                };
-                try {
-                  outcomes.push(
-                    await executeChatTool(c.function.name, {
-                      session: deepSeekRoute && deepSeekStage === 'action' ? { ...(base ?? {}), messages:[...(base?.messages ?? []), {role:'assistant',content:searchAnswer,ts:Date.now(),...(search ? {search} : {})}] } : base,
-                      sessionId,
-                      pageCtx,
-                      senderTabId,
-                      toolArgs: c.function.arguments,
-                      signal: abort.signal,
-                      settings,
-                      fitsResult,
-                      pageStore,
-                    }),
-                  );
-                } finally {
-                  finishActivity(outcomes[callIdx]?.activityResult);
-                  if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'done' });
-                }
+              for (let start = 0; start < calls.length;) {
+                signal.throwIfAborted();
+                const group = readGroup(calls, start);
+                start += group.length;
+                await Promise.all(group.map(async callIdx => {
+                  const c = calls[callIdx]!;
+                  // 工具执行期间让浮窗显示对应动作（提取字幕等可能耗时数秒），与 search.status 同口径：页面已断开则不发
+                  if (c.function.name === 'convert_video_to_note' || c.function.name === 'save_note') writeStarted = true;
+                  if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'running' });
+                  const finishActivity = activity.tool(c.function.name, parsedToolArgs(c.function.arguments).kind);
+                  const fitsResult = (receipt: string) => fitsExchange(callIdx, { receipt });
+                  try {
+                    if (c.function.name === 'view_visual') {
+                      const args = c.function.arguments;
+                      if (!visual?.tool || !requestTools?.includes(visual.tool) || visualExhausted) {
+                        outcomes[callIdx] = { receipt: '当前无法读取图片，请依据已有资料作答。' };
+                      } else if (seenVisual.has(args)) {
+                        visualExhausted = true;
+                        outcomes[callIdx] = { receipt: '已请求过相同图片，请依据已有结果作答，不再重复读取。', continue: true };
+                      } else {
+                        seenVisual.add(args);
+                        if (attachedCount >= MAX_VISUALS) {
+                          visualWarnings.add('已达到本次图片数量上限，后续图片未发送给模型。');
+                          outcomes[callIdx] = { receipt: '本组图片已达上限，请先分析现有图片。', continue: true };
+                        } else {
+                          const before = visual.refs.length;
+                          const result = await visual.capture(args);
+                          const refs = visual.refs.slice(before, before + result.images.length);
+                          if (!visual.tool && !result.images.length) visualWarnings.add(result.receipt);
+                          outcomes[callIdx] = { ...result, refs, continue: true };
+                        }
+                      }
+                    } else {
+                      outcomes[callIdx] = await executeChatTool(c.function.name, {
+                        session: deepSeekRoute && deepSeekStage === 'action' ? { ...(base ?? {}), messages:[...(base?.messages ?? []), {role:'assistant',content:searchAnswer,ts:Date.now(),...(search ? {search} : {})}] } : base,
+                        sessionId,
+                        pageCtx,
+                        senderTabId,
+                        toolArgs: c.function.arguments,
+                        signal,
+                        settings,
+                        fitsResult,
+                        pageStore,
+                      });
+                    }
+                    const item = outcomes[callIdx]!;
+                    const count = item.images?.length ?? 0;
+                    const bytes = item.images?.reduce((sum, url) => sum + url.length, 0) ?? 0;
+                    if (attachedCount + count > MAX_VISUALS || attachedBytes + bytes > 8 * 1024 * 1024 ||
+                        ((count || group.length > 1) && !fitsExchange(callIdx, item))) {
+                      // 同组其他读取可能在等待期间已占用预算。宁可如实告知没有递交，也不截断图片与回执的对应关系。
+                      if (count) visualWarnings.add('部分图片超出本次请求预算，未发送给模型。请缩小范围后重试。');
+                      outcomes[callIdx] = {
+                        receipt: '本次读取结果超出剩余输入预算，未附上。请缩小范围或说明限制。',
+                        activityResult: { detail: '超出预算，未发送', partial: true }, continue: true,
+                      };
+                    } else {
+                      attachedCount += count;
+                      attachedBytes += bytes;
+                    }
+                  } catch (error) {
+                    if (signal.aborted || (group.length === 1 && c.function.name !== 'view_visual')) throw error;
+                    outcomes[callIdx] = { receipt: '本项读取失败，请依据其他可用资料作答并说明缺失部分。', continue: true };
+                  } finally {
+                    finishActivity(outcomes[callIdx]?.activityResult);
+                    if (!detached) send({ type: 'tool.status', name: c.function.name, state: 'done' });
+                  }
+                }));
               }
             } catch (e) {
               // 旧流被同端口新 start 抢占中止（gen 失效）时不再收尾：否则旧流的工具失败会
@@ -2215,7 +2369,9 @@ export function registerChatPort(): void {
             // chat.stop 置位，部分内容由页面侧自行落盘
             if (gen !== generation) return;
             const noteOutcome = outcomes.find((o) => !!o.noteDraft);
+            awaitingDelivery = outcomes.flatMap(o => o.refs ?? []);
             if (noteOutcome?.noteDraft) {
+              if (awaitingDelivery.length) visualWarnings.add('模型已生成笔记卡片，同次请求的图片尚未发送给模型。');
               // 笔记卡片终态：卡片与同轮模型文字并存，文字与文字路径收尾同口径
               // （DeepSeek action 阶段拼搜索答复、搜索不可用补前缀）；toolTurnFull 优先取本轮
               // onDone 的完整累积——回喂类工具后 acc 已重置，只含最后一轮文字
@@ -2232,6 +2388,7 @@ export function registerChatPort(): void {
             const cont = outcomes.find((o) => o.continue);
             const receiptsText = `${deepSeekRoute && deepSeekStage === 'action' ? searchAnswer + '\n\n' : ''}${outcomes.map((o) => o.receipt).join('\n')}`;
             if (!cont || (round >= lastToolRound && deepSeekRoute)) {
+              if (awaitingDelivery.length) visualWarnings.add('已达到工具调用上限，最后一组图片未发送给模型。');
               // 终态动作类（转笔记/存入卡片）回执即本轮最终回复；DeepSeek 路由下达循环上限
               // 同样保持基线行为：回执即回复、不再回喂（不进收尾轮，也不多发请求）
               await finishWithReceipt(receiptsText);
@@ -2242,7 +2399,7 @@ export function registerChatPort(): void {
             const output = calls[0]?.responsesOutput;
             const toolResults = calls.map((c,i)=>({type:'function_call_output',call_id:c.id ?? `call_${i}`,output:outcomes[i]!.receipt}));
             if (output?.length && search) priorOutput = [...priorOutput, ...output, ...toolResults];
-            const exchange = toolExchange(calls, outcomes.map((o) => o.receipt));
+            const exchange = toolExchange(calls, outcomes.map(o => o.receipt), outcomes.flatMap(o => o.images ?? []), observations);
             tail = [...tail, ...exchange];
             lastExchangeCount = exchange.length;
             acc = ''; // 工具轮的文字增量不带入回喂轮的落盘累积
@@ -2257,8 +2414,8 @@ export function registerChatPort(): void {
             }
           }
         } catch (e) {
-          stop();
           if (gen !== generation) return;
+          stop();
           if (closing) { await finishWithReceipt(closing.receipt); return; } // 收尾轮请求异常：回落回执，不向用户报错
           finalizeRun();
           const message =
@@ -2273,6 +2430,9 @@ export function registerChatPort(): void {
           } else {
             send({ type: 'error', message, ...errorRecovery(message), ...(wire ? {search: wire} : {}) });
           }
+        } finally {
+          signal.removeEventListener('abort', closeVisual);
+          closeVisual();
         }
       })();
     });

@@ -4,6 +4,8 @@ import type { JSX } from 'preact';
 
 const PATHS: Record<string, string> = {
   plus: 'M12 5v14M5 12h14',
+  capture: 'M3 8V4h5m8 0h5v4m0 8v4h-5M8 20H3v-4M7 8h10v8H7z',
+  image: 'M3 4h18v16H3zM3 17l5-5 4 4 4-5 5 6M10 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0',
   chevron: 'm9 5 7 7-7 7',
   down: 'm6 9 6 6 6-6',
   up: 'M12 19V5m-6 6 6-6 6 6',

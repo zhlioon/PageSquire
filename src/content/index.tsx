@@ -5,12 +5,13 @@ import { INSTANCE_ID } from './instance';
 import { FLOAT_CSS } from './styles';
 import { hostPosFromMirror } from './ui-layout';
 import { decideWheel } from './wheel-guard';
+import { registerVisualRuntime } from './visual-runtime';
 
 const HOST_ID = '__pagesquire_host__';
 
 // 模块级消息队列：动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态，
 // 引导期先入队、挂载后消化（只由唯一活实例注册与消费，见下方防重入）
-type UiCommand = { type: 'ui.show' | 'ui.toggle' } | { type: 'task.locate' | 'ui.openReview'; taskId?: string };
+type UiCommand = { type: 'ui.show' | 'ui.toggle' | 'visual.annotate' } | { type: 'task.locate' | 'ui.openReview'; taskId?: string };
 const pendingCommands: UiCommand[] = [];
 
 // 一个文档只能有一个活的界面实例（退回修复 3）：content.js 是 IIFE，重复注入（如浏览器
@@ -118,11 +119,12 @@ function mount() {
 }
 
 if (!existingInstance) {
+  registerVisualRuntime();
   // 模块级消息监听：脚本一执行即可收消息。
   // 若放在组件 useEffect 里，动态注入后 SW 立刻 sendMessage 会撞上"监听器未注册"的竞态。
   chrome.runtime.onMessage.addListener((msg) => {
     const m = msg as { type?: string; taskId?: string };
-    if (m?.type === 'ui.show' || m?.type === 'ui.toggle') {
+    if (m?.type === 'ui.show' || m?.type === 'ui.toggle' || m?.type === 'visual.annotate') {
       pendingCommands.push({ type: m.type });
     } else if (m?.type === 'task.locate' || m?.type === 'ui.openReview') {
       // task.locate=通知点击定位笔记卡片；ui.openReview 为旧消息兼容（App 消费端两者同路）

@@ -24,7 +24,7 @@ function itemSummary(item: QueueItem): string {
   const main = item.msg.content.trim();
   if (main) return main;
   const question = item.msg.quotes?.find((q) => !!q.question.trim())?.question.trim();
-  return question || '引用提问';
+  return question || item.msg.images?.find(i => i.annotation)?.annotation || (item.msg.images?.length ? `图片提问（${item.msg.images.length} 张）` : '引用提问');
 }
 
 export function QueueBar(props: {

@@ -70,6 +70,10 @@ import {
 import { claimRecheckDelayMs, readQueueState, type QueueOpResult } from '../lib/chat-queue';
 import { queueKey, sessionKey, QUEUE_MAX_ITEMS } from '../shared/constants';
 import type { PageSourceRecord, QueueItem, QueuePauseReason, QueueState } from '../shared/types';
+import { MAX_VISUALS, type VisualRef } from '../shared/visual';
+import { VisualCapture } from './VisualCapture';
+import { VisualImages, importVisual, visualSources } from './VisualImages';
+import { captureQuestionFrame } from './visual-runtime';
 import { QueueBar } from './QueueBar';
 import { AnswerError } from './AnswerError';
 import { collectSources, type SourceEntry } from '../lib/context';
@@ -222,10 +226,18 @@ const modelHints = {
   permission: '尚未授权访问当前模型服务，请前往设置授权。',
 };
 
+const imageUnsupported = '当前模型不支持图片，请切换模型或移除图片。';
+async function unsupportedImages(): Promise<boolean> {
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'vision.status' });
+    return response?.ok && response.state === 'unsupported';
+  } catch { return false; }
+}
+
 interface Props {
   setHostPos: (x: number, y: number) => void;
   drainPending: () => Array<
-    | { type: 'ui.show' | 'ui.toggle' }
+    | { type: 'ui.show' | 'ui.toggle' | 'visual.annotate' }
     | { type: 'ui.openReview'; taskId?: string }
     | { type: 'task.locate'; taskId?: string }
   >;
@@ -264,6 +276,17 @@ export function App({ setHostPos, drainPending }: Props) {
   const inputRefValue = useRef(input);
   const [quoteDrafts, setQuoteDrafts] = useState<QuoteFollowup[]>([]);
   const quoteDraftRef = useRef(quoteDrafts);
+  const [images, setImages] = useState<VisualRef[]>([]);
+  const imageRef = useRef(images);
+  const assistantImages = useRef<VisualRef[]>([]);
+  const [processing, setProcessing] = useState(false);
+  const importing = useRef(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [capturing, setCapturing] = useState(false);
+  const captureTarget = useRef<string | null>(null);
+  const beginCapture = useRef<() => void>(() => {});
+  const [visualError, setVisualError] = useState('');
+  const [imageBlocked, setImageBlocked] = useState(false);
   /** 有会话按会话隔离。首次发送之前，按页模式在扩展存储中使用单独的页面草稿。
    *  URL 仅用于 chrome.storage.local 的草稿键，引用及追问不放入网页 sessionStorage。 */
   const draftSidOf = (s: Session | null | undefined): string => s?.id ?? (perTabRef.current
@@ -790,6 +813,7 @@ export function App({ setHostPos, drainPending }: Props) {
         // 消化模块级监听器在挂载前收到的命令（动态注入竞态窗口）
         for (const c of drainPending()) {
           if (c.type === 'ui.show') show();
+          else if (c.type === 'visual.annotate') beginCapture.current();
           else if (c.type === 'task.locate' || c.type === 'ui.openReview') void locateTaskCard(c.taskId);
           else toggle();
         }
@@ -1015,6 +1039,11 @@ export function App({ setHostPos, drainPending }: Props) {
       sendResponse: (response?: unknown) => void,
     ) => {
       const m = msg as { type?: string; taskId?: string; target?: string; source?: string };
+      if (m?.type === 'visual.annotate') {
+        beginCapture.current();
+        sendResponse({ ok: true });
+        return false;
+      }
       if (m?.type === 'ui.toggle') {
         if (m.source === 'action' && !visibleRef.current && Date.now() - lastBlurCollapseAtRef.current < 300) {
           lastBlurCollapseAtRef.current = 0;
@@ -1351,7 +1380,7 @@ export function App({ setHostPos, drainPending }: Props) {
   useEffect(() => {
     if (!visible) return;
     syncComposerHeight();
-  }, [visible, input, quoteDrafts, plusOpen, cmdForm, quoteEditor, queue, queueListOpen]);
+  }, [visible, input, quoteDrafts, images, visualError, processing, plusOpen, cmdForm, quoteEditor, queue, queueListOpen]);
   // 队列清空后自动回折叠（与新条目再次入队时默认收起同口径）
   useEffect(() => {
     if (!queue?.items.length) setQueueListOpen(false);
@@ -1423,7 +1452,7 @@ export function App({ setHostPos, drainPending }: Props) {
     if (composerDraftTimerRef.current) {
       clearTimeout(composerDraftTimerRef.current);
       composerDraftTimerRef.current = null;
-      ops.push(setComposerDraft(sid, inputRefValue.current, quoteDraftRef.current));
+      ops.push(setComposerDraft(sid, inputRefValue.current, quoteDraftRef.current, imageRef.current));
     }
     if (noteEditDraftTimerRef.current) {
       clearTimeout(noteEditDraftTimerRef.current);
@@ -1442,7 +1471,9 @@ export function App({ setHostPos, drainPending }: Props) {
     return ops.length > 0 ? Promise.all(ops).then(() => undefined) : Promise.resolve();
   }
 
-  function applyComposerDraft(text: string, quotes: QuoteFollowup[]): void {
+  function applyComposerDraft(text: string, quotes: QuoteFollowup[], pictures: VisualRef[] = []): void {
+    imageRef.current = pictures;
+    setImages(pictures);
     inputRefValue.current = text;
     quoteDraftRef.current = quotes;
     setInput(text);
@@ -1450,14 +1481,14 @@ export function App({ setHostPos, drainPending }: Props) {
   }
 
   /** 正文和选段同步写入本会话草稿，切换时由 flushCurrentDrafts 刷新。 */
-  function onComposerInput(text: string, quotes = quoteDraftRef.current): void {
+  function onComposerInput(text: string, quotes = quoteDraftRef.current, pictures = imageRef.current): void {
     composerTouchedSeqRef.current += 1;
-    applyComposerDraft(text, quotes);
+    applyComposerDraft(text, quotes, pictures);
     const sid = activeDraftSidRef.current;
     cancelComposerDraftTimer();
     composerDraftTimerRef.current = setTimeout(() => {
       composerDraftTimerRef.current = null;
-      void setComposerDraft(sid, text, quotes);
+      void setComposerDraft(sid, text, quotes, pictures);
     }, 200);
   }
 
@@ -1568,6 +1599,7 @@ export function App({ setHostPos, drainPending }: Props) {
     cancelNoteEditDraftTimer();
 
     if (opts?.resetBeforeLoad) {
+      setVisualError('');
       applyComposerDraft('', []);
       setQuoteEditor(null);
       quoteAction.clearSelection();
@@ -1583,7 +1615,7 @@ export function App({ setHostPos, drainPending }: Props) {
     // 兼容升级前的空白草稿。旧版只保存主输入文字和回答引用，没有网页引用。
     if (!targetSession && !saved && targetSid !== BLANK_DRAFT_SESSION_ID) {
       const legacy = await getSessionDraft(BLANK_DRAFT_SESSION_ID);
-      if (legacy && !legacy.quotes?.some(isPageSelection)) {
+      if (legacy && !legacy.images?.length && !legacy.quotes?.some(isPageSelection)) {
         saved = legacy;
         inherited = true;
       }
@@ -1594,7 +1626,7 @@ export function App({ setHostPos, drainPending }: Props) {
 
     if (composerTouchedSeqRef.current === touchedComposerSeq) {
       legacyDraftRef.current = inherited ? targetSid : null;
-      applyComposerDraft(saved?.composer ?? '', saved?.quotes ?? []);
+      applyComposerDraft(saved?.composer ?? '', saved?.quotes ?? [], saved?.images);
     }
 
     if (noteEditTouchedSeqRef.current !== touchedNoteSeq) {
@@ -1939,6 +1971,23 @@ export function App({ setHostPos, drainPending }: Props) {
     }, 400);
   }
 
+  // 展开后尽快聚焦。用户已经在网页按下鼠标时，不再用延迟聚焦打断普通划选或拖图。
+  const openFocusFrame = useRef(0);
+  function scheduleInputFocus() {
+    cancelAnimationFrame(openFocusFrame.current);
+    openFocusFrame.current = requestAnimationFrame(() => {
+      if (!captureTarget.current) inputRef.current?.focus({ preventScroll: true });
+    });
+  }
+  useEffect(() => {
+    const cancel = () => cancelAnimationFrame(openFocusFrame.current);
+    document.addEventListener('pointerdown', cancel, true);
+    return () => {
+      cancel();
+      document.removeEventListener('pointerdown', cancel, true);
+    };
+  }, []);
+
   function toggle() {
     captureScrollNow(); // U5b：收起前记录阅读位置（展开方向球态无容器，自动 no-op）
     resetTaskCards(); // B2：收起面板 → 任务卡片消失
@@ -1950,7 +1999,7 @@ export function App({ setHostPos, drainPending }: Props) {
       visibleRef.current = nv;
       updateUiMirror({ v: nv ? 1 : 0 });
       setUiState({ floatingVisible: nv });
-      if (nv) setTimeout(() => inputRef.current?.focus(), 50);
+      if (nv) scheduleInputFocus();
       else setTimeout(() => launcherRef.current?.focus({ preventScroll: true }), 50); // a3：收起后焦点落 launcher
       return nv;
     });
@@ -1960,7 +2009,7 @@ export function App({ setHostPos, drainPending }: Props) {
     updateUiMirror({ v: 1 });
     setUiState({ floatingVisible: true });
     void refreshTasks(true); // R4：重开面板重播就绪提醒卡（收起时已清空可见集）
-    if (focusInput) setTimeout(() => inputRef.current?.focus(), 50);
+    if (focusInput) scheduleInputFocus();
   }
 
   // ---- A3 layer / 菜单管理 ----
@@ -2396,13 +2445,18 @@ export function App({ setHostPos, drainPending }: Props) {
     source: 'panel' | 'quick';
     fromComposer?: boolean;
   }): Promise<SubmitResult> {
-    const q = input.question.trim();
+    const pictures = input.fromComposer ? imageRef.current : [];
+    const q = input.question.trim() || (pictures.length ? '请分析所附图片。' : '');
     const quotes = input.quotes;
     if (!q && !hasQuoteQuestion(quotes)) return { mode: 'error', message: '请输入要发送的问题' };
     // 页面正在切换：提交可能落错页面，直接拒绝（输入由调用方保留）
     if (perTabRef.current && pageKey() !== pageKeyRef.current) {
       return { mode: 'error', message: '页面正在切换，请稍后再发送' };
     }
+    // 保存提交瞬间的画面令牌与草稿版本，等待模型配置时的新输入不能随上一条清空。
+    const frameKey = pictures.length ? undefined : captureQuestionFrame();
+    const fromDraftSid = activeDraftSidRef.current;
+    const draftVersion = composerTouchedSeqRef.current;
     // 模型不可用：给引导（.model-help 照常显示），不清输入。提示取本次刷新的回执
     //（modelInfo 闭包值可能滞后一帧）。toast 仅 panel 路径——quick 的小窗自己显示提示
     const info = await refreshModelInfo();
@@ -2411,17 +2465,19 @@ export function App({ setHostPos, drainPending }: Props) {
       if (input.source === 'panel') showToast('err', hint);
       return { mode: 'blocked', hint };
     }
-    // panel 路径「等落盘后再清草稿」的既有语义：序号与作用域键在此刻捕获
-    const fromDraftSid = activeDraftSidRef.current;
-    const draftVersion = composerTouchedSeqRef.current;
-    const fromComposer = input.fromComposer ?? input.source === 'panel';
-    const clearDraft = input.source === 'panel' && (fromComposer || !quoteDraftRef.current.length);
+    if (pictures.length && await unsupportedImages()) {
+      setImageBlocked(true);
+      return { mode: 'blocked', hint: imageUnsupported };
+    }
+    const clearDraft = !!input.fromComposer;
     const wasBlank = activeRef.current == null;
     try {
       const { stamp, record } = captureQuestion(quotes);
       const session = await ensureSession(stamp);
       const userMsg: ChatMessage = {
         role: 'user', content: q, ts: Date.now(), stamp,
+        ...(pictures.length ? { images: pictures } : {}),
+        ...(frameKey ? { frameKey } : {}),
         ...(quotes.length ? { quotes: quotes.map(({ nearby: _nearby, ...quote }) => ({ ...quote, question: quote.question.trim() })) } : {}),
       };
       // 后台仲裁（会话锁内）：忙 → 入队（上限 QUEUE_MAX_ITEMS，超出 full 不写入）；
@@ -2465,18 +2521,19 @@ export function App({ setHostPos, drainPending }: Props) {
           composerTouchedSeqRef.current += 1;
           cancelComposerDraftTimer();
           applyComposerDraft('', []);
-          void setComposerDraft(fromDraftSid, '', []);
+          void setComposerDraft(fromDraftSid, '', [], []);
         }
         if (wasBlank) {
           cancelComposerDraftTimer();
           activeDraftSidRef.current = session.id;
           lastLoadedDraftSidRef.current = session.id;
+          // 先迁移再清旧键，避免旧键清理触发最后一份图片引用回收。
+          await setComposerDraft(session.id, inputRefValue.current, quoteDraftRef.current, imageRef.current);
           if (legacyDraftRef.current === fromDraftSid) {
             legacyDraftRef.current = null;
-            void setComposerDraft(BLANK_DRAFT_SESSION_ID, '', []);
+            void setComposerDraft(BLANK_DRAFT_SESSION_ID, '', [], []);
           }
-          void setComposerDraft(fromDraftSid, '', []);
-          void setComposerDraft(session.id, inputRefValue.current, quoteDraftRef.current);
+          void setComposerDraft(fromDraftSid, '', [], []);
         }
       }
       if (res.result.mode === 'queued') {
@@ -2509,7 +2566,8 @@ export function App({ setHostPos, drainPending }: Props) {
     const q = text.trim();
     // 网页与回答引用均只随主动发送的草稿交付，快捷指令不消费草稿。
     const quotes = fromComposer ? quoteDraftRef.current : [];
-    if (!q && !hasQuoteQuestion(quotes)) return;
+    if (fromComposer && importing.current) return;
+    if (!q && !hasQuoteQuestion(quotes) && !(fromComposer && imageRef.current.length)) return;
     if (sendingRef.current) return; // 同步防重入（置位/清零在 submitQuestion 内）
     await submitQuestion({ question: text, quotes, source: 'panel', fromComposer });
   }
@@ -2544,6 +2602,7 @@ export function App({ setHostPos, drainPending }: Props) {
   /** 使用原始页面定位重试，防止切换页面后串用当前视频。 */
   async function beginStream(sessionId: string, updated: Session, mid: string, retryStamp?: PageStamp) {
     recoveryRef.current = {};
+    assistantImages.current = [];
     setActive({ ...updated });
     pendingMidRef.current = mid;
     finishedRef.current = false;
@@ -2571,7 +2630,7 @@ export function App({ setHostPos, drainPending }: Props) {
     }
     portRef.current = port;
     let acc = '';
-    port.onMessage.addListener((m: { type: string; text?: string; full?: string; note?: NoteCardData; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated' | 'interrupted'; incompleteDetail?: string; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; name?: string; search?: SearchTrace; busy?: boolean }) => {
+    port.onMessage.addListener((m: { type: string; text?: string; full?: string; note?: NoteCardData; message?: string; partial?: string; incomplete?: 'stopped' | 'truncated' | 'interrupted'; incompleteDetail?: string; stage?: 'search' | 'read'; state?: 'running' | 'done' | 'failed'; name?: string; search?: SearchTrace; images?: VisualRef[]; busy?: boolean }) => {
       if (pendingMidRef.current !== mid || portRef.current !== port || finishedRef.current) return;
       if (m.type === 'error' && m.busy) {
         // R5：后台运行登记拒绝（I1——同会话别的端口正在生成）。不得调用 finishAssistant
@@ -2617,6 +2676,7 @@ export function App({ setHostPos, drainPending }: Props) {
         return;
       }
       if (m.search) searchRef.current = m.search;
+      if (m.images?.length) assistantImages.current = m.images;
       if (m.type === 'tool.status' && (m.name === 'save_note' || m.name === 'convert_video_to_note')) {
         recoveryRef.current.checkTaskBeforeRetry = true;
       }
@@ -2727,6 +2787,7 @@ export function App({ setHostPos, drainPending }: Props) {
       ts: Date.now(),
       mid,
       ...(note ? { note } : {}),
+      ...(assistantImages.current.length ? { images: assistantImages.current } : {}),
       ...(error ? { error, ...recoveryRef.current } : {}),
       ...(!error && incomplete ? { incomplete } : {}),
       ...(!error && incompleteDetail ? { incompleteDetail } : {}),
@@ -3361,7 +3422,7 @@ export function App({ setHostPos, drainPending }: Props) {
   }, []);
 
   const collapsePanel = (byBlur = false) => {
-    if (!visibleRef.current) return;
+    if (!visibleRef.current || captureTarget.current) return;
     if (byBlur && (unloadingRef.current || Date.now() - beforeUnloadAtRef.current < 800)) {
       void flushCurrentDrafts();
       return;
@@ -3378,18 +3439,18 @@ export function App({ setHostPos, drainPending }: Props) {
   };
   collapsePanelRef.current = collapsePanel;
 
-  // 按下浮窗外网页区域（主键）→ 收起面板；焦点离开当前网页时按 0.4.3 收起规则细分：
+  // 完整点击浮窗外网页区域（主键）→ 收起面板；焦点离开当前网页时按 0.4.3 收起规则细分：
   // 仅「仍在浏览器内操作界面」（地址栏/浏览器菜单/扩展弹窗：窗口聚焦+标签前台）或页面内
   // iframe 夺焦才收起；切外部应用、切标签页、切另一个窗口、最小化一律不收起。
-  // （pointerdown 阶段响应，不等 click 合成；对话不中断，流式继续后台落盘，收起前先落盘当前草稿）
+  // 等待 click 合成，保证从网页开始的拖图可以在面板内完成。
   useEffect(() => {
     if (!visible) return;
     const host = document.getElementById('__pagesquire_host__');
     if (!host) return;
     let blurTimer: ReturnType<typeof setTimeout> | undefined;
-    const onDown = (e: PointerEvent) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) return; // 右键/中键不收起
-      if (host.contains(e.target as Node)) return; // 浮窗内（含胶囊）按下不收起
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0 || !e.isTrusted || !e.detail || host.contains(e.target as Node)) return;
+      if ((e.target as Element)?.id === '__pagesquire_visual_permission__') return;
       collapsePanel(false);
     };
     const onBlur = () => {
@@ -3426,12 +3487,12 @@ export function App({ setHostPos, drainPending }: Props) {
       }, BLUR_COLLAPSE_DEBOUNCE_MS);
     };
     const onFocus = () => clearTimeout(blurTimer); // 焦点回到本页即取消待执行的收起
-    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('click', onClick, true);
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
     return () => {
       clearTimeout(blurTimer);
-      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('click', onClick, true);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('focus', onFocus);
     };
@@ -3566,6 +3627,7 @@ export function App({ setHostPos, drainPending }: Props) {
     const host = document.getElementById('__pagesquire_host__');
     if (!host) return;
     const onKey = (e: KeyboardEvent) => {
+      if (captureTarget.current || e.composedPath().some(n => n instanceof HTMLDialogElement)) return;
       if (e.isComposing || e.keyCode === 229) return; // IME 输入组合中不拦截
       if (typeof e.composedPath === 'function' && !e.composedPath().includes(host)) return;
       const combo = formatKeyCombo(e);
@@ -3819,6 +3881,96 @@ export function App({ setHostPos, drainPending }: Props) {
    *  点球只展开面板不算看过——要进后台任务或读到卡片才灭 */
   const hasBallDot = unread || menuTaskCount > 0;
 
+  // 仅有图片或正在框选时读取已知能力，切换模型或在设置页重测后同步更新。
+  useEffect(() => {
+    if (!images.length && !capturing) { setImageBlocked(false); return; }
+    let current = 0;
+    const refresh = async () => {
+      const request = ++current;
+      const blocked = await unsupportedImages();
+      if (request === current) setImageBlocked(blocked);
+    };
+    void refresh();
+    const unsubscribe = onStorageChanged(key => { if (key.startsWith('ps.vision.')) void refresh(); });
+    return () => { current++; unsubscribe(); };
+  }, [!!images.length, capturing, modelInfo]);
+
+  function changeImages(next: VisualRef[]) {
+    setVisualError('');
+    onComposerInput(inputRefValue.current, quoteDraftRef.current, next);
+  }
+
+  async function attach(sources: (File | string)[]) {
+    if (!sources.length) return;
+    if (importing.current) {
+      setVisualError('图片处理中，请稍后再添加。');
+      return;
+    }
+    importing.current = true;
+    setProcessing(true);
+    setVisualError('');
+    const sid = activeDraftSidRef.current;
+    const failures: string[] = [];
+    try {
+      for (const source of sources) {
+        if (imageRef.current.length >= MAX_VISUALS) {
+          failures.push(`每条消息最多添加 ${MAX_VISUALS} 张图片，超出的图片未添加。`);
+          break;
+        }
+        try {
+          const ref = await importVisual(source);
+          if (sid !== activeDraftSidRef.current) {
+            showToast('err', '会话已切换，图片未添加。');
+            return;
+          }
+          changeImages([...imageRef.current, ref]);
+        } catch (e) {
+          failures.push(e instanceof Error ? e.message : '无法读取图片，请换一张重试。');
+        }
+      }
+      if (sid === activeDraftSidRef.current && failures.length) setVisualError([...new Set(failures)].join(' '));
+    } finally {
+      importing.current = false;
+      setProcessing(false);
+    }
+  }
+
+  beginCapture.current = () => {
+    if (captureTarget.current) return;
+    if (quickAskRef.current?.isOpen() || askConfirm || editConfirm || layer || quoteEditor ||
+        cmdForm || panelRef.current?.querySelector('dialog[open]')) {
+      showToast('err', '请先完成当前操作，再开始截图。');
+      return;
+    }
+    if (imageRef.current.length >= MAX_VISUALS || importing.current || sendingRef.current) {
+      showToast('err', imageRef.current.length >= MAX_VISUALS
+        ? `每条消息最多添加 ${MAX_VISUALS} 张图片，请先移除部分图片。` : '正在处理问题或图片，请稍后重试。');
+      return;
+    }
+    setPlusOpen(false);
+    setMenuOpen(false);
+    setModelMenuOpen(false);
+    captureTarget.current = activeDraftSidRef.current;
+    setCapturing(true);
+  };
+
+  function endCapture(entries?: VisualRef[], error?: string) {
+    const sameDraft = captureTarget.current === activeDraftSidRef.current;
+    captureTarget.current = null;
+    setCapturing(false);
+    if (entries && sameDraft) {
+      changeImages([...imageRef.current, ...entries]);
+      if (!visibleRef.current) show();
+      else scheduleInputFocus();
+    } else {
+      if (entries) showToast('err', '会话已切换，截图未添加。');
+      else if (error) showToast('err', error);
+      if (visibleRef.current) scheduleInputFocus();
+    }
+  }
+  const captureLayer = capturing && <VisualCapture offset={images.length} warning={imageBlocked ? imageUnsupported : ''}
+    onCancel={error => endCapture(undefined, error)} onFinish={entries => endCapture(entries)} />;
+
   if (!anchorReady) {
     // 球位锚点未就绪（新标签页/存储禁用/旧格式纯 '1' 镜像的首帧）：chrome.storage 只能异步读，
     // 先画默认位再跳到记忆位置是「先画错再跳对」——球与面板都不渲染，等挂载 effect 解析出
@@ -3859,6 +4011,7 @@ export function App({ setHostPos, drainPending }: Props) {
   if (!visible) {
     return (
       <>
+        {captureLayer}
         {pageButton}
         {quickAsk}
         <button
@@ -4002,6 +4155,12 @@ export function App({ setHostPos, drainPending }: Props) {
     const webSources = safeSearchSources(m.search);
     return (
       <>
+        {!!m.images?.length && (
+          <details class="answer-web-sources">
+            <summary>参考图片（{m.images.length}）</summary>
+            <VisualImages images={m.images} />
+          </details>
+        )}
         {webSources.length > 0 && (
           <details class="answer-web-sources" data-testid="answer-search-sources">
             <summary>网络来源（{webSources.length}）</summary>
@@ -4037,6 +4196,7 @@ export function App({ setHostPos, drainPending }: Props) {
               {m.stamp.title}
             </span>
           ) : null}
+          <VisualImages images={m.images} />
           {editingMsg?.index === i ? (
             <>
               <SentQuoteFollowups quotes={m.quotes} />
@@ -4094,7 +4254,7 @@ export function App({ setHostPos, drainPending }: Props) {
                 <button
                   title="复制这个问题"
                   aria-label="复制这个问题"
-                  onClick={() => void onCopy([m.content, ...(m.quotes ?? []).map(({ text, question }) => [text, question].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n'))}
+                  onClick={() => void onCopy([m.content, ...(m.images ?? []).map((image, index) => image.annotation ? `图 ${index + 1}：${image.annotation}` : ''), ...(m.quotes ?? []).map(({ text, question }) => [text, question].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n'))}
                   data-testid={`btn-copy-user-${i}`}
                 >
                   <Icon name="copy" size={13} />
@@ -4348,12 +4508,31 @@ export function App({ setHostPos, drainPending }: Props) {
 
   return (
     <>
+    {captureLayer}
     {pageButton}
     {quickAsk}
     <div
       class="panel"
       ref={panelRef}
       data-testid="ps-panel"
+      onDragOver={e => {
+        if (layer || quoteEditor || !e.dataTransfer || !e.isTrusted) return;
+        if (e.dataTransfer.types.some(t => ['Files', 'text/html', 'text/uri-list'].includes(t))) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={e => {
+        if (layer || quoteEditor || !e.dataTransfer || !e.isTrusted) return;
+        const sources = visualSources(e.dataTransfer, true);
+        if (!sources.length && !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!sources.length) return setVisualError('请拖入图片文件。');
+        inputRef.current?.focus({ preventScroll: true });
+        void attach(sources);
+      }}
       data-width={Math.round(effW)}
       style={{ width: `${Math.round(effW)}px` }}
     >
@@ -4700,6 +4879,14 @@ export function App({ setHostPos, drainPending }: Props) {
               }}
               onEdit={editQuoteFollowup}
             />
+            <VisualImages images={images} onChange={changeImages}
+              onReturn={() => inputRef.current?.focus({ preventScroll: true })} />
+            {!!images.length && imageBlocked && <span class="visual-status" role="alert">{imageUnsupported}</span>}
+            {processing && <span class="visual-status" role="status">正在处理图片…</span>}
+            {visualError && <div class="visual-status" role="alert">
+              {visualError}
+              <button class="text-button" onClick={() => setVisualError('')}>关闭</button>
+            </div>}
             <label class="sr" for="ps-composer">
               向书童提问
             </label>
@@ -4709,13 +4896,22 @@ export function App({ setHostPos, drainPending }: Props) {
               data-testid="ps-composer"
               rows={1}
               placeholder="想问什么？"
+              onPaste={e => {
+                if (!e.isTrusted) return;
+                const sources = e.clipboardData && visualSources(e.clipboardData, false);
+                if (sources?.length) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void attach(sources);
+                }
+              }}
               title="Enter 发送 · Shift + Enter 换行"
               value={input}
               onInput={(e) => onComposerInput((e.target as HTMLTextAreaElement).value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
-                  void send(input, true);
+                  if (!imageRef.current.length || e.isTrusted) void send(input, true);
                 }
               }}
             />
@@ -4732,6 +4928,21 @@ export function App({ setHostPos, drainPending }: Props) {
                   }}
                 >
                   <Icon name="plus" size={16} />
+                </button>
+                <button class="plusbtn" data-testid="btn-annotate" aria-label="截图注释" title="截图注释"
+                  disabled={processing} onClick={e => { if (e.isTrusted) beginCapture.current(); }}>
+                  <Icon name="capture" />
+                </button>
+                <input type="file" hidden multiple accept="image/*" ref={fileRef} data-testid="visual-files"
+                  onChange={e => {
+                    const files = Array.from(e.currentTarget.files ?? []);
+                    e.currentTarget.value = '';
+                    inputRef.current?.focus({ preventScroll: true });
+                    void attach(files);
+                  }} />
+                <button class="plusbtn" data-testid="btn-image" aria-label="添加图片" title="添加图片 · 也可粘贴或拖入"
+                  disabled={processing} onClick={() => fileRef.current?.click()}>
+                  <Icon name="image" />
                 </button>
                 <button
                   class="source-trigger"
@@ -4769,7 +4980,7 @@ export function App({ setHostPos, drainPending }: Props) {
                       ? modelInfo.profiles.length ? '选择模型' : '点击打开设置页「AI 模型」分类'
                       : '正在读取模型配置…'
                 }
-                style={{ maxWidth: '46%', minWidth: 0, flex: 'none', marginRight: '2px' }}
+                style={{ maxWidth: '40%', minWidth: 0, marginRight: '2px' }}
                 onClick={() => {
                   if (modelInfo && modelInfo.profiles.length === 0) {
                     openModelSettings();
@@ -4806,8 +5017,8 @@ export function App({ setHostPos, drainPending }: Props) {
                 data-testid="btn-send"
                 aria-label="发送问题"
                 title={streaming ? '加入待发送队列，当前回答完成后自动发送' : '发送问题'}
-                disabled={!!modelInfo?.blocked || (!input.trim() && !hasQuoteQuestion(allComposerQuotes))}
-                onClick={() => void send(input, true)}
+                disabled={processing || (!!images.length && imageBlocked) || !!modelInfo?.blocked || (!input.trim() && !images.length && !hasQuoteQuestion(allComposerQuotes))}
+                onClick={e => { if (!imageRef.current.length || e.isTrusted) void send(input, true); }}
               >
                 <Icon name="up" size={17} />
               </button>

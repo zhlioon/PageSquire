@@ -3,7 +3,7 @@
 // 写法沿 quick-ask-unit.mjs：esbuild 内存打包真实 TS 模块后断言；manifest 与源码用文件只读断言。
 // 覆盖：
 //   D1 新默认值表逐项（sourcesPanel 默认不绑定）
-//   D2 manifest.json 命令清单与默认键（三个命令；仅 toggle-squire 带 Alt+Shift+Q；
+//   D2 manifest.json 命令清单与默认键（四个命令，浮窗和截图注释有默认键，
 //      无 summon-new-chat；权限/host_permissions 与基线一致，不含新增项）
 //   N1-N6 normalizeCombo：大小写、修饰键顺序、别名去重、无损（Escape 原样）与幂等、
 //      主键为「+」的组合保真（Ctrl++ / Ctrl + + → Ctrl++）、空格键归一（旧写法
@@ -91,7 +91,8 @@ const manifest = JSON.parse(fs.readFileSync(path.join(srcRoot, 'public/manifest.
 record('D2-manifest-commands', () => {
   const cmds = manifest.commands ?? {};
   const names = Object.keys(cmds).sort();
-  assert.deepEqual(names, ['bili-convert', 'open-tasks', 'toggle-squire'], '浏览器级命令只剩三个');
+  assert.deepEqual(names, ['bili-convert', 'open-tasks', 'region-annotation', 'toggle-squire']);
+  assert.equal(cmds['region-annotation'].suggested_key.default, 'Alt+Shift+V');
   assert.equal(cmds['toggle-squire'].suggested_key.default, 'Alt+Shift+Q');
   assert.equal(cmds['toggle-squire'].description, '呼出/收起书童浮窗');
   assert.ok(!('summon-new-chat' in cmds), 'summon-new-chat 已彻底移除');
@@ -109,7 +110,7 @@ record('D2-manifest-permissions-unchanged', () => {
     'activeTab',
     'unlimitedStorage',
   ]);
-  assert.equal(manifest.version, '0.6.0', '版本号不动');
+  assert.equal(manifest.version, JSON.parse(fs.readFileSync(path.join(srcRoot, 'package.json'), 'utf8')).version);
   assert.ok(Array.isArray(manifest.host_permissions) && manifest.host_permissions.length > 0);
   assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://*/*']);
 });

@@ -57,6 +57,7 @@ import { Logo, Icon } from '../shared/ui/Icon';
 import { ModelNameCombobox } from '../shared/ui/ModelNameCombobox';
 import { entersWizard, wizardStepFromDraft } from './wizard-rule';
 import { autoProfileName } from './profile-name';
+import { VisionHint, VisionStatus, VisualCache } from './VisualSettings';
 import '../shared/design/tokens.css';
 import '../shared/design/base.css';
 import '../shared/design/components.css';
@@ -273,6 +274,7 @@ function DataScope() {
       <b>数据发送范围</b>
       <ul>
         <li>网页问答会将当前页面的<b>标题、URL、正文摘录</b>或你主动加入的引用与<b>本会话对话历史</b>发送给你配置的 LLM 服务。</li>
+        <li>提问时会按需将图片发给所选模型，图片缓存仅保存在本机。连接测试会使用本机生成的随机数字图检测图片识别能力。</li>
         <li>在前台 B 站普通视频页展开面板或累计播放满 60 秒，书童会自动向 B 站预加载弹幕和评论，临时缓存在本机。预加载不调用模型，提问时按需发送相关原文或摘要给模型。</li>
         <li>B 站转笔记：把<b>视频标题与字幕全文</b>发送给 LLM 服务整理为笔记卡片；</li>
         <li>API Key 用于向配置的模型服务鉴权；启用模型配置同步时由浏览器提供同步服务；</li>
@@ -1627,6 +1629,7 @@ export function App() {
           <section class="settings-section" aria-label="AI 模型设置" hidden={active !== 'model'}>
             {sectionTitle('AI 模型', '配置回答问题与整理笔记所使用的模型服务。', llmChip)}
             <p>已保存 {profiles.length}/20 份模型配置。{profiles.length > 20 ? ' 同步后超过上限，请删除多余配置。' : ''}</p>
+            {profiles.length > 0 && <VisionHint />}
             {/* 需求 10：紧凑卡片列表；默认最多 3 份、使用中置顶，可展开全部/收起。
                 本轮：每卡新增「测试」（就地发起连接测试，不影响表单与使用状态） */}
             <div aria-label="已保存的模型配置" data-testid="profile-list">
@@ -1671,6 +1674,7 @@ export function App() {
                         })}
                       </div>
                     </div>
+                    <VisionStatus settings={settingsFromProfile(DEFAULT_SETTINGS, p)} />
                     {/* 本轮：卡片测试结果就地显示（文字为主颜色为辅；保存/修改后清除旧结果） */}
                     {cardTest && cardTest.phase !== 'testing' && (
                       <div style={{ marginTop: '8px' }} data-testid="profile-card-test-result">
@@ -1838,6 +1842,7 @@ export function App() {
                 />
               </FieldGroup>
             </div>
+            {active === 'conversation' && <VisualCache />}
           </section>
 
           <section class="settings-section" aria-label="快捷键设置" hidden={active !== 'shortcuts'}>
@@ -2216,7 +2221,7 @@ export function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Se
       <div class="browser-shortcuts">
         <h2>浏览器级快捷键</h2>
         <p class="shortcuts-info">
-          任何页面均可使用，由浏览器统一管理；显示「未设置」表示当前没有绑定快捷键，可在浏览器快捷键页自行设置。从旧版本升级后，浏览器可能保留原有绑定；这里显示的是实际绑定，可在浏览器快捷键页修改或清除。
+          由浏览器统一管理。「未设置」表示当前没有绑定快捷键。从旧版本升级后，浏览器可能保留原有绑定。这里显示实际绑定，可在浏览器快捷键页修改或清除。
         </p>
         {(() => {
           // 绑定信息以浏览器返回为准（可能为空：冲突、主动取消等原因都有可能，不预设）
@@ -2236,6 +2241,9 @@ export function ShortcutsCard({ s, patch }: { s: Settings; patch: (p: Partial<Se
                       <p class="shortcut-hint" data-testid="browser-risk">
                         {risk}
                       </p>
+                    )}
+                    {c.name === 'region-annotation' && !c.shortcut && (
+                      <p class="shortcut-hint">区域标注尚未绑定，可在浏览器快捷键页设置为 Alt+Shift+V 或其他可用组合。</p>
                     )}
                     {c.name === 'toggle-squire' && toggleUnbound && (
                       <p class="shortcut-hint" data-testid="toggle-unbound-hint">
@@ -2420,10 +2428,12 @@ function LlmFields({
           />
         </FieldGroup>
       </div>
+      <VisionHint />
       <div class="test-line">
         <button class="secondary" data-testid="btn-llm-test" onClick={onTestLlm} disabled={llmTest.phase === 'testing'}>
           {llmTest.phase === 'testing' ? '测试中…' : '测试模型连接'}
         </button>
+        <VisionStatus settings={s} />
         {llmTest.phase === 'ok' && <TestBanner ok message={/连接成功/.test(llmTest.message) ? llmTest.message : `连接成功 · ${llmTest.message}`} testid="llm-test-result" />}
         {llmTest.phase === 'fail' && <TestBanner ok={false} message={llmTest.message} testid="llm-test-result" />}
       </div>

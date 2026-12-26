@@ -833,6 +833,104 @@ const SHELL_CSS = `
 .stop-btn:hover { background: var(--ps-border-default); }
 .stop-btn svg { width: 17px; height: 17px; }
 
+/* 图片与截图。缩略图按输入顺序排列，长列表仅在输入框内横向滚动。 */
+.composer-tools { flex: 1 1 auto; min-width: 132px; }
+.composer-tools .source-trigger { flex: 0 1 auto; }
+.composer-actions > .source-trigger { flex: 0 1 auto; }
+.composer-actions > .source-trigger svg:first-child { display: none; }
+.composer-actions > .source-trigger, .composer-tools .source-trigger { min-width: 32px; }
+@media (max-width: 360px) {
+  .composer-actions { gap: 2px; flex-wrap: wrap; }
+  .composer-tools { gap: 0; min-width: 116px; }
+  .composer-tools .source-trigger { min-width: 24px; }
+  .composer-tools .source-trigger svg:last-of-type { display: none; }
+}
+.visual-list {
+  display: flex;
+  gap: var(--ps-space-2);
+  max-width: 100%;
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.visual-list.sent { flex-wrap: wrap; gap: var(--ps-space-2); }
+.visual-item { position: relative; flex: none; }
+.visual-list.sent .visual-item { display: flex; align-items: center; gap: var(--ps-space-2); max-width: 100%; }
+.visual-sent-note { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--ps-font-label); }
+.visual-thumb {
+  display: grid; place-items: center; position: relative; flex: none;
+  width: 66px; height: 58px; overflow: hidden;
+  background: var(--ps-surface-inset);
+  border: 1px solid var(--ps-border-warm); border-radius: var(--ps-radius-control);
+}
+.visual-thumb:hover { border-color: var(--ps-action-primary); }
+.visual-thumb > svg, .visual-remove.icon-button {
+  position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; padding: 2px;
+  border-radius: var(--ps-radius-citation); background: var(--ps-surface-panel); color: var(--ps-icon-muted);
+}
+.visual-remove.icon-button { top: -4px; right: -4px; width: 23px; height: 23px; border: 1px solid var(--ps-border-default); }
+.visual-remove.icon-button:hover { color: var(--ps-action-primary); }
+.visual-number {
+  position: absolute; top: 1px; left: 1px;
+  min-width: 20px; line-height: 20px; text-align: center; pointer-events: none;
+  font-size: var(--ps-font-caption); font-weight: var(--ps-weight-medium);
+  color: var(--ps-action-on); background: var(--ps-action-primary);
+  border-radius: var(--ps-radius-citation);
+}
+.visual-image { display: block; width: 100%; height: 100%; min-height: 0; min-width: 0; pointer-events: none; }
+.visual-missing, .visual-status { font-size: var(--ps-font-caption); color: var(--ps-text-secondary); }
+.visual-status { display: block; margin-bottom: var(--ps-space-1); overflow-wrap: anywhere; }
+.visual-status button { margin-left: var(--ps-space-2); }
+.visual-status[role=alert], .visual-bar [role=alert] { color: var(--ps-status-error-text); }
+.visual-preview, .visual-bar {
+  padding: var(--ps-space-3);
+  color: var(--ps-text-primary); background: var(--ps-surface-raised);
+  border: 1px solid var(--ps-border-default); border-radius: var(--ps-radius-input);
+  box-shadow: var(--ps-shadow-pop); font-size: var(--ps-font-label);
+  overflow-wrap: anywhere; text-align: left;
+}
+.visual-preview {
+  width: min(780px, 94vw); max-height: 92vh; overflow: auto; overscroll-behavior: contain;
+  margin: auto; white-space: normal;
+}
+.visual-preview::backdrop { background: rgb(0 0 0 / .38); }
+.visual-preview > .visual-image { height: min(56vh, 560px); margin-block: var(--ps-space-2); background: var(--ps-surface-inset); }
+.visual-tools { display: flex; align-items: center; justify-content: end; gap: var(--ps-space-2); }
+.visual-tools + .visual-tools { margin-top: var(--ps-space-2); }
+.visual-tools > span { margin-right: auto; }
+.visual-tools button { flex: none; }
+.visual-tools .field { resize: none; min-width: 0; overscroll-behavior: contain; }
+.visual-tools .text-button { padding-inline: var(--ps-space-2); min-height: var(--ps-control-compact); }
+
+/* 将冻结画面覆盖在现有浮窗上，保留编辑器、滚动位置和组件状态。 */
+.visual-capture {
+  position: fixed; inset: 0; z-index: 2147483647; outline: none !important;
+  overscroll-behavior: none; isolation: isolate;
+}
+.visual-capture ~ * { visibility: hidden; }
+.visual-stage { position: absolute; inset: 0; cursor: crosshair; touch-action: none; user-select: none; }
+.visual-area {
+  position: absolute; border: 2px solid var(--ps-action-primary);
+  outline: 1px solid var(--ps-surface-panel); cursor: move;
+}
+.visual-area.hover, .visual-area.active {
+  z-index: 1; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .28);
+}
+.visual-area.hover { pointer-events: none; }
+.visual-area:focus-visible { outline: 3px solid var(--ps-action-on); }
+.visual-area [data-handle] {
+  position: absolute; transform: translate(-50%, -50%); width: 12px; height: 12px;
+  background: var(--ps-action-primary); border: 2px solid var(--ps-action-on); border-radius: 3px;
+}
+.visual-bar {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 12px; z-index: 2;
+  width: min(454px, calc(100vw - 16px)); max-height: calc(100vh - 24px);
+  overflow: auto; overscroll-behavior: contain;
+}
+.visual-bar.top { bottom: auto; top: 12px; }
+.visual-bar .field { flex: 1; }
+.visual-bar .visual-tools:has(.secondary) { flex-wrap: wrap; }
+
 /* 待发送队列条（R7）：composer-wrap 内、composer-box 之上的轻量状态条——
    辅助文字角色、4px 尺度间距；不加大边框与阴影、不用大面积强调色、不加悬浮层 */
 .queue-bar { margin-bottom: var(--ps-space-2); min-width: 0; }

@@ -161,6 +161,7 @@ export const TOOL_STATUS_LABELS: Record<string, string> = {
   read_chat_reference: '正在查阅会话资料',
   read_video_feedback: '正在读取弹幕与评论',
   inspect_page: '正在查看页面',
+  view_visual: '正在查看图片',
   refresh_page: '正在重新读取网页',
   convert_video_to_note: '正在准备转笔记',
   present_note_draft: '正在整理笔记',

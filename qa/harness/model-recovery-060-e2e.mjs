@@ -8,7 +8,8 @@ import http from 'node:http';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const dist = path.resolve(root, process.env.PS_DIST ?? 'dist');
-assert.equal(JSON.parse(fs.readFileSync(path.join(dist, 'manifest.json'))).version, '0.6.0');
+const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).version;
+assert.equal(JSON.parse(fs.readFileSync(path.join(dist, 'manifest.json'))).version, version);
 const tmp = path.join(root, '.tmp');
 fs.mkdirSync(tmp, { recursive: true });
 const profile = fs.mkdtempSync(path.join(tmp, 'model-recovery-'));
@@ -169,6 +170,7 @@ try {
   await seed(models, 'a');
   const opts = await ctx.newPage();
   await opts.goto(new URL('/options.html', sw.url()).href);
+  assert.equal(await opts.getByTestId('opt-version').innerText(), version);
   await opts.setViewportSize({width:390,height:760});
   await opts.getByTestId('profile-delete').first().click();
   const replacement = opts.getByTestId('profile-replacement');
